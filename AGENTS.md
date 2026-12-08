@@ -87,4 +87,5 @@ HWP·HWPX는 한컴오피스 한글 문서 형식이며 PDF 작업도 함께 다
 | 생성물 `apps/macos/static/`·`apps/ipad/web/`을 직접 고치지 않는다 | `.gitignore`(커밋 불가) |
 | Studio 시험 glob이 빈 목록이면 실패한다 | `editor/pipeline.mjs`의 `globSync` 검사 |
 | output/ rhwp 사본의 지침 파일을 문맥에 싣지 않는다 | Mac 로컬 `.claude/settings.json` `claudeMdExcludes` |
+| CI를 돌리는 push는 모아서 하고, 다음 push·새 PR은 앞 CI가 끝난 뒤에 한다 | 없음(판단): 같은 PR의 연속 실행은 CI `concurrency`(cancel-in-progress)가 앞 실행을 취소한다 |
 | 회귀 시험은 수정 전 코드에서 실패하는 것을 확인한다 | 없음(판단): 커밋 메시지나 PR에 수정 전 실패를 적는다 |
