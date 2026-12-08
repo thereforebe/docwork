@@ -60,3 +60,34 @@ test('추적하는 텍스트에 개인 이메일·홈 경로·기기 이름을 �
   assert.deepEqual(personalLines(files), [], '개인 정보는 agent-memory projects/docwork/에 둔다');
   assert.deepEqual(personalLines([{ path: 'a.md', text: 'x\nkim@icloud.com' }, { path: 'b.md', text: '/Users/kim/x' }, { path: 'c.yml', text: '/Users/runner/x' }, { path: 'd.md', text: 'ssh windows-f' }]), ['a.md:2', 'b.md:1', 'd.md:1']);
 });
+
+// 앱 시험이 여는 표본은 깨끗한 native 빌드에 있어야 한다. 빌드는 rhwp samples/에서 pipeline.mjs의 sparse 목록만 받으므로
+// 로컬에만 남은 표본(2026-12-08 PR #3의 field-01.hwp)을 쓰면 새 PC·CI에서 시험이 표본을 못 찾는다.
+function nativeSamples(pipeline) {
+  const list = pipeline.match(/const samples=\[([^\]]*)\]/);
+  return list ? [...list[1].matchAll(/'([^']+)'/g)].map((m) => m[1].split('/').pop()) : [];
+}
+function samplesUsed(files) {
+  return files.flatMap(({ path, text }) => [...text.matchAll(/openSample\(app, "([^"]+)"\)|studio\/samples\/([\w.-]+)/g)].map((m) => ({ path, name: m[1] || m[2] })));
+}
+const APP_TEST_FILES = () => execFileSync('git', ['ls-files', 'checks/ipad-ui/*.swift', 'apps/ipad/Checks/*.cjs', 'apps/macos/scripts/*.cjs'], { cwd: root })
+  .toString().split('\n').filter(Boolean);
+
+test('앱 시험은 native 빌드에 들어가는 표본만 연다', () => {
+  const shipped = nativeSamples(read('editor/pipeline.mjs'));
+  assert.ok(shipped.length > 0, 'editor/pipeline.mjs에서 const samples=[...] 목록을 찾지 못함');
+  const missing = samplesUsed(APP_TEST_FILES().map((path) => ({ path, text: read(path) }))).filter(({ name }) => !shipped.includes(name));
+  assert.deepEqual(missing, [], `표본을 editor/pipeline.mjs의 samples 목록(${shipped.join(', ')})에서 고르거나 그 목록에 더한다`);
+  assert.deepEqual(samplesUsed([{ path: 'T.swift', text: 'openSample(app, "field-01.hwp")\nx("apps/ipad/web/studio/samples/biz_plan.hwp")' }]).map((x) => x.name), ['field-01.hwp', 'biz_plan.hwp']);
+});
+
+// iPad 편집 화면은 역할별 확장(EditorViewController+<역할>.swift)에 기능을 둔다(AGENTS.md '편집기 구조 유지').
+// 본체 파일은 줄 수가 늘지 않게 막는다: PR #5 5936a28이 서버·재로드 처리를 본체에 더해(298→309줄) Codex 지적을 받았다.
+// 줄이면 이 값도 낮춘다. 올릴 때는 본체에만 둘 수 있는 것(저장 프로퍼티 등)인지 PR에 적는다.
+const IPAD_BASE_MAX_LINES = 298;
+
+test('iPad EditorViewController 본체는 커지지 않는다', () => {
+  const lines = read('apps/ipad/HwpEditor/EditorViewController.swift').split('\n').length - 1;
+  assert.ok(lines <= IPAD_BASE_MAX_LINES,
+    `EditorViewController.swift ${lines}줄 > ${IPAD_BASE_MAX_LINES}: 새 기능은 apps/ipad/HwpEditor/EditorViewController+<역할>.swift 확장에 넣는다`);
+});

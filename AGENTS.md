@@ -66,8 +66,25 @@ HWP·HWPX는 한컴오피스 한글 문서 형식이며 PDF 작업도 함께 다
 
 판정 관문·사전 등록·검토 규칙은 줄이지 않는다.
 
-- `output/` 아래 rhwp 사본(`comp/blw/tree`, `comp/w39/clean`, 이관 트리 등)으로 `cd`하지 않는다. 그 트리 안이 작업 폴더가 되면 rhwp의 `CLAUDE.md`·`AGENTS.md`(합쳐 약 3만 토큰)가 문맥에 다시 실린다. 그 트리 안 파일을 Read·Edit 도구로 열어도 같은 일이 생긴다(확인 2026-11-29). 읽기는 Bash `sed -n`·`grep`, 고치기는 Bash의 짧은 python 치환(치환 횟수 assert)으로 하고, `git -C <트리>`, 절대 경로, 저장소 루트에서 실행하는 스크립트를 쓴다.
+- `output/` 아래 rhwp 사본(`comp/blw/tree`, `comp/w39/clean`, 이관 트리 등)의 rhwp `CLAUDE.md`·`AGENTS.md`(합쳐 약 3만 토큰)는 Mac 로컬 `.claude/settings.json`의 `claudeMdExcludes`(`**/docwork/output/**/CLAUDE.md`·`AGENTS.md`)로 읽지 않는다(확인 2026-12-09: 새 세션에서 output 아래 표식 CLAUDE.md는 안 읽히고 대조 표식만 읽힘). 이 파일은 Git 제외라 다른 기기에서 output 사본을 만들면 같은 설정을 넣는다.
 - 작업노트 `## 현재 상태`의 진행 줄은 1,000자 안팎으로 둔다: 목표, 현재 지표, 다음 단계, 상세 기록 경로만 쓴다. 단위의 근거·관문 결과는 그 단위 폴더 `rules.md`·`results.md`에 쓰고 작업노트는 경로로 가리킨다. 끝난 단위의 경과는 `## 작업 기록`으로 옮긴다.
 - 재조판 단위(진단 N/B → 관문 → 제품 Q → 재적용 → 오프로드 → final-local)의 스크립트는 `output/hancom-fidelity/comp/unitkit/new-unit.sh`(Mac 로컬, Git 제외 — 사용법은 파일 머리말)로 만든다. 손으로 sed·복사하지 않는다.
 - 긴 출력(로그·원장·json)은 파일로 쓰고 필요한 줄만 `grep`·`head`로 본다. 같은 파일을 다시 읽지 않는다.
 
+## 규칙과 강제 수단
+
+에이전트가 되풀이한 실수는 지침보다 검사로 막는다. 사용자가 교정하면 실수를 고치고 이 표에 규칙을 더한다. 표에 있는데 막는 것이 없어 다시 생긴 실수는 같은 변경에서 검사·구조로 올린다. 실수가 생길 수 없게 되면 줄을 지운다.
+
+| 규칙 | 강제 수단 |
+|---|---|
+| `main`에 직접 push하지 않는다 | GitHub ruleset(필수 검사 `test`) |
+| 금지 경로·문서 형식을 추적하지 않는다 | `tools/audit_git_documents.py`(`.githooks/pre-commit`, CI `test`) |
+| 개인 정보·비공개 경로·설치 위치 절대 경로를 적지 않는다 | `editor/tests/repo-rules.test.mjs`(CI `test`, 문서만 바뀐 PR 포함) |
+| verify-local과 CI macOS 작업은 같은 Electron 점검을 돈다 | `repo-rules.test.mjs` |
+| 앱 시험은 깨끗한 native 빌드에 있는 표본만 연다 | `repo-rules.test.mjs`(`editor/pipeline.mjs`의 `samples` 목록과 대조) |
+| iPad `EditorViewController` 새 기능은 역할별 확장에 둔다 | `repo-rules.test.mjs` 본체 줄 수 래칫(`IPAD_BASE_MAX_LINES`) |
+| 두 앱의 서버 규칙은 `packages/native-host/web-rules.json` 하나로 둔다 | 두 구현이 같은 JSON을 읽음, `apps/macos/test/server.test.js`·`apps/ipad/Checks/main.swift` |
+| 생성물 `apps/macos/static/`·`apps/ipad/web/`을 직접 고치지 않는다 | `.gitignore`(커밋 불가) |
+| Studio 시험 glob이 빈 목록이면 실패한다 | `editor/pipeline.mjs`의 `globSync` 검사 |
+| output/ rhwp 사본의 지침 파일을 문맥에 싣지 않는다 | Mac 로컬 `.claude/settings.json` `claudeMdExcludes` |
+| 회귀 시험은 수정 전 코드에서 실패하는 것을 확인한다 | 없음(판단): 커밋 메시지나 PR에 수정 전 실패를 적는다 |
