@@ -37,8 +37,15 @@ final class EditorUITests: XCTestCase {
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 15), "화면 자판이 없음: Simulator 하드웨어 키보드 연결·모드 확인 필요")
         // 올라오는 중인 자판은 접근성 트리에만 있고 화면 아래(밖)에 있어 키를 누를 수 없다. 키가 눌릴 수 있을 때까지 기다린다.
-        let presented = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in keyboard.keys.firstMatch.isHittable }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [presented], timeout: 15), .completed, "화면 자판 키를 누를 수 없음: Simulator 하드웨어 키보드 연결·모드 확인 필요")
+        // 전체 실행 중에는 올라오던 자판이 다시 내려가기도 한다(단독 실행은 통과). 그러면 편집 영역을 한 번 더 누른다.
+        func presented() -> XCTWaiter.Result {
+            let hittable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in keyboard.keys.firstMatch.isHittable }, object: nil)
+            return XCTWaiter.wait(for: [hittable], timeout: 15)
+        }
+        if presented() != .completed {
+            app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+            XCTAssertEqual(presented(), .completed, "화면 자판 키를 누를 수 없음: Simulator 하드웨어 키보드 연결·모드 확인 필요")
+        }
         func selected() -> Bool {
             korean ? keyboard.keys["ㅎ"].exists : keyboard.keys["a"].exists || keyboard.keys["A"].exists
         }
@@ -160,6 +167,7 @@ final class EditorUITests: XCTestCase {
     func testSamplesAndDiagnostics() throws {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "local.nightagain.hwpeditor2")
+        app.launchArguments = ["-HWPDiagText"] // 위쪽 막대(샘플·진단 단추)는 이 실행에서만 보인다.
         app.launch()
         dismissRecovery(app)
         XCTAssertTrue(app.buttons["샘플"].waitForExistence(timeout: 90))
@@ -271,8 +279,6 @@ final class EditorUITests: XCTestCase {
         sleep(5)
         app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
         let keyboard = selectKeyboard(app, korean: true)
-        print("KEYS:", keyboard.keys.allElementsBoundByIndex.map(\.label).joined(separator: "|"))
-        print("KEYS2:", keyboard.keys.allElementsBoundByIndex.map(\.label).joined(separator: "|"))
         func press(_ labels: [String]) {
             for label in labels {
                 let key = keyboard.keys[label].exists ? keyboard.keys[label] : keyboard.buttons[label]
@@ -281,7 +287,6 @@ final class EditorUITests: XCTestCase {
                 usleep(150_000)
             }
         }
-        print("BUTTONS:", keyboard.buttons.allElementsBoundByIndex.map(\.label).joined(separator: "|"))
         let space = " "
         let enter = ["Return 키", "Return", "return", "리턴"].first { keyboard.buttons[$0].exists || keyboard.keys[$0].exists } ?? "Return"
         let delete = "삭제"
@@ -330,9 +335,16 @@ final class EditorUITests: XCTestCase {
         XCTAssertEqual(paragraphs(diagnosticsSummary(app)), ["가나다", "x"], "새 입력 뒤 이전 redo는 폐기")
     }
 
-    /// [docwork] 한글 2022 단축키를 iPad 하드웨어 키보드 경로(WKWebView keydown)로 보낸다. 진단(-HWPDiagText) 문단 기대:
+    /// 한글 2022 단축키를 iPad 하드웨어 키보드 경로(WKWebView keydown)로 보낸다. 진단(-HWPDiagText) 문단 기대:
     /// ["a", "c<오늘 'YYYY년 MM월 DD일'>", "b"] — ⌥⇧↑ 문단 이동 뒤 ⌘K,D 날짜 문자열이 옮긴 문단 끝에 들어간다.
+    /// XCTest typeKey는 시뮬레이터에서 수정키를 빠뜨려(2026-12-08 반복 확인) 키는 Mac이 보낸다: `apps/ipad/scripts/test-ui-host-keys.sh`가
+    /// Simulator에 하드웨어 키보드를 연결하고, 이 시험이 쓴 ready 파일을 보고 osascript로 키를 보낸 뒤 done 파일을 쓴다.
     func testHancomHardwareKeys() throws {
+        guard let dir = ProcessInfo.processInfo.environment["HWP_HOST_KEYS_DIR"] else {
+            throw XCTSkip("Mac 키 입력이 필요함: apps/ipad/scripts/test-ui-host-keys.sh로 실행")
+        }
+        let ready = URL(fileURLWithPath: dir).appendingPathComponent("ready")
+        let done = URL(fileURLWithPath: dir).appendingPathComponent("done")
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "local.nightagain.hwpeditor2")
         app.launchArguments = ["-HWPDiagText"]
@@ -342,13 +354,12 @@ final class EditorUITests: XCTestCase {
         sleep(5)
         app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
         sleep(1)
-        _ = selectKeyboard(app, korean: false)
         app.typeText("a\nb\nc")
         sleep(1)
-        app.typeKey(XCUIKeyboardKey.upArrow.rawValue, modifierFlags: [.option, .shift])
-        sleep(1)
-        app.typeKey("k", modifierFlags: .command)
-        app.typeKey("d", modifierFlags: [])
+        try? FileManager.default.removeItem(at: done)
+        try Data().write(to: ready)
+        let sent = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in FileManager.default.fileExists(atPath: done.path) }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [sent], timeout: 60), .completed, "Mac 키 전송이 끝나지 않음")
         sleep(2)
         let today = DateFormatter()
         today.locale = Locale(identifier: "en_US_POSIX")
@@ -398,22 +409,22 @@ final class EditorUITests: XCTestCase {
         app.launch()
         dismissRecovery(app)
         XCTAssertTrue(app.buttons["진단"].waitForExistence(timeout: 90))
-        openSample(app, "kps-ai.hwp")
-        XCTAssertTrue(title(app, contains: "kps-ai.hwp").waitForExistence(timeout: 120))
+        openSample(app, "footnote-01.hwp")
+        XCTAssertTrue(title(app, contains: "footnote-01.hwp").waitForExistence(timeout: 120))
         openRecent(app, file.lastPathComponent)
         XCTAssertTrue(title(app, contains: file.lastPathComponent).waitForExistence(timeout: 120))
         XCTAssertEqual(paragraphs(diagnosticsSummary(app)), before)
 
         let moved = directory.appendingPathComponent("moved-native.hwp")
         try FileManager.default.moveItem(at: file, to: moved)
-        openSample(app, "kps-ai.hwp")
-        XCTAssertTrue(title(app, contains: "kps-ai.hwp").waitForExistence(timeout: 120))
+        openSample(app, "footnote-01.hwp")
+        XCTAssertTrue(title(app, contains: "footnote-01.hwp").waitForExistence(timeout: 120))
         openRecent(app, file.lastPathComponent)
         XCTAssertTrue(title(app, contains: moved.lastPathComponent).waitForExistence(timeout: 120))
         XCTAssertEqual(paragraphs(diagnosticsSummary(app)), before)
 
-        openSample(app, "kps-ai.hwp")
-        XCTAssertTrue(title(app, contains: "kps-ai.hwp").waitForExistence(timeout: 120))
+        openSample(app, "footnote-01.hwp")
+        XCTAssertTrue(title(app, contains: "footnote-01.hwp").waitForExistence(timeout: 120))
         let unchanged = paragraphs(diagnosticsSummary(app))
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: moved.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: moved.path) }
@@ -421,8 +432,26 @@ final class EditorUITests: XCTestCase {
         let unavailable = app.alerts["문서를 열 수 없습니다"]
         XCTAssertTrue(unavailable.waitForExistence(timeout: 30), app.debugDescription)
         unavailable.buttons["확인"].tap()
-        XCTAssertTrue(title(app, contains: "kps-ai.hwp").exists)
+        XCTAssertTrue(title(app, contains: "footnote-01.hwp").exists)
         XCTAssertEqual(paragraphs(diagnosticsSummary(app)), unchanged)
+    }
+
+    /// 큰 문서(kps-ai 77쪽)를 연 직후 다른 문서로 바꿔도 WebContent가 죽지 않는다.
+    /// 확인 2026-12-08 Intel Mac의 iOS 26.5 시뮬레이터(x86_64): 바꾸면 매번 WebContent가 SIGSEGV로 종료("웹 화면을 다시 불러옴").
+    /// 크래시는 rAF 안의 WASM JIT 코드가 32비트 주소에 상위 비트(0x4)가 붙은 64비트 값을 메모리 시작 주소에 더해 읽는 곳이다
+    /// (실행이 달라도 같은 값 0x4036bb018) — JavaScriptCore x86_64 JIT 결함으로 판단. 40초 기다려도, canvas2d로 그려도 같고,
+    /// 다른 큰 문서(issue1949)에서는 나지 않는다. arm64(실기기·Apple 실리콘 시뮬레이터)에서는 미확인.
+    func testSwitchRightAfterLargeDocument() throws {
+        #if targetEnvironment(simulator) && arch(x86_64)
+        throw XCTSkip("x86_64 시뮬레이터에서는 JavaScriptCore JIT 결함으로 늘 실패함: arm64에서 실행")
+        #else
+        let app = launchBlank()
+        openSample(app, "kps-ai.hwp")
+        XCTAssertTrue(title(app, contains: "kps-ai.hwp").waitForExistence(timeout: 120))
+        openSample(app, "biz_plan.hwp")
+        XCTAssertTrue(title(app, contains: "biz_plan.hwp").waitForExistence(timeout: 120), app.debugDescription)
+        XCTAssertTrue(diagnosticsSummary(app).contains("문서: biz_plan.hwp, 6쪽"))
+        #endif
     }
 
     private func openRecent(_ app: XCUIApplication, _ name: String) {
@@ -465,7 +494,7 @@ final class EditorUITests: XCTestCase {
         return text
     }
 
-    /// R02·R03: 느린 파일 읽기(첫 열기를 15초 늦춤) 중에도 UI가 반응하고, 늦게 끝난 첫 문서가 나중에 고른 문서를 덮지 않는다.
+    /// 느린 파일 읽기(첫 열기를 15초 늦춤) 중에도 UI가 반응하고, 늦게 끝난 첫 문서가 나중에 고른 문서를 덮지 않는다.
     func testSlowOpenKeepsUIResponsiveAndLatestDocument() throws {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "local.nightagain.hwpeditor2")
@@ -478,18 +507,16 @@ final class EditorUITests: XCTestCase {
         let started = Date()
         openSample(app, "biz_plan.hwp")
         let elapsed = Date().timeIntervalSince(started)
-        print("SLOW-OPEN second pick took \(elapsed)s")
         // 메인 스레드에서 읽으면 15초 넘게 걸린다(XCTest 자체 대기만 약 6초).
         XCTAssertLessThan(elapsed, 10, "느린 읽기 동안 메뉴가 늦게 반응함")
         XCTAssertTrue(title(app, contains: "biz_plan.hwp").waitForExistence(timeout: 60))
         sleep(18) // 느린 첫 읽기가 끝난 뒤에도
         XCTAssertTrue(title(app, contains: "biz_plan.hwp").exists, "늦게 끝난 첫 문서가 화면을 바꿈")
         let summary = diagnosticsSummary(app)
-        print("SLOW-OPEN summary: \(summary)")
         XCTAssertTrue(summary.contains("문서: biz_plan.hwp, 6쪽"), summary)
     }
 
-    /// R03: 편집한 문서에서 다른 문서를 고른 뒤 Studio의 미저장 확인에서 취소하면 이름·내용이 그대로다(WebKit).
+    /// 편집한 문서에서 다른 문서를 고른 뒤 Studio의 미저장 확인에서 취소하면 이름·내용이 그대로다(WebKit).
     func testOpenCancelKeepsDocument() throws {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "local.nightagain.hwpeditor2")
@@ -520,7 +547,6 @@ final class EditorUITests: XCTestCase {
         let summary = diagnosticsSummary(app)
         XCTAssertEqual(paragraphs(summary), paragraphs(before), "교체 취소 뒤 편집한 본문 유지")
         XCTAssertEqual(state(summary)["dirty"] as? Bool, true)
-        print("CANCEL summary: \(summary)")
         XCTAssertTrue(summary.contains("문서: biz_plan.hwp, 6쪽"), summary)
     }
 

@@ -1,5 +1,5 @@
 // 어댑터 통합 점검(Chromium/Electron). host-adapter.js + 공유 static/host.js + Studio가 iPad와 같은 순서로 맞물리는지 본다.
-// 실행: npx --prefix ../macos electron Checks/harness-electron.cjs  (hwp-ipad 폴더에서)
+// 실행: npx --prefix ../macos electron Checks/harness-electron.cjs  (apps/ipad 폴더에서)
 // 한계: WebKit이 아니라 Chromium이다. WKWebView 동작은 시뮬레이터·기기에서 따로 확인한다.
 'use strict';
 const { app, BrowserWindow } = require('electron');
@@ -10,7 +10,7 @@ const http = require('node:http');
 const assert = require('node:assert/strict');
 const { resolveRequest } = require('../../macos/server.js');
 
-// 실행마다 새 Chromium 사용자 폴더(약 150 MB)를 OS 임시 폴더에 만들고 끝날 때 지운다(예전에는 output/에 남았다).
+// 실행마다 새 Chromium 사용자 폴더(약 150 MB)를 OS 임시 폴더에 만들고 끝날 때 지운다.
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'ipad-harness.'));
 app.setPath('userData', userData);
 const exit = (code) => { fs.rmSync(userData, { recursive: true, force: true }); app.exit(code); };

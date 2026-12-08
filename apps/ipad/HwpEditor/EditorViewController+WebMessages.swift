@@ -1,7 +1,6 @@
 // 편집 화면: 웹 → 네이티브 메시지.
 import UIKit
 import WebKit
-import UniformTypeIdentifiers
 import os
 
 // MARK: - 웹 → 네이티브 메시지

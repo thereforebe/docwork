@@ -150,7 +150,7 @@ def test_save_backup_restore_conflict(storage):
     second = storage.save("new.hwpx", hwpx("수정"), first["hash"], REPORT)
     versions = storage.versions(first["id"])
     assert len(versions) == 1
-    original, metadata = storage.version(first["id"], versions[0]["id"])
+    original, _ = storage.version(first["id"], versions[0]["id"])
     assert original == hwpx("처음")
     with pytest.raises(StorageError) as conflict:
         storage.save("new.hwpx", hwpx("잘못"), first["hash"], REPORT)
@@ -429,7 +429,6 @@ def test_refresh_does_not_write_progress_per_file(storage, monkeypatch):
 
 
 def hang(path):  # module level so the spawned parse worker can import it
-    import time
     time.sleep(60)
 
 
@@ -459,7 +458,6 @@ def test_slow_and_large_files_wait_for_idle_queue(storage, monkeypatch):
 
 
 def test_idle_queue_starts_only_when_idle(client, storage):
-    import time
     storage.index.upsert("slow.hwpx", "", 0, "", "deferred", "대기")
     (storage.root / "slow.hwpx").write_bytes(hwpx("유휴 색인"))
     app = client.app
@@ -541,7 +539,7 @@ def test_advanced_search_options(storage):
 
 
 def test_folder_sort_and_api_errors(storage, client):
-    headers = login(client)
+    login(client)
     (storage.root / "small.hwpx").write_bytes(hwpx("가"))
     (storage.root / "large.hwpx").write_bytes(hwpx("가" * 500))
     os.utime(storage.root / "small.hwpx", (1, 1))
@@ -553,7 +551,7 @@ def test_folder_sort_and_api_errors(storage, client):
     assert client.get("/api/search?q=x&sort=bad").status_code == 400
 
 
-def test_whole_word_uses_body_and_keeps_raw_paths(storage, monkeypatch):
+def test_whole_word_uses_body_and_keeps_raw_paths(storage):
     storage.index.upsert("a.hwpx", "a", 1, "ŞUBAT Plan 계획")
     storage.index.upsert("b.hwpx", "b", 1, "사업계획 PLANNING")
     names = lambda result: sorted(r["name"] for r in result["results"])
@@ -615,7 +613,7 @@ def test_empty_hwpx_and_dot_entries(storage):
     assert storage.index.get(document_id("blank.hwpx"))["error"] == ""
 
 
-def test_personal_fonts_require_login_and_stay_inside_font_directory(storage, tmp_path):
+def test_personal_fonts_require_login_and_stay_inside_font_directory(storage):
     fonts = storage.data_dir / "hancom-fonts"
     fonts.mkdir(parents=True, exist_ok=True)
     (fonts / "manifest.json").write_text('{"revision":"test","faces":[]}')
@@ -693,7 +691,6 @@ def test_worker_storage_error_keeps_status():
 
 def test_encrypted_hwpx_upload_names_the_cause(storage):
     # 본문 해석 실패가 아니라 암호·배포용으로 알린다(배포용 HWP는 기존 FileHeader 검사가 같은 안내를 한다).
-    import zipfile
     path = storage.root / "dist.hwpx"
     with zipfile.ZipFile(path, "w") as zf:
         zf.writestr("Contents/section0.xml", b"\x8f\x02encrypted")

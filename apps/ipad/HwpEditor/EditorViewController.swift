@@ -1,10 +1,9 @@
 // 편집 화면: WKWebView에 로컬 서버의 rhwp Studio를 띄우고 열기·저장·단축키·진단을 연결한다.
-// 1단계 시제품: 문서 저장은 "복사본 저장"만 있다(UIDocument 제자리 저장은 2단계). 저장은 Studio의 저장 명령(암호·손실 확인)을 거치고,
+// 문서 저장은 "복사본 저장"이다. 저장은 Studio의 저장 명령(암호·손실 확인)을 거치고,
 // 결과 파일은 웹의 다운로드로 나와 저장 선택기로 넘어간다. 선택기에서 실제로 저장했을 때만 파일 바이트(크기·SHA-256)를 Studio에 알려
 // 그 바이트를 만든 순간의 문서·수정 세대와 맞으면 미저장 표시·복구본을 지운다.
 import UIKit
 import WebKit
-import UniformTypeIdentifiers
 import os
 
 final class EditorViewController: UIViewController {
@@ -43,7 +42,7 @@ final class EditorViewController: UIViewController {
 
     // MARK: - 화면
 
-    /// 위쪽 막대(제목·열기·샘플·내보내기·진단)는 편집 공간을 차지해 숨긴다(2026-11-04 사용자 요청). 열기·저장은 Studio 파일 메뉴,
+    /// 위쪽 막대(제목·열기·샘플·내보내기·진단)는 편집 공간을 차지해 숨긴다. 열기·저장은 Studio 파일 메뉴,
     /// 진단은 ⌘⌥⇧D. UI 시험 실행은 막대의 단추·제목으로 확인하므로 남긴다.
     static var showsNavigationBar: Bool {
         #if DEBUG
@@ -70,7 +69,7 @@ final class EditorViewController: UIViewController {
             webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            // 화면 키보드가 올라오면 편집 영역을 키보드 위까지 줄인다(위험 1: 키보드가 편집 영역을 가리는지 확인).
+            // 화면 키보드가 올라오면 편집 영역을 키보드 위까지 줄인다.
             webView.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
         ])
 
@@ -128,7 +127,7 @@ final class EditorViewController: UIViewController {
         return wv
     }
 
-    /// 하드웨어 키보드를 쓸 때 화면 아래에 뜨는 입력 보조 줄(한/영·B·I·U·위아래)을 없앤다(2026-11-04 사용자 요청).
+    /// 하드웨어 키보드를 쓸 때 화면 아래에 뜨는 입력 보조 줄(한/영·B·I·U·위아래)을 없앤다.
     /// WebKit은 입력란에 포커스가 갈 때 그 줄을 다시 채우므로(2026-11-05 실기기: 처음 한 번 비운 것으로는 남음) 키보드가 뜰 때마다 비운다.
     func hideInputAssistant(_ wv: WKWebView) {
         let items = [wv.inputAssistantItem] + wv.scrollView.subviews
@@ -140,7 +139,7 @@ final class EditorViewController: UIViewController {
     }
 
     @objc private func keyboardWillShow(_ note: Notification) {
-        if let webView { hideInputAssistant(webView) }
+        hideInputAssistant(webView)
     }
 
     static func bundleText(_ name: String) -> String {
@@ -227,12 +226,13 @@ final class EditorViewController: UIViewController {
         let prefixes = ["n", "m", "q", "k", "g"].map {
             UIKeyCommand(title: "한컴 겹글쇠 \($0.uppercased())", action: #selector(keyHancomPrefix(_:)), input: $0, modifierFlags: .command)
         }
-        (commands + prefixes).forEach { $0.wantsPriorityOverSystemBehavior = true }
-        return commands + prefixes
+        let all = commands + prefixes
+        all.forEach { $0.wantsPriorityOverSystemBehavior = true }
+        return all
     }
 
     @objc private func keyHancomPrefix(_ command: UIKeyCommand) {
-        guard let key = command.input, ["n", "m", "q", "k", "g"].contains(key) else { return }
+        guard let key = command.input else { return }
         let script = "const d = window.__hwpStudio?.element.contentDocument; d?.activeElement?.dispatchEvent(new KeyboardEvent('keydown', {key:'\(key)', code:'Key\(key.uppercased())', metaKey:true, bubbles:true, cancelable:true}));"
         runInPage(script)
     }

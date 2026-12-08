@@ -1,11 +1,10 @@
-// 편집 화면: 저장(1단계: 복사본 저장).
+// 편집 화면: 저장(복사본 저장).
 import UIKit
 import WebKit
-import UniformTypeIdentifiers
 import os
 
 extension EditorViewController {
-    // MARK: - 저장(1단계: 복사본 저장)
+    // MARK: - 저장
 
     /// 저장·내보내기는 Studio의 저장 명령(`file:save`·`file:save-as*`)에 맡긴다. 암호 문서의 암호 입력과 보호 해제 확인, 형식 손실 안내,
     /// 취소가 거기 있다. 원시 바이트를 바로 내보내면 그 확인을 우회해 암호 문서가 평문으로 저장된다.

@@ -63,7 +63,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         if let url = URLContexts.first?.url { editor?.open(url: url) }
     }
 
-    // 백그라운드에서는 로컬 서버를 멈추고, 돌아오면 같은 포트로 다시 연다(위험 8 확인).
+    // 백그라운드에서는 로컬 서버를 멈추고, 돌아오면 같은 포트로 다시 연다.
     func sceneDidEnterBackground(_ scene: UIScene) {
         LoopbackServer.shared.stop()
     }

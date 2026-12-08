@@ -1,5 +1,4 @@
 """독립 컨테이너·가상 문서로 Python 실행 이미지의 로그인/저장/복원을 확인한다."""
-from pathlib import Path
 from io import BytesIO
 from hashlib import scrypt
 from http.cookiejar import CookieJar
@@ -8,7 +7,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -26,9 +24,6 @@ def hwpx(text):
 def main():
     image = sys.argv[1]
     name = "docwork-migration-smoke-" + uuid.uuid4().hex[:10]
-    root = Path(tempfile.mkdtemp(prefix="docwork-nas-smoke-"))
-    for directory in [root / "documents", root / "data"]:
-        directory.mkdir()
     password, salt = "synthetic-smoke-password", b"virtual-test-salt"
     digest = scrypt(password.encode(), salt=salt, n=16384, r=8, p=1)
     encoded = "scrypt$" + base64.b64encode(salt).decode() + "$" + base64.b64encode(digest).decode()
@@ -58,7 +53,7 @@ def main():
             try:
                 assert json.load(request("/health"))["status"] == "ok"
                 break
-            except (OSError, urllib.error.URLError):
+            except OSError:
                 if attempt == 89:
                     raise
                 time.sleep(1)
