@@ -1,6 +1,6 @@
 // 앱 아이콘(1024×1024 PNG)을 그린다. 파란 배경 위 흰 문서에 "한".
 // 사용: swift scripts/make-icon.swift HwpEditor/Assets.xcassets/AppIcon.appiconset/AppIcon.png
-//       swift scripts/make-icon.swift ../hwp-mac/icon.png --mac   (macOS: 여백 있는 둥근 사각형, 투명 배경)
+//       swift scripts/make-icon.swift ../macos/icon.png --mac   (macOS: 여백 있는 둥근 사각형, 투명 배경)
 import AppKit
 
 let mac = CommandLine.arguments.contains("--mac")

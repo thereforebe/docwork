@@ -1,7 +1,6 @@
 // 편집 화면: 진단 보고서.
 import UIKit
 import WebKit
-import UniformTypeIdentifiers
 import os
 
 extension EditorViewController {
@@ -123,7 +122,7 @@ extension EditorViewController {
     out.inputShape = s.element.contentWindow.__hwpInputShape;
     if (withText) {
       out.inputEvents = s.element.contentWindow.__hwpInputEvents;
-      const zip = await s.exportHwpx();
+      const zip = hwpx;
       const dv = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
       let p = zip.length - 22;
       while (p >= 0 && dv.getUint32(p, true) !== 0x06054b50) p--;

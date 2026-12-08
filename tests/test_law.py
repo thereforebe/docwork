@@ -77,7 +77,7 @@ def test_break_items_splits_only_before_numbers():
     assert break_items("11.  첫째12의3.  둘째") == "11.  첫째\n12의3.  둘째"
 
 
-def test_cache_reuse_and_offline_fallback(law, monkeypatch):
+def test_cache_reuse_and_offline_fallback(law):
     law.text("1001", "20260101"); law.text("1001", "20260101")
     assert len(law.calls) == 1  # numbered versions are cached without expiry
     law.search("가상기술 진흥법")

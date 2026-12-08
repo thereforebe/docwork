@@ -31,7 +31,7 @@ final class LoopbackServer {
 
     /// 서버를 시작한다. 이미 실행 중이면 현재 포트를 돌려준다. 메인 스레드에서 부르고, completion도 메인 스레드에서 불린다.
     func start(completion: @escaping (Result<UInt16, Error>) -> Void) {
-        if listener != nil, port != 0 { completion(.success(port)); return }
+        if listener != nil { completion(.success(port)); return }
         waiters.append(completion)
         guard waiters.count == 1 else { return } // 이미 시작 중
         generation += 1

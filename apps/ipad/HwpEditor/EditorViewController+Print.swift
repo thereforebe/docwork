@@ -1,7 +1,6 @@
 // 편집 화면: 인쇄·PDF.
 import UIKit
 import WebKit
-import UniformTypeIdentifiers
 import os
 
 extension EditorViewController {
@@ -17,8 +16,8 @@ extension EditorViewController {
 
     /// 인쇄 화면 HTML을 쪽마다 PDF로 만들어 공유 시트(인쇄·파일에 저장·보내기)를 띄운다.
     func makePrintPDF(html: String, title: String) {
-        guard pdfMaker == nil, let base = URL(string: "http://127.0.0.1:\(server.port)/studio/print.html") else { return }
-        pdfMaker = PrintPDFMaker(html: html, baseURL: base, host: view) { [weak self] result in
+        guard pdfMaker == nil else { return }
+        pdfMaker = PrintPDFMaker(html: html, baseURL: URL(string: "\(server.origin)/studio/print.html")!, host: view) { [weak self] result in
             guard let self else { return }
             self.pdfMaker = nil
             switch result {

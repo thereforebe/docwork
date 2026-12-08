@@ -1,9 +1,11 @@
 import struct
 import zipfile
+from io import BytesIO
 from pathlib import Path
 
 import pytest
 
+import docanalyzer.parsers.hwp as hwp
 from docanalyzer.parsers.base import ParseError
 from docanalyzer.parsers.hwp import _extract_text_from_records
 from docanalyzer.parsers.hwpx import parse_hwpx
@@ -104,8 +106,6 @@ def test_hwp_records_read_empty_and_multiple_paragraphs():
 
 def test_truncated_compressed_hwp_body_is_a_parse_error(tmp_path: Path, monkeypatch):
     import zlib
-    from io import BytesIO
-    import docanalyzer.parsers.hwp as hwp
 
     compressor = zlib.compressobj(wbits=-15)
     full = compressor.compress(_para_record("본문".encode("utf-16le")) * 200) + compressor.flush()
@@ -216,8 +216,6 @@ def test_deeply_nested_hwpx_is_parsed(tmp_path: Path):
 
 
 def test_short_hwp_header_is_a_parse_error(tmp_path: Path, monkeypatch):
-    from io import BytesIO
-    import docanalyzer.parsers.hwp as hwp
 
     class ShortHeader:
         def __init__(self, *args): pass
@@ -231,8 +229,6 @@ def test_short_hwp_header_is_a_parse_error(tmp_path: Path, monkeypatch):
 
 def test_hwp_body_over_limit_is_a_parse_error(tmp_path: Path, monkeypatch):
     import zlib
-    from io import BytesIO
-    import docanalyzer.parsers.hwp as hwp
 
     compressor = zlib.compressobj(wbits=-15)
     body = compressor.compress(b"\0" * 4096) + compressor.flush()
@@ -254,8 +250,6 @@ def test_hwp_body_over_limit_is_a_parse_error(tmp_path: Path, monkeypatch):
 def test_encrypted_hwp_is_not_read_as_body_text(tmp_path: Path, monkeypatch, flags):
     # 배포용 문서의 BodyText에는 한/글 안내문이 정상 레코드로 들어 있어, bit를 보지 않으면 그 안내문이 본문이 된다.
     import zlib
-    from io import BytesIO
-    import docanalyzer.parsers.hwp as hwp
     from docanalyzer.parsers.base import EncryptedDocumentError
 
     compressor = zlib.compressobj(wbits=-15)

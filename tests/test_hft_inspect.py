@@ -2,7 +2,7 @@ import struct
 
 import pytest
 
-from tools.hft_inspect import MAGIC, decode_outline, inspect_hft, render_sample
+from tools.hft_inspect import (MAGIC, STREAM_CIPHERS, advance, compose_hangul, composition, decode_outline, decrypt, inspect_hft, inspect_outlines, modern_glyphs, record_cipher, render_sample, width_tables)
 
 
 def integer(value):
@@ -129,7 +129,6 @@ def test_hint_selector_axes_and_close_nodes():
 
 
 def test_modern_composition_and_dense_override():
-    from tools.hft_inspect import modern_glyphs
     counts=[[0]+[1]*19+[0]*12,[0]+[1]*21+[0]*10,[0]+[1]*27+[0]*4]
     comp={"mapping":"unresolved","component_variants":counts,"component_dimensions":[1,1,2],
           "component_classes":[[0]*32,[0]*32,[0]+[1]*31],"component_selectors":[[0,0],[0,0],[255,0]],
@@ -213,7 +212,6 @@ def hft_file(*levels, fmt=b'', widths=(500, 600)):
 
 
 def boxed_fixture(fmt=b''):
-    from tools.hft_inspect import STREAM_CIPHERS
     key = STREAM_CIPHERS.get(fmt.ljust(32, b'\0'))
     return hft_file(hft_level(1000, hft_block(0, 0x41, 0x42, [LINE, DOWN], key=key)), PIXEL, fmt=fmt)
 
@@ -243,7 +241,6 @@ def test_extended_hint_opcodes_do_not_move_the_pen():
 
 
 def test_stream_ciphers_match_native_data():
-    from tools.hft_inspect import STREAM_CIPHERS, decrypt
     mapsi = STREAM_CIPHERS[MAPSI.ljust(32, b'\0')]
     # ENBASKVL.HFT space glyph: one encrypted byte that is the empty program.
     assert decrypt(b'\xa7', mapsi) == b'\0'
@@ -253,7 +250,6 @@ def test_stream_ciphers_match_native_data():
 
 
 def test_record_cipher_needs_the_exact_format_string():
-    from tools.hft_inspect import record_cipher
     def header(text):
         data = bytearray(0x200)
         data[0x134:0x134 + len(text)] = text
@@ -267,7 +263,6 @@ def test_record_cipher_needs_the_exact_format_string():
 
 @pytest.mark.parametrize('fmt', [b'', HANYANG, MAPSI])
 def test_boxed_outlines_skip_pixel_levels(fmt):
-    from tools.hft_inspect import inspect_outlines
     report = inspect_outlines(boxed_fixture(fmt))
     assert report['cipher'] == (fmt.decode() if fmt else None)
     [level] = report['levels']
@@ -280,7 +275,6 @@ def test_boxed_outlines_skip_pixel_levels(fmt):
 
 
 def test_boxed_program_must_fit_record():
-    from tools.hft_inspect import inspect_outlines
     data = bytearray(boxed_fixture())
     struct.pack_into('<H', data, 0x20E + 14 + 22 + 8 + 8, 99)
     with pytest.raises(ValueError, match='overruns'):
@@ -288,13 +282,11 @@ def test_boxed_program_must_fit_record():
 
 
 def test_pixel_only_font_rejected():
-    from tools.hft_inspect import inspect_outlines
     with pytest.raises(ValueError, match='pixel-only'):
         inspect_outlines(hft_file(PIXEL))
 
 
 def test_unboxed_records_and_missing_glyph_pointer():
-    from tools.hft_inspect import inspect_outlines
     block = hft_block(0x10, 0x41, 0x43, [LINE, DOWN], pointers=[0, None, 1])
     [glyph_a, glyph_c] = inspect_outlines(hft_file(hft_level(1000, block)))['levels'][0]['blocks'][0]['glyphs']
     assert (glyph_a['code_raw'], glyph_c['code_raw']) == (0x41, 0x43)
@@ -302,7 +294,6 @@ def test_unboxed_records_and_missing_glyph_pointer():
 
 
 def test_explicit_codes_and_builtin_ks_order():
-    from tools.hft_inspect import inspect_outlines
     codes = [0x8861, 0x8862]
     explicit = hft_block(0x11, 0x8441, 0xD3BD, [LINE, DOWN], mapping=struct.pack('<Hh2H', 8, 2, *codes))
     dense = hft_block(0x11, 0x8000, 0xFFFF, [LINE], mapping=struct.pack('<Hh', 4, -1), pointers=[0] * 2350)
@@ -317,7 +308,6 @@ def test_explicit_codes_and_builtin_ks_order():
 
 
 def test_jamo_composition_with_offsets():
-    from tools.hft_inspect import compose_hangul, inspect_outlines
     block = hft_block(4, 0x8000, 0xFFFF, [LINE] * 67, mapping=composition_mapping())
     [block] = inspect_outlines(hft_file(hft_level(1000, block)))['levels'][0]['blocks']
     assert len(block['glyphs']) == 67 and 'code_raw' not in block['glyphs'][0]
@@ -328,7 +318,6 @@ def test_jamo_composition_with_offsets():
 
 
 def test_unused_class_slot_may_be_invalid():
-    from tools.hft_inspect import composition, compose_hangul
     classes = [[0] * 32, [0] * 22 + [255] * 10, [0] * 32]
     table = composition(composition_mapping(classes=classes)[4:], True)
     assert len(compose_hangul(table)) == 11172
@@ -340,14 +329,12 @@ def test_unused_class_slot_may_be_invalid():
 
 
 def test_bit_split_johab_index_codes():
-    from tools.hft_inspect import inspect_outlines
     block = hft_block(0x13, 0x8000, 0xFFFF, [LINE], pointers=[None] * 33 + [0])
     [glyph] = inspect_outlines(hft_file(hft_level(1000, block)))['levels'][0]['blocks'][0]['glyphs']
     assert (glyph['index'], glyph['code_raw']) == (33, 0x8401)
 
 
 def test_last_block_may_claim_bytes_past_its_level():
-    from tools.hft_inspect import inspect_outlines
     tail = hft_block(0, 0x41, 0x41, [LINE], extra=4)
     assert inspect_outlines(hft_file(hft_level(1000, tail)))['levels'][0]['blocks'][0]['glyphs']
     with pytest.raises(ValueError, match='block bounds'):
@@ -355,7 +342,6 @@ def test_last_block_may_claim_bytes_past_its_level():
 
 
 def test_width_table_modes_and_bounds():
-    from tools.hft_inspect import advance, width_tables
     root = bytearray(0x200)
     tables = (struct.pack('<IHHHH', 12, 0x8441, 0xD3BD, 0, 512) + struct.pack('<IHHH2H', 14, 0x20, 0x21, 1, 250, 300)
               + struct.pack('<IHHH4B', 14, 0x30, 0x31, 2, 1, 2, 3, 4))

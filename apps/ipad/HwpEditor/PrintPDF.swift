@@ -1,4 +1,4 @@
-// 인쇄·PDF(2026-11-10): Studio 인쇄 화면(print.html)의 HTML을 화면 밖 웹뷰에 그리고 쪽마다 PDF로 떠서 합친다.
+// 인쇄·PDF: Studio 인쇄 화면(print.html)의 HTML을 화면 밖 웹뷰에 그리고 쪽마다 PDF로 떠서 합친다.
 // WKWebView에는 iOS용 window.print가 없어 studio-hooks.js가 인쇄 화면 HTML을 넘긴다. 쪽 크기는 Studio가 정한 mm 크기를 pt로 바꾼 값이다(WebKit이 정수 pt로 버려 A4는 595×841).
 import PDFKit
 import WebKit
@@ -74,7 +74,7 @@ final class PrintPDFMaker: NSObject, WKNavigationDelegate {
               return [r.left + scrollX, r.top + scrollY, r.width, r.height];
             });
             """, contentWorld: .page)
-        let rects = (value as? [[Double]] ?? []).filter { $0.count == 4 && $0[2] > 0 && $0[3] > 0 }
+        let rects = (value as? [[Double]] ?? []).filter { $0[2] > 0 && $0[3] > 0 }
         guard !rects.isEmpty else { throw PrintPDFError.noPages }
         let out = PDFDocument()
         for (i, r) in rects.enumerated() {
@@ -87,7 +87,7 @@ final class PrintPDFMaker: NSObject, WKNavigationDelegate {
         }
         guard let data = out.dataRepresentation() else { throw PrintPDFError.noPages }
         // 진단: 쪽 수와 첫 쪽 크기(pt)만 남긴다(문서 내용 없음). A4는 595×841(정수 pt).
-        let first = out.page(at: 0)?.bounds(for: .mediaBox).size ?? .zero
+        let first = out.page(at: 0)!.bounds(for: .mediaBox).size
         Logger(subsystem: "local.nightagain.hwpeditor", category: "print")
             .info("print pdf: \(out.pageCount, privacy: .public) pages, first \(Int(first.width.rounded()), privacy: .public)x\(Int(first.height.rounded()), privacy: .public) pt")
         return data

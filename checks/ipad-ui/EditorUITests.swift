@@ -271,8 +271,6 @@ final class EditorUITests: XCTestCase {
         sleep(5)
         app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
         let keyboard = selectKeyboard(app, korean: true)
-        print("KEYS:", keyboard.keys.allElementsBoundByIndex.map(\.label).joined(separator: "|"))
-        print("KEYS2:", keyboard.keys.allElementsBoundByIndex.map(\.label).joined(separator: "|"))
         func press(_ labels: [String]) {
             for label in labels {
                 let key = keyboard.keys[label].exists ? keyboard.keys[label] : keyboard.buttons[label]
@@ -281,7 +279,6 @@ final class EditorUITests: XCTestCase {
                 usleep(150_000)
             }
         }
-        print("BUTTONS:", keyboard.buttons.allElementsBoundByIndex.map(\.label).joined(separator: "|"))
         let space = " "
         let enter = ["Return 키", "Return", "return", "리턴"].first { keyboard.buttons[$0].exists || keyboard.keys[$0].exists } ?? "Return"
         let delete = "삭제"
@@ -330,7 +327,7 @@ final class EditorUITests: XCTestCase {
         XCTAssertEqual(paragraphs(diagnosticsSummary(app)), ["가나다", "x"], "새 입력 뒤 이전 redo는 폐기")
     }
 
-    /// [docwork] 한글 2022 단축키를 iPad 하드웨어 키보드 경로(WKWebView keydown)로 보낸다. 진단(-HWPDiagText) 문단 기대:
+    /// 한글 2022 단축키를 iPad 하드웨어 키보드 경로(WKWebView keydown)로 보낸다. 진단(-HWPDiagText) 문단 기대:
     /// ["a", "c<오늘 'YYYY년 MM월 DD일'>", "b"] — ⌥⇧↑ 문단 이동 뒤 ⌘K,D 날짜 문자열이 옮긴 문단 끝에 들어간다.
     func testHancomHardwareKeys() throws {
         continueAfterFailure = false
@@ -465,7 +462,7 @@ final class EditorUITests: XCTestCase {
         return text
     }
 
-    /// R02·R03: 느린 파일 읽기(첫 열기를 15초 늦춤) 중에도 UI가 반응하고, 늦게 끝난 첫 문서가 나중에 고른 문서를 덮지 않는다.
+    /// 느린 파일 읽기(첫 열기를 15초 늦춤) 중에도 UI가 반응하고, 늦게 끝난 첫 문서가 나중에 고른 문서를 덮지 않는다.
     func testSlowOpenKeepsUIResponsiveAndLatestDocument() throws {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "local.nightagain.hwpeditor2")
@@ -478,18 +475,16 @@ final class EditorUITests: XCTestCase {
         let started = Date()
         openSample(app, "biz_plan.hwp")
         let elapsed = Date().timeIntervalSince(started)
-        print("SLOW-OPEN second pick took \(elapsed)s")
         // 메인 스레드에서 읽으면 15초 넘게 걸린다(XCTest 자체 대기만 약 6초).
         XCTAssertLessThan(elapsed, 10, "느린 읽기 동안 메뉴가 늦게 반응함")
         XCTAssertTrue(title(app, contains: "biz_plan.hwp").waitForExistence(timeout: 60))
         sleep(18) // 느린 첫 읽기가 끝난 뒤에도
         XCTAssertTrue(title(app, contains: "biz_plan.hwp").exists, "늦게 끝난 첫 문서가 화면을 바꿈")
         let summary = diagnosticsSummary(app)
-        print("SLOW-OPEN summary: \(summary)")
         XCTAssertTrue(summary.contains("문서: biz_plan.hwp, 6쪽"), summary)
     }
 
-    /// R03: 편집한 문서에서 다른 문서를 고른 뒤 Studio의 미저장 확인에서 취소하면 이름·내용이 그대로다(WebKit).
+    /// 편집한 문서에서 다른 문서를 고른 뒤 Studio의 미저장 확인에서 취소하면 이름·내용이 그대로다(WebKit).
     func testOpenCancelKeepsDocument() throws {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "local.nightagain.hwpeditor2")
@@ -520,7 +515,6 @@ final class EditorUITests: XCTestCase {
         let summary = diagnosticsSummary(app)
         XCTAssertEqual(paragraphs(summary), paragraphs(before), "교체 취소 뒤 편집한 본문 유지")
         XCTAssertEqual(state(summary)["dirty"] as? Bool, true)
-        print("CANCEL summary: \(summary)")
         XCTAssertTrue(summary.contains("문서: biz_plan.hwp, 6쪽"), summary)
     }
 

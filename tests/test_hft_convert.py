@@ -48,7 +48,6 @@ def test_outline_tables_and_cubic_conversion_with_synthetic_font(tmp_path,monkey
 
 
 def companion_pdf(tmp_path,operator="f",matrix=0.001):
-    pytest.importorskip("pypdf")
     from pypdf import PdfWriter
     from pypdf.generic import (DictionaryObject,NameObject,ArrayObject,NumberObject,FloatObject,
                                DecodedStreamObject)

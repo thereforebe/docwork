@@ -1,9 +1,9 @@
-// 저장 계약 점검(Chromium/Electron, iPad 사용자 에이전트): 리뷰 R02·R03. 네이티브 앱이 하는 일을 이 스크립트가 대신한다.
+// 저장 계약 점검(Chromium/Electron, iPad 사용자 에이전트). 네이티브 앱이 하는 일을 이 스크립트가 대신한다.
 //   저장 명령 → Studio가 암호·손실 확인을 거쳐 다운로드로 내보냄 → (네이티브) 선택기에서 저장 → 파일 바이트(크기·SHA-256)를 Studio에 알림.
-// 1) 암호 문서: 암호로 연 문서를 ⌘S(file:save)로 저장해도 암호 보호가 유지되고(평문 저장 불가), 암호 입력을 취소하면 아무것도 바뀌지 않는다.
-// 2) 오래된 저장 통지: 저장 바이트를 만든 뒤 친 글자는 저장 완료 통지로 미저장 표시가 지워지지 않는다. 다른 문서를 연 뒤 도착한
+// 1) 오래된 저장 통지: 저장 바이트를 만든 뒤 친 글자는 저장 완료 통지로 미저장 표시가 지워지지 않는다. 다른 문서를 연 뒤 도착한
 //    통지, 알 수 없는 파일의 통지도 현재 문서를 바꾸지 않는다. 저장을 취소(통지 안 함)하면 그대로 미저장.
-// 실행: npx --prefix ../macos electron Checks/save-contract-electron.cjs   (hwp-ipad 폴더에서, HWP_STATIC=<정적 폴더>로 바꿀 수 있음)
+// 2) 암호 문서: 암호로 연 문서를 ⌘S(file:save)로 저장해도 암호 보호가 유지되고(평문 저장 불가), 암호 입력을 취소하면 아무것도 바뀌지 않는다.
+// 실행: npx --prefix ../macos electron Checks/save-contract-electron.cjs   (apps/ipad 폴더에서, HWP_STATIC=<정적 폴더>로 바꿀 수 있음)
 // 한계: WebKit·WKWebView·UIDocumentPicker가 아니다. 다운로드 가로채기와 이 스크립트의 통지 호출이 네이티브를 대신한다.
 'use strict';
 const { app, BrowserWindow } = require('electron');
@@ -53,7 +53,6 @@ app.whenReady().then(() => server.listen(0, '127.0.0.1', async () => {
       W.URL.createObjectURL = (b) => { const u = create(b); blobs.set(u, b); return u; };
       W.HTMLAnchorElement.prototype.click = function () { if (this.download) W.__downloads.push({ name: this.download, blob: blobs.get(this.href) }); };
       const hex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
-      const dialogs = () => [...doc().querySelectorAll('.modal-overlay, .dialog-overlay, [role=dialog]')].filter((e) => e.offsetParent !== null || e.getClientRects().length);
       const find = async (pred, ms = 6000) => { for (let t = 0; t < ms; t += 100) { const el = pred(); if (el) return el; await wait(100); } return null; };
       const buttons = () => [...doc().querySelectorAll('button')].filter((b) => b.offsetParent !== null);
       // iOS에서 Studio 입력 요소는 textarea가 아니라 contentEditable div다.

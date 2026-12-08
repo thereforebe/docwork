@@ -1,4 +1,4 @@
-// host-adapter.js·studio-hooks.js 점검(가짜 window로 실행). 실행: node --test hwp-ipad/Checks
+// host-adapter.js·studio-hooks.js 점검(가짜 window로 실행). 실행: node --test apps/ipad/Checks/scripts.test.mjs
 import test from 'node:test';
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -159,7 +159,7 @@ test('호스트 페이지에는 아무것도 바꾸지 않고, print.html은 인
   assert.strictEqual(host.listeners.length, 0);
   const print = hooksWindow('/studio/print.html');
   print.win.print();
-  // 인쇄 화면은 네이티브 PDF용으로 문서 HTML과 제목을 함께 보낸다(2026-11-10).
+  // 인쇄 화면은 네이티브 PDF용으로 문서 HTML과 제목을 함께 보낸다.
   assert.strictEqual(JSON.stringify(print.posted),
     JSON.stringify([{ type: 'request-print', html: '<html><body><div class="page"><svg></svg></div></body></html>', title: '보고서' }]));
   assert.deepStrictEqual(print.listeners.map((l) => l.type), ['securitypolicyviolation']); // CSP 위반 기록만

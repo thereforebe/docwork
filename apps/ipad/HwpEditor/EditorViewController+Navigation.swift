@@ -1,7 +1,6 @@
 // 편집 화면: 탐색·다운로드·대화상자·파일 선택기.
 import UIKit
 import WebKit
-import UniformTypeIdentifiers
 import os
 
 // MARK: - 탐색·다운로드·대화상자
@@ -59,7 +58,7 @@ extension EditorViewController: WKNavigationDelegate, WKDownloadDelegate {
                 let saved = try await Task.detached(priority: .userInitiated) { try Self.fingerprint(of: url) }.value
                 presentExporter(for: url, saved: saved)
             } catch {
-                showAlert("저장 실패", "\(error.localizedDescription)")
+                showAlert("저장 실패", error.localizedDescription)
                 Self.removeTemporary(url)
             }
         }
@@ -67,10 +66,10 @@ extension EditorViewController: WKNavigationDelegate, WKDownloadDelegate {
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         if let url = downloads.removeValue(forKey: ObjectIdentifier(download)) { Self.removeTemporary(url) }
-        showAlert("저장 실패", "\(error.localizedDescription)")
+        showAlert("저장 실패", error.localizedDescription)
     }
 
-    /// 메모리 부족 등으로 웹 화면 프로세스가 끝나면 다시 불러오고 마지막 문서를 다시 연다(위험 5·6 기록).
+    /// 메모리 부족 등으로 웹 화면 프로세스가 끝나면 다시 불러오고 마지막 문서를 다시 연다.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         webContentTerminations += 1
         log.error("web content process terminated (\(self.webContentTerminations))")
