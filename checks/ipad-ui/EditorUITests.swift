@@ -167,6 +167,7 @@ final class EditorUITests: XCTestCase {
     func testSamplesAndDiagnostics() throws {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "local.nightagain.hwpeditor2")
+        app.launchArguments = ["-HWPDiagText"] // 위쪽 막대(샘플·진단 단추)는 이 실행에서만 보인다.
         app.launch()
         dismissRecovery(app)
         XCTAssertTrue(app.buttons["샘플"].waitForExistence(timeout: 90))
@@ -346,7 +347,9 @@ final class EditorUITests: XCTestCase {
         sleep(5)
         app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
         sleep(1)
-        _ = selectKeyboard(app, korean: false)
+        // 하드웨어 키보드 연결을 끄면 typeKey의 ⌘·⌥·⇧가 늘 빠진다. 연결하면 화면 자판이 없어 자판 고르기를 건너뛴다(그래도 가끔 빠짐, 2026-12-08).
+        let softKeys = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.keyboards.keys.firstMatch.isHittable }, object: nil)
+        if XCTWaiter.wait(for: [softKeys], timeout: 5) == .completed { _ = selectKeyboard(app, korean: false) }
         app.typeText("a\nb\nc")
         sleep(1)
         app.typeKey(XCUIKeyboardKey.upArrow.rawValue, modifierFlags: [.option, .shift])
@@ -402,22 +405,22 @@ final class EditorUITests: XCTestCase {
         app.launch()
         dismissRecovery(app)
         XCTAssertTrue(app.buttons["진단"].waitForExistence(timeout: 90))
-        openSample(app, "kps-ai.hwp")
-        XCTAssertTrue(title(app, contains: "kps-ai.hwp").waitForExistence(timeout: 120))
+        openSample(app, "field-01.hwp")
+        XCTAssertTrue(title(app, contains: "field-01.hwp").waitForExistence(timeout: 120))
         openRecent(app, file.lastPathComponent)
         XCTAssertTrue(title(app, contains: file.lastPathComponent).waitForExistence(timeout: 120))
         XCTAssertEqual(paragraphs(diagnosticsSummary(app)), before)
 
         let moved = directory.appendingPathComponent("moved-native.hwp")
         try FileManager.default.moveItem(at: file, to: moved)
-        openSample(app, "kps-ai.hwp")
-        XCTAssertTrue(title(app, contains: "kps-ai.hwp").waitForExistence(timeout: 120))
+        openSample(app, "field-01.hwp")
+        XCTAssertTrue(title(app, contains: "field-01.hwp").waitForExistence(timeout: 120))
         openRecent(app, file.lastPathComponent)
         XCTAssertTrue(title(app, contains: moved.lastPathComponent).waitForExistence(timeout: 120))
         XCTAssertEqual(paragraphs(diagnosticsSummary(app)), before)
 
-        openSample(app, "kps-ai.hwp")
-        XCTAssertTrue(title(app, contains: "kps-ai.hwp").waitForExistence(timeout: 120))
+        openSample(app, "field-01.hwp")
+        XCTAssertTrue(title(app, contains: "field-01.hwp").waitForExistence(timeout: 120))
         let unchanged = paragraphs(diagnosticsSummary(app))
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: moved.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: moved.path) }
@@ -425,8 +428,19 @@ final class EditorUITests: XCTestCase {
         let unavailable = app.alerts["문서를 열 수 없습니다"]
         XCTAssertTrue(unavailable.waitForExistence(timeout: 30), app.debugDescription)
         unavailable.buttons["확인"].tap()
-        XCTAssertTrue(title(app, contains: "kps-ai.hwp").exists)
+        XCTAssertTrue(title(app, contains: "field-01.hwp").exists)
         XCTAssertEqual(paragraphs(diagnosticsSummary(app)), unchanged)
+    }
+
+    /// 큰 문서(kps-ai 77쪽)를 연 직후 다른 문서로 바꿔도 WebContent가 죽지 않는다.
+    /// 확인 2026-12-08 시뮬레이터: 샘플·최근 문서 어느 쪽으로 바꿔도 JavaScriptCore SIGSEGV로 WebContent 종료("웹 화면을 다시 불러옴"). 원인 미조사.
+    func testSwitchRightAfterLargeDocument() throws {
+        let app = launchBlank()
+        openSample(app, "kps-ai.hwp")
+        XCTAssertTrue(title(app, contains: "kps-ai.hwp").waitForExistence(timeout: 120))
+        openSample(app, "biz_plan.hwp")
+        XCTAssertTrue(title(app, contains: "biz_plan.hwp").waitForExistence(timeout: 120), app.debugDescription)
+        XCTAssertTrue(diagnosticsSummary(app).contains("문서: biz_plan.hwp, 6쪽"))
     }
 
     private func openRecent(_ app: XCUIApplication, _ name: String) {
