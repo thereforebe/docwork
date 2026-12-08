@@ -210,18 +210,15 @@ jobs:
             apps/ipad/web
 
   # macOS 앱 규칙과 화면 점검(Electron)은 호스팅 macOS 실행기에서 `native` 작업의 자원으로 돈다.
-  # Electron 점검은 한 작업에서 차례로 돌면 400초다(48058993323, ios-input 약 200초). 시간이 비슷한 묶음 넷으로 나눠 동시에 돈다.
+  # Electron 점검은 한 작업에서 차례로 돌면 400초다(48058993323, ios-input 약 200초). 시간이 비슷한 두 묶음으로 나눠 동시에 돈다.
+  # 넷으로 나누면 호스팅 macOS 실행기 부족 때 배정을 못 받아 취소된다(48076346096: 셋이 15분 대기 뒤 취소). 둘이면 시간은 같다.
   macos:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - group: app-window
-            checks: apps/macos/scripts/window-check.cjs apps/macos/scripts/menu-save-check.cjs apps/macos/scripts/error-panel-check.cjs
-          - group: app-edit
-            checks: apps/macos/scripts/edit-check.cjs
-          - group: ipad
-            checks: apps/ipad/Checks/harness-electron.cjs apps/ipad/Checks/save-contract-electron.cjs
+          - group: app
+            checks: apps/macos/scripts/window-check.cjs apps/macos/scripts/menu-save-check.cjs apps/macos/scripts/error-panel-check.cjs apps/macos/scripts/edit-check.cjs apps/ipad/Checks/harness-electron.cjs apps/ipad/Checks/save-contract-electron.cjs
           - group: ipad-input
             checks: apps/ipad/Checks/ios-input-electron.cjs
     name: macos (${{ matrix.group }})
@@ -240,7 +237,7 @@ jobs:
         with:
           name: native-assets
       - name: Native Node rules
-        if: matrix.group == 'app-window'
+        if: matrix.group == 'app'
         run: npm test --prefix apps/macos
       # 화면 점검(Electron)은 verify:local에만 있어 2026-11-05~10 동안 저장 계약 점검이 깨진 채 지나갔다. 목록은 editor/cli.mjs의
       # verify-local과 같게 유지한다. 저장 계약 점검은 저장본을 docanalyzer 파서로 다시 읽으므로 Python이 필요하다.
