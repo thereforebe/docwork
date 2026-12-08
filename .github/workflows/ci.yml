@@ -153,8 +153,9 @@ jobs:
         id: buildx
       - uses: crazy-max/ghaction-github-runtime@v3
       - run: echo "BUILDX_BUILDER=${{ steps.buildx.outputs.name }}" >> "$GITHUB_ENV"
+      # Clippy 층도 캐시에 남긴다: rhwp 원본·패치·검사 스크립트가 그대로인 PR(대부분)은 9~11분 걸리던 clippy를 다시 돌리지 않는다.
       - name: Clippy
-        run: docker build --target rust-lint $CACHE_FROM .
+        run: docker build --target rust-lint $CACHE_FROM --cache-from type=gha,scope=lint --cache-to type=gha,mode=max,scope=lint .
 
   # native 프로필(두 앱 자원)은 Docker가 있는 ubuntu에서 빌드한다. 호스팅 macOS 실행기에는 Docker가 없다.
   native:
