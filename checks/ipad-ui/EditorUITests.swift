@@ -409,22 +409,22 @@ final class EditorUITests: XCTestCase {
         app.launch()
         dismissRecovery(app)
         XCTAssertTrue(app.buttons["진단"].waitForExistence(timeout: 90))
-        openSample(app, "field-01.hwp")
-        XCTAssertTrue(title(app, contains: "field-01.hwp").waitForExistence(timeout: 120))
+        openSample(app, "footnote-01.hwp")
+        XCTAssertTrue(title(app, contains: "footnote-01.hwp").waitForExistence(timeout: 120))
         openRecent(app, file.lastPathComponent)
         XCTAssertTrue(title(app, contains: file.lastPathComponent).waitForExistence(timeout: 120))
         XCTAssertEqual(paragraphs(diagnosticsSummary(app)), before)
 
         let moved = directory.appendingPathComponent("moved-native.hwp")
         try FileManager.default.moveItem(at: file, to: moved)
-        openSample(app, "field-01.hwp")
-        XCTAssertTrue(title(app, contains: "field-01.hwp").waitForExistence(timeout: 120))
+        openSample(app, "footnote-01.hwp")
+        XCTAssertTrue(title(app, contains: "footnote-01.hwp").waitForExistence(timeout: 120))
         openRecent(app, file.lastPathComponent)
         XCTAssertTrue(title(app, contains: moved.lastPathComponent).waitForExistence(timeout: 120))
         XCTAssertEqual(paragraphs(diagnosticsSummary(app)), before)
 
-        openSample(app, "field-01.hwp")
-        XCTAssertTrue(title(app, contains: "field-01.hwp").waitForExistence(timeout: 120))
+        openSample(app, "footnote-01.hwp")
+        XCTAssertTrue(title(app, contains: "footnote-01.hwp").waitForExistence(timeout: 120))
         let unchanged = paragraphs(diagnosticsSummary(app))
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: moved.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: moved.path) }
@@ -432,7 +432,7 @@ final class EditorUITests: XCTestCase {
         let unavailable = app.alerts["문서를 열 수 없습니다"]
         XCTAssertTrue(unavailable.waitForExistence(timeout: 30), app.debugDescription)
         unavailable.buttons["확인"].tap()
-        XCTAssertTrue(title(app, contains: "field-01.hwp").exists)
+        XCTAssertTrue(title(app, contains: "footnote-01.hwp").exists)
         XCTAssertEqual(paragraphs(diagnosticsSummary(app)), unchanged)
     }
 

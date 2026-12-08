@@ -2,7 +2,7 @@
 # testHancomHardwareKeys를 Mac 키 입력으로 실행한다(XCTest typeKey는 시뮬레이터에서 수정키를 빠뜨린다).
 # Simulator에 하드웨어 키보드를 연결하고, 시험이 ready 파일을 쓰면 osascript로 ⌥⇧↑·⌘K·D를 보낸다.
 # - Simulator의 "Send Keyboard Input to Device"(가로채기)를 켜면 osascript의 합성 키가 기기에 닿지 않아 쓰지 않는다.
-# - ⌘K는 Simulator 메뉴 "Toggle Software Keyboard" 단축키라 실행 동안 ⌃⌥⇧⌘K로 바꾼다(NSUserKeyEquivalents, 끝나면 지움).
+# - ⌘K는 Simulator 메뉴 "Toggle Software Keyboard" 단축키라 실행 동안 ⌃⌥⇧⌘K로 바꾼다(NSUserKeyEquivalents, 끝나면 실행 전 값으로 되돌림).
 # - 끝나면 하드웨어 키보드 연결을 끈다(화면 자판 시험은 연결을 끈 상태에서 돈다).
 # 필요: 이 명령을 실행하는 앱의 손쉬운 사용 권한, 화면 잠금 해제, 시험 중 다른 창을 앞으로 가져오지 않기. Simulator를 다시 시작한다.
 set -euo pipefail
@@ -35,9 +35,12 @@ hardware_keyboard() {
 
 restore() {
   hardware_keyboard 0 || true
-  defaults delete com.apple.iphonesimulator NSUserKeyEquivalents 2>/dev/null || true
+  if [ -n "$saved_keys" ]; then defaults write com.apple.iphonesimulator NSUserKeyEquivalents "$saved_keys"
+  else defaults delete com.apple.iphonesimulator NSUserKeyEquivalents 2>/dev/null || true; fi
   kill "${sender:-}" 2>/dev/null || true
 }
+# 사용자가 따로 둔 Simulator 단축키는 실행 전 값 그대로 되돌린다.
+saved_keys=$(defaults export com.apple.iphonesimulator - | plutil -extract NSUserKeyEquivalents xml1 -o - - 2>/dev/null || true)
 trap restore EXIT
 defaults write com.apple.iphonesimulator NSUserKeyEquivalents -dict-add "Toggle Software Keyboard" '@~^$k'
 start_simulator
