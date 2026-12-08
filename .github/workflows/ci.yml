@@ -51,11 +51,10 @@ jobs:
     env:
       CACHE_FROM: --cache-from type=gha,scope=nas --cache-from type=gha,scope=native --cache-from type=gha,scope=rust --cache-from type=gha,scope=runtime
     steps:
-      # Rust 통합 검사 컴파일이 기본 runner 디스크(약 14GB 여유)를 넘긴다.
+      # Rust 통합 검사 컴파일이 기본 runner 디스크(약 14GB 여유)를 넘긴다. 지우기는 90~120초 걸려 뒤에서 돌리고 기다리지 않는다:
+      # 컴파일이 남은 14GB를 다 쓰기 전에 끝난다. shortcut: 디스크 부족 실패가 나오면 무거운 docker build 앞에서 끝나기를 기다린다.
       - name: Free runner disk
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
+        run: nohup sh -c 'sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; df -h /' >/dev/null 2>&1 &
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -124,9 +123,7 @@ jobs:
     steps:
       # Rust 통합 검사 컴파일이 기본 runner 디스크(약 14GB 여유)를 넘긴다.
       - name: Free runner disk
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
+        run: nohup sh -c 'sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; df -h /' >/dev/null 2>&1 &
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
         id: buildx
@@ -151,9 +148,7 @@ jobs:
       CACHE_FROM: --cache-from type=gha,scope=nas --cache-from type=gha,scope=rust
     steps:
       - name: Free runner disk
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
+        run: nohup sh -c 'sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; df -h /' >/dev/null 2>&1 &
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
         id: buildx
@@ -171,9 +166,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Free runner disk
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
+        run: nohup sh -c 'sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; df -h /' >/dev/null 2>&1 &
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -200,7 +193,21 @@ jobs:
             apps/ipad/web
 
   # macOS 앱 규칙과 화면 점검(Electron)은 호스팅 macOS 실행기에서 `native` 작업의 자원으로 돈다.
+  # Electron 점검은 한 작업에서 차례로 돌면 400초다(48058993323, ios-input 약 200초). 시간이 비슷한 묶음 넷으로 나눠 동시에 돈다.
   macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: app-window
+            checks: apps/macos/scripts/window-check.cjs apps/macos/scripts/menu-save-check.cjs apps/macos/scripts/error-panel-check.cjs
+          - group: app-edit
+            checks: apps/macos/scripts/edit-check.cjs
+          - group: ipad
+            checks: apps/ipad/Checks/harness-electron.cjs apps/ipad/Checks/save-contract-electron.cjs
+          - group: ipad-input
+            checks: apps/ipad/Checks/ios-input-electron.cjs
+    name: macos (${{ matrix.group }})
     needs: native
     runs-on: macos-latest
     timeout-minutes: 60
@@ -216,6 +223,7 @@ jobs:
         with:
           name: native-assets
       - name: Native Node rules
+        if: matrix.group == 'app-window'
         run: npm test --prefix apps/macos
       # 화면 점검(Electron)은 verify:local에만 있어 2026-11-05~10 동안 저장 계약 점검이 깨진 채 지나갔다. 목록은 editor/cli.mjs의
       # verify-local과 같게 유지한다. 저장 계약 점검은 저장본을 docanalyzer 파서로 다시 읽으므로 Python이 필요하다.
@@ -225,9 +233,9 @@ jobs:
           python -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet .
           echo "DOCWORK_PYTHON=$RUNNER_TEMP/venv/bin/python" >> "$GITHUB_ENV"
+      # 각 점검은 자기 앱 폴더(apps/macos·apps/ipad)에서 실행한다.
       - name: App screen checks (Electron)
+        env:
+          CHECKS: ${{ matrix.checks }}
         run: |
-          cd apps/macos
-          for f in window-check menu-save-check error-panel-check edit-check; do npx electron "scripts/$f.cjs"; done
-          cd ../ipad
-          for f in harness-electron ios-input-electron save-contract-electron; do ../macos/node_modules/.bin/electron "Checks/$f.cjs"; done
+          for f in $CHECKS; do (cd "$(dirname "$(dirname "$f")")" && "$GITHUB_WORKSPACE/apps/macos/node_modules/.bin/electron" "${f#*/*/}"); done
