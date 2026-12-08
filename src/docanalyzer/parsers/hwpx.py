@@ -8,6 +8,8 @@ from .base import EncryptedDocumentError, ParsedDocument, ParseError
 # ZIP 항목 수·선언된 압축 해제 총량 한도(CLI·웹 공통). 선언값을 믿지 않고 실제로 읽는 양도 남은 한도로 막는다.
 MAX_ENTRIES = 10_000
 MAX_UNCOMPRESSED_BYTES = 256 * 1024 * 1024
+# One section becomes a full XML tree of about 10x its size, so a section stays well under the 2 GiB container.
+MAX_SECTION_BYTES = 64 * 1024 * 1024
 
 
 class ArchiveLimitError(ParseError):
@@ -63,7 +65,9 @@ def parse_hwpx(path: Path) -> ParsedDocument:
             for name in section_names:
                 # Explicit stack, not recursion: deeply nested XML must not raise RecursionError.
                 with zf.open(name) as stream:
-                    data = stream.read(left + 1)
+                    data = stream.read(min(left, MAX_SECTION_BYTES) + 1)
+                if len(data) > MAX_SECTION_BYTES:
+                    raise ArchiveLimitError(f"HWPX section expands beyond {MAX_SECTION_BYTES // 1024 // 1024} MiB")
                 left -= len(data)
                 if left < 0:
                     raise ArchiveLimitError(f"HWPX expands beyond {MAX_UNCOMPRESSED_BYTES // 1024 // 1024} MiB")
@@ -79,7 +83,8 @@ def parse_hwpx(path: Path) -> ParsedDocument:
                     if tag == "t":
                         texts.append(elem.text or "")
                         for child in elem:
-                            if child.tag.split("}")[-1] in {"tab", "lineBreak"}:
+                            # 묶음 빈칸(nbSpace)·고정폭 빈칸(fwSpace)도 낱말 사이 빈칸이다.
+                            if child.tag.split("}")[-1] in {"tab", "lineBreak", "nbSpace", "fwSpace"}:
                                 texts.append(" ")
                             texts.append("".join(child.itertext()))
                             texts.append(child.tail or "")

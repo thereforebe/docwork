@@ -70,9 +70,9 @@ def test_hwp_para_text_skips_extended_control_ids():
 
 
 def test_hwp_para_text_preserves_newlines_and_unicode():
-    payload = "앞😀\n중\r끝\x00\x18\x1f\n".encode("utf-16le")
+    payload = "앞😀\n중\r끝\x00\x18\x1e묶음\x1f고정\n".encode("utf-16le")
     record = struct.pack("<I", 0x43 | (len(payload) << 20)) + payload
-    assert _extract_text_from_records(record) == "앞😀\n중\n끝\n"
+    assert _extract_text_from_records(record) == "앞😀\n중\n끝 묶음 고정\n"
 
 
 def _para_record(payload: bytes, declared: int | None = None) -> bytes:
@@ -153,6 +153,16 @@ def test_hwpx_read_is_capped_even_if_declared_sizes_pass(tmp_path: Path, monkeyp
     monkeypatch.setattr(hwpx, "check_archive_limits", lambda zf: None)  # 선언값 검사를 건너뛴 경우
     with pytest.raises(hwpx.ArchiveLimitError):
         parse_document(path)
+
+
+def test_hwpx_spaces_and_section_limit(tmp_path: Path, monkeypatch):
+    import docanalyzer.parsers.hwpx as hwpx
+
+    body = b'<sec xmlns:hp="h"><hp:p><hp:t>A<hp:nbSpace/>B<hp:fwSpace/>C</hp:t></hp:p></sec>'
+    assert parse_document(_hwpx_with(tmp_path / "space.hwpx", [body])).text == "A B C"
+    monkeypatch.setattr(hwpx, "MAX_SECTION_BYTES", len(body) - 1)
+    with pytest.raises(hwpx.ArchiveLimitError):
+        parse_document(_hwpx_with(tmp_path / "big.hwpx", [body]))
 
 
 def test_parse_hwpx_orders_sections_by_number(tmp_path: Path):

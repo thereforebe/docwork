@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from docanalyzer.web.app import Settings, create_app
 from docanalyzer.web.auth import password_hash
-from docanalyzer.web.index import refresh, document_id
+from docanalyzer.web.index import Index, refresh, document_id
 from docanalyzer.web.storage import Storage, StorageError
 
 
@@ -753,3 +753,26 @@ def test_startup_drops_finished_jobs_and_old_law_searches(storage):
     assert storage.index.job("done") is None and storage.index.job("live")["state"] == "interrupted"
     with storage.index.connection() as db:
         assert [row[0] for row in db.execute("SELECT key FROM law_cache ORDER BY key")] == ["lawSearch.do?new", "lawService.do?text"]
+
+
+def test_backups_keep_only_the_newest(storage, monkeypatch):
+    import docanalyzer.web.storage as module
+
+    monkeypatch.setattr(module, "KEEP_VERSIONS", 2)
+    times = iter(range(1, 10))
+    monkeypatch.setattr(module.time, "time", lambda: float(next(times)))
+    ids = [storage._backup("a.hwp", b"v%d" % n, "h") for n in range(4)]
+    kept = sorted(p.name for p in (storage.data_dir / "versions" / module.document_id("a.hwp")).iterdir())
+    assert kept == sorted(ids[2:])
+
+
+def test_old_index_rereads_hwp_text_once(tmp_path):
+    index = Index(tmp_path)
+    index.upsert("a.hwp", "h1", 1, "x", "ready", "")
+    index.upsert("b.pdf", "h2", 1, "x", "ready", "")
+    with index.connection() as db:
+        db.execute("PRAGMA user_version=0")
+    Index(tmp_path)
+    with index.connection() as db:
+        assert dict(db.execute("SELECT path, hash FROM documents").fetchall()) == {"a.hwp": "", "b.pdf": "h2"}
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 1

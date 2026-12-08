@@ -18,6 +18,9 @@ import xml.etree.ElementTree as ET
 from .index import Index, MAX_BYTES, PARSE_TIMEOUT, SKIP_DIRS, ParseTimeout, TimedParser, document_id
 
 
+# Backups kept per document (each is a full copy).
+KEEP_VERSIONS = 20
+
 class StorageError(Exception):
     def __init__(self, message: str, status: int = 400):
         super().__init__(message)
@@ -196,7 +199,20 @@ class Storage:
         self._sync_directory(directory.parent)
         self._sync_directory(directory.parent.parent)
         self._sync_directory(self.data_dir)
+        self._prune_versions(directory.parent)
         return version
+
+    def _prune_versions(self, directory: Path) -> None:
+        """Keeps the newest KEEP_VERSIONS backups of a document: a full copy per save otherwise filled /data
+        (40 MB saved 10 times a day is about 146 GB a year). The newest one, a delete's backup included, always stays."""
+        records = []
+        for metadata in directory.glob("*/metadata.json"):
+            try:
+                records.append((json.loads(metadata.read_text(encoding="utf-8"))["created_at"], metadata.parent))
+            except (OSError, ValueError, KeyError):
+                continue
+        for _, old in sorted(records, reverse=True)[KEEP_VERSIONS:]:
+            shutil.rmtree(old, ignore_errors=True)
 
     @staticmethod
     def _write(path: Path, data: bytes):

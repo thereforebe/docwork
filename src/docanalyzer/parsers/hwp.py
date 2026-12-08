@@ -1,5 +1,7 @@
 import struct
+import sys
 import zlib
+from array import array
 from pathlib import Path
 
 import olefile
@@ -39,15 +41,23 @@ def _bodytext_streams(ole: "olefile.OleFileIO"):
 
 def _para_text(payload: bytes) -> str:
     """Control codes < 0x20: 0, 10, 13 and 24-31 take one UTF-16 unit; the others
-    (inline and extended controls, tab 9 included) take eight, so their IDs are skipped."""
+    (inline and extended controls, tab 9 included) take eight, so their IDs are skipped.
+    30 (묶음 빈칸) and 31 (고정폭 빈칸) are spaces between words, so they become a plain space."""
     if len(payload) % 2:
         raise ParseError("Damaged HWP: paragraph text has an odd byte length")
-    units = struct.unpack_from(f"<{len(payload) // 2}H", payload)
-    kept, i = [], 0
+    # array, not a tuple of ints: a tuple cost about 33x the paragraph size, so a small compressed file with one huge
+    # paragraph exhausted the 2 GiB container; array keeps it near 4x.
+    units = array("H", payload)
+    if sys.byteorder == "big":
+        units.byteswap()
+    kept, i = array("H"), 0
     while i < len(units):
         code = units[i]
         if code >= 0x20 or code in (10, 13):
             kept.append(10 if code == 13 else code)
+            i += 1
+        elif code in (30, 31):
+            kept.append(0x20)
             i += 1
         elif code == 0 or code >= 24:
             i += 1
@@ -57,7 +67,9 @@ def _para_text(payload: bytes) -> str:
             if code == 9:
                 kept.append(9)
             i += 8
-    return struct.pack(f"<{len(kept)}H", *kept).decode("utf-16le", errors="ignore")
+    if sys.byteorder == "big":
+        kept.byteswap()
+    return kept.tobytes().decode("utf-16le", errors="ignore")
 
 
 def _extract_text_from_records(data: bytes) -> str:
