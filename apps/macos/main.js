@@ -10,7 +10,7 @@ const { listen, isOriginUrl } = require('./server');
 const { guardNavigation, reloadOnCrash } = require('./window-guard');
 const { runCommandInWindow, attachDownloadSave, writeOpenedFile, exportPdf } = require('./host-save');
 const { saveOpenDocuments, loadOpenDocuments } = require('./open-state');
-const { readJson, writeJson, cleanSettings, cleanRecent, addRecent } = require('./app-state');
+const { readJson, writeJson, cleanSettings, cleanRecent, addRecent, windowForOpen, DOC_NAME_MAX } = require('./app-state');
 
 // macOS 번들·실행 파일 이름(productName)은 영문 HwpEditor다. 한글이면 Electron이 시작 단계에서 SIGTRAP으로 죽는다.
 // 화면 이름과 기존 사용자 데이터(자동 저장·설정) 폴더는 한글 이름을 그대로 쓴다.
@@ -109,6 +109,9 @@ async function openInWindow(win, filePath) {
     app.addRecentDocument(filePath);
     writeJson(RECENT_FILE, addRecent(recentDocuments(), filePath, Date.now(), settings().recentLimit));
   } catch (e) {
+    // 열지 못한 창은 빈 창으로 되돌린다: 남겨 두면 같은 파일을 다시 열 때 다시 읽지 않고 빈 창만 앞으로 가져온다.
+    win.__file = null;
+    win.__blank = true;
     dialog.showErrorBox('파일을 열 수 없습니다', `${filePath}\n${e.message}`);
   }
 }
@@ -118,15 +121,24 @@ function openPath(filePath) {
     pendingFiles.push(filePath);
     return;
   }
+  // 심볼릭 링크와 대상 파일을 한 창으로 본다: 저장(writeOpenedFile)은 실제 경로에 쓰므로 두 창이면 서로 덮어쓴다.
+  try { filePath = fsSync.realpathSync(filePath); } catch {}
   // 문서가 있는 창은 덮어쓰지 않도록 새 창에 연다. 앱을 켜면 생기는 빈 창만 다시 쓴다(빈 창이 남지 않게).
   // 빈 새 문서를 고친 채 남겨 두었으면 Studio가 열기 전에 저장 여부를 묻는다.
   const focused = BrowserWindow.getFocusedWindow();
-  const blank = [focused, ...windows].find((w) => windows.has(w) && w.__blank && w.__loaded);
+  const { open, blank } = windowForOpen(filePath, [focused, ...windows].filter((w) => windows.has(w)));
+  if (open) {
+    open.focus();
+    return;
+  }
   if (!blank) {
     createWindow(filePath);
     return;
   }
+  // 읽기가 비동기라 여기서 바로 표시한다: 여러 파일을 한꺼번에 열면 다음 파일이 같은 빈 창을 다시 써서 저장 대상이 엇갈린다.
+  blank.__blank = false;
   blank.__file = filePath;
+  blank.__docName = null; // Studio가 새 문서 이름을 알릴 때까지 여는 중(windowForOpen)
   openInWindow(blank, filePath);
   blank.focus();
 }
@@ -297,9 +309,9 @@ function updateTitle(win) {
 ipcMain.on('set-title', (e, title, name) => {
   const win = appWindowOf(e);
   if (!win || typeof title !== 'string') return;
-  win.__docName = (typeof name === 'string' && name ? name : title).slice(0, 200);
+  win.__docName = (typeof name === 'string' && name ? name : title).slice(0, DOC_NAME_MAX);
   // Studio 안에서 다른 문서를 열었으면 제목 막대의 파일 아이콘은 이전 파일을 가리키지 않게 지운다.
-  if (win.__file && win.__docName !== path.basename(win.__file)) win.setRepresentedFilename('');
+  if (win.__file && win.__docName !== path.basename(win.__file).slice(0, DOC_NAME_MAX)) win.setRepresentedFilename('');
   updateTitle(win);
   if (win.__firstTitle === null) win.__firstTitle = title;
   else if (title !== win.__firstTitle) win.__blank = false;

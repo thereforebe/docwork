@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { DEFAULT_SETTINGS, readJson, writeJson, cleanSettings, cleanRecent, addRecent } = require('../app-state');
+const { DEFAULT_SETTINGS, readJson, writeJson, cleanSettings, cleanRecent, addRecent, windowForOpen, DOC_NAME_MAX } = require('../app-state');
 
 test('설정은 허용 값만 남기고 나머지는 기본값이다', () => {
   assert.deepStrictEqual(cleanSettings(null), DEFAULT_SETTINGS);
@@ -32,4 +32,18 @@ test('JSON 읽기·쓰기 실패는 예외 없이 넘어간다', () => {
   fs.writeFileSync(file, '{broken');
   assert.strictEqual(readJson(file), null);
   assert.strictEqual(writeJson(path.join(dir, 'none', 'x.json'), {}), false);
+});
+
+test('열기는 그 파일을 연 창, 다시 쓸 빈 창, 새 창 순서로 고른다', () => {
+  const doc = { __file: '/a/x.hwp', __loaded: true }, blank = { __blank: true, __loaded: true }, loading = { __blank: true };
+  assert.deepStrictEqual(windowForOpen('/a/x.hwp', [blank, doc]), { open: doc });
+  assert.deepStrictEqual(windowForOpen('/a/y.hwp', [loading, doc, blank]), { blank });
+  assert.deepStrictEqual(windowForOpen('/a/y.hwp', [doc]), {});
+  // Studio 안에서 다른 문서로 바꾼 창은 원래 파일의 창이 아니다. 이름을 받은 창·여는 중인 창은 그 파일의 창이다.
+  assert.deepStrictEqual(windowForOpen('/a/x.hwp', [{ ...doc, __docName: 'other.hwp' }]), {});
+  const named = { ...doc, __docName: 'x.hwp' };
+  assert.deepStrictEqual(windowForOpen('/a/x.hwp', [named]), { open: named });
+  // 긴 이름은 main.js가 잘라 둔 이름과 비교한다.
+  const long = '/a/' + '가'.repeat(DOC_NAME_MAX) + '.hwp', longWin = { __file: long, __docName: '가'.repeat(DOC_NAME_MAX) };
+  assert.deepStrictEqual(windowForOpen(long, [longWin]), { open: longWin });
 });

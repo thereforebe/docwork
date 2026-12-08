@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from docanalyzer.web.app import Settings, create_app
 from docanalyzer.web.auth import password_hash
-from docanalyzer.web.index import refresh, document_id
+from docanalyzer.web.index import LARGE_BYTES, Index, refresh, document_id
 from docanalyzer.web.storage import Storage, StorageError
 
 
@@ -138,6 +138,25 @@ def test_save_during_parse_keeps_new_index(storage, monkeypatch):
     monkeypatch.setenv("DOCWORK_TEST_STATE", str(storage.data_dir))
     monkeypatch.setenv("DOCWORK_TEST_HASH", first["hash"])
     refresh(str(storage.root), str(storage.data_dir), "race", parser=save_during_parse)
+    assert storage.index.search("새 본문")["total"] == 1
+    assert storage.index.search("옛")["total"] == 0
+
+
+def test_save_between_hash_and_lock_keeps_new_index(storage, monkeypatch):
+    # A save that lands after refresh hashed the parsed file but before it takes the write lock already indexed the file.
+    first = storage.save("late.hwpx", hwpx("옛 본문"), report=REPORT)
+    storage.index.upsert("late.hwpx", "", 0, "", "pending")
+    original = Storage.hash_path
+    calls = []
+
+    def hash_path(self, relative, *args, **kwargs):
+        result = original(self, relative, *args, **kwargs)
+        calls.append(relative)
+        if relative == "late.hwpx" and len(calls) == 2:  # the re-hash after parsing
+            storage.save("late.hwpx", hwpx("새 본문"), first["hash"], REPORT)
+        return result
+    monkeypatch.setattr(Storage, "hash_path", hash_path)
+    refresh(str(storage.root), str(storage.data_dir), "late")
     assert storage.index.search("새 본문")["total"] == 1
     assert storage.index.search("옛")["total"] == 0
 
@@ -750,3 +769,27 @@ def test_startup_drops_finished_jobs_and_old_law_searches(storage):
     assert storage.index.job("done") is None and storage.index.job("live")["state"] == "interrupted"
     with storage.index.connection() as db:
         assert [row[0] for row in db.execute("SELECT key FROM law_cache ORDER BY key")] == ["lawSearch.do?new", "lawService.do?text"]
+
+
+def test_backups_keep_only_the_newest(storage, monkeypatch):
+    import docanalyzer.web.storage as module
+
+    monkeypatch.setattr(module, "KEEP_VERSIONS", 2)
+    times = iter(range(1, 10))
+    monkeypatch.setattr(module.time, "time", lambda: float(next(times)))
+    ids = [storage._backup("a.hwp", b"v%d" % n, "h") for n in range(4)]
+    kept = sorted(p.name for p in (storage.data_dir / "versions" / module.document_id("a.hwp")).iterdir())
+    assert kept == sorted(ids[2:])
+
+
+def test_old_index_rereads_hwp_text_once(tmp_path):
+    index = Index(tmp_path)
+    index.upsert("a.hwp", "h1", 1, "x", "ready", "")
+    index.upsert("big.hwpx", "h3", LARGE_BYTES + 1, "x", "ready", "")
+    index.upsert("b.pdf", "h2", 1, "x", "ready", "")
+    with index.connection() as db:
+        db.execute("PRAGMA user_version=0")
+    Index(tmp_path)
+    with index.connection() as db:
+        assert {r[0]: (r[1], r[2]) for r in db.execute("SELECT path, hash, size FROM documents")} == {"a.hwp": ("", 1), "big.hwpx": ("", -1), "b.pdf": ("h2", 1)}
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 1

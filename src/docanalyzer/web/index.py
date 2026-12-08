@@ -81,6 +81,12 @@ class Index:
                 db.execute("DELETE FROM document_fts WHERE rowid NOT IN (SELECT fts_rowid FROM documents WHERE fts_rowid IS NOT NULL)")
             # Older versions marked slow files 'timeout'; they now wait in the idle queue.
             db.execute(f"UPDATE documents SET status='deferred', error='{DEFERRED_NOTE}' WHERE status='timeout'")
+            # Version 1 keeps 묶음·고정폭 빈칸 as spaces in HWP·HWPX text. The next refresh must re-read those files:
+            # unchanged files are skipped by hash, and large ones by size and time, so both are cleared once.
+            if db.execute("PRAGMA user_version").fetchone()[0] < 1:
+                db.execute(f"""UPDATE documents SET hash='', size=CASE WHEN size > {LARGE_BYTES} THEN -1 ELSE size END
+                    WHERE lower(path) LIKE '%.hwp' OR lower(path) LIKE '%.hwpx'""")
+                db.execute("PRAGMA user_version=1")
 
     @contextmanager
     def connection(self):
@@ -374,17 +380,46 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
     seen = set()
     enumeration_errors = []
 
+    def stamp(relative: str):
+        # inode and ctime too: a replacement keeping size and a restored mtime still changes one of them.
+        stat = (storage.root / relative).stat()
+        return stat.st_size, stat.st_mtime_ns, stat.st_ino, stat.st_ctime_ns
+
+    def hash_now(relative: str):
+        """Hash outside the write lock: a 1 GiB file held it for about 30 s and logins failed with 'database is locked'.
+        Inside the lock, unchanged() compares size, times and inode instead of hashing again."""
+        before = stamp(relative)
+        return storage.hash_path(relative, limit)[1], before
+
+    def unchanged(relative: str, before) -> bool:
+        try:
+            return stamp(relative) == before
+        except OSError:
+            return False
+
+    def locked_hash(relative: str, digest, before):
+        """Inside the lock: the hash taken outside, or a fresh one if a save replaced the file meanwhile (rare, so hashing
+        under the lock is acceptable there). The fresh hash lets the caller see that the save already indexed the file."""
+        if unchanged(relative, before):
+            return digest
+        try:
+            return storage.hash_path(relative, limit)[1]
+        except Exception:
+            return None
+
     def index_file(relative: str, old: dict | None):
         size, digest, mtime = 0, "", 0
 
         def failed(status: str, note: str, counter: str):
             # A save that finished while this version was parsing already indexed the newer file; keep it.
+            try:
+                now, before = hash_now(relative)
+            except Exception:
+                now, before = None, None
             with index.connection() as db:
                 db.execute("BEGIN IMMEDIATE")
-                try:
-                    now = storage.hash_path(relative, limit)[1]
-                except Exception:
-                    now = None
+                if now is not None:
+                    now = locked_hash(relative, now, before)
                 row = db.execute("SELECT hash FROM documents WHERE id=?", (document_id(relative),)).fetchone()
                 if now is not None and now != digest and row and row[0] == now:
                     progress["skipped"] += 1
@@ -400,9 +435,10 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
                 return
             text = parse.text(storage.root / relative)
             # External edits while parsing must not produce a mixed snapshot.
+            current_hash, before = hash_now(relative)
             with index.connection() as db:
                 db.execute("BEGIN IMMEDIATE")
-                current_hash = storage.hash_path(relative, limit)[1]
+                current_hash = locked_hash(relative, current_hash, before)
                 if current_hash != digest:
                     current = db.execute("SELECT hash FROM documents WHERE id=?", (document_id(relative),)).fetchone()
                     if not current or current[0] != current_hash:

@@ -24,7 +24,7 @@ iPad Pro 13"(M4)에서 rhwp Studio로 HWP·HWPX 문서를 여는 시제품. 설�
 |---|---|
 | `HwpEditor/AppDelegate.swift` | 앱·장면 시작, 파일 앱에서 넘어온 문서, 백그라운드 시 서버 정지 |
 | `HwpEditor/EditorViewController.swift` | WKWebView 화면, 서버·페이지 복구, 단축키, 상태 프로퍼티 |
-| `HwpEditor/EditorViewController+*.swift` | 같은 클래스의 extension: `Open`(열기·최근 문서), `Save`(복사본 저장), `Diagnostics`(진단), `Print`(인쇄·PDF), `WebMessages`(웹 메시지), `Navigation`(탐색·다운로드·대화상자·파일 선택기) |
+| `HwpEditor/EditorViewController+*.swift` | 같은 클래스의 extension: `Open`(열기·최근 문서), `Save`(복사본 저장), `Diagnostics`(진단), `Print`(인쇄·PDF), `Reload`(로컬 서버 시작·웹 화면 다시 불러오기), `WebMessages`(웹 메시지), `Navigation`(탐색·다운로드·대화상자·파일 선택기) |
 | `HwpEditor/LoopbackServer.swift` | 127.0.0.1 정적 서버(NWListener, 포트 47823~47832) |
 | `HwpEditor/WebPathRules.swift` | 요청 경로 규칙(macOS `server.js`와 동일) |
 | `HwpEditor/host-adapter.js` | 호스트 페이지에 `window.hwpHost` 제공(Electron preload 대신) |

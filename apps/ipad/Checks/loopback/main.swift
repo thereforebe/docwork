@@ -1,4 +1,4 @@
-// LoopbackServer 시작·중지 수명 점검.
+// LoopbackServer 시작·중지 수명과 HTTP 응답 점검.
 // 실행(Mac): swiftc HwpEditor/WebPathRules.swift HwpEditor/LoopbackServer.swift Checks/loopback/main.swift -o /tmp/loopcheck && /tmp/loopcheck
 // 네트워크 소켓을 열므로 샌드박스 밖에서 실행한다. 시험 포트는 앱의 47823 대신 높은 임의 포트를 쓴다.
 import Foundation
@@ -91,5 +91,53 @@ do {
     precondition(!server.isRunning)
 }
 
+// 4. HTTP 응답: 두 번에 나눠 온 요청 머리, HEAD의 빈 본문, 다른 Host 거부, 없는 파일.
+/// 요청을 parts 순서로(사이에 잠깐 쉬며) 보내고 서버가 닫을 때까지 받은 응답 전체.
+func exchange(port: UInt16, _ parts: [String]) -> String {
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    defer { close(fd) }
+    var timeout = timeval(tv_sec: 5, tv_usec: 0)
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    var addr = sockaddr_in()
+    addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_port = port.bigEndian
+    addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+    let ok = withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0 }
+    }
+    precondition(ok, "연결 실패")
+    for (i, part) in parts.enumerated() {
+        if i > 0 { usleep(200_000) }
+        _ = part.withCString { send(fd, $0, strlen($0), 0) }
+    }
+    var out = Data(), chunk = [UInt8](repeating: 0, count: 65_536)
+    while true {
+        let n = recv(fd, &chunk, chunk.count, 0)
+        if n <= 0 { break }
+        out.append(chunk, count: n)
+    }
+    return String(decoding: out, as: UTF8.self)
+}
+
+do {
+    let body = "<p>loopback</p>"
+    try Data(body.utf8).write(to: root.appendingPathComponent("index.html"))
+    let server = LoopbackServer(root: root, preferredPort: base + 60)
+    server.start { _ in }
+    runMain(for: 1.0)
+    let port = server.port, host = "Host: 127.0.0.1:\(port)\r\n"
+    let get = exchange(port: port, ["GET /index.html HTTP/1.1\r\n", host + "\r\n"])
+    precondition(get.hasPrefix("HTTP/1.1 200 OK") && get.contains("Content-Length: \(body.utf8.count)") && get.hasSuffix(body), "나눠 온 GET: \(get)")
+    let head = exchange(port: port, ["HEAD /index.html HTTP/1.1\r\n" + host + "\r\n"])
+    precondition(head.hasPrefix("HTTP/1.1 200 OK") && head.hasSuffix("\r\n\r\n"), "HEAD는 본문이 없다: \(head)")
+    let foreign = exchange(port: port, ["GET /index.html HTTP/1.1\r\nHost: evil.example:\(port)\r\n\r\n"])
+    precondition(foreign.hasPrefix("HTTP/1.1 403"), "다른 Host: \(foreign)")
+    let missing = exchange(port: port, ["GET /none.html HTTP/1.1\r\n" + host + "\r\n"])
+    precondition(missing.hasPrefix("HTTP/1.1 404"), "없는 파일: \(missing)")
+    server.stop()
+    runMain(for: 0.2)
+}
+
 try? FileManager.default.removeItem(at: root)
-print("LoopbackServer 시작·중지 점검 통과")
+print("LoopbackServer 시작·중지·HTTP 점검 통과")

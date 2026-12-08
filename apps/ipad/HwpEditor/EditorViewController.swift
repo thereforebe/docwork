@@ -27,6 +27,8 @@ final class EditorViewController: UIViewController {
     var pageReadyAt = Date.distantPast // 지금 화면이 준비된 시각(이 뒤에 생긴 자동 저장본은 이 화면의 편집)
     /// 웹 화면을 다시 불러온 이유와 그 전 화면의 문서. 새 화면이 준비되면 복구본·원본 중 무엇을 보일지 정한다.
     var restart: (doc: Doc?, since: Date, terminated: Bool, oldOrigin: String?)?
+    /// 서버가 멈춘 사이라 다시 불러오기를 미뤘다. 서버가 다시 뜨면 startServer가 부른다.
+    var reloadDeferred = false
 
     // 진단 기록
     var webContentTerminations = 0
@@ -148,68 +150,6 @@ final class EditorViewController: UIViewController {
             fatalError("번들에 \(name)이 없습니다")
         }
         return text
-    }
-
-    // MARK: - 서버·페이지
-
-    func startServer() {
-        server.start { [weak self] result in
-            guard let self else { return }
-            switch result {
-            case .success:
-                // 포트가 바뀌었으면(=origin 변경) 다시 불러오고, 열려 있던 문서를 다시 넘긴다.
-                if self.loadedOrigin != self.server.origin { self.reloadPage(terminated: false) }
-            case .failure(let error):
-                // 시작하는 중에 백그라운드로 가서 멈춘 것은 오류가 아니다. 앞으로 돌아오면 sceneWillEnterForeground가 다시 시작한다.
-                if (error as? LoopbackServer.ServerError) == .stopped { return }
-                self.showAlert("로컬 서버를 시작할 수 없습니다", "\(error)")
-            }
-        }
-    }
-
-    func reloadPage(terminated: Bool) {
-        // 처음 여는 것이 아니면(웹 프로세스 종료·포트 변경) 다시 불러온 화면은 빈 상태다. 원본을 바로 다시 넘기지 않고
-        // 새 화면이 준비된 뒤 resumeAfterRestart가 정한다.
-        if !loadedOrigin.isEmpty {
-            restart = (lastLoaded, pageReadyAt, terminated, loadedOrigin == server.origin ? nil : loadedOrigin)
-        }
-        pageReady = false
-        loadedOrigin = server.origin
-        // 남은 서비스 워커·캐시가 있으면 앱을 갱신해도 옛 Studio 코드를 계속 쓴다(2026-10-16 시뮬레이터: 디스크 캐시의 옛 index.html).
-        // 로컬 서버라 캐시가 필요 없으므로 열 때마다 지운다(IndexedDB 자동 저장·설정은 그대로). 새 등록은 sync-studio가 막는다.
-        let types: Set<String> = [WKWebsiteDataTypeServiceWorkerRegistrations, WKWebsiteDataTypeFetchCache,
-                                  WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
-        webView.configuration.websiteDataStore.removeData(ofTypes: types, modifiedSince: .distantPast) { [weak self] in
-            guard let self else { return }
-            self.webView.load(URLRequest(url: URL(string: "\(self.server.origin)/index.html")!))
-        }
-    }
-
-    /// 웹 화면을 다시 불러온 뒤: 이전 화면에서 생긴 Studio 자동 저장본이 있으면 원본을 다시 넘기지 않는다. Studio가 빈 화면에서
-    /// 시작할 때 복구 창(기존 기능)을 띄우므로 사용자가 마지막 편집본을 고른다. 복구본이 없을 때만 마지막으로 연 원본을 다시 연다.
-    /// 포트가 바뀌면 origin이 달라 이전 주소의 복구본(IndexedDB)은 보이지 않으므로 그 한계를 알린다.
-    func resumeAfterRestart(_ r: (doc: Doc?, since: Date, terminated: Bool, oldOrigin: String?)) {
-        Task { @MainActor in
-            let found = try? await webView.callAsyncJavaScript(
-                "return await window.hwpHost.__draftsSince(since)",
-                arguments: ["since": r.since.timeIntervalSince1970 * 1000], contentWorld: .page) as? [String: Any]
-            let count = (found?["count"] as? NSNumber)?.intValue ?? 0
-            var lines: [String] = []
-            if r.terminated { lines.append("웹 화면 프로세스가 종료되어 다시 불러왔습니다(메모리 부족 가능).") }
-            if let old = r.oldOrigin {
-                lines.append("로컬 주소가 \(old)에서 \(server.origin)로 바뀌어 이전 주소의 자동 저장본은 이 화면에서 보이지 않습니다. 앱을 다시 시작해 이전 주소로 열리면 다시 보입니다.")
-            }
-            if count > 0 {
-                let latest = Date(timeIntervalSince1970: ((found?["latest"] as? NSNumber)?.doubleValue ?? 0) / 1000)
-                let time = DateFormatter.localizedString(from: latest, dateStyle: .none, timeStyle: .medium)
-                lines.append("마지막 자동 저장본(\(time))이 있습니다. 화면의 '문서 복구'에서 복구하세요. 그 뒤 약 10초 안의 변경은 들어 있지 않을 수 있습니다.")
-            } else if let doc = r.doc, pending == nil {
-                pending = doc
-                lines.append("자동 저장본이 없어 마지막으로 연 '\(doc.name)' 원본을 다시 열었습니다. 저장하지 않은 최근 변경(자동 저장 전 약 10초)은 사라졌을 수 있습니다.")
-            }
-            deliverPending()
-            if r.terminated || r.oldOrigin != nil { showAlert("웹 화면을 다시 불러옴", lines.joined(separator: "\n\n")) }
-        }
     }
 
     // MARK: - 단축키
