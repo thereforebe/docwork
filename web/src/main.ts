@@ -88,7 +88,8 @@ function updateControls() {
   }
 }
 async function refreshDirty(tab: Tab) {
-  if (tab.editor) try {tab.dirty = tab.creating || tab.restored || (await tab.editor.getDocumentState()).dirty;} catch {/* keep last state */}
+  // getDocumentState는 부를 때마다 문서를 내보내 해시를 계산한다(2초마다 부르면 큰 문서에서 입력이 끊김). 명령 문맥의 isDirty가 같은 값이다.
+  if (tab.editor) try {tab.dirty = tab.creating || tab.restored || (await tab.editor.commands.context()).isDirty === true;} catch {/* keep last state */}
   return tab.dirty;
 }
 
