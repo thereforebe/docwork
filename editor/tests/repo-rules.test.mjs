@@ -10,11 +10,13 @@ const read = (path) => readFileSync(join(root, path), 'utf8');
 
 function electronCheckLists(cli, ci) {
   const fromCli = [...cli.matchAll(/for\(const file of \[([^\]]*)\]\)run\(/g)].map((m) => [...m[1].matchAll(/'([\w-]+)\.cjs'/g)].map((f) => f[1]));
-  const fromCi = [...ci.matchAll(/for f in ([\w -]+); do [^\n]*electron "(?:scripts|Checks)\/\$f\.cjs"/g)].map((m) => m[1].trim().split(/\s+/));
-  return { fromCli, fromCi };
+  // CI는 점검을 matrix 묶음(`checks:` 줄)으로 나눠 동시에 돈다. 앱별(macOS·iPad) 점검 집합으로 비교한다(순서는 묶음 배치를 따른다).
+  const paths = [...ci.matchAll(/^\s*checks: (.+)$/gm)].flatMap((m) => m[1].trim().split(/\s+/));
+  const fromCi = ['apps/macos/', 'apps/ipad/'].map((app) => paths.filter((p) => p.startsWith(app)).map((p) => p.replace(/^.*\/([\w-]+)\.cjs$/, '$1')).sort());
+  return { fromCli: fromCli.map((list) => [...list].sort()), fromCi };
 }
 
-test('verify-local과 CI macos 작업은 같은 Electron 점검을 같은 순서로 돌린다', () => {
+test('verify-local과 CI macos 작업은 같은 Electron 점검을 돌린다', () => {
   const { fromCli, fromCi } = electronCheckLists(read('editor/cli.mjs'), read('.github/workflows/ci.yml'));
   assert.equal(fromCli.length, 2, 'editor/cli.mjs verify-local에서 macOS·iPad Electron 점검 목록 두 줄을 찾지 못함');
   assert.deepEqual(fromCi, fromCli, '앱 화면 점검을 더하거나 빼면 editor/cli.mjs verify-local 목록과 .github/workflows/ci.yml macos 작업 목록을 함께 고친다');
@@ -33,7 +35,7 @@ test('추적하는 코드에 설치 위치(사용자 홈 절대 경로)를 적�
 
 test('규칙 판정기는 실제 위반을 잡는다', () => {
   const cli = "for(const file of ['a-check.cjs','b-check.cjs'])run(x);\nfor(const file of ['c.cjs'])run(y);";
-  const ci = 'for f in a-check; do npx electron "scripts/$f.cjs"; done\nfor f in c; do e "Checks/$f.cjs"; done';
+  const ci = '          checks: apps/macos/scripts/a-check.cjs\n          checks: apps/ipad/Checks/c.cjs';
   const { fromCli, fromCi } = electronCheckLists(cli, ci);
   assert.deepEqual(fromCli, [['a-check', 'b-check'], ['c']]);
   assert.notDeepEqual(fromCi, fromCli);
