@@ -437,7 +437,10 @@ final class EditorUITests: XCTestCase {
     }
 
     /// 큰 문서(kps-ai 77쪽)를 연 직후 다른 문서로 바꿔도 WebContent가 죽지 않는다.
-    /// 확인 2026-12-08 시뮬레이터: 샘플·최근 문서 어느 쪽으로 바꿔도 JavaScriptCore SIGSEGV로 WebContent 종료("웹 화면을 다시 불러옴"). 원인 미조사.
+    /// 확인 2026-12-08 Intel Mac의 iOS 26.5 시뮬레이터(x86_64): 바꾸면 매번 WebContent가 SIGSEGV로 종료("웹 화면을 다시 불러옴").
+    /// 크래시는 rAF 안의 WASM JIT 코드가 32비트 주소에 상위 비트(0x4)가 붙은 64비트 값을 메모리 시작 주소에 더해 읽는 곳이다
+    /// (실행이 달라도 같은 값 0x4036bb018) — JavaScriptCore x86_64 JIT 결함으로 판단. 40초 기다려도, canvas2d로 그려도 같고,
+    /// 다른 큰 문서(issue1949)에서는 나지 않는다. arm64(실기기·Apple 실리콘 시뮬레이터)에서는 미확인.
     func testSwitchRightAfterLargeDocument() throws {
         let app = launchBlank()
         openSample(app, "kps-ai.hwp")
