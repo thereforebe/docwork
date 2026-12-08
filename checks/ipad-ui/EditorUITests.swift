@@ -337,7 +337,14 @@ final class EditorUITests: XCTestCase {
 
     /// 한글 2022 단축키를 iPad 하드웨어 키보드 경로(WKWebView keydown)로 보낸다. 진단(-HWPDiagText) 문단 기대:
     /// ["a", "c<오늘 'YYYY년 MM월 DD일'>", "b"] — ⌥⇧↑ 문단 이동 뒤 ⌘K,D 날짜 문자열이 옮긴 문단 끝에 들어간다.
+    /// XCTest typeKey는 시뮬레이터에서 수정키를 빠뜨려(2026-12-08 반복 확인) 키는 Mac이 보낸다: `apps/ipad/scripts/test-ui-host-keys.sh`가
+    /// Simulator에 하드웨어 키보드를 연결하고, 이 시험이 쓴 ready 파일을 보고 osascript로 키를 보낸 뒤 done 파일을 쓴다.
     func testHancomHardwareKeys() throws {
+        guard let dir = ProcessInfo.processInfo.environment["HWP_HOST_KEYS_DIR"] else {
+            throw XCTSkip("Mac 키 입력이 필요함: apps/ipad/scripts/test-ui-host-keys.sh로 실행")
+        }
+        let ready = URL(fileURLWithPath: dir).appendingPathComponent("ready")
+        let done = URL(fileURLWithPath: dir).appendingPathComponent("done")
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "local.nightagain.hwpeditor2")
         app.launchArguments = ["-HWPDiagText"]
@@ -347,15 +354,12 @@ final class EditorUITests: XCTestCase {
         sleep(5)
         app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
         sleep(1)
-        // 하드웨어 키보드 연결을 끄면 typeKey의 ⌘·⌥·⇧가 늘 빠진다. 연결하면 화면 자판이 없어 자판 고르기를 건너뛴다(그래도 가끔 빠짐, 2026-12-08).
-        let softKeys = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in app.keyboards.keys.firstMatch.isHittable }, object: nil)
-        if XCTWaiter.wait(for: [softKeys], timeout: 5) == .completed { _ = selectKeyboard(app, korean: false) }
         app.typeText("a\nb\nc")
         sleep(1)
-        app.typeKey(XCUIKeyboardKey.upArrow.rawValue, modifierFlags: [.option, .shift])
-        sleep(1)
-        app.typeKey("k", modifierFlags: .command)
-        app.typeKey("d", modifierFlags: [])
+        try? FileManager.default.removeItem(at: done)
+        try Data().write(to: ready)
+        let sent = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in FileManager.default.fileExists(atPath: done.path) }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [sent], timeout: 60), .completed, "Mac 키 전송이 끝나지 않음")
         sleep(2)
         let today = DateFormatter()
         today.locale = Locale(identifier: "en_US_POSIX")
