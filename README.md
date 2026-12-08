@@ -3,6 +3,8 @@
 한컴오피스 한글 문서 형식(HWP·HWPX)과 PDF 작업을 위한 변환·분석·검증 도구 저장소.
 실제 업무문서는 사용자가 별도로 관리하며 이 저장소에 올리지 않는다.
 
+라이선스: [MIT](LICENSE). 편집기 패치는 [rhwp](https://github.com/edwardkim/rhwp)(MIT)의 파생물이며 제3자 고지는 [NOTICE.md](NOTICE.md)에 있다. 외부 기여자의 PR은 CI 실행 전에 승인을 거친다.
+
 NAS Docker 문서 검색·편집 웹앱(`src/docanalyzer/web`, `web/`): LLM 없이 HWP·HWPX·텍스트 PDF를 검색하고, rhwp로 HWP·HWPX를 조회·생성·수정한다.
 
 | 경로 | 용도 |
