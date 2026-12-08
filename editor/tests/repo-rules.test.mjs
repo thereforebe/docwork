@@ -84,7 +84,7 @@ test('앱 시험은 native 빌드에 들어가는 표본만 연다', () => {
 // iPad 편집 화면은 역할별 확장(EditorViewController+<역할>.swift)에 기능을 둔다(AGENTS.md '편집기 구조 유지').
 // 본체 파일은 줄 수가 늘지 않게 막는다: PR #5 5936a28이 서버·재로드 처리를 본체에 더해(298→309줄) Codex 지적을 받았다.
 // 줄이면 이 값도 낮춘다. 올릴 때는 본체에만 둘 수 있는 것(저장 프로퍼티 등)인지 PR에 적는다.
-const IPAD_BASE_MAX_LINES = 298;
+const IPAD_BASE_MAX_LINES = 238;
 
 test('iPad EditorViewController 본체는 커지지 않는다', () => {
   const lines = read('apps/ipad/HwpEditor/EditorViewController.swift').split('\n').length - 1;
