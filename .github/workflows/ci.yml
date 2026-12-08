@@ -23,7 +23,7 @@ jobs:
     outputs:
       code: ${{ steps.diff.outputs.code }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       # 문서(md·LICENSE·docs/)만 바뀌었으면 code=false. 비교 기준이 없으면(수동 실행, 새 브랜치 첫 push) 모두 시험한다.
@@ -59,8 +59,8 @@ jobs:
       - name: Free runner disk
         if: env.CODE != 'false'
         run: nohup sh -c 'sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; df -h /' >/dev/null 2>&1 &
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
           cache: pip
@@ -72,7 +72,7 @@ jobs:
       - name: Offline tests
         if: env.CODE != 'false'
         run: pytest -q
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '24.21.0'
       # 공개 저장소 규칙(개인정보·비공개 경로)과 패치 문서 목록 검사는 문서만 바뀐 PR에서도 돈다.
@@ -85,10 +85,10 @@ jobs:
       # 다시 실행하지 않는다(cargo target은 BuildKit 캐시 마운트라 호스트 실행기에서는 매번 비어 있다). Studio 패치 목록만 바뀐 lock은
       # WASM 입력이 같아 WASM·Rust 층을 그대로 쓴다(Dockerfile wasm-lock 단계).
       # 범위(nas·native·rust·runtime)는 editor/cli.mjs의 cacheArgs와 같다.
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
         if: env.CODE != 'false'
         id: buildx
-      - uses: crazy-max/ghaction-github-runtime@v3
+      - uses: crazy-max/ghaction-github-runtime@v4
         if: env.CODE != 'false'
       # docker build는 기본(docker 드라이버) 빌더를 쓰며 그 빌더는 캐시를 내보내지 못한다.
       - run: echo "BUILDX_BUILDER=${{ steps.buildx.outputs.name }}" >> "$GITHUB_ENV"
@@ -141,10 +141,10 @@ jobs:
       # Rust 통합 검사 컴파일이 기본 runner 디스크(약 14GB 여유)를 넘긴다.
       - name: Free runner disk
         run: nohup sh -c 'sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; df -h /' >/dev/null 2>&1 &
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v4
         id: buildx
-      - uses: crazy-max/ghaction-github-runtime@v3
+      - uses: crazy-max/ghaction-github-runtime@v4
       - run: echo "BUILDX_BUILDER=${{ steps.buildx.outputs.name }}" >> "$GITHUB_ENV"
       - name: Rust regression tests
         run: docker build --target rust-tests $CACHE_FROM --cache-to type=gha,mode=max,scope=rust .
@@ -166,10 +166,10 @@ jobs:
     steps:
       - name: Free runner disk
         run: nohup sh -c 'sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; df -h /' >/dev/null 2>&1 &
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v4
         id: buildx
-      - uses: crazy-max/ghaction-github-runtime@v3
+      - uses: crazy-max/ghaction-github-runtime@v4
       - run: echo "BUILDX_BUILDER=${{ steps.buildx.outputs.name }}" >> "$GITHUB_ENV"
       # Clippy 층도 캐시에 남긴다: rhwp 원본·패치·검사 스크립트가 그대로인 PR(대부분)은 9~11분 걸리던 clippy를 다시 돌리지 않는다.
       - name: Clippy
@@ -184,13 +184,13 @@ jobs:
     steps:
       - name: Free runner disk
         run: nohup sh -c 'sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; df -h /' >/dev/null 2>&1 &
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: '24.21.0'
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
         id: buildx
-      - uses: crazy-max/ghaction-github-runtime@v3
+      - uses: crazy-max/ghaction-github-runtime@v4
       - run: echo "BUILDX_BUILDER=${{ steps.buildx.outputs.name }}" >> "$GITHUB_ENV"
       - name: Build and prepare native editor profile
         env:
@@ -198,7 +198,7 @@ jobs:
         run: |
           npm run editor:native
           npm run prepare:native
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: native-assets
           include-hidden-files: true
@@ -226,14 +226,14 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: '24.21.0'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: native-assets
       - name: Native Node rules
