@@ -34,7 +34,12 @@ RUN npm ci
 
 FROM editor-toolchain AS editor-tested
 WORKDIR /build
-COPY editor ./editor
+# editor 폴더 전체를 복사하면 이 단계와 무관한 파일(Rust 검사 스크립트·저장소 시험)만 바뀐 PR도 Studio 사슬을 다시 빌드한다.
+# 이 단계가 읽는 것만 복사한다(pipeline.mjs·artifacts.mjs·patches/wasm은 앞 단계에 있다).
+COPY editor/upstream.lock.json editor/check-toolchain.mjs editor/native.mjs ./editor/
+COPY editor/patches/sdk ./editor/patches/sdk
+COPY editor/patches/studio ./editor/patches/studio
+COPY editor/tests/rhwp-font-lang-ids.test.mjs editor/tests/artifacts.test.mjs editor/tests/native.test.mjs editor/tests/sdk-patch.test.mjs ./editor/tests/
 RUN node editor/check-toolchain.mjs && node editor/pipeline.mjs patch-studio
 
 FROM editor-tested AS editor-nas

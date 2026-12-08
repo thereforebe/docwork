@@ -1,4 +1,4 @@
-import {readFileSync,writeFileSync,mkdirSync,cpSync,existsSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdirSync,cpSync,existsSync,globSync} from 'node:fs';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {readLock,writeManifest,verifyArtifacts,FAST_WASM_MARKER} from './artifacts.mjs';
@@ -37,6 +37,8 @@ if(action==='checkout'){
   apply(lock.sdkPatches);
   run('node',['--test',join(editor,'tests','sdk-patch.test.mjs')],{env:{...process.env,RHWP_SDK_FIXTURE:source}});
   apply(lock.studioPatches);
+  // node --test는 아무 파일도 못 찾은 glob을 통과로 친다: 원본에서 시험 폴더가 옮겨지면 시험이 빠진 채 통과하지 않게 막는다.
+  for(const pattern of lock.studioTests)if(!globSync(pattern,{cwd:join(source,'rhwp-studio')}).length)throw new Error('no Studio tests match '+pattern);
   run('node',['--test',...lock.studioTests],{cwd:join(source,'rhwp-studio')});
 }else if(action==='assets'){
   const config=lock.profiles[profile];if(!config)throw new Error('unknown profile');
