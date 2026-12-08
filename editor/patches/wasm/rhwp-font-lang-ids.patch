@@ -1,0 +1,62 @@
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+index f10a56d7..9750f2c6 100644
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -1094,6 +1094,41 @@ impl DocumentCore {
+         new_id as i32
+     }
+ 
++    pub fn find_or_create_font_ids_native(&mut self, name: &str) -> [u16; 7] {
++        let doc_info = &mut self.document.doc_info;
++        while doc_info.font_faces.len() < 7 {
++            doc_info.font_faces.push(Vec::new());
++        }
++        let mut ids = [0u16; 7];
++        let mut created = false;
++        for (lang, list) in doc_info.font_faces.iter_mut().take(7).enumerate() {
++            ids[lang] = match list.iter().position(|f| f.name == name) {
++                Some(i) => i as u16,
++                None => {
++                    list.push(crate::model::style::Font {
++                        raw_data: None,
++                        name: name.to_string(),
++                        alt_type: crate::model::style::Font::new_face_alt_type(name, 0),
++                        is_embedded: false,
++                        bin_item_id_ref: String::new(),
++                        resolved_bin_data_id: None,
++                        alt_name: None,
++                        type_info: None,
++                        default_name: None,
++                        subst_font: None,
++                        native_program: None,
++                    });
++                    created = true;
++                    (list.len() - 1) as u16
++                }
++            };
++        }
++        if created {
++            doc_info.raw_stream_dirty = true;
++        }
++        ids
++    }
++
+     /// 특정 언어 카테고리에서 글꼴 이름으로 ID를 찾거나, 없으면 해당 카테고리에만 등록한다.
+     pub fn find_or_create_font_id_for_lang(&mut self, lang: usize, name: &str) -> i32 {
+         if lang >= 7 {
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index eba63331..8ec9367b 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -9177,6 +9177,11 @@ impl HwpDocument {
+         self.find_or_create_font_id_native(name)
+     }
+ 
++    #[wasm_bindgen(js_name = findOrCreateFontIds)]
++    pub fn find_or_create_font_ids(&mut self, name: &str) -> Vec<u16> {
++        self.core.find_or_create_font_ids_native(name).to_vec()
++    }
++
+     /// 특정 언어 카테고리에서 글꼴 이름으로 ID를 찾거나 등록한다.
+     #[wasm_bindgen(js_name = findOrCreateFontIdForLang)]
+     pub fn wasm_find_or_create_font_id_for_lang(&mut self, lang: u32, name: &str) -> i32 {

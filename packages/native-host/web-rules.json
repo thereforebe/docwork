@@ -1,0 +1,125 @@
+{
+  "description": "macOS server.js와 iPad WebPathRules.swift가 함께 지키는 로컬 서버 규칙. 두 구현의 시험이 이 파일을 읽는다(apps/macos/test/server.test.js, apps/ipad/Checks/main.swift). 규칙을 바꾸면 여기와 두 구현을 같이 바꾼다.",
+  "csp": [
+    "default-src 'self'",
+    "script-src 'self' 'wasm-unsafe-eval'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data: blob:",
+    "connect-src 'self' data: blob:",
+    "media-src 'self' data: blob:",
+    "worker-src 'self' blob:",
+    "frame-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'none'",
+    "frame-ancestors 'self'"
+  ],
+  "blocked": [
+    "studio/sw.js",
+    "studio/registersw.js"
+  ],
+  "resolve": [
+    [
+      "/",
+      "index.html"
+    ],
+    [
+      "/studio/",
+      "studio/index.html"
+    ],
+    [
+      "/studio/a%20b.js?v=1",
+      "studio/a b.js"
+    ],
+    [
+      "/../secret",
+      null
+    ],
+    [
+      "/%2e%2e/secret",
+      null
+    ],
+    [
+      "/studio/..%2f..%2fsecret",
+      null
+    ],
+    [
+      "/studio/sw.js",
+      null
+    ],
+    [
+      "/%E0%A4%A",
+      null
+    ],
+    [
+      "/a%00b",
+      null
+    ],
+    [
+      "relative",
+      null
+    ],
+    [
+      "/./x",
+      null
+    ],
+    [
+      "/studio/./sw.js",
+      null
+    ],
+    [
+      "//studio/sw.js",
+      null
+    ],
+    [
+      "/studio//sw.js",
+      null
+    ],
+    [
+      "/studio/%73w.js",
+      null
+    ],
+    [
+      "/studio/SW.js",
+      null
+    ],
+    [
+      "/Studio/registerSW.js",
+      null
+    ],
+    [
+      "/a/../studio/sw.js",
+      null
+    ],
+    [
+      "/a/%2e/b",
+      null
+    ],
+    [
+      "/a/../b",
+      null
+    ]
+  ],
+  "mime": {
+    "html": "text/html; charset=utf-8",
+    "js": "text/javascript; charset=utf-8",
+    "mjs": "text/javascript; charset=utf-8",
+    "css": "text/css; charset=utf-8",
+    "json": "application/json",
+    "webmanifest": "application/manifest+json",
+    "wasm": "application/wasm",
+    "woff2": "font/woff2",
+    "woff": "font/woff",
+    "ttf": "font/ttf",
+    "otf": "font/otf",
+    "svg": "image/svg+xml",
+    "png": "image/png",
+    "ico": "image/x-icon",
+    "gif": "image/gif",
+    "jpg": "image/jpeg",
+    "hwp": "application/octet-stream",
+    "hwpx": "application/octet-stream",
+    "unknown": "application/octet-stream"
+  }
+}

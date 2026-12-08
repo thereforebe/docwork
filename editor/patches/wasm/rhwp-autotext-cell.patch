@@ -1,0 +1,333 @@
+diff --git a/src/document_core/commands/clipboard.rs b/src/document_core/commands/clipboard.rs
+index dc04afc1..9c5da8ac 100644
+--- a/src/document_core/commands/clipboard.rs
++++ b/src/document_core/commands/clipboard.rs
+@@ -1140,7 +1140,7 @@ impl DocumentCore {
+         )))
+     }
+ 
+-    fn paste_paragraphs_into_cell_paragraphs(
++    pub(crate) fn paste_paragraphs_into_cell_paragraphs(
+         cell_paras: &mut Vec<Paragraph>,
+         cell_para_idx: usize,
+         char_offset: usize,
+diff --git a/src/document_core/commands/foreign_paste.rs b/src/document_core/commands/foreign_paste.rs
+index 071d3938..476d8be7 100755
+--- a/src/document_core/commands/foreign_paste.rs
++++ b/src/document_core/commands/foreign_paste.rs
+@@ -53,79 +53,11 @@ impl crate::document_core::DocumentCore {
+             )));
+         }
+ 
+-        // 외부 구역이 여럿이면 이어 붙인다 — 커서 한 곳에 넣는 작업이라 구역 경계를
+-        // 옮겨 놓을 자리가 없다(구역 설정 컨트롤은 아래에서 떨어져 나간다).
+-        let mut foreign_paras: Vec<Paragraph> = foreign
+-            .sections
+-            .iter()
+-            .flat_map(|section| section.paragraphs.iter().cloned())
+-            .collect();
++        let foreign_paras = self.import_foreign_paragraphs(&foreign, Some(section_idx));
+         if foreign_paras.is_empty() {
+             return Ok("{\"ok\":false,\"error\":\"외부 문서에 문단이 없다\"}".to_string());
+         }
+ 
+-        // ① 서식표 이식. 바이너리 두 목록은 통째로 꺼내 들고 다닌다 — 글꼴(임베드)·
+-        // 테두리(그림 채우기)·그림/OLE 이 모두 같은 풀을 건드리는데, `self.document` 의
+-        // 다른 필드를 동시에 빌리면 대여 검사가 막는다.
+-        let mut pool = BinPool::take(&mut self.document);
+-        let id_map = merge_foreign_doc_info(&mut self.document, &foreign, &mut pool);
+-
+-        // **대상이 빈 문서면 원본의 용지·여백을 가져온다.**
+-        //
+-        // 붙여넣기는 원칙적으로 대상 문서의 쪽 설정을 따른다(그래서 아래에서 구역 정의를
+-        // 떼어낸다). 그러나 빈 문서에 문서 전체를 붙이는 경우에는 그 원칙이 사용자가 기대하는
+-        // 결과와 어긋난다 — 새 문서 양식은 머리말 5mm, 원본은 10mm 라 본문이 18.9px 위에서
+-        // 시작하고 쪽 경계가 줄줄이 밀렸다. 내용이 있는 문서에 붙일 때는 종전대로 대상 설정을
+-        // 지킨다(남의 문서 서식을 붙여넣기가 바꾸면 안 된다).
+-        // 🔴 빈 문서라도 첫 문단은 자기 구역 정의를 갖고 있으므로 그것은 "내용"으로 세지 않는다.
+-        let target_is_empty = self.document.sections.len() == 1
+-            && self.document.sections[section_idx]
+-                .paragraphs
+-                .iter()
+-                .all(|p| {
+-                    p.text.trim().is_empty()
+-                        && p.controls
+-                            .iter()
+-                            .all(|c| matches!(c, Control::SectionDef(_) | Control::ColumnDef(_)))
+-                });
+-        if target_is_empty {
+-            // 🔴 용지·여백의 정본은 문단 컨트롤이 아니라 `Section.section_def.page_def` 다.
+-            // 컨트롤만 갈아 끼웠을 때 `spaceColumns`·`tabStop` 은 따라왔는데 `<hp:margin>` 만
+-            // 대상 값으로 남았다(실측). 참조 id 가 없는 순수 치수 묶음이라 그대로 복사한다.
+-            if let Some(foreign_section) = foreign.sections.first() {
+-                self.document.sections[section_idx].section_def.page_def =
+-                    foreign_section.section_def.page_def.clone();
+-            }
+-        }
+-        // ② 참조 재작성. 구역 정의는 아래에서 떼어내지만, 빈 문서에 옮겨 심을 때를 위해
+-        // **재작성까지 마친 뒤에** 꺼낸다(서식 참조가 외부 문서 번호로 남으면 안 된다).
+-        {
+-            let mut ctx = RemapCtx {
+-                map: &id_map,
+-                foreign: &foreign,
+-                pool: &mut pool,
+-                next_field_id: next_free_field_id(&self.document),
+-            };
+-            ctx.paragraphs(&mut foreign_paras);
+-        }
+-        // 구역 정의(secd)·단 정의(cold)는 본문 한가운데 놓일 수 없으므로 떼어낸다.
+-        for para in &mut foreign_paras {
+-            strip_section_scoped_controls(para);
+-        }
+-        // 외부/HTML 붙여넣기는 메모 본문을 싣지 않는다. 앵커만 남기면 본문 없는
+-        // 메모 필드가 되므로 필드를 떼고 글자만 남긴다.
+-        crate::document_core::queries::memo_query::drop_memo_fields(&mut foreign_paras);
+-
+-        let imported_bin = pool.imported();
+-        pool.restore(&mut self.document);
+-        // DocInfo 모델이 바뀌었으므로 저장 시 원본 바이트를 재사용하면 안 된다.
+-        self.document.doc_info.raw_stream_dirty = true;
+-        if imported_bin {
+-            self.bump_bin_data_epoch();
+-        }
+-        // 새 서식이 들어왔다. 아래 reflow/compose 가 `self.styles` 를 보므로 먼저 해소한다.
+-        self.rebuild_resolved_styles();
+-
+         // ③ 삽입 — 이하 절차는 `paste_internal_native` 와 같다.
+         self.document.sections[section_idx].raw_stream = None;
+ 
+@@ -274,6 +206,106 @@ impl crate::document_core::DocumentCore {
+             last_para_idx, merge_point
+         )))
+     }
++
++    fn import_foreign_paragraphs(
++        &mut self,
++        foreign: &Document,
++        adopt_page_def_section: Option<usize>,
++    ) -> Vec<Paragraph> {
++        let mut foreign_paras: Vec<Paragraph> = foreign
++            .sections
++            .iter()
++            .flat_map(|section| section.paragraphs.iter().cloned())
++            .collect();
++        if foreign_paras.is_empty() {
++            return foreign_paras;
++        }
++
++        let mut pool = BinPool::take(&mut self.document);
++        let id_map = merge_foreign_doc_info(&mut self.document, foreign, &mut pool);
++
++        let target_is_empty = adopt_page_def_section.is_some_and(|section_idx| {
++            self.document.sections.len() == 1
++            && self.document.sections[section_idx]
++                .paragraphs
++                .iter()
++                .all(|p| {
++                    p.text.trim().is_empty()
++                        && p.controls
++                            .iter()
++                            .all(|c| matches!(c, Control::SectionDef(_) | Control::ColumnDef(_)))
++                })
++        });
++        if let (true, Some(section_idx)) = (target_is_empty, adopt_page_def_section) {
++            if let Some(foreign_section) = foreign.sections.first() {
++                self.document.sections[section_idx].section_def.page_def =
++                    foreign_section.section_def.page_def.clone();
++            }
++        }
++        {
++            let mut ctx = RemapCtx {
++                map: &id_map,
++                foreign,
++                pool: &mut pool,
++                next_field_id: next_free_field_id(&self.document),
++            };
++            ctx.paragraphs(&mut foreign_paras);
++        }
++        for para in &mut foreign_paras {
++            strip_section_scoped_controls(para);
++        }
++        crate::document_core::queries::memo_query::drop_memo_fields(&mut foreign_paras);
++
++        let imported_bin = pool.imported();
++        pool.restore(&mut self.document);
++        self.document.doc_info.raw_stream_dirty = true;
++        if imported_bin {
++            self.bump_bin_data_epoch();
++        }
++        self.rebuild_resolved_styles();
++        foreign_paras
++    }
++
++    pub fn paste_foreign_document_in_cell_by_path_native(
++        &mut self,
++        section_idx: usize,
++        parent_para_idx: usize,
++        path: &[(usize, usize, usize)],
++        char_offset: usize,
++        foreign: Document,
++    ) -> Result<String, HwpError> {
++        let (Some(first), Some(last)) = (path.first(), path.last()) else {
++            return Err(HwpError::RenderError("경로가 비어있습니다".to_string()));
++        };
++        let (outer_ctrl, cell_para_idx) = (first.0, last.2);
++        let cell_para_count = self.get_cell_paragraphs_mut_by_path(section_idx, parent_para_idx, path)?.len();
++        if cell_para_idx >= cell_para_count {
++            return Err(HwpError::RenderError(format!("셀 문단 {} 범위 초과", cell_para_idx)));
++        }
++        let foreign_paras = self.import_foreign_paragraphs(&foreign, None);
++        if foreign_paras.is_empty() {
++            return Ok("{\"ok\":false,\"error\":\"외부 문서에 문단이 없다\"}".to_string());
++        }
++        let (last_para_idx, merge_point) = {
++            let cell_paras = self.get_cell_paragraphs_mut_by_path(section_idx, parent_para_idx, path)?;
++            Self::paste_paragraphs_into_cell_paragraphs(cell_paras, cell_para_idx, char_offset, &foreign_paras)?
++        };
++        for i in cell_para_idx..=last_para_idx {
++            self.reflow_cell_paragraph_by_path(section_idx, parent_para_idx, path, i);
++        }
++        self.mark_cell_control_dirty(section_idx, parent_para_idx, outer_ctrl);
++        self.document.sections[section_idx].raw_stream = None;
++        self.mark_section_dirty(section_idx);
++        self.paginate_if_needed();
++        self.event_log.push(DocumentEvent::ContentPasted {
++            section: section_idx,
++            para: parent_para_idx,
++        });
++        Ok(crate::document_core::helpers::json_ok_with(&format!(
++            "\"cellParaIdx\":{},\"charOffset\":{}",
++            last_para_idx, merge_point
++        )))
++    }
+ }
+ 
+ // ───────────────────────────── 서식표 대응 ─────────────────────────────
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index afcc9b37..28e99098 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -10558,6 +10558,31 @@ impl HwpDocument {
+         Ok(result)
+     }
+ 
++    #[wasm_bindgen(js_name = pasteDocumentInCellByPath)]
++    pub fn paste_document_in_cell_by_path(
++        &mut self,
++        section_idx: u32,
++        parent_para_idx: u32,
++        path_json: &str,
++        char_offset: u32,
++        data: &[u8],
++    ) -> Result<String, JsValue> {
++        let path = DocumentCore::parse_cell_path(path_json)?;
++        let foreign = crate::parser::parse_document(data)
++            .map_err(|e| JsValue::from(crate::error::HwpError::from(e)))?;
++        let result = self
++            .paste_foreign_document_in_cell_by_path_native(
++                section_idx as usize,
++                parent_para_idx as usize,
++                &path,
++                char_offset as usize,
++                foreign,
++            )
++            .map_err(JsValue::from)?;
++        self.document.doc_info.raw_stream_dirty = true;
++        Ok(result)
++    }
++
+     /// 선택 범위를 서식·표째 담은 HWPX 바이트를 만든다(본문 상용구 등록). 내부 클립보드는 바꾸지 않는다.
+     #[wasm_bindgen(js_name = exportSelectionHwpx)]
+     pub fn export_selection_hwpx(
+diff --git a/tests/cases/docwork_autotext_logical.rs b/tests/cases/docwork_autotext_logical.rs
+index c0614e15..a9974ca5 100644
+--- a/tests/cases/docwork_autotext_logical.rs
++++ b/tests/cases/docwork_autotext_logical.rs
+@@ -336,3 +336,87 @@ fn registering_across_paragraphs_with_a_table_keeps_text_and_table() {
+     assert!(paragraph_texts(&picked).concat().contains("EF"));
+     assert!(paragraph_texts(&picked).concat().starts_with('B'));
+ }
++
++fn cell_paragraph_texts(core: &DocumentCore, cell: usize) -> Vec<String> {
++    let table = core.document().sections[0].paragraphs[0]
++        .controls
++        .iter()
++        .find_map(|c| match c {
++            Control::Table(t) => Some(t),
++            _ => None,
++        })
++        .expect("본문 문단 0에 표가 있다");
++    table.cells[cell].paragraphs.iter().map(|p| p.text.clone()).collect()
++}
++
++fn table_control_index(core: &DocumentCore) -> usize {
++    core.document().sections[0].paragraphs[0]
++        .controls
++        .iter()
++        .position(|c| matches!(c, Control::Table(_)))
++        .expect("본문 문단 0에 표가 있다")
++}
++
++#[test]
++fn pasting_body_autotext_into_table_cell_keeps_text_and_inner_table() {
++    let mut source = DocumentCore::new_empty();
++    source.create_blank_document_native().unwrap();
++    source.insert_text_native(0, 0, 0, "X").unwrap();
++    source.split_paragraph_native(0, 0, 1, None).unwrap();
++    source.insert_text_native(0, 1, 0, "Y").unwrap();
++    source.create_table_ex_native(0, 1, 1, 1, 1, true, None, None).unwrap();
++
++    let mut target = inline_table_doc();
++    let ctrl = table_control_index(&target);
++    let path = [(ctrl, 0, 0)];
++    let result = target
++        .paste_foreign_document_in_cell_by_path_native(0, 0, &path, 0, foreign_from(&source))
++        .unwrap();
++    assert!(result.contains("\"ok\":true"), "{result}");
++    assert!(result.contains("\"cellParaIdx\":1"), "캐럿은 칸의 둘째 문단: {result}");
++    assert_eq!(cell_paragraph_texts(&target, 0), vec!["X".to_string(), "Y".to_string()]);
++    assert_eq!(paragraph_texts(&target).concat(), "ABCD");
++    let inner_tables = {
++        let t = match &target.document().sections[0].paragraphs[0].controls[ctrl] {
++            Control::Table(t) => t,
++            _ => unreachable!(),
++        };
++        t.cells[0].paragraphs.iter().flat_map(|p| p.controls.iter()).filter(|c| matches!(c, Control::Table(_))).count()
++    };
++    assert_eq!(inner_tables, 1, "상용구의 표가 칸 안에 들어가야 한다");
++
++    let reopened = DocumentCore::from_bytes(&target.export_hwpx_native().unwrap()).unwrap();
++    assert_eq!(cell_paragraph_texts(&reopened, 0), vec!["X".to_string(), "Y".to_string()]);
++}
++
++#[test]
++fn pasting_one_paragraph_body_autotext_into_table_cell_inserts_at_caret() {
++    let mut source = DocumentCore::new_empty();
++    source.create_blank_document_native().unwrap();
++    source.insert_text_native(0, 0, 0, "XY").unwrap();
++
++    let mut target = inline_table_doc();
++    let ctrl = table_control_index(&target);
++    target.insert_text_in_cell_native(0, 0, ctrl, 0, 0, 0, "ab").unwrap();
++    let result = target
++        .paste_foreign_document_in_cell_by_path_native(0, 0, &[(ctrl, 0, 0)], 1, foreign_from(&source))
++        .unwrap();
++    assert_eq!(cell_paragraph_texts(&target, 0), vec!["aXYb".to_string()]);
++    assert!(result.contains("\"charOffset\":3"), "붙인 뒤 캐럿은 3: {result}");
++}
++
++#[test]
++fn pasting_body_autotext_into_missing_cell_paragraph_fails_without_importing_styles() {
++    let mut source = DocumentCore::new_empty();
++    source.create_blank_document_native().unwrap();
++    source.insert_text_native(0, 0, 0, "X").unwrap();
++
++    let mut target = inline_table_doc();
++    let ctrl = table_control_index(&target);
++    let before = target.document().doc_info.char_shapes.len();
++    assert!(target
++        .paste_foreign_document_in_cell_by_path_native(0, 0, &[(ctrl, 0, 5)], 0, foreign_from(&source))
++        .is_err());
++    assert!(target.paste_foreign_document_in_cell_by_path_native(0, 0, &[], 0, foreign_from(&source)).is_err());
++    assert_eq!(target.document().doc_info.char_shapes.len(), before, "실패하면 서식표를 바꾸지 않는다");
++}

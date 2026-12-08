@@ -1,0 +1,49 @@
+diff --git a/rhwp-studio/src/view/canvaskit-renderer.ts b/rhwp-studio/src/view/canvaskit-renderer.ts
+index 25408bdd2..8ff53e251 100644
+--- a/rhwp-studio/src/view/canvaskit-renderer.ts
++++ b/rhwp-studio/src/view/canvaskit-renderer.ts
+@@ -2241,7 +2241,9 @@ export class CanvasKitLayerRenderer {
+           text: op.label,
+           baseline: op.fontSize ?? 10,
+           style: {
+-            fontFamily: 'sans-serif',
++            // 조판 부호 이름표는 문서 글꼴이 아니라 화면 표시다. 'sans-serif'는 준비 글꼴이 아니어서
++            // requirePreparedFontFamilies 앱에서 쪽 전체가 그려지지 않았다. 항상 준비된 기본 글꼴로 그린다.
++            fontFamily: this.defaultFontFamily ?? undefined,
+             fontSize: op.fontSize ?? 10,
+             color: op.color ?? '#cc3333',
+           },
+diff --git a/rhwp-studio/tests/canvaskit-control-label-font.test.ts b/rhwp-studio/tests/canvaskit-control-label-font.test.ts
+new file mode 100644
+index 000000000..f918894ba
+--- /dev/null
++++ b/rhwp-studio/tests/canvaskit-control-label-font.test.ts
+@@ -0,0 +1,28 @@
++import test, { before, after } from 'node:test';
++import assert from 'node:assert/strict';
++import { fileURLToPath } from 'node:url';
++import { createServer, type ViteDevServer } from 'vite';
++
++let vite: ViteDevServer;
++let prototype: Record<string, any>;
++before(async () => {
++  vite = await createServer({ root: fileURLToPath(new URL('..', import.meta.url)),
++    appType: 'custom', logLevel: 'silent', server: { middlewareMode: true } });
++  prototype = (await vite.ssrLoadModule('/src/view/canvaskit-renderer.ts')).CanvasKitLayerRenderer.prototype;
++});
++after(async () => { await vite?.close(); });
++
++const label = { type: 'controlLabel', bbox: { x: 0, y: 0, width: 20, height: 10 }, label: '[표]' };
++for (const [name, defaultFontFamily, expected] of [
++  ['이름표는 준비된 기본 글꼴로 그린다', 'Noto Sans KR', 'Noto Sans KR'],
++  ['기본 글꼴 이름이 없으면 글꼴을 요청하지 않는다', null, undefined],
++] as const) test(name, () => {
++  const runs: any[] = [];
++  const renderer = Object.create(prototype);
++  Object.assign(renderer, { defaultFontFamily, renderTextRun: (_canvas: unknown, op: unknown) => runs.push(op) });
++  renderer.renderOp({}, label, {});
++  assert.equal(runs.length, 1);
++  assert.equal(runs[0].text, '[표]');
++  assert.equal(runs[0].style.fontFamily, expected);
++  assert.notEqual(runs[0].style.fontFamily, 'sans-serif');
++});

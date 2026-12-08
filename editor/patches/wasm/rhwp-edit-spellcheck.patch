@@ -1,0 +1,200 @@
+diff --git a/src/document_core/queries/search_query.rs b/src/document_core/queries/search_query.rs
+index d20d3bc5..1336d715 100644
+--- a/src/document_core/queries/search_query.rs
++++ b/src/document_core/queries/search_query.rs
+@@ -173,7 +173,7 @@ fn push_container_hits(
+     matcher: Matcher<'_>,
+     results: &mut Vec<SearchHit>,
+ ) {
+-    for (offset, length) in find_in_text(&container.text, query, case_sensitive) {
++    for (offset, length) in matcher(&container.text, &container.char_offsets) {
+         results.push(SearchHit {
+             sec: sec_idx,
+             para: para_idx,
+@@ -189,7 +189,7 @@ fn push_container_hits(
+     // 별도 equation_control 로 표시해 커서 이동 대상에서는 제외한다.
+     for (equation_index, control) in container.controls.iter().enumerate() {
+         if let Control::Equation(equation) = control {
+-            for (offset, length) in find_in_text(&equation.script, query, case_sensitive) {
++            for (offset, length) in matcher(&equation.script, &[]) {
+                 results.push(SearchHit {
+                     sec: sec_idx,
+                     para: para_idx,
+@@ -293,12 +293,7 @@ fn search_nested_controls(
+ 
+ /// 문서 전체를 순회하며 query와 일치하는 모든 위치를 반환
+ fn search_all(doc: &DocumentCore, query: &str, case_sensitive: bool) -> Vec<SearchHit> {
+-    let qlen = query.chars().count();
+-        find_in_text(text, query, case_sensitive)
+-            .into_iter()
+-            .map(|offset| (offset, qlen))
+-            .collect()
+-    };
++    let matcher = |text: &str, _: &[u32]| -> Vec<(usize, usize)> { find_in_text(text, query, case_sensitive) };
+     search_all_with(doc, &matcher)
+ }
+ 
+@@ -306,6 +301,19 @@ fn search_all(doc: &DocumentCore, query: &str, case_sensitive: bool) -> Vec<Sear
+ ///
+ /// [docwork] 개인 정보 찾아서 보호가 같은 순회(본문·표 셀·글상자·중첩 표)를 쓰도록
+ /// 검색어 대신 규칙을 받는다 — 순회를 둘로 두면 "찾는 곳"이 서로 어긋난다.
++type Matcher<'a> = &'a dyn Fn(&str, &[u32]) -> Vec<(usize, usize)>;
++
++fn control_gaps(text: &str, offsets: &[u32]) -> Vec<usize> {
++    let mut gaps = Vec::new();
++    let mut expected = 0u32;
++    for (i, (ch, &off)) in text.chars().zip(offsets).enumerate() {
++        if off > expected && i > 0 {
++            gaps.push(i);
++        }
++        expected = off + ch.len_utf16() as u32;
++    }
++    gaps
++}
+ 
+ /// 문서 전체를 순회하며 `matcher` 가 찾은 모든 위치를 문서 순서로 반환한다.
+ fn search_all_with(doc: &DocumentCore, matcher: Matcher<'_>) -> Vec<SearchHit> {
+@@ -343,6 +351,7 @@ fn search_all_with(doc: &DocumentCore, matcher: Matcher<'_>) -> Vec<SearchHit> {
+ /// 본문·표 셀·글상자에서 문서 순서로 찾는다(수식 스크립트 제외). 종류는 `pii_scan::detect_editor_spans`.
+ fn personal_info_hits(doc: &DocumentCore, kinds: &[&str], custom: &str) -> Vec<(SearchHit, &'static str)> {
+     let found_kinds = std::cell::RefCell::new(Vec::new());
++    let matcher = |text: &str, _: &[u32]| -> Vec<(usize, usize)> {
+         let spans = crate::document_core::queries::pii_scan::detect_editor_spans(text, kinds, custom);
+         found_kinds.borrow_mut().extend(spans.iter().map(|&(k, _, _)| k));
+         spans.into_iter().map(|(_, s, l)| (s, l)).collect()
+@@ -355,6 +364,34 @@ fn personal_info_hits(doc: &DocumentCore, kinds: &[&str], custom: &str) -> Vec<(
+ }
+ 
+ impl DocumentCore {
++    pub fn spell_targets_native(&self) -> Result<String, HwpError> {
++        let texts = std::cell::RefCell::new(Vec::new());
++        let matcher = |text: &str, offsets: &[u32]| -> Vec<(usize, usize)> {
++            texts.borrow_mut().push((text.to_string(), control_gaps(text, offsets)));
++            vec![(0, text.chars().count())]
++        };
++        let hits = search_all_with(self, &matcher);
++        let parts: Vec<String> = hits
++            .iter()
++            .zip(texts.into_inner())
++            .filter(|(h, (t, _))| h.equation_control.is_none() && !t.trim().is_empty())
++            .map(|(h, (t, gaps))| {
++                let cell_ctx = h.cell_context.as_ref().map(format_cell_context).unwrap_or_default();
++                let gaps = if gaps.is_empty() { String::new() } else { format!(",\"gaps\":{:?}", gaps) };
++                format!(
++                    "{{\"sec\":{},\"para\":{},\"isTextBox\":{},\"text\":{}{}{}}}",
++                    h.sec,
++                    h.para,
++                    h.is_text_box,
++                    serde_json::to_string(&t).unwrap_or_else(|_| "\"\"".into()),
++                    gaps,
++                    cell_ctx
++                )
++            })
++            .collect();
++        Ok(format!("[{}]", parts.join(",")))
++    }
++
+     /// [docwork] 개인 정보 찾기. `kinds_csv` 는 `ssn,phone,…`. 반환은 `searchAllText` 와 같은
+     /// 주소 JSON 에 `kind` 를 더한 배열이다.
+     pub fn find_personal_info_native(&self, kinds_csv: &str, custom: &str) -> Result<String, HwpError> {
+@@ -1000,6 +1037,79 @@ fn format_search_hit(hit: &SearchHit, wrapped: bool, total_match_count: usize) -
+ mod tests {
+     use super::*;
+ 
++    fn stored_search_paragraph(text: &str, width_hwp: i32) -> crate::model::paragraph::Paragraph {
++        crate::model::paragraph::Paragraph {
++            text: text.to_string(),
++            char_offsets: (0..text.chars().count() as u32).collect(),
++            char_count: text.chars().count() as u32 + 1,
++            char_shapes: vec![crate::model::paragraph::CharShapeRef {
++                start_pos: 0,
++                char_shape_id: 0,
++            }],
++            line_segs: vec![crate::model::paragraph::LineSeg {
++                text_start: 0,
++                line_height: 1_000,
++                text_height: 900,
++                baseline_distance: 800,
++                segment_width: width_hwp,
++                tag: crate::model::paragraph::LineSeg::TAG_SINGLE_SEGMENT_LINE,
++                ..Default::default()
++            }],
++            ..Default::default()
++        }
++    }
++
++    fn core_with_search_section(paragraph: crate::model::paragraph::Paragraph) -> DocumentCore {
++        let mut core = DocumentCore::new_empty();
++        core.document.sections = vec![crate::model::document::Section {
++            section_def: crate::model::document::SectionDef {
++                page_def: crate::model::page::PageDef {
++                    width: 10_000,
++                    height: 84_188,
++                    margin_left: 0,
++                    margin_right: 0,
++                    margin_top: 0,
++                    margin_bottom: 0,
++                    margin_header: 0,
++                    margin_footer: 0,
++                    margin_gutter: 0,
++                    ..Default::default()
++                },
++                ..Default::default()
++            },
++            paragraphs: vec![paragraph],
++            ..Default::default()
++        }];
++        core.composed = vec![Vec::new()];
++        core.dirty_sections = vec![true];
++        core.dirty_paragraphs = vec![None];
++        core
++    }
++
++    #[test]
++    fn spell_targets_lists_body_text_with_address() {
++        let core = core_with_search_section(stored_search_paragraph("되요 \"따옴\"", 10_000));
++        let json = core.spell_targets_native().unwrap();
++        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
++        assert_eq!(v[0]["sec"], 0);
++        assert_eq!(v[0]["para"], 0);
++        assert_eq!(v[0]["text"], "되요 \"따옴\"");
++        assert!(v[0].get("cellContext").is_none());
++        assert!(v[0].get("gaps").is_none());
++        let mut eq = stored_search_paragraph("점 를", 10_000);
++        eq.char_offsets = vec![0, 1, 10];
++        let v: serde_json::Value =
++            serde_json::from_str(&core_with_search_section(eq).spell_targets_native().unwrap()).unwrap();
++        assert_eq!(v[0]["gaps"], serde_json::json!([2]));
++        let mut first = stored_search_paragraph("부억", 10_000);
++        first.char_offsets = vec![16, 17];
++        let v: serde_json::Value =
++            serde_json::from_str(&core_with_search_section(first).spell_targets_native().unwrap()).unwrap();
++        assert!(v[0].get("gaps").is_none());
++        let empty = core_with_search_section(stored_search_paragraph("  ", 10_000));
++        assert_eq!(empty.spell_targets_native().unwrap(), "[]");
++    }
++
+     #[test]
+     fn find_in_text_case_sensitive() {
+         assert_eq!(find_in_text("hello world", "world", true), vec![(6, 5)]);
+@@ -1038,3 +1148,4 @@ mod tests {
+         assert_eq!(find_in_text("가나가나", "가나", true), vec![(0, 2), (2, 2)]);
+     }
+ }
++
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index b3b83a94..854263d1 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -6874,6 +6874,11 @@ impl HwpDocument {
+         crate::document_core::DocumentCore::mail_merge_records_from_document(data).map_err(|e| e.into())
+     }
+ 
++    #[wasm_bindgen(js_name = spellTargets)]
++    pub fn spell_targets(&self) -> Result<String, JsValue> {
++        self.core.spell_targets_native().map_err(|e| e.into())
++    }
++
+     /// [docwork] 한글 2022 개인 정보 찾기 — `kinds` 는 `ssn,foreigner,phone,email,account,card,ip,birth`.
+     #[wasm_bindgen(js_name = findPersonalInfo)]
+     pub fn find_personal_info(&self, kinds: &str, custom: &str) -> Result<String, JsValue> {

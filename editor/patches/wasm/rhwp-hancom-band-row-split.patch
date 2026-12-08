@@ -1,0 +1,191 @@
+diff --git a/src/renderer/layout/integration_tests.rs b/src/renderer/layout/integration_tests.rs
+index e3652f44..b309f25a 100644
+--- a/src/renderer/layout/integration_tests.rs
++++ b/src/renderer/layout/integration_tests.rs
+@@ -1157,6 +1157,81 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn docwork_rowbreak_single_line_band_row_splits_at_page_end() {
++        use crate::document_core::DocumentCore;
++        fn build(heights: &[u32]) -> DocumentCore {
++            let mut doc = DocumentCore::new_empty();
++            doc.create_blank_document_native().unwrap();
++            let pd = &mut doc.document.sections[0].section_def.page_def;
++            pd.landscape = true;
++            (pd.margin_left, pd.margin_right, pd.margin_top, pd.margin_bottom) = (5669, 5669, 2834, 2834);
++            (pd.margin_header, pd.margin_footer) = (4252, 4252);
++            let made: serde_json::Value =
++                serde_json::from_str(&doc.create_table_native(0, 0, 0, heights.len() as u16, 3).unwrap()).unwrap();
++            let (pi, ci) = (made["paraIdx"].as_u64().unwrap() as usize, made["controlIdx"].as_u64().unwrap() as usize);
++            for (row, h) in heights.iter().enumerate() {
++                for col in 0..3 {
++                    doc.set_cell_properties_native(0, pi, ci, row * 3 + col, &format!(r#"{{"height":{h}}}"#))
++                        .unwrap();
++                }
++            }
++            doc.set_table_properties_native(0, pi, ci, r#"{"pageBreak":2}"#).unwrap();
++            let stored = |p: &mut crate::model::paragraph::Paragraph| {
++                for seg in p.line_segs.iter_mut() {
++                    seg.tag &= !crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY;
++                }
++            };
++            for para in doc.document.sections[0].paragraphs.iter_mut() {
++                stored(para);
++                for c in para.controls.iter_mut() {
++                    if let crate::model::control::Control::Table(t) = c {
++                        t.cells.iter_mut().flat_map(|cell| cell.paragraphs.iter_mut()).for_each(stored);
++                    }
++                }
++            }
++            DocumentCore::from_bytes(&doc.export_hwpx_native().unwrap()).unwrap()
++        }
++        fn cells(doc: &DocumentCore) -> Vec<(usize, u16, f64, f64)> {
++            fn walk(node: &RenderNode, page: usize, out: &mut Vec<(usize, u16, f64, f64)>) {
++                if let RenderNodeType::TableCell(tc) = &node.node_type {
++                    if tc.col == 0 {
++                        out.push((page, tc.row, node.bbox.y, node.bbox.height));
++                    }
++                }
++                for child in &node.children {
++                    walk(child, page, out);
++                }
++            }
++            let mut out = Vec::new();
++            for page in 0..doc.page_count() {
++                walk(&doc.build_page_render_tree(page).unwrap().root, page as usize, &mut out);
++            }
++            out
++        }
++        let hu = |px: f64| (px * 75.0).round() as i64;
++        let doc = build(&[40000, 20000, 20000, 20000, 20000, 8300, 20000, 10000]);
++        let got = cells(&doc);
++        let pd = &doc.document.sections[0].section_def.page_def;
++        let body_bottom = crate::renderer::hwpunit_to_px((pd.width - pd.margin_bottom - pd.margin_footer) as i32, 96.0);
++        let outer_bottom = doc.document.sections[0].paragraphs.iter().find_map(|p| {
++            p.controls.iter().find_map(|c| match c {
++                crate::model::control::Control::Table(t) => Some(t.outer_margin_bottom as i32),
++                _ => None,
++            })
++        });
++        let cut_bottom = body_bottom - crate::renderer::hwpunit_to_px(outer_bottom.unwrap() + 100, 96.0);
++        for &(page, row, y, h) in &got {
++            assert!(y + h <= body_bottom + 0.5, "{page}쪽 {row}행이 본문 아래로 넘침: {got:?}");
++        }
++        let row3: Vec<_> = got.iter().filter(|c| c.1 == 3).collect();
++        assert_eq!(row3.iter().map(|c| c.0).collect::<Vec<_>>(), vec![1, 2], "{got:?}");
++        assert!((row3[0].2 + row3[0].3 - cut_bottom).abs() <= 0.5, "2쪽 조각 아래 끝: {got:?}");
++        assert!((hu(row3[0].3 + row3[1].3) - 20000).abs() <= 2, "3행 조각 합 = 선언 높이: {got:?}");
++        let row6: Vec<_> = got.iter().filter(|c| c.1 == 6).collect();
++        assert_eq!(row6.iter().map(|c| (c.0, hu(c.3))).collect::<Vec<_>>(), vec![(3, 20000)], "{got:?}");
++    }
++
+     /// [docwork] 한글 2022 쪽 끝 단독 자리차지 표(요청 U1, 검증 문서 5.60): 쪽나눔 없음·문단 기준 세로 0 표.
+     /// flowWithText=0이면 표는 앵커 쪽에 남아 본문 아래로 넘치고, =1이면 앵커 + 바깥 여백 포함 높이 4,412가
+     /// 본문 안(같으면 들어감)일 때만 그 쪽이며 아니면 표만 다음 쪽으로 가고 뒤 문단이 이 쪽을 채운다.
+diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
+index c7f1d2e8..0acc1a6e 100644
+--- a/src/renderer/layout/table_layout.rs
++++ b/src/renderer/layout/table_layout.rs
+@@ -29520,6 +29520,32 @@ impl LayoutEngine {
+             .reduce(f64::max)
+     }
+ 
++    pub(crate) fn single_line_band_row_need(
++        &self,
++        table: &crate::model::table::Table,
++        row: usize,
++        row_total: f64,
++    ) -> Option<f64> {
++        let cells: Vec<_> = table.cells.iter().filter(|cell| cell.row as usize == row).collect();
++        if cells.is_empty() {
++            return None;
++        }
++        let (mut need, mut content, mut declared) = (0.0f64, 0.0f64, 0.0f64);
++        for cell in cells {
++            let [paragraph] = cell.paragraphs.as_slice() else { return None };
++            let [line] = paragraph.line_segs.as_slice() else { return None };
++            if cell.row_span != 1 || !paragraph.controls.is_empty() || cell.height >= 0x8000_0000 {
++                return None;
++            }
++            let (_, _, pad_top, pad_bottom) = self.resolve_cell_padding(cell, table);
++            let line_h = hwpunit_to_px(line.line_height, self.dpi);
++            content = content.max(pad_top + pad_bottom + line_h);
++            need = need.max(pad_top + pad_bottom + line_h + hwpunit_to_px(line.line_spacing, self.dpi));
++            declared = declared.max(hwpunit_to_px(cell.height as i32, self.dpi));
++        }
++        (row_total > content + 0.5 && row_total <= declared + 0.5).then_some(need)
++    }
++
+     /// 분할 행의 컷 범위에 속하는 내용과 셀 패딩의 높이. 온전한 행은 선언 높이도 보존한다.
+     pub(crate) fn row_cut_content_height(
+         &self,
+diff --git a/src/renderer/layout/table_partial.rs b/src/renderer/layout/table_partial.rs
+index 7d72aea0..0480f4f1 100644
+--- a/src/renderer/layout/table_partial.rs
++++ b/src/renderer/layout/table_partial.rs
+@@ -8071,6 +8071,13 @@ impl LayoutEngine {
+             //
+             // 내용이 상한보다 먼저 끝나는 조각(issue7336 p3·p4)은 이 값이 0 이라 접지 않는다.
+             let cap_fold = page_cap_fold;
++            if end_row_height_override.is_some()
++                && self
++                    .single_line_band_row_need(table, fold_row, resolved_row_heights[fold_row])
++                    .is_some()
++            {
++                trail = 0.0;
++            }
+             // 두 사유(줄간격 · 쪽 상한) 중 **큰 쪽**만큼 접되, 실제로 남은 여분을 넘지 않는다.
+             let fold = trail.max(cap_fold).min(fold_slack).max(0.0);
+             if fold > 0.5 && partial_table_height > fold + 1.0 {
+diff --git a/src/renderer/typeset/table/scan/runner/row_step.rs b/src/renderer/typeset/table/scan/runner/row_step.rs
+index 12999b91..ecd6cbb5 100644
+--- a/src/renderer/typeset/table/scan/runner/row_step.rs
++++ b/src/renderer/typeset/table/scan/runner/row_step.rs
+@@ -563,6 +563,45 @@ impl TypesetEngine {
+                 consumed += cs_before + physical;
+                 return false;
+             }
++            if is_continuation
++                && r > cursor_row
++                && r + 1 < row_count
++                && can_intra_split
++                && !rowspan_touched[r]
++                && !strict_painted_bottom_fit
++                && mt.allows_row_break_split()
++                && !mt.is_row_splittable(r)
++            {
++                if let Some(first_line_need) =
++                    layout_engine.single_line_band_row_need(table, r, row_total)
++                {
++                    let limit = v.avail_for_rows - v.unreserved_outer_bottom;
++                    let rest = limit - consumed - cs_before;
++                    if row_total <= rest + 0.5 {
++                        consumed += cs_before + row_total;
++                        r += 1;
++                        end_row = r;
++                        return true;
++                    }
++                    let rest = rest
++                        - crate::renderer::hwpunit_to_px(
++                            crate::renderer::float_placement::SINGLE_CELL_PAGE_FRAGMENT_BOTTOM_INSET_HU,
++                            self.dpi,
++                        );
++                    if first_line_need <= rest + 0.5 {
++                        let table::scan::row::RowBandProbe { probe, .. } =
++                            row_query.probe_band(row_start_cut, rest);
++                        consumed += cs_before + rest;
++                        end_row = r + 1;
++                        end_row_height_override = Some(rest);
++                        split_end_cut = probe.end_cut;
++                        split_end_limit = rest;
++                        return false;
++                    }
++                    end_row = r;
++                    return false;
++                }
++            }
+             if whole_row_fits {
+                 // 행 전체가 예산 안에 들어감.
+                 bleed_absorbed_row_height = None;

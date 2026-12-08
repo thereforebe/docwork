@@ -1,0 +1,223 @@
+name: CI
+# 모든 작업은 GitHub 호스팅 실행기에서 돈다(공개 저장소라 표준 실행기는 무료). self-hosted 실행기는 쓰지 않는다:
+# 공개 저장소의 포크 PR이 그 기기에서 코드를 실행할 수 있기 때문이다.
+# 문서만 바뀐 PR·push는 `changes` 작업이 code=false를 내고 나머지 작업은 job if로 건너뛴다. 경로 필터(paths-ignore)를 쓰면
+# 필수 검사 `test`가 보고되지 않아 PR이 병합 대기에 갇히지만, if로 건너뛴 작업은 성공으로 보고된다.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # 문서(md·LICENSE·docs/)만 바뀌었으면 code=false. 비교 기준이 없으면(수동 실행, 새 브랜치 첫 push) 모두 시험한다.
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          case "$EVENT" in pull_request) base=$PR_BASE ;; push) base=$BEFORE ;; *) base= ;; esac
+          code=true
+          if [ -n "$base" ] && ! echo "$base" | grep -qE '^0+$' && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            files=$(git diff --name-only "$base...$GITHUB_SHA")
+            printf '%s\n' "$files"
+            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '(\.md$|^LICENSE$|^docs/)'; then code=false; fi
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
+  test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    # Rust 회귀는 `rust` 작업으로 떼어 동시에 돈다(둘이 한 작업일 때 46153973313: 56분, WASM 빌드 뒤 Rust 시험이 줄을 섰다).
+    timeout-minutes: 90
+    env:
+      CACHE_FROM: --cache-from type=gha,scope=nas --cache-from type=gha,scope=native --cache-from type=gha,scope=rust --cache-from type=gha,scope=runtime
+    steps:
+      # Rust 통합 검사 컴파일이 기본 runner 디스크(약 14GB 여유)를 넘긴다.
+      - name: Free runner disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Check document tracking
+        run: python tools/audit_git_documents.py
+      - name: Install docanalyzer
+        run: pip install -c src/constraints.txt -e ".[dev,web,web-test]"
+      - name: Offline tests
+        run: pytest -q
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+      - name: Editor manifest and host tests
+        run: node --test editor/tests/*.test.mjs web/scripts/*.test.mjs apps/ipad/Checks/scripts.test.mjs
+      # Docker 단계를 GitHub Actions 캐시로 재사용한다. 입력(패치·고정 커밋·스크립트)이 그대로인 단계는
+      # 다시 실행하지 않는다(cargo target은 BuildKit 캐시 마운트라 호스트 실행기에서는 매번 비어 있다). Studio 패치 목록만 바뀐 lock은
+      # WASM 입력이 같아 WASM·Rust 층을 그대로 쓴다(Dockerfile wasm-lock 단계).
+      # 범위(nas·native·rust·runtime)는 editor/cli.mjs의 cacheArgs와 같다.
+      - uses: docker/setup-buildx-action@v3
+        id: buildx
+      - uses: crazy-max/ghaction-github-runtime@v3
+      # docker build는 기본(docker 드라이버) 빌더를 쓰며 그 빌더는 캐시를 내보내지 못한다.
+      - run: echo "BUILDX_BUILDER=${{ steps.buildx.outputs.name }}" >> "$GITHUB_ENV"
+      - name: Build and verify NAS editor profile
+        env:
+          DOCWORK_DOCKER_CACHE: gha
+        run: npm run editor:nas
+      # 같은 실행에서 WASM을 새로 빌드하면 cargo 캐시 마운트를 이어 써 10초 안팎이지만, WASM 층이 캐시에서 맞은
+      # 실행은 마운트가 비어 rhwp를 다시 컴파일한다(41373634231: 271초). 이 단계 층도 캐시에 남긴다.
+      - name: Studio Node WASM regression tests
+        run: docker build --target studio-node-tests $CACHE_FROM --cache-from type=gha,scope=studio --cache-to type=gha,mode=max,scope=studio .
+      - name: NAS runtime image and synthetic save smoke
+        run: |
+          docker build --target runtime $CACHE_FROM --cache-to type=gha,mode=max,scope=runtime --load -t docwork-web:ci .
+          python checks/nas-smoke.py docwork-web:ci
+      - name: PowerShell syntax
+        shell: pwsh
+        run: |
+          $fail = $false
+          foreach ($f in (git ls-files '*.ps1')) {
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$null, [ref]$errors)
+            if ($errors.Count) { $errors; $fail = $true }
+          }
+          if ($fail) { exit 1 }
+      - name: Check instruction stub and PowerShell BOM
+        run: |
+          python - <<'PY'
+          import pathlib, subprocess
+          assert pathlib.Path('CLAUDE.md').read_text().strip() == '@AGENTS.md', 'CLAUDE.md는 @AGENTS.md 한 줄만 둔다. 지침 본문은 AGENTS.md에 쓴다'
+          for f in subprocess.check_output(['git', 'ls-files', '*.ps1']).decode().splitlines():
+              data = pathlib.Path(f).read_bytes()
+              assert data.startswith(b'\xef\xbb\xbf') or all(b < 128 for b in data), f + ': 한글이 든 .ps1은 UTF-8 BOM으로 저장한다. BOM이 없으면 PowerShell 5.1이 한글을 깨뜨린다'
+          PY
+
+  # Rust 회귀(lib·통합)는 Dockerfile `rhwp-source`(패치 적용 원본)에서 갈라져 `test`의 WASM release 빌드를 기다리지 않는다.
+  rust:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CACHE_FROM: --cache-from type=gha,scope=nas --cache-from type=gha,scope=rust
+    steps:
+      # Rust 통합 검사 컴파일이 기본 runner 디스크(약 14GB 여유)를 넘긴다.
+      - name: Free runner disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+        id: buildx
+      - uses: crazy-max/ghaction-github-runtime@v3
+      - run: echo "BUILDX_BUILDER=${{ steps.buildx.outputs.name }}" >> "$GITHUB_ENV"
+      - name: Rust regression tests
+        run: docker build --target rust-tests $CACHE_FROM --cache-to type=gha,mode=max,scope=rust .
+
+  # clippy(-D warnings)는 원본 rhwp CI와 같은 세 명령이다(editor/rust-lint.mjs). target 캐시를 따로 쓰므로 `rust`와 같은 실행기 디스크에 두지 않고 나란히 돈다.
+  rust-lint:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CACHE_FROM: --cache-from type=gha,scope=nas --cache-from type=gha,scope=rust
+    steps:
+      - name: Free runner disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+        id: buildx
+      - uses: crazy-max/ghaction-github-runtime@v3
+      - run: echo "BUILDX_BUILDER=${{ steps.buildx.outputs.name }}" >> "$GITHUB_ENV"
+      - name: Clippy
+        run: docker build --target rust-lint $CACHE_FROM .
+
+  # native 프로필(두 앱 자원)은 Docker가 있는 ubuntu에서 빌드한다. 호스팅 macOS 실행기에는 Docker가 없다.
+  native:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Free runner disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+      - uses: docker/setup-buildx-action@v3
+        id: buildx
+      - uses: crazy-max/ghaction-github-runtime@v3
+      - run: echo "BUILDX_BUILDER=${{ steps.buildx.outputs.name }}" >> "$GITHUB_ENV"
+      - name: Build and prepare native editor profile
+        env:
+          DOCWORK_DOCKER_CACHE: gha
+        run: |
+          npm run editor:native
+          npm run prepare:native
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-assets
+          include-hidden-files: true
+          retention-days: 3
+          path: |
+            .generated/native
+            .generated/editor/native
+            apps/macos/static
+            apps/ipad/web
+
+  # macOS 앱 규칙과 화면 점검(Electron)은 호스팅 macOS 실행기에서 `native` 작업의 자원으로 돈다.
+  macos:
+    needs: native
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-assets
+      - name: Native Node rules
+        run: npm test --prefix apps/macos
+      # 화면 점검(Electron)은 verify:local에만 있어 2026-11-05~10 동안 저장 계약 점검이 깨진 채 지나갔다. 목록은 editor/cli.mjs의
+      # verify-local과 같게 유지한다. 저장 계약 점검은 저장본을 docanalyzer 파서로 다시 읽으므로 Python이 필요하다.
+      - name: Install app check tools
+        run: |
+          npm ci --prefix apps/macos
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet .
+          echo "DOCWORK_PYTHON=$RUNNER_TEMP/venv/bin/python" >> "$GITHUB_ENV"
+      - name: App screen checks (Electron)
+        run: |
+          cd apps/macos
+          for f in window-check menu-save-check error-panel-check edit-check; do npx electron "scripts/$f.cjs"; done
+          cd ../ipad
+          for f in harness-electron ios-input-electron save-contract-electron; do ../macos/node_modules/.bin/electron "Checks/$f.cjs"; done

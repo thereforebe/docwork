@@ -1,0 +1,68 @@
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index 6213d139..1aaa8d7c 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -4035,10 +4035,6 @@ pub struct LayoutEngine {
+     /// `cell_units_uncached` 안에서 계산되어 52,694 셀 표에서 O(셀²)(≈28억) 로 폭증했다.
+     /// `cell_units_cache` 와 동일 조판 경계에서 clear 한다.
+     table_nested_text_flag_cache: std::cell::RefCell<std::collections::HashMap<usize, bool>>,
+-    /// 중첩 표 본체 높이 — (표 주소, 스타일 주소) 키. `cell_units_cache` 와 같은 경계에서
+-    /// 비우고, 셀 편집 무효화 때는 통째로 비운다.
+-    nested_table_body_height_cache:
+-        std::cell::RefCell<std::collections::HashMap<(usize, usize), f64>>,
+     table_row_index_cache: table_rows::TableRowIndexCache,
+     /// 셀 안에 든 표(중첩 표)의 포인터. 저장 쪽 되감김 줄간격 트림은 쪽 프레임을 소유하는
+     /// 바깥 표에만 쓴다. `cell_units_cache` 와 동일 조판 경계에서 clear 한다.
+@@ -4235,9 +4231,6 @@ impl LayoutEngine {
+             nested_table_ptrs: std::cell::RefCell::new(std::collections::HashSet::new()),
+             stored_frame_row_plans: std::cell::RefCell::new(std::collections::HashMap::new()),
+             table_nested_text_flag_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
+-            nested_table_body_height_cache: std::cell::RefCell::new(
+-                std::collections::HashMap::new(),
+-            ),
+             table_row_index_cache: Default::default(),
+             cursor_probe_block_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
+             single_line_overflow_cache: Default::default(),
+@@ -4254,7 +4247,6 @@ impl LayoutEngine {
+         self.nested_table_ptrs.borrow_mut().clear();
+         self.stored_frame_row_plans.borrow_mut().clear();
+         self.table_nested_text_flag_cache.borrow_mut().clear();
+-        self.nested_table_body_height_cache.borrow_mut().clear();
+         self.table_row_index_cache.clear();
+         self.cursor_probe_block_cache.borrow_mut().clear();
+         self.single_line_overflow_cache.clear();
+diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
+index 0acc1a6e..53b653e6 100644
+--- a/src/renderer/layout/table_layout.rs
++++ b/src/renderer/layout/table_layout.rs
+@@ -12359,20 +12359,7 @@ impl LayoutEngine {
+         table: &crate::model::table::Table,
+         styles: &ResolvedStyleSet,
+     ) -> f64 {
+-        // 같은 중첩 표의 높이를 분할 판정마다 다시 묻는다. 행 높이 해석 전체를 다시
+-        // 하지 않도록 표 단위로 한 번만 계산한다(`cell_units_cache` 와 같은 수명).
+-        let key = (
+-            table as *const crate::model::table::Table as usize,
+-            styles as *const ResolvedStyleSet as usize,
+-        );
+-        if let Some(&height) = self.nested_table_body_height_cache.borrow().get(&key) {
+-            return height;
+-        }
+-        let height = self.nested_table_body_height_uncached(table, styles);
+-        self.nested_table_body_height_cache
+-            .borrow_mut()
+-            .insert(key, height);
+-        height
++        self.nested_table_body_height_uncached(table, styles)
+     }
+ 
+     fn nested_table_body_height_uncached(
+@@ -14975,8 +14962,6 @@ impl LayoutEngine {
+         local_after: bool,
+         unit_fingerprint_unchanged: bool,
+     ) {
+-        // 편집한 셀을 품은 중첩 표의 높이가 바뀔 수 있다. 어느 표인지 좁히지 않고 모두 버린다.
+-        self.nested_table_body_height_cache.borrow_mut().clear();
+         let edited_cell_key = edited_cell as *const crate::model::table::Cell as usize;
+         let owner_table_key = owner_table as *const crate::model::table::Table as usize;
+         let cached_owner_flag = self

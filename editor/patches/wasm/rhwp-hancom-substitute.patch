@@ -1,0 +1,616 @@
+diff --git a/src/paint/json.rs b/src/paint/json.rs
+index 48f2f53f..83aece6d 100644
+--- a/src/paint/json.rs
++++ b/src/paint/json.rs
+@@ -775,6 +775,11 @@ impl PaintOp {
+                         let list: Vec<String> = chars.iter().map(usize::to_string).collect();
+                         let _ = write!(buf, ",\"hancomBatangChars\":[{}]", list.join(","));
+                     }
++                    let hcr = crate::renderer::layout::hcr_batang_paint_chars(&run.text, &run.style);
++                    if !hcr.is_empty() {
++                        let list: Vec<String> = hcr.iter().map(usize::to_string).collect();
++                        let _ = write!(buf, ",\"hcrBatangChars\":[{}]", list.join(","));
++                    }
+                 }
+                 if let Some(display_text) = &display_text {
+                     buf.push_str(",\"displayPositions\":");
+diff --git a/src/renderer/canvas_text_font.rs b/src/renderer/canvas_text_font.rs
+index e2dbe116..aa39da3b 100644
+--- a/src/renderer/canvas_text_font.rs
++++ b/src/renderer/canvas_text_font.rs
+@@ -47,6 +47,13 @@ impl CanvasTextFont {
+         &self.descriptor
+     }
+ 
++    pub fn face_first_descriptor(&self, face: &str) -> String {
++        match self.descriptor.split_once("px ") {
++            Some((prefix, family)) => format!("{prefix}px \"{face}\", {family}"),
++            None => self.descriptor.clone(),
++        }
++    }
++
+     pub fn old_hangul_descriptor(&self) -> &str {
+         &self.old_hangul_descriptor
+     }
+diff --git a/src/renderer/docwork_glyph_widths.rs b/src/renderer/docwork_glyph_widths.rs
+index 85577025..8319392b 100644
+--- a/src/renderer/docwork_glyph_widths.rs
++++ b/src/renderer/docwork_glyph_widths.rs
+@@ -46,6 +46,11 @@ pub(crate) fn hft_has_bold_table(name: &str, italic: bool) -> bool {
+     hft_table(name, true, italic).is_some() || hft_table(name, true, false).is_some()
+ }
+ 
++pub(crate) fn hft_only_face(name: &str) -> bool {
++    hft_table(name.trim(), false, false).is_some()
++        && !crate::renderer::style_resolver::hancom2022_bundled_ttf_face(name)
++}
++
+ fn hft_table(name: &str, bold: bool, italic: bool) -> Option<(u16, u16, &'static [(u32, u16, u16)])> {
+     DOCWORK_HFT_WIDTHS
+         .binary_search_by(|(n, b, i, ..)| (*n, *b, *i).cmp(&(name, bold, italic)))
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index b5d85da3..bbb9f642 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -4115,7 +4115,7 @@ pub(crate) use text_measurement::{
+     char_width_decision, compute_char_positions, compute_glyph_fit_positions, estimate_text_width,
+     estimate_text_width_exact, estimate_text_width_unrounded,
+     estimate_text_width_unrounded_with_storage, extract_tab_leaders_with_extended,
+-    find_next_tab_stop, hancom_batang_paint_chars, hancom_regenerated_space_width, has_hft_bold_tracking, is_cjk_char,
++    find_next_tab_stop, hancom_batang_paint_chars, hcr_batang_paint_chars, hancom_regenerated_space_width, has_hft_bold_tracking, is_cjk_char,
+     is_halfwidth_cjk_quote, kopub_declared_space_em, kopub_space_advance_em,
+     resolved_letter_spacing, resolved_to_text_style, split_into_clusters,
+     trace_char_width_decisions, try_resolved_to_text_style, verified_source_projection_face,
+diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
+index db88adde..12038455 100644
+--- a/src/renderer/layout/text_measurement.rs
++++ b/src/renderer/layout/text_measurement.rs
+@@ -1775,6 +1775,39 @@ impl CharWidthDecision<'_> {
+         self.width_source == "docworkHancomBatangFallback"
+             || self.metric.as_ref().is_some_and(|m| m.requested_name == "Haansoft Batang")
+     }
++
++    pub(crate) fn hcr_batang_paint(&self) -> bool {
++        self.metric.as_ref().is_some_and(|m| m.requested_name == "HCR Batang")
++    }
++}
++
++fn hancom_substitute_face<'a>(root_slot: bool, style: &TextStyle, metric_family: &'a str, c: char) -> Option<&'a str> {
++    let cp = c as u32;
++    if !root_slot
++        || style.hft_drawn_face.is_some()
++        || style.font_metric_trusted
++        || style.glyph_fallback_advance_explicit
++        || cp < 0x250
++        || c.is_whitespace()
++        || c.is_control()
++        || ('\u{1100}'..='\u{11FF}').contains(&c)
++        || ('\u{3130}'..='\u{318F}').contains(&c)
++        || ('\u{AC00}'..='\u{D7A3}').contains(&c)
++        || !crate::renderer::docwork_glyph_widths::hft_only_face(css_primary_face(metric_family))
++    {
++        return None;
++    }
++    if let Some(found) = metric_family
++        .split(',')
++        .nth(1)
++        .map(|name| name.trim().trim_matches(['\'', '"']))
++        .filter(|name| !name.is_empty())
++        .and_then(|name| font_metrics_data::find_metric_decision(name, false, false))
++    {
++        return Some(found.metric.name);
++    }
++    let hanja = (0x4E00..=0x9FFF).contains(&cp) || (0x3400..=0x4DBF).contains(&cp) || (0xF900..=0xFAFF).contains(&cp);
++    Some(if hanja { "HCR Batang" } else { "Haansoft Batang" })
+ }
+ 
+ /// [docwork] CSS 글꼴 체인의 첫 이름이 휴먼명조인가.
+@@ -1787,7 +1820,7 @@ pub(crate) fn hancom_batang_paint_chars(text: &str, style: &TextStyle) -> Vec<us
+     let human = [&style.font_family, style.metric_font_family.as_ref().unwrap_or(&style.font_family)]
+         .iter()
+         .any(|f| f.contains("휴먼명조") || f.contains("HumanMyeongJo"));
+-    if !text.chars().any(|c| c == '`' || (human && (c as u32) < 0x250) || crate::renderer::docwork_glyph_widths::in_blocks(c)) {
++    if !text.chars().any(|c| c == '`' || (human && (c as u32) < 0x250) || crate::renderer::docwork_glyph_widths::in_blocks(c) || substitute_candidate(c)) {
+         return Vec::new();
+     }
+     trace_char_width_decisions(text, style)
+@@ -1798,6 +1831,23 @@ pub(crate) fn hancom_batang_paint_chars(text: &str, style: &TextStyle) -> Vec<us
+         .collect()
+ }
+ 
++fn substitute_candidate(c: char) -> bool {
++    let cp = c as u32;
++    cp >= 0x2E80 && !(0xAC00..=0xD7A3).contains(&cp) && !(0x3130..=0x318F).contains(&cp)
++}
++
++pub(crate) fn hcr_batang_paint_chars(text: &str, style: &TextStyle) -> Vec<usize> {
++    if !text.chars().any(substitute_candidate) {
++        return Vec::new();
++    }
++    trace_char_width_decisions(text, style)
++        .iter()
++        .enumerate()
++        .filter(|(_, d)| d.hcr_batang_paint())
++        .map(|(i, _)| i)
++        .collect()
++}
++
+ /// 측정이 전각 글리프를 반각 advance 로 눌렀을 때의 `width_source`.
+ ///
+ /// 페인트(`forces_halfwidth_cjk_quote`)가 같은 판정을 되묻는 데 쓰므로 문자열
+@@ -2303,6 +2353,7 @@ fn char_width_decision_with_hft_tracking<'a>(
+         } else {
+             metric_family
+         };
++        let metric_family = hancom_substitute_face(latin.is_none(), style, metric_family, c).unwrap_or(metric_family);
+         let display_family = latin.map_or(&style.font_family, |l| &l.font_family);
+         let measured_family =
+             crate::renderer::legacy_font_advances::measurement_face(metric_family);
+@@ -2360,11 +2411,12 @@ fn char_width_decision_with_hft_tracking<'a>(
+         });
+         // [docwork] 한글 2022가 HFT(Type3)로 그리는 run 은 HFT 폭 표로 잰다(검증 문서 5.31). HWP3 변환본의
+         // HFT 한글 전용 face ASCII 반각(#7051)과 공백 규칙은 종전대로 둔다.
+         let hft_width = latin
+             .is_none()
+             .then_some(style.hft_drawn_face.as_deref())
+             .flatten()
+             .filter(|_| !(style.hft_hangul_face && c.is_ascii_graphic()))
++            .filter(|_| !('\u{0370}'..='\u{04FF}').contains(&c))
+             // 원본 PUA 글자를 표시용 Unicode로 바꾼 경우 HFT 표는 표시 글자의 폭이다. 원본 프로그램 폭을
+             // 확인한 글자(원본 반각 괘선 U+F080F → 표시 `─` 등, 원본 sample10 한컴 Print)는 그 폭을 쓴다.
+             .filter(|_| chars[i] == c || declared_original_em.is_none())
+@@ -2419,7 +2471,7 @@ fn char_width_decision_with_hft_tracking<'a>(
+                 latin.map_or(style.font_metric_trusted, |l| l.font_metric_trusted),
+                 latin.is_none() && style.hft_hangul_face,
+                 regular_bold_advance,
+-                latin.is_none() && style.font_rule_substituted,
++                latin.is_none() && (style.font_rule_substituted || style.hft_drawn_face.is_some()),
+             )
+         };
+         if hft_width.is_none() && original_glyph_em.is_none() && metric_character != c && embedded.width_px.is_some() {
+@@ -2888,6 +2940,7 @@ fn char_width_decision_with_hft_tracking<'a>(
+         // [docwork] HFT에 없는 보충 블록 글자를 한컴바탕 TrueType으로 대체해 잰 폭에도 추가분이 없다
+         // (요청 N1b 가는한 굵게 U+3200 등: 한/글 2022 2500u, 추가분을 더하면 2625u).
+         && width_source != "docworkHancomBatangFallback"
++        && !matches!(metric.as_ref().map(|m| m.requested_name), Some("Haansoft Batang" | "HCR Batang"))
+     {
+             if otf_advance.is_some() {
+                 // 합성 굵기는 실제 글꼴 폭을 바꾸지 않는다. 원본에 독립적으로
+@@ -3690,6 +3743,56 @@ mod tests {
+         assert_eq!(compute_char_positions("\u{00A0}", &s)[1], compute_char_positions("\u{00A0}", &plain)[1]);
+     }
+ 
++    #[test]
++    fn ttf_declared_hft_only_face_with_substitute_measures_hancom_batang() {
++        use crate::model::{document::DocInfo, style::{CharShape, Font, SubstFont}};
++        use crate::renderer::style_resolver::resolve_styles;
++        let units = |face: &str, c: char| {
++            let font = Font {
++                name: face.into(),
++                alt_type: 1,
++                subst_font: Some(SubstFont { face: "한컴바탕".into(), font_type: 1, ..Default::default() }),
++                ..Default::default()
++            };
++            let mut di = DocInfo::default();
++            di.font_faces = (0..7).map(|_| vec![font.clone()]).collect();
++            di.char_shapes = vec![CharShape { base_size: 1000, ..Default::default() }];
++            let style = resolved_to_text_style(&resolve_styles(&di, 96.0), 0, 5);
++            (trace_char_width_decisions(&c.to_string(), &style)[0].final_width_px * 75.0).round() as i64
++        };
++        assert_eq!(units("휴먼명조", 'Ω'), 724);
++        assert_eq!(units("HCI Poppy", '※'), 760);
++        assert_eq!(units("HCI Poppy", '「'), 1000);
++        let font = Font {
++            name: "휴먼명조".into(),
++            alt_type: 1,
++            subst_font: Some(SubstFont { face: "한컴바탕".into(), font_type: 1, ..Default::default() }),
++            ..Default::default()
++        };
++        let mut di = DocInfo::default();
++        di.font_faces = (0..7).map(|_| vec![font.clone()]).collect();
++        di.char_shapes = vec![CharShape { base_size: 1000, ..Default::default() }];
++        assert_eq!(hancom_batang_paint_chars("가Ω", &resolved_to_text_style(&resolve_styles(&di, 96.0), 0, 5)), [1]);
++        let mut explicit = TextStyle { source_font_is_ttf: true, ..Default::default() };
++        assert!(hancom_substitute_face(true, &explicit, "휴먼명조,한컴바탕", 'Ω').is_some());
++        explicit.glyph_fallback_advance_explicit = true;
++        assert_eq!(hancom_substitute_face(true, &explicit, "휴먼명조,한컴바탕", 'Ω'), None);
++        let batang = |face: &str, c: char| {
++            let font = Font {
++                name: face.into(),
++                alt_type: 1,
++                subst_font: Some(SubstFont { face: "바탕".into(), font_type: 1, ..Default::default() }),
++                ..Default::default()
++            };
++            let mut di = DocInfo::default();
++            di.font_faces = (0..7).map(|_| vec![font.clone()]).collect();
++            di.char_shapes = vec![CharShape { base_size: 1000, ..Default::default() }];
++            let style = resolved_to_text_style(&resolve_styles(&di, 96.0), 0, 5);
++            (trace_char_width_decisions(&c.to_string(), &style)[0].final_width_px * 75.0).round() as i64
++        };
++        assert_eq!(batang("명조", '―'), 688);
++    }
++
+     /// 요청 N1b(한/글 2022 PDF): 한글 슬롯이 HFT인 가는한 굵게에서 HFT에 없는 보충 블록 글자는 한컴바탕
+     /// TrueType 폭(100pt 2500u)이고 굵게 추가분이 없다. 같은 run 의 HFT 한글 `가`는 추가분이 그대로다.
+     #[test]
+@@ -3713,6 +3816,33 @@ mod tests {
+         assert_eq!(hancom_batang_paint_chars("가\u{3200}가", &style), [1]);
+     }
+ 
++    #[test]
++    fn hancom2022_substitutes_hft_only_face_glyphs_like_request_q2() {
++        use crate::model::{document::DocInfo, style::{CharShape, Font}};
++        use crate::renderer::style_resolver::resolve_styles;
++        let mut di = DocInfo::default();
++        di.font_faces = (0..7)
++            .map(|slot| vec![Font { name: "휴먼명조".into(), alt_type: if slot == 0 { 2 } else { 1 }, ..Default::default() }])
++            .collect();
++        di.char_shapes = vec![CharShape { base_size: 1000, bold: true, ..Default::default() }];
++        let styles = resolve_styles(&di, 96.0);
++        let hanja = resolved_to_text_style(&styles, 0, 2);
++        let kana = resolved_to_text_style(&styles, 0, 3);
++        let hangul = resolved_to_text_style(&styles, 0, 0);
++        let hu = |t: &str, st: &TextStyle| {
++            let d = &trace_char_width_decisions(t, st)[0];
++            ((d.final_width_px * 75.0).round() as i64, d.hancom_batang_paint(), d.hcr_batang_paint())
++        };
++        assert_eq!(hu("漢", &hanja), (1000, false, true));
++        assert_eq!(hcr_batang_paint_chars("漢", &hanja), [0]);
++        assert_eq!(hu("あ", &kana), (1000, true, false));
++        assert_eq!(hancom_batang_paint_chars("あ①", &kana), [0, 1]);
++        let (omega, batang, _) = hu("Ω", &hangul);
++        assert!(batang && (omega - 725).abs() <= 4, "Ω {omega}");
++        assert!(!hu("가", &hangul).1);
++        assert!(hcr_batang_paint_chars("가", &hangul).is_empty());
++    }
++
+     /// 폭을 한컴바탕으로 잰 글자만 그리기 표시를 받는다(휴먼명조 영문·HY 빈 `` ` ``·보충 블록 대체).
+     #[test]
+     fn hancom_batang_paint_marks_only_batang_measured_chars() {
+diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
+index c3ebf086..6d003043 100644
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -3945,6 +3945,32 @@ pub(crate) fn render_font_family_names_for_weight(font_family: &str, bold: bool)
+     families
+ }
+ 
++pub(crate) fn hancom_substitute_paint_faces(text: &str, style: &TextStyle) -> Vec<Option<&'static str>> {
++    let mut faces = vec![None; text.chars().count()];
++    for (list, face) in [
++        (layout::hcr_batang_paint_chars(text, style), "함초롬바탕"),
++        (layout::hancom_batang_paint_chars(text, style), "한컴바탕"),
++    ] {
++        for i in list {
++            if let Some(slot) = faces.get_mut(i) {
++                *slot = Some(face);
++            }
++        }
++    }
++    faces
++}
++
++pub(crate) fn drawn_substitute_faces(
++    faces: Vec<Option<&'static str>>,
++    raw: &str,
++    drawn: &str,
++) -> Vec<Option<&'static str>> {
++    if faces.iter().all(Option::is_none) || !raw.chars().filter(|&c| c != '\u{FFFC}').eq(drawn.chars()) {
++        return Vec::new();
++    }
++    raw.chars().zip(faces).filter(|(c, _)| *c != '\u{FFFC}').map(|(_, face)| face).collect()
++}
++
+ /// Canvas 2D 렌더용 인용 font-family 체인.
+ ///
+ /// [#3314] Canvas API가 요구하는 인용 형식을 유지하면서, 굵기 접미사 face
+diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
+index 66afe758..eb89476a 100644
+--- a/src/renderer/style_resolver.rs
++++ b/src/renderer/style_resolver.rs
+@@ -1005,7 +1005,11 @@ pub(crate) fn try_resolve_single_char_style<A: storage::Storage>(
+                     && decision
+                         .requested_face
+                         .as_deref()
+-                        .is_some_and(metric_widths_verified_face)),
++                        .is_some_and(metric_widths_verified_face)
++                    && !decision
++                        .requested_face
++                        .as_deref()
++                        .is_some_and(crate::renderer::docwork_glyph_widths::hft_only_face)),
+         );
+         font_families_glyph_fallback_advance_explicit.push(false);
+         font_families_hft_hangul
+diff --git a/src/renderer/svg.rs b/src/renderer/svg.rs
+index f2d75f21..08b862d1 100644
+--- a/src/renderer/svg.rs
++++ b/src/renderer/svg.rs
+@@ -190,6 +190,7 @@ pub struct SvgRenderer {
+     /// 직교 장치 선에만 raster 힌트를 전달한다. 그룹 변환을 벗어나면 이전 상태로 복원한다.
+     axis_stroke_hint_allowed: bool,
+     axis_stroke_hint_stack: Vec<bool>,
++    active_substitute_faces: Vec<Option<&'static str>>,
+ }
+ 
+ /// 디버그 오버레이용 문단 경계 정보
+@@ -285,6 +286,7 @@ impl SvgRenderer {
+             active_decoration_width: None,
+             axis_stroke_hint_allowed: true,
+             axis_stroke_hint_stack: Vec::new(),
++            active_substitute_faces: Vec::new(),
+         }
+     }
+ 
+@@ -923,6 +925,10 @@ impl SvgRenderer {
+                     // [#6451] 장식선은 레이아웃 폭을 따른다 — 작성기 자체 측정과
+                     // 어긋나면 run 경계마다 실틈이 남는다.
+                     self.active_decoration_width = Some(node.bbox.width);
++                    if run.display_text.is_none() {
++                        self.active_substitute_faces =
++                            super::hancom_substitute_paint_faces(&run.text, &run.style);
++                    }
+                     self.draw_text_positioned(
+                         run.metric_or_display_text(),
+                         node.bbox.x,
+@@ -932,6 +938,7 @@ impl SvgRenderer {
+                     );
+                     self.active_decoration_trim = 0;
+                     self.active_decoration_width = None;
++                    self.active_substitute_faces.clear();
+                 }
+                 if self.show_paragraph_marks || self.show_control_codes {
+                     // 조판부호 마커 TextRun은 공백 기호 표시 건너뛰기
+@@ -3461,6 +3468,7 @@ impl Renderer for SvgRenderer {
+         // 보이지 않게 처리. HWP/HWPX 의 inline 도형/표/그림 등 treat_as_char 컨트롤이
+         // paragraph text 자체에 U+FFFC 로 표현됨 — 도형 path 는 별도 emit 되므로 본
+         // placeholder character 는 시각적으로 invisible 해야 한다. 한컴 정답지 정합.
++        let raw = text;
+         let metric_source: String = text.chars().filter(|&c| c != '\u{FFFC}').collect();
+         let text = metric_source.as_str();
+         if text.is_empty() {
+@@ -3505,6 +3513,11 @@ impl Renderer for SvgRenderer {
+             super::render_font_family_chain_for_weight(&style.font_family, style.is_visually_bold())
+         };
+         let old_hangul_font_family = format!("'RHWP Old Hangul',{}", font_family);
++        let substitute_families: Vec<Option<String>> =
++            super::drawn_substitute_faces(std::mem::take(&mut self.active_substitute_faces), raw, text)
++                .into_iter()
++                .map(|face| face.map(|face| format!("'{face}',{font_family}")))
++                .collect();
+ 
+         // HFT와 TrueType의 장평 변환을 같은 스타일 계약에서 소비한다.
+         let (font_size, ratio) = style.ratio_draw_params(font_size);
+@@ -3570,7 +3583,7 @@ impl Renderer for SvgRenderer {
+                 .text_faces
+                 .select(&font_family, &glyph, style.is_visually_bold(), true)
+         };
+-        let attrs_for_cluster = |cluster_str: &str, fill: &str| {
++        let attrs_for_cluster = |char_idx: usize, cluster_str: &str, fill: &str| {
+             let glyph = pua_glyph::display(&source_coverage, cluster_str, style);
+             let measured_family =
+                 super::measured_glyph_supplier::family(style, cluster_str).map(|family| {
+@@ -3582,6 +3595,8 @@ impl Renderer for SvgRenderer {
+                 && super::contains_old_hangul_jamo(&glyph)
+             {
+                 &old_hangul_font_family
++            } else if let Some(Some(family)) = substitute_families.get(char_idx) {
++                family
+             } else {
+                 measured_family.as_ref().unwrap_or(&font_family)
+             };
+@@ -3740,7 +3755,7 @@ impl Renderer for SvgRenderer {
+                         script_advance_scale,
+                         ratio,
+                     );
+-                    let shadow_attrs = attrs_for_cluster(cluster_str, &shadow_color);
++                    let shadow_attrs = attrs_for_cluster(*char_idx, cluster_str, &shadow_color);
+                     let skew = italic_face(cluster_str)
+                         .filter(|face| !face.slanted)
+                         .map_or(0.0, |_| super::text_italic::SKEW_X);
+@@ -3849,7 +3864,7 @@ impl Renderer for SvgRenderer {
+                     } else {
+                         &color
+                     };
+-                    let attrs = attrs_for_cluster(cluster_str, fill);
++                    let attrs = attrs_for_cluster(*char_idx, cluster_str, fill);
+                     let outline = outline_attrs.as_deref().unwrap_or("");
+                     self.output.push_str(&format!(
+                         "<ellipse cx=\"{:.4}\" cy=\"{:.4}\" rx=\"{rx:.4}\" ry=\"{ry:.4}\" {attrs}{outline}/>\n",
+@@ -3927,8 +3942,8 @@ impl Renderer for SvgRenderer {
+                     ratio,
+                 );
+                 let common_attrs = match &outline_attrs {
+-                    Some(stroke) => attrs_for_cluster(cluster_str, "none") + stroke,
+-                    None => attrs_for_cluster(cluster_str, &color),
++                    Some(stroke) => attrs_for_cluster(*char_idx, cluster_str, "none") + stroke,
++                    None => attrs_for_cluster(*char_idx, cluster_str, &color),
+                 };
+                 let glyph_text = pua_glyph::display(&source_coverage, cluster_str, style);
+                 let skew = italic_face(cluster_str)
+diff --git a/src/renderer/svg/tests.rs b/src/renderer/svg/tests.rs
+index 88d70eba..12978925 100644
+--- a/src/renderer/svg/tests.rs
++++ b/src/renderer/svg/tests.rs
+@@ -1467,3 +1467,46 @@ fn char_overlap_with_border_keeps_charsz_reduction() {
+         "border_type=4 는 사각 테두리를 그린다: {output}"
+     );
+ }
++
++#[test]
++fn docwork_svg_hancom_substitute_family_matches_paint_chars() {
++    let style = |face: &str, latin: bool| TextStyle {
++        font_family: face.into(),
++        latin_slot_human_myeongjo: latin,
++        font_size: 20.0,
++        ..Default::default()
++    };
++    let render = |text: &str, st: &TextStyle, from_run: bool| {
++        let mut renderer = SvgRenderer::new();
++        renderer.begin_page(800.0, 600.0);
++        if from_run {
++            renderer.active_substitute_faces = crate::renderer::hancom_substitute_paint_faces(text, st);
++        }
++        renderer.draw_text(text, 10.0, 20.0, st);
++        renderer.end_page();
++        renderer.output().to_string()
++    };
++    let batang_first = |output: &str, ch: char| {
++        let glyph = format!(">{}</text>", escape_xml(&ch.to_string()));
++        let element = output
++            .split("<text ")
++            .find(|e| e.contains(&glyph))
++            .unwrap_or_else(|| panic!("{ch}: {output}"));
++        element.contains("font-family=\"&apos;한컴바탕&apos;,")
++    };
++    for (text, st) in [
++        ("a`b", style("HY중고딕", false)),
++        ("f가 J", style("휴먼명조", true)),
++        ("a\u{FFFC}`b", style("HY중고딕", false)),
++    ] {
++        let want = crate::renderer::layout::hancom_batang_paint_chars(text, &st);
++        assert!(!want.is_empty(), "{text}");
++        let output = render(text, &st, true);
++        for (i, ch) in text.chars().enumerate().filter(|(_, c)| !c.is_whitespace() && *c != '\u{FFFC}') {
++            assert_eq!(batang_first(&output, ch), want.contains(&i), "{text} {ch}");
++        }
++        let plain = render(text, &st, false);
++        assert!(text.chars().filter(|c| !c.is_whitespace() && *c != '\u{FFFC}').all(|ch| !batang_first(&plain, ch)));
++    }
++    assert!(crate::renderer::drawn_substitute_faces(vec![Some("한컴바탕")], "\u{F53A}", "ᄒᆞᆫ").is_empty());
++}
+diff --git a/src/renderer/web_canvas.rs b/src/renderer/web_canvas.rs
+index 66270773..e285b200 100644
+--- a/src/renderer/web_canvas.rs
++++ b/src/renderer/web_canvas.rs
+@@ -469,6 +469,7 @@ pub struct WebCanvasRenderer {
+     strict_glyph_outline_replay: bool,
+     outline_replay: outline_selection::OutlineReplay,
+     outline_replay_failed: bool,
++    active_substitute_faces: Vec<Option<&'static str>>,
+ }
+ 
+ #[cfg(target_arch = "wasm32")]
+@@ -510,6 +511,7 @@ impl WebCanvasRenderer {
+             strict_glyph_outline_replay: false,
+             outline_replay: outline_selection::OutlineReplay::default(),
+             outline_replay_failed: false,
++            active_substitute_faces: Vec::new(),
+         })
+     }
+ 
+@@ -1130,6 +1132,9 @@ impl WebCanvasRenderer {
+             let _ = self.ctx.fill_text(run.display_or_text(), 0.0, 0.0);
+             self.ctx.restore();
+         } else {
++            if run.display_text.is_none() {
++                self.active_substitute_faces = super::hancom_substitute_paint_faces(&run.text, &run.style);
++            }
+             self.draw_text_positioned(
+                 run.metric_or_display_text(),
+                 bbox.x,
+@@ -1137,6 +1142,7 @@ impl WebCanvasRenderer {
+                 &run.style,
+                 run.validated_layout_positions_for(run.display_or_text()),
+             );
++            self.active_substitute_faces.clear();
+         }
+         if self.show_paragraph_marks || self.show_control_codes {
+             let is_marker = !matches!(
+@@ -2753,6 +2759,7 @@ impl Renderer for WebCanvasRenderer {
+     ) {
+         // [Task #1067] inline 컨트롤 placeholder (U+FFFC OBJECT REPLACEMENT CHARACTER) skip.
+         // svg.rs::draw_text 와 동일 정합.
++        let raw = text;
+         let metric_source: String = text.chars().filter(|&c| c != '\u{FFFC}').collect();
+         let text = metric_source.as_str();
+         if text.is_empty() {
+@@ -2772,6 +2779,11 @@ impl Renderer for WebCanvasRenderer {
+         let has_ratio = style.has_horizontal_ratio();
+         let font = font_setup.descriptor();
+         let old_hangul_font = font_setup.old_hangul_descriptor();
++        let substitute_fonts: Vec<Option<String>> =
++            super::drawn_substitute_faces(std::mem::take(&mut self.active_substitute_faces), raw, text)
++                .into_iter()
++                .map(|face| face.map(|face| font_setup.face_first_descriptor(face)))
++                .collect();
+         self.ctx.set_font(font);
+ 
+         let symbol_sources = super::implicit_symbol::sources(&metric_source, text);
+@@ -2836,6 +2848,7 @@ impl Renderer for WebCanvasRenderer {
+                     has_ratio,
+                     font,
+                     old_hangul_font,
++                    &substitute_fonts,
+                 );
+                 // 효과 pass에서는 raw PUA를 건너뛰고, 합성 PUA 기호는 한 번만 합성한다.
+                 // CanvasKit도 이 대역에 글리프가 없을 때 동일한 bounded vector fallback을 쓴다.
+@@ -2901,17 +2914,23 @@ impl Renderer for WebCanvasRenderer {
+                         .source_glyph(cluster_str, style)
+                         .map(|ch| ch.to_string());
+                     let glyph_text = source_glyph.as_deref().unwrap_or(cluster_str);
++                    let measured_descriptor =
++                        super::supplemental_metrics::canvas_measured_descriptor(style, glyph_text);
++                    let substitute = substitute_fonts
++                        .get(*char_idx)
++                        .and_then(|f| f.as_deref())
++                        .filter(|_| measured_descriptor.is_none());
+                     if source_glyph.is_none() && super::contains_old_hangul_jamo(glyph_text) {
+                         self.ctx.set_font(old_hangul_font);
+                     } else if let Some(descriptor) =
+                         super::measured_glyph_supplier::canvas_descriptor(style, glyph_text)
+                     {
+                         self.ctx.set_font(&descriptor);
++                    } else if let Some(substitute) = substitute {
++                        self.ctx.set_font(substitute);
+                     } else {
+                         self.ctx.set_font(font);
+                     }
+-                    let measured_descriptor =
+-                        super::supplemental_metrics::canvas_measured_descriptor(style, glyph_text);
+                     if measured_descriptor.is_some_and(|descriptor| descriptor != self.ctx.font()) {
+                         self.metric_descriptor_mismatch.set(true);
+                     }
+@@ -2981,7 +3000,7 @@ impl Renderer for WebCanvasRenderer {
+                         ch,
+                         '\u{20A9}' | '\u{20AC}' | '\u{00A3}' | '\u{00A5}' // ₩€£¥
+                     );
+-                    if needs_font_fallback {
++                    if needs_font_fallback && substitute.is_none() {
+                         self.ctx.save();
+                         let fallback_font = format!(
+                             "{}{}{:.3}px 'Malgun Gothic','맑은 고딕',sans-serif",
+@@ -3784,6 +3803,7 @@ impl WebCanvasRenderer {
+         has_ratio: bool,
+         font: &str,
+         old_hangul_font: &str,
++        substitute_fonts: &[Option<String>],
+     ) {
+         let text_color_css = color_to_css(style.color);
+ 
+@@ -3828,18 +3848,23 @@ impl WebCanvasRenderer {
+                 }
+                 let source_glyph = self.source_glyph(cs, style).map(|ch| ch.to_string());
+                 let glyph_text = source_glyph.as_deref().unwrap_or(cs);
++                let measured = super::supplemental_metrics::canvas_measured_descriptor(style, glyph_text);
++                let substitute = substitute_fonts
++                    .get(*char_idx)
++                    .and_then(|f| f.as_deref())
++                    .filter(|_| measured.is_none());
+                 if source_glyph.is_none() && super::contains_old_hangul_jamo(glyph_text) {
+                     ctx.set_font(old_hangul_font);
+                 } else if let Some(descriptor) =
+                     super::measured_glyph_supplier::canvas_descriptor(style, glyph_text)
+                 {
+                     ctx.set_font(&descriptor);
++                } else if let Some(substitute) = substitute {
++                    ctx.set_font(substitute);
+                 } else {
+                     ctx.set_font(font);
+                 }
+-                if super::supplemental_metrics::canvas_measured_descriptor(style, glyph_text)
+-                    .is_some_and(|descriptor| descriptor != ctx.font())
+-                {
++                if measured.is_some_and(|descriptor| descriptor != ctx.font()) {
+                     self.metric_descriptor_mismatch.set(true);
+                 }
+                 let synthetic_italic = !(source_glyph.is_none()

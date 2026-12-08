@@ -1,0 +1,1053 @@
+diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
+index 35eaf72f..70aca5d0 100644
+--- a/rhwp-studio/index.html
++++ b/rhwp-studio/index.html
+@@ -172,6 +172,11 @@
+           <div class="md-item" data-cmd="insert:endnote-shape"><span class="md-icon icon-endnote"></span><span class="md-label" data-i18n="command.insert.endnoteShape.label">미주 모양</span></div>
+           <div class="md-item disabled" data-cmd="insert:note-convert"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.noteConvert.label">각주↔미주</span></div>
+           <div class="md-item disabled" data-cmd="insert:hidden-comment"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.hiddenComment.label">숨은 설명</span></div>
++          <div class="md-item disabled" data-cmd="insert:kogl"><span class="md-icon"></span><span class="md-label">공공누리 넣기</span></div>
++          <div class="md-item disabled" data-cmd="insert:date-code"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.dateCode.label">날짜/시간 코드</span><span class="md-shortcut">Ctrl+K,C</span></div>
++          <div class="md-item disabled" data-cmd="insert:file-name"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.fileName.label">파일 이름 넣기</span></div>
++
++          <div class="md-item disabled" data-cmd="insert:cross-ref"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.crossRef.label">상호 참조</span><span class="md-shortcut">Ctrl+K,R</span></div>
+           <div class="md-sep"></div>
+           <div class="md-item" data-cmd="insert:symbols"><span class="md-icon icon-symbols"></span><span class="md-label" data-i18n="command.insert.symbols.label">문자표</span><span class="md-shortcut">Alt+F10</span></div>
+           <div class="md-item disabled" data-cmd="insert:romanize"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.romanize.label">로마자로 바꾸기</span></div>
+@@ -207,7 +212,9 @@
+           <div class="md-item disabled" data-cmd="format:char-shape"><span class="md-icon icon-char-shape"></span><span class="md-label" data-i18n="command.format.charShape.label">글자 모양</span><span class="md-shortcut">Alt+L</span></div>
+           <div class="md-item disabled" data-cmd="format:para-shape"><span class="md-icon icon-para-shape"></span><span class="md-label" data-i18n="command.format.paraShape.label">문단 모양</span><span class="md-shortcut">Alt+T</span></div>
+           <div class="md-sep"></div>
+-          <div class="md-item disabled" data-cmd="format:para-num-shape"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.paraNumShape.label">문단 번호 모양</span></div>
++          <div class="md-item disabled" data-cmd="format:para-num-shape"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.paraNumShape.label">문단 번호 모양</span><span class="md-shortcut">Ctrl+K,N</span></div>
++          <div class="md-item" data-cmd="format:toggle-numbering"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.toggleNumbering.menuLabel">문단 번호 적용/해제</span><span class="md-shortcut">Ctrl+Shift+Insert</span></div>
++          <div class="md-item" data-cmd="format:toggle-bullet"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.toggleBullet.menuLabel">글머리표 적용/해제</span><span class="md-shortcut">Ctrl+Shift+Delete</span></div>
+           <div class="md-item disabled" data-cmd="format:bullet-shape"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.bulletShape.label">글머리표 모양</span></div>
+           <div class="md-sep"></div>
+           <div class="md-item" data-cmd="format:level-increase"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.levelIncrease.label">한 수준 증가</span><span class="md-shortcut">Ctrl+Num -</span></div>
+@@ -440,6 +447,14 @@
+       <div class="menu-item" data-menu="tool">
+         <span class="menu-title" data-i18n="menu.tool">도구</span>
+         <div class="menu-dropdown">
++          <div class="md-item disabled" data-cmd="tool:title-mark"><span class="md-icon"></span><span class="md-label" data-i18n="command.tool.titleMark.label">제목 차례 표시</span><span class="md-shortcut">Ctrl+K,T</span></div>
++          <div class="md-item disabled" data-cmd="tool:toc-hide"><span class="md-icon"></span><span class="md-label" data-i18n="command.tool.tocHide.label">차례 숨기기</span><span class="md-shortcut">Ctrl+K,S</span></div>
++          <div class="md-item disabled" data-cmd="tool:toc-make"><span class="md-icon"></span><span class="md-label" data-i18n="command.tool.tocMake.label">차례 만들기</span></div>
++          <div class="md-item disabled" data-cmd="tool:toc-refresh"><span class="md-icon"></span><span class="md-label" data-i18n="command.tool.tocRefresh.label">차례 새로 고침</span></div>
++          <div class="md-item disabled" data-cmd="tool:toc-refresh-all"><span class="md-icon"></span><span class="md-label" data-i18n="command.tool.tocRefreshAll.label">모든 차례 새로 고침</span></div>
++          <div class="md-item disabled" data-cmd="tool:index-mark"><span class="md-icon"></span><span class="md-label" data-i18n="command.tool.indexMark.label">색인 표시</span><span class="md-shortcut">Ctrl+K,I</span></div>
++          <div class="md-item disabled" data-cmd="tool:index-make"><span class="md-icon"></span><span class="md-label" data-i18n="command.tool.indexMake.label">색인 만들기</span></div>
++          <div class="md-sep"></div>
+           <div class="md-item disabled" data-cmd="tool:sort"><span class="md-icon"></span><span class="md-label" data-i18n="command.tool.sort.label">정렬</span></div>
+           <div class="md-item" data-cmd="tool:options"><span class="md-icon"></span><span class="md-label" data-i18n="command.tool.options.label">환경 설정</span></div>
+         </div>
+diff --git a/rhwp-studio/src/command/commands/hyperlink.ts b/rhwp-studio/src/command/commands/hyperlink.ts
+index daf5c98f..53420da8 100644
+--- a/rhwp-studio/src/command/commands/hyperlink.ts
++++ b/rhwp-studio/src/command/commands/hyperlink.ts
+@@ -19,7 +19,13 @@ export const hyperlinkCommand: CommandDef = {
+       if (!ih.canEditHyperlink()) throw new Error('본문·표 셀·글상자의 글자에서 하이퍼링크를 편집해 주세요.');
+       const selection = ih.hasSelection() ? structuredClone(ih.getSelection()) : null;
+       const range = hyperlinkRange(ih.getCursorPosition(), selection);
++      if (!range.target.cellPath.length) {
++        range.start = services.wasm.logicalToTextOffset(range.target.section, range.target.para, range.start);
++        range.end = services.wasm.logicalToTextOffset(range.target.section, range.target.para, range.end);
++      }
+       const { target, pos, start, end } = range;
++      const caret = (wasm: typeof services.wasm, textOffset: number) => ({ ...pos, charOffset: target.cellPath.length
++        ? textOffset : wasm.textToLogicalOffset(target.section, target.para, textOffset) });
+       const context = services.wasm.getHyperlinkContext(target);
+       const generation = services.wasm.documentGeneration;
+       const existing = selectedHyperlink(context.links, start, end);
+@@ -39,6 +45,7 @@ export const hyperlinkCommand: CommandDef = {
+           throw new Error('표시할 글자를 한 줄로 입력해 주세요.');
+         }
+         let applied = false;
++        (ih as any).cursor?.clearSelection?.();
+         ih.executeOperation({
+           kind: 'snapshot',
+           operationType: 'editHyperlink',
+@@ -69,10 +76,10 @@ export const hyperlinkCommand: CommandDef = {
+               }
+               applyHyperlinkFormat(wasm, target, start, linkEnd, '#0000ff');
+               applied = true;
+-              return { ...pos, charOffset: linkEnd };
++              return caret(wasm, linkEnd);
+             }
+             applied = true;
+-            return { ...pos, charOffset: existing && edit.kind === 'save' ? existing.start + Array.from(edit.text).length : existing?.end ?? end };
++            return caret(wasm, existing && edit.kind === 'save' ? existing.start + Array.from(edit.text).length : existing?.end ?? end);
+           },
+         });
+         if (!applied) throw new Error('하이퍼링크를 적용할 수 없습니다. 편집 모드를 확인해 주세요.');
+@@ -84,7 +91,8 @@ export const hyperlinkCommand: CommandDef = {
+       }
+       const open = () => {
+         if (services.wasm.documentGeneration !== generation || services.getInputHandler() !== ih) return;
+-        const dialog = new HyperlinkDialog({ text, uri: existing?.uri ?? '', existing: !!existing, canInsertText }, applyEdit);
++        const dialog = new HyperlinkDialog({ text, uri: existing?.uri ?? '', existing: !!existing, canInsertText,
++          bookmarks: services.wasm.getBookmarks().map((b) => b.name).filter(Boolean) }, applyEdit);
+         dialog.afterClose = () => ih.focus();
+         dialog.show();
+       };
+diff --git a/rhwp-studio/src/command/commands/insert.ts b/rhwp-studio/src/command/commands/insert.ts
+index 1c48afce..ed992aa8 100644
+--- a/rhwp-studio/src/command/commands/insert.ts
++++ b/rhwp-studio/src/command/commands/insert.ts
+@@ -11,7 +11,9 @@ import { BookmarkDialog } from '@/ui/bookmark-dialog';
+ import { EndnoteShapeDialog } from '@/ui/endnote-shape-dialog';
+ import { NoteConvertDialog } from '@/ui/note-convert-dialog';
+ import { HiddenCommentDialog } from '@/ui/hidden-comment-dialog';
++import { KoglDialog } from '@/ui/kogl-dialog';
+ import { RubyDialog } from '@/ui/ruby-dialog';
++import { CrossRefDialog } from '@/ui/cross-ref-dialog';
+ import { CharOverlapDialog } from '@/ui/char-overlap-dialog';
+ import { FieldInsertDialog } from '@/ui/field-insert-dialog';
+ import {
+@@ -467,6 +469,112 @@ export const insertCommands: CommandDef[] = [
+       }).show();
+     },
+   },
++  {
++    id: 'insert:date-code',
++    label: t('command.insert.dateCode.label'),
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode && !ctx.inTable,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (!ih) return;
++      const pos = ih.getCursorPosition();
++      const cursor = (ih as any).cursor;
++      if (ih.hasSelection() || pos.parentParaIndex !== undefined || cursor?.isInHeaderFooter?.() || cursor?.isInFootnote?.()) {
++        showToast({ message: '날짜 코드는 본문 커서 자리에만 넣을 수 있습니다' });
++        return;
++      }
++      const d = new Date();
++      ih.executeOperation({
++        kind: 'snapshot',
++        operationType: 'insertDateCode',
++        operation: (wasm) => {
++          const at = wasm.logicalToTextOffset(pos.sectionIndex, pos.paragraphIndex, pos.charOffset);
++          const r = wasm.insertDateCode(pos.sectionIndex, pos.paragraphIndex, at, d.getFullYear(), d.getMonth() + 1, d.getDate());
++          return r.ok ? { ...pos, charOffset: wasm.textToLogicalOffset(pos.sectionIndex, pos.paragraphIndex, r.end) } : null;
++        },
++      });
++    },
++  },
++  {
++    id: 'insert:file-name',
++    label: t('command.insert.fileName.label'),
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode && !ctx.inTable,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (!ih) return;
++      const pos = ih.getCursorPosition();
++      const cursor = (ih as any).cursor;
++      if (ih.hasSelection() || pos.parentParaIndex !== undefined || cursor?.isInHeaderFooter?.() || cursor?.isInFootnote?.()) {
++        showToast({ message: '파일 이름은 본문 커서 자리에만 넣을 수 있습니다' });
++        return;
++      }
++      ih.executeOperation({
++        kind: 'snapshot',
++        operationType: 'insertFileName',
++        operation: (wasm) => {
++          const at = wasm.logicalToTextOffset(pos.sectionIndex, pos.paragraphIndex, pos.charOffset);
++          const r = wasm.insertFileName(pos.sectionIndex, pos.paragraphIndex, at);
++          return r.ok ? { ...pos, charOffset: wasm.textToLogicalOffset(pos.sectionIndex, pos.paragraphIndex, r.end) } : null;
++        },
++      });
++    },
++  },
++  {
++    id: 'insert:kogl',
++    opensDialog: true,
++    label: '공공누리 넣기',
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (!ih) return;
++      const pos = ih.getCursorPosition();
++      if (ih.hasSelection() || pos.parentParaIndex !== undefined) {
++        showToast({ message: '공공누리는 본문 커서 자리에만 넣을 수 있습니다' });
++        return;
++      }
++      new KoglDialog((text) => ih.executeOperation({
++        kind: 'snapshot',
++        operationType: 'insertKogl',
++        operation: (wasm) => {
++          const at = wasm.logicalToTextOffset(pos.sectionIndex, pos.paragraphIndex, pos.charOffset);
++          wasm.insertText(pos.sectionIndex, pos.paragraphIndex, at, text);
++          return { ...pos, charOffset: wasm.textToLogicalOffset(pos.sectionIndex, pos.paragraphIndex, at + [...text].length) };
++        },
++      })).show();
++    },
++  },
++  {
++    id: 'insert:cross-ref',
++    opensDialog: true,
++    label: t('command.insert.crossRef.label'),
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode && !ctx.inTable,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (!ih) return;
++      const pos = ih.getCursorPosition();
++      const cursor = (ih as any).cursor;
++      if (ih.hasSelection() || pos.parentParaIndex !== undefined || cursor?.isInHeaderFooter?.() || cursor?.isInFootnote?.()) {
++        showToast({ message: '상호 참조는 본문 커서 자리에만 넣을 수 있습니다' });
++        return;
++      }
++      new CrossRefDialog((kind) => services.wasm.crossRefTargets(kind), (v) => {
++        ih.executeOperation({
++          kind: 'snapshot',
++          operationType: 'insertCrossRef',
++          operation: (wasm) => {
++            const at = wasm.logicalToTextOffset(pos.sectionIndex, pos.paragraphIndex, pos.charOffset);
++            let r;
++            try { r = wasm.insertCrossRef(pos.sectionIndex, pos.paragraphIndex, at, v.path, v.kind, v.content); } catch (e) {
++              showToast({ message: String((e as any)?.message ?? e) });
++              return null;
++            }
++            const after = { ...pos, charOffset: wasm.textToLogicalOffset(pos.sectionIndex, pos.paragraphIndex, r.end) };
++            wasm.refreshCrossRefs();
++            return after;
++          },
++        });
++      }).show();
++    },
++  },
+   {
+     // [docwork] 한글 2022 입력-주석-숨은 설명: 커서 자리에 늘 새 숨은 설명을 넣는다(본문만).
+     id: 'insert:hidden-comment',
+diff --git a/rhwp-studio/src/command/commands/tool.ts b/rhwp-studio/src/command/commands/tool.ts
+index 88f7353c..163b8d96 100644
+--- a/rhwp-studio/src/command/commands/tool.ts
++++ b/rhwp-studio/src/command/commands/tool.ts
+@@ -1,12 +1,138 @@
+ import type { CommandDef } from '../types';
+ import { OptionsDialog } from '../../ui/options-dialog';
+ import { SortDialog } from '../../ui/sort-dialog';
++import { TocDialog } from '../../ui/toc-dialog';
++import { IndexMarkDialog } from '../../ui/index-mark-dialog';
++import type { CommandServices } from '../types';
++import type { WasmBridge } from '@/core/wasm-bridge';
+ import { showToast } from '@/ui/toast';
+ 
+ import { t } from '../../i18n/index.ts';
++/** [docwork] 본문 커서 자리(블록 없음)만. 아니면 안내하고 null. */
++function bodyCursor(services: CommandServices, what: string) {
++  const ih = services.getInputHandler() as any;
++  if (!ih) return null;
++  const pos = ih.getCursorPosition();
++  if (ih.hasSelection() || pos.parentParaIndex !== undefined || ih.cursor?.isInHeaderFooter?.() || ih.cursor?.isInFootnote?.()) {
++    showToast({ message: `${what}는 본문 커서 자리에서만 할 수 있습니다` });
++    return null;
++  }
++  return { ih, pos };
++}
++
++function titleMarkCommand(id: string, labelKey: string, ignore: boolean, what: string): CommandDef {
++  return {
++    id,
++    label: t(labelKey),
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode && !ctx.inTable,
++    execute(services) {
++      const c = bodyCursor(services, what);
++      if (!c) return;
++      const { ih, pos } = c;
++      ih.executeOperation({
++        kind: 'snapshot',
++        operationType: 'toggleTitleMark',
++        operation: (wasm: WasmBridge) => {
++          const at = wasm.logicalToTextOffset(pos.sectionIndex, pos.paragraphIndex, pos.charOffset);
++          const r = wasm.toggleTitleMark(pos.sectionIndex, pos.paragraphIndex, at, ignore);
++          showToast({ message: `${what}${r.on ? '를 넣었습니다' : '를 지웠습니다'}` });
++          return pos;
++        },
++      });
++    },
++  };
++}
++
++function tocRefreshCommand(id: string, labelKey: string, all: boolean): CommandDef {
++  return {
++    id,
++    label: t(labelKey),
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode,
++    execute(services) {
++      const ih = services.getInputHandler() as any;
++      if (!ih) return;
++      const pos = ih.getCursorPosition();
++      ih.executeOperation({
++        kind: 'snapshot',
++        operationType: 'refreshToc',
+ export const toolCommands: CommandDef[] = [
++  // [docwork] 한글 2022 도구-차례/색인(도움말 `tools/index/`).
++  titleMarkCommand('tool:title-mark', 'command.tool.titleMark.label', false, '제목 차례 표시'),
++  titleMarkCommand('tool:toc-hide', 'command.tool.tocHide.label', true, '차례 숨김'),
++  {
++    id: 'tool:toc-make',
++    opensDialog: true,
++    label: t('command.tool.tocMake.label'),
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode && !ctx.inTable,
++    execute(services) {
++      const c = bodyCursor(services, '차례 만들기');
++      if (!c) return;
++      const { ih, pos } = c;
++      new TocDialog((o) => {
++        ih.executeOperation({
++          kind: 'snapshot',
++          operationType: 'insertToc',
++          operation: (wasm: WasmBridge) => {
++            const at = wasm.logicalToTextOffset(pos.sectionIndex, pos.paragraphIndex, pos.charOffset);
++            let r;
++            try { r = wasm.insertToc(pos.sectionIndex, pos.paragraphIndex, at, o.outlineLevels, o.marks, o.tables, o.pictures, o.asField); } catch (e) {
++              showToast({ message: String((e as any)?.message ?? e) });
++              return null;
++            }
++            return { ...pos, paragraphIndex: r.endPara, charOffset: wasm.textToLogicalOffset(pos.sectionIndex, r.endPara, r.endOffset) };
++          },
++        });
++      }).show();
++    },
++  },
++  tocRefreshCommand('tool:toc-refresh', 'command.tool.tocRefresh.label', false),
+   tocRefreshCommand('tool:toc-refresh-all', 'command.tool.tocRefreshAll.label', true),
+   {
++    id: 'tool:index-mark',
++    opensDialog: true,
++    label: t('command.tool.indexMark.label'),
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode && !ctx.inTable,
++    execute(services) {
++      const c = bodyCursor(services, '색인 표시');
++      if (!c) return;
++      const { ih, pos } = c;
++      const at = services.wasm.logicalToTextOffset(pos.sectionIndex, pos.paragraphIndex, pos.charOffset);
++      const word = services.wasm.getTextRange(pos.sectionIndex, pos.paragraphIndex, 0, at).match(/[^\s]+$/)?.[0] ?? '';
++      new IndexMarkDialog(word, (first, second) => {
++        ih.executeOperation({
++          kind: 'snapshot',
++          operationType: 'insertIndexMark',
++          operation: (wasm: WasmBridge) => {
++            wasm.insertIndexMark(pos.sectionIndex, pos.paragraphIndex, at, first, second);
++            return { ...pos, charOffset: wasm.textToLogicalOffset(pos.sectionIndex, pos.paragraphIndex, at) + 1 };
++          },
++        });
++      }).show();
++    },
++  },
++  {
++    id: 'tool:index-make',
++    label: t('command.tool.indexMake.label'),
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode && !ctx.inTable,
++    execute(services) {
++      const c = bodyCursor(services, '색인 만들기');
++      if (!c) return;
++      const { ih, pos } = c;
++      ih.executeOperation({
++        kind: 'snapshot',
++        operationType: 'insertIndex',
++        operation: (wasm: WasmBridge) => {
++          const at = wasm.logicalToTextOffset(pos.sectionIndex, pos.paragraphIndex, pos.charOffset);
++          let r;
++          try { r = wasm.insertIndex(pos.sectionIndex, pos.paragraphIndex, at); } catch (e) {
++            showToast({ message: String((e as any)?.message ?? e) });
++            return null;
++          }
++          return { ...pos, paragraphIndex: r.endPara, charOffset: wasm.textToLogicalOffset(pos.sectionIndex, r.endPara, r.endOffset) };
++        },
++      });
++    },
++  },
+   {
+     id: 'tool:options',
+     opensDialog: true,
+@@ -19,6 +145,7 @@ export const toolCommands: CommandDef[] = [
+       dlg.show();
+     },
+   },
++  {
+     // [docwork] 한글 2022 도구-정렬: 블록 문단 또는 표 셀 블록의 줄을 정렬한다.
+     id: 'tool:sort',
+     opensDialog: true,
+diff --git a/rhwp-studio/src/core/link-navigation.ts b/rhwp-studio/src/core/link-navigation.ts
+index 9e9b8c01..5aa21d01 100644
+--- a/rhwp-studio/src/core/link-navigation.ts
++++ b/rhwp-studio/src/core/link-navigation.ts
+@@ -32,3 +32,7 @@ export function navigateLink(destination: LinkDestination, context: LinkHostCont
+   if (destination.kind === 'mail') return actions.mail(destination.uri);
+   actions.browserFallback(destination); return false;
+ }
++
++export function hyperlinkDestination(uri: string): { uri: string } | { bookmark: string } {
++  return uri.startsWith('?') && uri.length > 1 ? { bookmark: uri.slice(1) } : { uri };
++}
+diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
+index 8aa56fe8..0b212004 100644
+--- a/rhwp-studio/src/core/wasm-bridge.ts
++++ b/rhwp-studio/src/core/wasm-bridge.ts
+@@ -1,4 +1,5 @@
+ import { publishPreparedPdf } from './pdf-open';
++import { hyperlinkDestination } from './link-navigation';
+ import { RecoveryCipher } from '../recovery/recovery-crypto';
+ import { userSettings } from './user-settings';
+ import init, { HwpDocument, version } from '@wasm/rhwp.js';
+@@ -3099,6 +3100,31 @@ export class WasmBridge {
+     return JSON.parse((this.doc as any).hiddenCommentAt(sec, para, logicalOffset));
+   }
+ 
++  insertFileName(sec: number, para: number, textOffset: number): { ok: boolean; fieldId: number; end: number } {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse((this.doc as any).insertFileName(sec, para, textOffset));
++  }
++
++  insertDateCode(sec: number, para: number, textOffset: number, y: number, m: number, d: number): { ok: boolean; fieldId: number; end: number } {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse((this.doc as any).insertDateCode(sec, para, textOffset, y, m, d));
++  }
++
++  crossRefTargets(kind: string): { path: string; number: number; caption: string }[] {
++    if (!this.doc || typeof (this.doc as any).crossRefTargets !== 'function') return [];
++    return JSON.parse((this.doc as any).crossRefTargets(kind));
++  }
++
++  insertCrossRef(sec: number, para: number, textOffset: number, path: string, kind: number, content: number): { ok: boolean; fieldId: number; end: number } {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse((this.doc as any).insertCrossRef(sec, para, textOffset, path, kind, content));
++  }
++
++  toggleTitleMark(sec: number, para: number, textOffset: number, hide: boolean): { ok: boolean; on: boolean } {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse((this.doc as any).toggleTitleMark(sec, para, textOffset, hide));
++  }
++
+   /** [docwork] 한글 2022 표 뒤집기. kind: 0 줄 기준, 1 칸 기준, 2 줄/칸, 3 반시계 90도, 4 180도, 5 시계 90도. */
+   flipTable(sec: number, para: number, ci: number, kind: number, swapPadding: boolean): { ok: boolean } {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+@@ -3106,6 +3132,31 @@ export class WasmBridge {
+   }
+ 
+   /** [docwork] 차례 만들기(asField: 필드로 넣기, 아니면 문자열로 넣기, 글자 위치). 모을 항목이 없으면 throw. end = 넣은 차례 뒤 커서. */
++  insertToc(sec: number, para: number, textOffset: number, outlineLevels: number, marks: boolean, tables: boolean, pictures: boolean, asField: boolean): { ok: boolean; count: number; endPara: number; endOffset: number } {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse((this.doc as any).insertToc(sec, para, textOffset, outlineLevels, marks, tables, pictures, asField));
++  }
++
++  refreshToc(sec: number, para: number, all: boolean): { ok: boolean; count: number } {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse((this.doc as any).refreshToc(sec, para, all));
++  }
++
++  insertIndexMark(sec: number, para: number, textOffset: number, first: string, second: string): void {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    (this.doc as any).insertIndexMark(sec, para, textOffset, first, second);
++  }
++
++  insertIndex(sec: number, para: number, textOffset: number): { ok: boolean; count: number; endPara: number; endOffset: number } {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse((this.doc as any).insertIndex(sec, para, textOffset));
++  }
++
++  refreshCrossRefs(): number {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return (this.doc as any).refreshCrossRefs();
++  }
++
+   /** [docwork] 숨은 설명 내용 바꾸기(줄마다 문단). */
+   setHiddenComment(sec: number, para: number, controlIdx: number, text: string): { ok: boolean } {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+@@ -4256,12 +4307,12 @@ export class WasmBridge {
+ 
+   insertHyperlink(target: HyperlinkTarget, start: number, end: number, uri: string): number {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    return this.doc.insertHyperlinkEx(JSON.stringify({ target, start, end, uri }));
++    return this.doc.insertHyperlinkEx(JSON.stringify({ target, start, end, ...hyperlinkDestination(uri) }));
+   }
+ 
+   updateHyperlink(target: HyperlinkTarget, fieldId: number, uri: string): boolean {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    return this.doc.updateHyperlinkEx(JSON.stringify({ target, fieldId, uri }));
++    return this.doc.updateHyperlinkEx(JSON.stringify({ target, fieldId, ...hyperlinkDestination(uri) }));
+   }
+ 
+   replaceHyperlinkText(target: HyperlinkTarget, fieldId: number, text: string): boolean {
+diff --git a/rhwp-studio/src/engine/hancom-date.ts b/rhwp-studio/src/engine/hancom-date.ts
+index 89f267cd..d3308c65 100644
+--- a/rhwp-studio/src/engine/hancom-date.ts
++++ b/rhwp-studio/src/engine/hancom-date.ts
+@@ -1,5 +1,6 @@
+ /**
+  * [docwork] 한글 2022 날짜/시간 형식(Ctrl+K,F)의 '한국' 기본 형식 목록(도움말 `insert/date/date(format).htm`).
++ * 고른 형식은 날짜/시간 문자열(Ctrl+K,D)이 쓴다. 날짜/시간 코드(Ctrl+K,C, `insert:date-code`)는 실물 샘플이 있는 YYYY년 M월 D일만 쓴다.
+  */
+ const p2 = (n: number) => String(n).padStart(2, '0');
+ const KO = '일월화수목금토', ZH = '日一二三四五六', JA = '日月火水木金土';
+diff --git a/rhwp-studio/src/engine/input-handler-hyperlink.ts b/rhwp-studio/src/engine/input-handler-hyperlink.ts
+index d8970e54..1eb32347 100644
+--- a/rhwp-studio/src/engine/input-handler-hyperlink.ts
++++ b/rhwp-studio/src/engine/input-handler-hyperlink.ts
+@@ -70,6 +70,7 @@ export function followHyperlinkClick(self: any, e: MouseEvent): void {
+   const current = hyperlinkAtPointer(self, e);
+   if (!current || current.link.fieldId !== pending.hit.link.fieldId || current.link.uri !== pending.hit.link.uri
+     || JSON.stringify(current.target) !== JSON.stringify(pending.hit.target)) return;
++  if (current.link.uri.startsWith('?')) { followBookmarkLink(self, current.link.uri.slice(1)); return; }
+   try {
+     const destination = self.wasm.classifyHyperlinkDestination(current.link.uri);
+     if (!destination) return;
+@@ -114,3 +115,26 @@ export function followHyperlinkClick(self: any, e: MouseEvent): void {
+     showToast({ message: error instanceof Error ? error.message : String(error) });
+   }
+ }
++
++export function followBookmarkLink(self: any, name: string): boolean {
++  const bm = (self.wasm.getBookmarks() as { name: string; sec: number; para: number; charPos: number }[]).find((b) => b.name === name);
++  if (!bm) { showToast({ message: `책갈피 '${name}'을(를) 찾을 수 없습니다` }); return false; }
++  const from = { ...self.cursor.getPosition() };
++  if (!self.moveCursorTo({ sectionIndex: bm.sec, paragraphIndex: bm.para, charOffset: bm.charPos })) {
++    showToast({ message: '책갈피 위치로 이동할 수 없습니다' });
++    return false;
++  }
++  self._linkHistory.back.push(from);
++  self._linkHistory.forward = [];
++  return true;
++}
++
++export function stepLinkHistory(self: any, back: boolean): boolean {
++  const h = self._linkHistory;
++  const to = (back ? h.back : h.forward).pop();
++  if (!to) return false;
++  const from = { ...self.cursor.getPosition() };
++  if (!self.moveCursorTo(to)) return false;
++  (back ? h.forward : h.back).push(from);
++  return true;
++}
+diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
+index ca36962e..10c26287 100755
+--- a/rhwp-studio/src/engine/input-handler-keyboard.ts
++++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
+@@ -30,6 +30,7 @@ import { emitHeaderFooterModeChanged } from './header-footer-mode';
+ import { DateFormatDialog } from '@/ui/date-format-dialog';
+ import { hancomDateText } from './hancom-date';
+ import { showToast } from '@/ui/toast';
++import { stepLinkHistory } from './input-handler-hyperlink';
+ 
+ const RHWP_CLIPBOARD_MARKER_RE = /<!--\s*rhwp-studio-clipboard:([A-Za-z0-9._:-]+)\s*-->/;
+ const PAGINATION_BOUNDARY_KEYS = new Set([
+@@ -2713,6 +2714,10 @@ function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
+     (this._hancomMarks ??= new Map()).set(action.slice(11), { ...c.getPosition() });
+     showToast({ message: `위치 ${action.slice(11)} 기억` }); return;
+   }
++  if (action === 'link-back' || action === 'link-forward') {
++    if (!stepLinkHistory(this, action === 'link-back')) showToast({ message: '되돌아갈 하이퍼링크 위치가 없습니다' });
++    return;
++  }
+   if (action.startsWith('quick-goto:')) {
+     const mark = this._hancomMarks?.get(action.slice(11));
+     if (!mark) { showToast({ message: `기억된 위치 ${action.slice(11)} 없음` }); return; }
+diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
+index 8a18670f..6f7cede6 100644
+--- a/rhwp-studio/src/engine/input-handler.ts
++++ b/rhwp-studio/src/engine/input-handler.ts
+@@ -576,6 +576,7 @@ export class InputHandler {
+   private _hancomAfterIme: (() => void) | null = null;
+   /** [docwork] 한글 2022 책갈피 바로 넣기(Ctrl+K,1..0)로 기억한 위치. 문서마다 새로 시작한다. */
+   private _hancomMarks: Map<string, DocumentPosition> | undefined;
++  _linkHistory: { back: DocumentPosition[]; forward: DocumentPosition[] } = { back: [], forward: [] };
+   private _pendingShortcutAfterIME: string | null = null;
+   private _cellBlockLetterImeGuard = new CellBlockLetterImeGuard();
+   // iOS 폴백: composition 이벤트 없이 input만으로 한글 조합 처리
+@@ -5107,6 +5108,7 @@ export class InputHandler {
+     if (this.cursor.isInPictureObjectSelection()) this.cursor.exitPictureObjectSelection();
+     this.cellSelectionRenderer?.clear();
+     this._hancomMarks = undefined;
++    this._linkHistory = { back: [], forward: [] };
+     this.cursor.clearSelection();
+     this.selectionRenderer.clear();
+     this.history.clear(this.wasm);
+diff --git a/rhwp-studio/src/engine/table-autofill.ts b/rhwp-studio/src/engine/table-autofill.ts
+index 7ae49a93..560ed59b 100644
+--- a/rhwp-studio/src/engine/table-autofill.ts
++++ b/rhwp-studio/src/engine/table-autofill.ts
+@@ -4,8 +4,49 @@
+  * - 각 줄(칸)의 처음 빈칸 앞 셀들에서 규칙을 찾아 나머지를 덮어쓰고, 첫 셀이 빈 줄(칸)은 앞 규칙을 잇는다.
+  * - 규칙: 자동 채우기 목록 → 숫자(앞뒤 문자는 그대로, 한 칸만이면 반복) → 없으면 문자열 반복.
+  * - 블록 시작 셀이 비면 채우지 않는다.
++ * ponytail: 사용자 정의 탭 없음. 글자·셀 모양 복사는 하지 않는다.
+  */
++const c = (s: string) => s.split(',');
++const nums = (f: (n: number) => string) => Array.from({ length: 20 }, (_, i) => f(i + 1));
++const fw = (n: number) => String(n).replace(/\d/g, (d) => String.fromCharCode(0xff10 + Number(d)));
++const HANJA = c('一,二,三,四,五,六,七,八,九,十,十一,十二,十三,十四,十五,十六,十七,十八,十九,二十');
++const EN = c('one,two,three,four,five,six,seven,eight,nine,ten,eleven,twelve,thirteen,fourteen,fifteen,sixteen,seventeen,eighteen,nineteen,twenty');
++const ORD = c('first,second,third,fourth,fifth,sixth,seventh,eighth,ninth,tenth,eleventh,twelfth,thirteenth,fourteenth,fifteenth,sixteenth,seventeenth,eighteenth,nineteenth,twentieth');
++const KNUM = c('하나,둘,셋,넷,다섯,여섯,일곱,여덟,아홉,열,열하나,열둘,열셋,열넷,열다섯,열여섯,열일곱,열여덟,열아홉,스물');
++const cap = (w: string) => w[0].toUpperCase() + w.slice(1);
++const up = (w: string) => w.toUpperCase();
++const six = (w: string[]) => {
++  const a = w.map((x) => x.slice(0, 3));
++  return [w.map(cap), w, a.map(cap), w.map(up), a.map(up), a];
++};
++const MONTHS = c('january,february,march,april,may,june,july,august,september,october,november,december');
++const MON_FIRST = c('monday,tuesday,wednesday,thursday,friday,saturday,sunday');
++const SUN_FIRST = [MON_FIRST[6], ...MON_FIRST.slice(0, 6)];
++const STEM = c('갑,을,병,정,무,기,경,신,임,계'), BRANCH = c('자,축,인,묘,진,사,오,미,신,유,술,해');
++const STEM_H = [...'甲乙丙丁戊己庚辛壬癸'], BRANCH_H = [...'子丑寅卯辰巳午未申酉戌亥'];
++const sixty = (a: string[], b: string[]) => Array.from({ length: 60 }, (_, i) => a[i % 10] + b[i % 12]);
+ const LISTS: string[][] = [
++  c('일월,이월,삼월,사월,오월,유월,칠월,팔월,구월,시월,십일월,십이월'),
++  Array.from({ length: 12 }, (_, i) => `${i + 1}月`),
++  Array.from({ length: 12 }, (_, i) => `${fw(i + 1)}月`),
++  HANJA.slice(0, 12).map((h) => `${h}月`),
++  ...six(MONTHS),
++  c('월,화,수,목,금,토,일'), c('일,월,화,수,목,금,토'),
++  c('월요일,화요일,수요일,목요일,금요일,토요일,일요일'), c('일요일,월요일,화요일,수요일,목요일,금요일,토요일'),
++  [...'月火水木金土日'], [...'日月火水木金土'],
++  ...six(MON_FIRST), ...six(SUN_FIRST),
++  c('태조,정종,태종,세종,문종,단종,세조,예종,성종,연산군,중종,인종,명종,선조,광해군,인조,효종,현종,숙종,경종,영조,정조,순조,헌종,철종,고종,순종'),
++  STEM, STEM_H, BRANCH, BRANCH_H, sixty(STEM, BRANCH), sixty(STEM_H, BRANCH_H),
++  c('기역,니은,디귿,리을,미음,비읍,시옷,이응,지읒,치읓,키읔,티읕,피읖,히읗'),
++  [...'ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ'], [...'가나다라마바사아자차카타파하'],
++  [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'], [...'abcdefghijklmnopqrstuvwxyz'],
++  c('입춘,우수,경칩,춘분,청명,곡우,입하,소만,망종,하지,소서,대서,입추,처서,백로,추분,한로,상강,입동,소설,대설,동지,소한,대한'),
++  c('立春,雨水,驚蟄,春分,清明,穀雨,立夏,小滿,芒種,夏至,小暑,大暑,立秋,處暑,白露,秋分,寒露,霜降,立冬,小雪,大雪,冬至,小寒,大寒'),
++  ORD, ORD.map(cap), ORD.map(up),
++  nums(fw), KNUM, ['첫째', ...KNUM.slice(1).map((w) => `${w}째`)],
++  EN, EN.map(cap), EN.map(up),
++  HANJA, HANJA.map((h) => `第${h}`),
++  c('星期天,星期一,星期二,星期三,星期四,星期五,星期六'), c('星期日,星期一,星期二,星期三,星期四,星期五,星期六'),
+ ];
+ 
+ type Rule = (k: number) => string;
+diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
+index 12c85780..7784d3cb 100644
+--- a/rhwp-studio/src/i18n/locales/en.ts
++++ b/rhwp-studio/src/i18n/locales/en.ts
+@@ -147,6 +147,8 @@ const catalog = {
+   "command.format.subscript.registryLabel": "Subscript",
+   "command.format.superscript.registryLabel": "Superscript",
+   "command.format.toggleBullet.registryLabel": "Toggle Bullets",
++  "command.format.toggleBullet.menuLabel": "Apply/Remove Bullets",
++  "command.format.toggleNumbering.menuLabel": "Apply/Remove Numbering",
+   "command.format.toggleNumbering.registryLabel": "Toggle Numbering",
+   "command.format.toggleNumbering.toolbarLabel": "Numbering",
+   "command.format.toggleNumbering.tooltip": "Numbering",
+@@ -186,7 +188,10 @@ const catalog = {
+   "command.insert.hiddenComment.label": "Hidden Comment",
+   "command.insert.charOverlap.label": "Overlap Characters",
+   "command.insert.ruby.label": "Ruby Text",
++  "command.insert.dateCode.label": "Date/Time Code",
++  "command.insert.fileName.label": "Insert File Name",
+   "command.insert.romanize.label": "Romanize",
++  "command.insert.crossRef.label": "Cross Reference",
+   "command.insert.endnoteShape.toolbarLabel": "Footnote/Endnote\nStyles",
+   "command.insert.endnoteShape.tooltip": "Footnote/Endnote Styles",
+   "command.insert.equation.label": "Equation",
+@@ -394,6 +399,13 @@ const catalog = {
+   "command.table.transposeCopy.label": "Copy Transposed",
+   "command.table.transposePaste.label": "Paste Transposed",
+   "command.tool.options.label": "Preferences",
++  "command.tool.titleMark.label": "Mark Title for TOC",
++  "command.tool.tocHide.label": "Hide from TOC",
++  "command.tool.tocMake.label": "Make Table of Contents",
++  "command.tool.tocRefresh.label": "Refresh Table of Contents",
++  "command.tool.tocRefreshAll.label": "Refresh All Tables of Contents",
++  "command.tool.indexMark.label": "Mark Index Entry",
++  "command.tool.indexMake.label": "Make Index",
+   "command.tool.sort.label": "Sort",
+   "command.view.borderTransparent.label": "Transparent Line",
+   "command.view.ctrlMark.label": "Formatting Marks",
+diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
+index 7d79f2bd..6fcbf3d1 100644
+--- a/rhwp-studio/src/i18n/locales/ko.ts
++++ b/rhwp-studio/src/i18n/locales/ko.ts
+@@ -147,6 +147,8 @@ const catalog = {
+   "command.format.subscript.registryLabel": "아래 첨자",
+   "command.format.superscript.registryLabel": "위 첨자",
+   "command.format.toggleBullet.registryLabel": "글머리표 토글",
++  "command.format.toggleBullet.menuLabel": "글머리표 적용/해제",
++  "command.format.toggleNumbering.menuLabel": "문단 번호 적용/해제",
+   "command.format.toggleNumbering.registryLabel": "문단 번호 토글",
+   "command.format.toggleNumbering.toolbarLabel": "문단\n번호",
+   "command.format.toggleNumbering.tooltip": "문단 번호",
+@@ -186,7 +188,10 @@ const catalog = {
+   "command.insert.hiddenComment.label": "숨은 설명",
+   "command.insert.charOverlap.label": "글자 겹치기",
+   "command.insert.ruby.label": "덧말 넣기",
++  "command.insert.dateCode.label": "날짜/시간 코드",
++  "command.insert.fileName.label": "파일 이름 넣기",
+   "command.insert.romanize.label": "로마자로 바꾸기",
++  "command.insert.crossRef.label": "상호 참조",
+   "command.insert.endnoteShape.toolbarLabel": "각주/미주\n모양",
+   "command.insert.endnoteShape.tooltip": "각주/미주 모양",
+   "command.insert.equation.label": "수식",
+@@ -394,6 +399,13 @@ const catalog = {
+   "command.table.transposeCopy.label": "행/열 바꿈 복사",
+   "command.table.transposePaste.label": "행/열 바꿈 붙여넣기",
+   "command.tool.options.label": "환경 설정",
++  "command.tool.titleMark.label": "제목 차례 표시",
++  "command.tool.tocHide.label": "차례 숨기기",
++  "command.tool.tocMake.label": "차례 만들기",
++  "command.tool.tocRefresh.label": "차례 새로 고침",
++  "command.tool.tocRefreshAll.label": "모든 차례 새로 고침",
++  "command.tool.indexMark.label": "색인 표시",
++  "command.tool.indexMake.label": "색인 만들기",
+   "command.tool.sort.label": "정렬",
+   "command.view.borderTransparent.label": "투명 선",
+   "command.view.ctrlMark.label": "조판 부호",
+diff --git a/rhwp-studio/src/ui/cross-ref-dialog.ts b/rhwp-studio/src/ui/cross-ref-dialog.ts
+new file mode 100644
+index 00000000..27b0c05d
+--- /dev/null
++++ b/rhwp-studio/src/ui/cross-ref-dialog.ts
+@@ -0,0 +1,64 @@
++import { ModalDialog } from './dialog';
++
++export interface CrossRefTarget { path: string; number: number; caption: string }
++export interface CrossRefValue { path: string; kind: number; content: number }
++
++const KINDS: { kind: number; name: string; label: string; contents: [number, string][] }[] = [
++  { kind: 0, name: 'table', label: '표', contents: [[0, '표가 있는 쪽 번호'], [1, '표 번호'], [2, '캡션 내용'], [3, '위/아래']] },
++  { kind: 1, name: 'picture', label: '그림', contents: [[0, '그림이 있는 쪽 번호'], [1, '그림 번호'], [2, '캡션 내용'], [3, '위/아래']] },
++  { kind: 6, name: 'bookmark', label: '책갈피', contents: [[0, '책갈피가 있는 쪽 번호'], [2, '책갈피 이름'], [3, '위/아래']] },
++];
++
++export class CrossRefDialog extends ModalDialog {
++  private kind!: HTMLSelectElement;
++  private content!: HTMLSelectElement;
++  private list!: HTMLSelectElement;
++  constructor(private targets: (kind: string) => CrossRefTarget[], private onInsert: (v: CrossRefValue) => void) {
++    super('상호 참조', 360);
++  }
++
++  protected createBody(): HTMLElement {
++    const body = document.createElement('div');
++    body.style.cssText = 'padding:8px 16px;display:grid;grid-template-columns:auto 1fr;gap:6px;align-items:center';
++    this.kind = document.createElement('select');
++    this.kind.name = 'xref-kind';
++    for (const k of KINDS) this.kind.add(new Option(k.label, String(k.kind)));
++    this.content = document.createElement('select');
++    this.content.name = 'xref-content';
++    this.list = document.createElement('select');
++    this.list.name = 'xref-target';
++    this.list.size = 8;
++    this.list.style.minWidth = '0';
++    this.kind.addEventListener('change', () => this.fill());
++    this.list.addEventListener('dblclick', () => this.confirmFromList());
++    const label = document.createElement('span');
++    label.textContent = '참조 대상 선택';
++    label.style.gridColumn = '1 / span 2';
++    this.list.style.gridColumn = '1 / span 2';
++    body.append('참조 대상 종류', this.kind, '참조 내용', this.content, label, this.list);
++    this.fill();
++    setTimeout(() => this.list.focus(), 0);
++    return body;
++  }
++
++  private fill(): void {
++    const k = KINDS.find(k => String(k.kind) === this.kind.value)!;
++    this.content.length = 0;
++    for (const [value, text] of k.contents) this.content.add(new Option(text, String(value)));
++    this.list.length = 0;
++    for (const t of this.targets(k.name)) {
++      const text = k.kind === 6 ? t.caption : `${k.label} ${t.number}${t.caption ? ` ${t.caption}` : ''}`;
++      this.list.add(new Option(text, t.path));
++    }
++    this.list.selectedIndex = this.list.length ? 0 : -1;
++  }
++
++  private confirmFromList(): void {
++    if (this.onConfirm() !== false) this.hide();
++  }
++
++  protected onConfirm(): void | boolean {
++    if (!this.list.value) return false;
++    this.onInsert({ path: this.list.value, kind: Number(this.kind.value), content: Number(this.content.value) });
++  }
++}
+diff --git a/rhwp-studio/src/ui/hyperlink-dialog.ts b/rhwp-studio/src/ui/hyperlink-dialog.ts
+index 1e0baa3f..f4053c78 100644
+--- a/rhwp-studio/src/ui/hyperlink-dialog.ts
++++ b/rhwp-studio/src/ui/hyperlink-dialog.ts
+@@ -12,7 +12,7 @@ export class HyperlinkDialog extends ModalDialog {
+   private previewButton!: HTMLButtonElement;
+ 
+   constructor(
+-    private initial: { text: string; uri: string; existing: boolean; canInsertText: boolean },
++    private initial: { text: string; uri: string; existing: boolean; canInsertText: boolean; bookmarks?: string[] },
+     private apply: (edit: HyperlinkEdit) => void,
+   ) { super(initial.existing ? t('dialog.hyperlink.title') : t('dialog.hyperlink.title.x7e4b51'), 560); }
+ 
+@@ -96,6 +96,24 @@ export class HyperlinkDialog extends ModalDialog {
+     });
+     addressRow.append(this.uriInput, this.previewButton);
+     panel.append(addressRow);
++    if (this.initial.bookmarks?.length) {
++      const row = document.createElement('div');
++      row.className = 'dialog-row';
++      const label = document.createElement('label');
++      label.className = 'dialog-label'; label.htmlFor = 'hyperlink-bookmark'; label.textContent = '현재 문서 책갈피';
++      const select = document.createElement('select');
++      select.id = 'hyperlink-bookmark'; select.name = 'hyperlink-bookmark'; select.className = 'dialog-input';
++      select.add(new Option('(웹 주소 사용)', ''));
++      for (const name of [...this.initial.bookmarks].sort((a, b) => a.localeCompare(b))) select.add(new Option(name, name));
++      if (this.initial.uri.startsWith('?')) select.value = this.initial.uri.slice(1);
++      select.addEventListener('change', () => {
++        if (select.value) this.uriInput.value = `?${select.value}`;
++        else if (this.uriInput.value.startsWith('?')) this.uriInput.value = '';
++        this.uriInput.dispatchEvent(new Event('input'));
++      });
++      row.append(label, select);
++      panel.append(row);
++    }
+     targets.append(panel);
+     body.append(targets);
+     this.error = document.createElement('p');
+diff --git a/rhwp-studio/src/ui/index-mark-dialog.ts b/rhwp-studio/src/ui/index-mark-dialog.ts
+new file mode 100644
+index 00000000..8a9e47dd
+--- /dev/null
++++ b/rhwp-studio/src/ui/index-mark-dialog.ts
+@@ -0,0 +1,31 @@
++import { ModalDialog } from './dialog';
++
++export class IndexMarkDialog extends ModalDialog {
++  private first!: HTMLInputElement;
++  private second!: HTMLInputElement;
++  constructor(private word: string, private onMark: (first: string, second: string) => void) {
++    super('색인 표시', 320);
++  }
++
++  protected createBody(): HTMLElement {
++    const body = document.createElement('div');
++    body.style.cssText = 'padding:8px 16px;display:grid;grid-template-columns:auto 1fr;gap:6px;align-items:center';
++    const field = (name: string, text: string, value: string) => {
++      const label = document.createElement('label');
++      label.textContent = text;
++      const input = document.createElement('input');
++      input.name = name; input.value = value;
++      label.htmlFor = input.id = `dlg-${name}`;
++      body.append(label, input);
++      return input;
++    };
++    this.first = field('index-first', '첫 번째 낱말', this.word);
++    this.second = field('index-second', '두 번째 낱말', '');
++    return body;
++  }
++
++  protected onConfirm(): void | boolean {
++    if (!this.first.value) { this.first.focus(); return false; }
++    this.onMark(this.first.value, this.second.value);
++  }
++}
+diff --git a/rhwp-studio/src/ui/kogl-dialog.ts b/rhwp-studio/src/ui/kogl-dialog.ts
+new file mode 100644
+index 00000000..c7fa8c45
+--- /dev/null
++++ b/rhwp-studio/src/ui/kogl-dialog.ts
+@@ -0,0 +1,31 @@
++import { ModalDialog } from './dialog';
++import { koglSentence } from './kogl-sentence';
++
++
++export class KoglDialog extends ModalDialog {
++  private onInsert: (text: string) => void;
++  private form!: HTMLFormElement;
++
++  constructor(onInsert: (text: string) => void) {
++    super('공공누리(KOGL) 넣기', 360);
++    this.onInsert = onInsert;
++  }
++
++  protected createBody(): HTMLElement {
++    this.form = document.createElement('form');
++    this.form.style.cssText = 'padding:8px 16px;display:grid;gap:8px';
++    const pair = (name: string, title: string) => `<fieldset><legend>${title}</legend>
++      <label><input type="radio" name="${name}" value="1" checked> 허용</label>
++      <label style="margin-left:12px"><input type="radio" name="${name}" value="0"> 허용하지 않음</label></fieldset>`;
++    this.form.innerHTML = pair('kogl-commercial', '문서 저작물 영리 목적 허용 설정')
++      + pair('kogl-derivative', '저작물 변경 또는 2차 저작 허용 설정')
++      + '<div style="font-size:12px">표시 언어: 한국어 · 유형 표시 방법: 글자만 표시</div>';
++    this.form.addEventListener('submit', (e) => e.preventDefault());
++    return this.form;
++  }
++
++  protected onConfirm(): void {
++    const f = new FormData(this.form);
++    this.onInsert(koglSentence(f.get('kogl-commercial') === '1', f.get('kogl-derivative') === '1'));
++  }
++}
+diff --git a/rhwp-studio/src/ui/kogl-sentence.ts b/rhwp-studio/src/ui/kogl-sentence.ts
+new file mode 100644
+index 00000000..caa626fa
+--- /dev/null
++++ b/rhwp-studio/src/ui/kogl-sentence.ts
+@@ -0,0 +1,4 @@
++export function koglSentence(commercial: boolean, derivative: boolean): string {
++  const kind = ['출처표시', ...(commercial ? [] : ['상업적이용금지']), ...(derivative ? [] : ['변경금지'])].join('-');
++  return `이 저작물은 "공공누리" ${kind} 조건에 따라 이용할 수 있습니다.`;
++}
+diff --git a/rhwp-studio/src/ui/toc-dialog.ts b/rhwp-studio/src/ui/toc-dialog.ts
+new file mode 100644
+index 00000000..1185cce0
+--- /dev/null
++++ b/rhwp-studio/src/ui/toc-dialog.ts
+@@ -0,0 +1,66 @@
++import { ModalDialog } from './dialog';
++
++export interface TocOptions { outlineLevels: number; marks: boolean; tables: boolean; pictures: boolean; asField: boolean }
++
++export class TocDialog extends ModalDialog {
++  private titleBox!: HTMLInputElement;
++  private outline!: HTMLInputElement;
++  private level!: HTMLSelectElement;
++  private marks!: HTMLInputElement;
++  private tables!: HTMLInputElement;
++  private pictures!: HTMLInputElement;
++  private asField!: HTMLInputElement;
++  constructor(private onMake: (o: TocOptions) => void) {
++    super('차례 만들기', 320);
++  }
++
++  protected createBody(): HTMLElement {
++    const body = document.createElement('div');
++    body.style.cssText = 'padding:8px 16px;display:grid;gap:6px';
++    const check = (name: string, text: string, on: boolean, indent = false) => {
++      const label = document.createElement('label');
++      if (indent) label.style.paddingLeft = '20px';
++      const box = document.createElement('input');
++      box.type = 'checkbox'; box.name = name; box.checked = on;
++      label.append(box, ` ${text}`);
++      body.append(label);
++      return box;
++    };
++    this.titleBox = check('toc-title', '제목 차례', true);
++    this.outline = check('toc-outline', '개요 문단으로 모으기', true, true);
++    this.level = document.createElement('select');
++    this.level.name = 'toc-level';
++    for (let n = 1; n <= 7; n++) this.level.add(new Option(`${n}수준`, String(n)));
++    this.level.value = '3';
++    this.outline.parentElement!.append(' ', this.level);
++    this.marks = check('toc-marks', '차례 코드로 모으기', true, true);
++    this.tables = check('toc-tables', '표 차례', false);
++    this.pictures = check('toc-pictures', '그림 차례', false);
++    const way = document.createElement('div');
++    this.asField = document.createElement('input');
++    this.asField.type = 'radio'; this.asField.name = 'toc-way'; this.asField.value = 'field'; this.asField.checked = true;
++    const asText = document.createElement('input');
++    asText.type = 'radio'; asText.name = 'toc-way'; asText.value = 'text';
++    const field = document.createElement('label'); field.append(this.asField, ' 필드로 넣기');
++    const text = document.createElement('label'); text.append(asText, ' 문자열로 넣기');
++    way.append('만들기: ', field, ' ', text);
++    body.append(way);
++    const sync = () => { this.outline.disabled = this.marks.disabled = !this.titleBox.checked; this.level.disabled = !this.titleBox.checked || !this.outline.checked; };
++    this.titleBox.addEventListener('change', sync);
++    this.outline.addEventListener('change', sync);
++    return body;
++  }
++
++  protected onConfirm(): void | boolean {
++    const title = this.titleBox.checked;
++    const o = {
++      outlineLevels: title && this.outline.checked ? Number(this.level.value) : 0,
++      marks: title && this.marks.checked,
++      tables: this.tables.checked,
++      pictures: this.pictures.checked,
++      asField: this.asField.checked,
++    };
++    if (!o.outlineLevels && !o.marks && !o.tables && !o.pictures) return false;
++    this.onMake(o);
++  }
++}
+diff --git a/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts b/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts
+index 1788a2f4..bffc767a 100644
+--- a/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts
++++ b/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts
+@@ -74,7 +74,14 @@ test('책갈피 바로 넣기·기억된 위치로 이동: Ctrl+K,1..0 / Ctrl+Q,
+   }
+   // 기존 겹글쇠는 그대로다.
+   assert.deepEqual(chord('k', 'b'), { command: 'insert:bookmark' });
++  assert.deepEqual(chord('k', 'c'), { command: 'insert:date-code' }); // 날짜/시간 코드
++  assert.deepEqual(chord('k', 'r'), { command: 'insert:cross-ref' }); // 상호 참조
++  assert.deepEqual(chord('k', 't'), { command: 'tool:title-mark' }); // 제목 차례 표시
++  assert.deepEqual(chord('k', 's'), { command: 'tool:toc-hide' }); // 차례 숨기기
++  assert.deepEqual(chord('k', 'i'), { command: 'tool:index-mark' }); // 색인 표시
+   assert.deepEqual(chord('q', 'f'), { command: 'edit:find' });
++  assert.deepEqual(chord('q', 'b'), { action: 'link-back' }); // 하이퍼링크 이전
++  assert.deepEqual(chord('q', 'r'), { action: 'link-forward' }); // 하이퍼링크 다음
+ });
+ 
+ test('한자로 바꾸기 F9·한글로 바꾸기 Alt+F9', () => {
+diff --git a/rhwp-studio/tests/kogl.test.ts b/rhwp-studio/tests/kogl.test.ts
+new file mode 100644
+index 00000000..8ff06012
+--- /dev/null
++++ b/rhwp-studio/tests/kogl.test.ts
+@@ -0,0 +1,10 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { koglSentence } from '../src/ui/kogl-sentence.ts';
++
++test('[docwork] 공공누리 4유형 문장', () => {
++  assert.equal(koglSentence(true, true), '이 저작물은 "공공누리" 출처표시 조건에 따라 이용할 수 있습니다.');
++  assert.equal(koglSentence(false, true), '이 저작물은 "공공누리" 출처표시-상업적이용금지 조건에 따라 이용할 수 있습니다.');
++  assert.equal(koglSentence(true, false), '이 저작물은 "공공누리" 출처표시-변경금지 조건에 따라 이용할 수 있습니다.');
++  assert.equal(koglSentence(false, false), '이 저작물은 "공공누리" 출처표시-상업적이용금지-변경금지 조건에 따라 이용할 수 있습니다.');
++});
+diff --git a/rhwp-studio/tests/link-navigation.test.ts b/rhwp-studio/tests/link-navigation.test.ts
+index 2dbfacc8..b4f48eac 100644
+--- a/rhwp-studio/tests/link-navigation.test.ts
++++ b/rhwp-studio/tests/link-navigation.test.ts
+@@ -1,6 +1,6 @@
+ import test from 'node:test';
+ import assert from 'node:assert/strict';
+-import { navigateLink, setLinkHostHandler, type LinkDestination } from '../src/core/link-navigation.ts';
++import { hyperlinkDestination, navigateLink, setLinkHostHandler, type LinkDestination } from '../src/core/link-navigation.ts';
+ 
+ test('link navigation routes all six destinations only when requested and reports browser fallbacks', async () => {
+   const events: string[] = [];
+@@ -39,3 +39,9 @@ test('a host receives immutable copies, may decline, and failures remain observa
+     await assert.rejects(navigateLink(destination, context, actions), /host unavailable/);
+   } finally { setLinkHostHandler(null); }
+ });
++
++test('[docwork] 대화상자의 ?이름 주소는 책갈피 인자로, 나머지는 주소 그대로 넘긴다', () => {
++  assert.deepEqual(hyperlinkDestination('?목차'), { bookmark: '목차' });
++  assert.deepEqual(hyperlinkDestination('?'), { uri: '?' });
++  assert.deepEqual(hyperlinkDestination('https://example.com/?q=1'), { uri: 'https://example.com/?q=1' });
++});
+diff --git a/rhwp-studio/tests/table-autofill.test.ts b/rhwp-studio/tests/table-autofill.test.ts
+index 153d8283..d0224742 100644
+--- a/rhwp-studio/tests/table-autofill.test.ts
++++ b/rhwp-studio/tests/table-autofill.test.ts
+@@ -24,7 +24,10 @@ test('숫자 한 칸·숫자 앞뒤 문자·목록·규칙 없음', () => {
+   assert.deepEqual(planTableAutofill(mixed)![0], ['제1조', '제2조', '제3조', '제4조']);
+   const days = blank(1, 9); days[0][0] = '금';
+   assert.deepEqual(planTableAutofill(days)![0], ['금', '토', '일', '월', '화', '수', '목', '금', '토']);
+   const months = blank(1, 4); months[0][0] = '11월';
++  assert.deepEqual(planTableAutofill(months)![0], ['11월', '11월', '11월', '11월']);
++  const hanja = blank(1, 4); hanja[0][0] = '十一月';
++  assert.deepEqual(planTableAutofill(hanja)![0], ['十一月', '十二月', '一月', '二月']);
+   const text = blank(1, 5); text[0][0] = '가방'; text[0][1] = '책';
+   assert.deepEqual(planTableAutofill(text)![0], ['가방', '책', '가방', '책', '가방']);
+   const dec = blank(1, 3); dec[0][0] = '0.5'; dec[0][1] = '1.0';
+@@ -37,3 +40,23 @@ test('중간 빈칸 뒤는 앞 규칙으로 덮어쓰고, 시작 셀이 비면 
+   // 줄마다 새 규칙: 둘째 줄은 자기 규칙을 쓴다.
+   assert.deepEqual(planTableAutofill([['1', '2', ''], ['10', '', '']]), [['1', '2', '3'], ['10', '10', '10']]);
+ });
++
++test('한글 2022 기본 자동 채우기 목록(사용자 제공 화면)', () => {
++  const fill = (...seeds: string[]) => { const g = blank(1, seeds.length + 2); seeds.forEach((v, i) => { g[0][i] = v; }); return planTableAutofill(g)![0].slice(seeds.length); };
++  assert.deepEqual(fill('갑자', '을축'), ['병인', '정묘']);
++  assert.deepEqual(fill('계해'), ['갑자', '을축']);
++  assert.deepEqual(fill('입춘'), ['우수', '경칩']);
++  assert.deepEqual(fill('大寒'), ['立春', '雨水']);
++  assert.deepEqual(fill('Mon'), ['Tue', 'Wed']);
++  assert.deepEqual(fill('JAN'), ['FEB', 'MAR']);
++  assert.deepEqual(fill('december'), ['january', 'february']);
++  assert.deepEqual(fill('첫째'), ['둘째', '셋째']);
++  assert.deepEqual(fill('열아홉'), ['스물', '하나']);
++  assert.deepEqual(fill('태조', '태종'), ['문종', '세조']);
++  assert.deepEqual(fill('십일월'), ['십이월', '일월']);
++  assert.deepEqual(fill('１月'), ['２月', '３月']);
++  assert.deepEqual(fill('星期六'), ['星期天', '星期一']);
++  assert.deepEqual(fill('第十九'), ['第二十', '第一']);
++  assert.deepEqual(fill('ㅎ'), ['ㄱ', 'ㄴ']);
++  assert.deepEqual(fill('Y'), ['Z', 'A']);
++});

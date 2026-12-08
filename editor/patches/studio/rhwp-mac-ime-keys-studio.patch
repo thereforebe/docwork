@@ -1,0 +1,132 @@
+diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
+index 5da5bdae..a2d28ce8 100755
+--- a/rhwp-studio/src/engine/input-handler-keyboard.ts
++++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
+@@ -877,6 +877,10 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+         }
+       }
+     }
++    // macOS(데스크톱)는 조합 중 누른 단축키를 조합 확정 뒤 다시 보내지 않는다. 조합을 확정한 뒤 실행한다
++    // (조합 중에 되돌리기를 실행하면 확정 전 글자를 건드려 글자가 깨짐). 탐색 키의 중복 keydown은
++    // 원본 ImeNavigationGuard가 거른다. iPad는 별도 입력 경로라 제외한다.
++    const macDesktop = !this._isIOS && detectPlatformKind() === 'mac';
+     // 조합 중에도 e.code로 판별 가능한 기본 Ctrl/Meta 단축키는 일반 경로와 같은 dispatcher로 보낸다.
+     // Ctrl+M chord는 위에서 먼저 소비하고, 매칭되지 않는 키는 기존 조합 처리로 계속 진행한다.
+     if ((e.ctrlKey || e.metaKey) && this.dispatcher) {
+@@ -890,7 +894,8 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+           }
+           return;
+         }
+-        this.dispatcher.dispatch(cmdId);
++        if (macDesktop) this._pendingShortcutAfterIME = cmdId;
++        else this.dispatcher.dispatch(cmdId);
+         return;
+       }
+     }
+diff --git a/rhwp-studio/src/engine/input-handler-text.ts b/rhwp-studio/src/engine/input-handler-text.ts
+index 92df6eea..4c810bb0 100644
+--- a/rhwp-studio/src/engine/input-handler-text.ts
++++ b/rhwp-studio/src/engine/input-handler-text.ts
+@@ -547,6 +547,11 @@ export function onCompositionEnd(this: any): void {
+       this._imeNavigationGuard?.reset();
+     }
+   }
++  if (this._pendingShortcutAfterIME) {
++    const cmdId = this._pendingShortcutAfterIME;
++    this._pendingShortcutAfterIME = null;
++    this.dispatcher?.dispatch(cmdId);
++  }
+ }
+ 
+ export function getTextAt(this: any, pos: DocumentPosition, count: number): string {
+diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
+index 1b9adc75..d818ca48 100644
+--- a/rhwp-studio/src/engine/input-handler.ts
++++ b/rhwp-studio/src/engine/input-handler.ts
+@@ -564,6 +564,7 @@ export class InputHandler {
+   private headerFooterSelectionComposition = false;
+   private _pendingNavAfterIME: NavigationKeyInput | null = null;
+   private _imeNavigationGuard = new ImeNavigationGuard();
++  private _pendingShortcutAfterIME: string | null = null;
+   private _cellBlockLetterImeGuard = new CellBlockLetterImeGuard();
+   // iOS 폴백: composition 이벤트 없이 input만으로 한글 조합 처리
+   private _iosComposing = false;
+@@ -4646,6 +4647,7 @@ export class InputHandler {
+     this._lastComposedText = '';
+     this._pendingNavAfterIME = null;
+     this._imeNavigationGuard.reset();
++    this._pendingShortcutAfterIME = null;
+     this._cellBlockLetterImeGuard.reset();
+     if (this._iosInputTimer) {
+       clearTimeout(this._iosInputTimer);
+@@ -4704,6 +4706,7 @@ export class InputHandler {
+     this._lastComposedText = '';
+     this._pendingNavAfterIME = null;
+     this._imeNavigationGuard.reset();
++    this._pendingShortcutAfterIME = null;
+     this._cellBlockLetterImeGuard.reset();
+     if (this._iosInputTimer) {
+       clearTimeout(this._iosInputTimer);
+diff --git a/rhwp-studio/tests/cell-block-cmd-delete.test.ts b/rhwp-studio/tests/cell-block-cmd-delete.test.ts
+index af9b0ed7..bb3685a0 100644
+--- a/rhwp-studio/tests/cell-block-cmd-delete.test.ts
++++ b/rhwp-studio/tests/cell-block-cmd-delete.test.ts
+@@ -94,6 +94,11 @@ test('셀 블록 Ctrl+E는 내용만, ⌘E는 구조 삭제로 라우팅한다 (
+   });
+   try {
+     const { onKeyDown } = await vite.ssrLoadModule('/src/engine/input-handler-keyboard.ts');
++    const testGlobal = globalThis as { __rhwpTestPlatformKind?: string };
++    const previousPlatform = testGlobal.__rhwpTestPlatformKind;
++    try {
++    for (const platform of ['other', 'mac'] as const) {
++    testGlobal.__rhwpTestPlatformKind = platform;
+     for (const composing of [false, true]) {
+       for (const modifier of ['ctrl', 'meta'] as const) {
+         const calls: string[] = [];
+@@ -109,7 +114,7 @@ test('셀 블록 Ctrl+E는 내용만, ⌘E는 구조 삭제로 라우팅한다 (
+           isInTableObjectSelection: () => false,
+           isInBlockSelectionMode: () => false,
+         };
+-        const handler = {
++        const handler: Record<string, unknown> = {
+           active: true,
+           cursor,
+           dispatcher: { dispatch: (id: string) => calls.push(id), isEnabled: () => false },
+@@ -129,6 +134,9 @@ test('셀 블록 Ctrl+E는 내용만, ⌘E는 구조 삭제로 라우팅한다 (
+           assert.ok(calls.includes('clear'), `${modifier}, IME=${composing}: 내용 지우기`);
+           assert.ok(calls.includes('update'), `${modifier}, IME=${composing}: 셀 선택 갱신`);
+           assert.ok(!calls.includes('edit:delete'), `${modifier}, IME=${composing}: 대화상자 명령 없음`);
++        } else if (composing && platform === 'mac') {
++          assert.equal(handler._pendingShortcutAfterIME, 'edit:delete', `${modifier}, IME=${composing}: 확정 뒤 구조 삭제 예약`);
++          assert.ok(!calls.includes('clear'), `${modifier}, IME=${composing}: 즉시 내용 지우지 않음`);
+         } else {
+           assert.ok(calls.includes('edit:delete'), `${modifier}, IME=${composing}: 구조 삭제 명령`);
+           assert.ok(!calls.includes('clear'), `${modifier}, IME=${composing}: 즉시 내용 지우지 않음`);
+@@ -136,6 +144,11 @@ test('셀 블록 Ctrl+E는 내용만, ⌘E는 구조 삭제로 라우팅한다 (
+         if (composing) assert.ok(calls.includes('cell-mode'), 'IME 조합 분기에서 셀 모드 확인');
+       }
+     }
++    }
++    } finally {
++      if (previousPlatform === undefined) delete testGlobal.__rhwpTestPlatformKind;
++      else testGlobal.__rhwpTestPlatformKind = previousPlatform;
++    }
+   } finally { await vite.close(); }
+ });
+ 
+diff --git a/rhwp-studio/tests/ime-shortcut-routing.test.ts b/rhwp-studio/tests/ime-shortcut-routing.test.ts
+index 209c46a6..9724485c 100644
+--- a/rhwp-studio/tests/ime-shortcut-routing.test.ts
++++ b/rhwp-studio/tests/ime-shortcut-routing.test.ts
+@@ -13,8 +13,10 @@ test('IME 조합 분기는 Ctrl+E 내용 지우기를 구분하고 나머지 단
+   assert.ok(imeStart >= 0 && imeEnd > imeStart, 'IME 조합 분기 경계를 찾지 못했다');
+ 
+   const imeBranch = source.slice(imeStart, imeEnd);
+   assert.match(
+     imeBranch,
+-    /if \(\(e\.ctrlKey \|\| e\.metaKey\) && this\.dispatcher\) \{\s*const cmdId = matchShortcut\(e, defaultShortcuts\);\s*if \(cmdId\) \{\s*e\.preventDefault\(\);\s*if \(cmdId === 'edit:delete' && this\.cursor\.isInCellSelectionMode\(\) && e\.ctrlKey && !e\.metaKey\) \{[\s\S]*?this\.clearSelectedCellBlock\(\);[\s\S]*?return;\s*\}\s*this\.dispatcher\.dispatch\(cmdId\);\s*return;/,
++    /if \(\(e\.ctrlKey \|\| e\.metaKey\) && this\.dispatcher\) \{\s*const cmdId = matchShortcut\(e, defaultShortcuts\);\s*if \(cmdId\) \{\s*e\.preventDefault\(\);\s*if \(cmdId === 'edit:delete' && this\.cursor\.isInCellSelectionMode\(\) && e\.ctrlKey && !e\.metaKey\) \{[\s\S]*?this\.clearSelectedCellBlock\(\);[\s\S]*?return;\s*\}\s*if \(macDesktop\) this\._pendingShortcutAfterIME = cmdId;\s*else this\.dispatcher\.dispatch\(cmdId\);\s*return;/,
+   );
++  const text = readFileSync(new URL('../src/engine/input-handler-text.ts', import.meta.url), 'utf8');
++  assert.match(text, /if \(this\._pendingShortcutAfterIME\) \{[\s\S]*?this\.dispatcher\?\.dispatch\(cmdId\);/);
+ });

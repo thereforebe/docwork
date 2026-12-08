@@ -1,0 +1,6 @@
+* text=auto eol=lf
+# Keep UTF-8 BOM intact for Windows PowerShell 5.1.
+*.ps1 -text
+*.cmd text eol=crlf
+*.sh text eol=lf
+.githooks/* text eol=lf

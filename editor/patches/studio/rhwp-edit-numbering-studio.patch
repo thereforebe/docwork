@@ -1,0 +1,200 @@
+diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
+index 70aca5d0..c5a237b7 100644
+--- a/rhwp-studio/index.html
++++ b/rhwp-studio/index.html
+@@ -217,6 +217,7 @@
+           <div class="md-item" data-cmd="format:toggle-bullet"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.toggleBullet.menuLabel">글머리표 적용/해제</span><span class="md-shortcut">Ctrl+Shift+Delete</span></div>
+           <div class="md-item disabled" data-cmd="format:bullet-shape"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.bulletShape.label">글머리표 모양</span></div>
+           <div class="md-sep"></div>
++          <div class="md-item" data-cmd="format:outline-numbering"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.outlineNumbering.label">개요 번호 모양</span><span class="md-shortcut">Ctrl+K,O</span></div>
+           <div class="md-item" data-cmd="format:level-increase"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.levelIncrease.label">한 수준 증가</span><span class="md-shortcut">Ctrl+Num -</span></div>
+           <div class="md-item" data-cmd="format:level-decrease"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.levelDecrease.label">한 수준 감소</span><span class="md-shortcut">Ctrl+Num +</span></div>
+           <div class="md-sep"></div>
+diff --git a/rhwp-studio/src/command/commands/format.ts b/rhwp-studio/src/command/commands/format.ts
+index 5528f481..2345db54 100644
+--- a/rhwp-studio/src/command/commands/format.ts
++++ b/rhwp-studio/src/command/commands/format.ts
+@@ -1,7 +1,9 @@
++import { showToast } from '@/ui/toast';
+ import type { CommandDef } from '../types';
+ import { CharShapeDialog } from '@/ui/char-shape-dialog';
+ import { ParaShapeDialog } from '@/ui/para-shape-dialog';
+ import { NumberingDialog } from '@/ui/numbering-dialog';
++import { OutlineNumberingDialog, OUTLINE_PRESETS } from '@/ui/outline-numbering-dialog';
+ import { StyleDialog } from '@/ui/style-dialog';
+ import { StyleEditDialog } from '@/ui/style-edit-dialog';
+ import { PicturePropsDialog } from '@/ui/picture-props-dialog';
+@@ -388,6 +390,39 @@ export const formatCommands: CommandDef[] = [
+       if (btn) btn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+     },
+   },
++  {
++    id: 'format:outline-toggle',
++    label: t('command.format.outlineToggle.label'),
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (ih && !ih.toggleOutline()) showToast({ message: '이 문서에는 개요 스타일이 없습니다' });
++    },
++  },
++  {
++    id: 'format:outline-numbering',
++    opensDialog: true,
++    label: t('command.format.outlineNumbering.label'),
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (!ih) return;
++      new OutlineNumberingDialog((v) => {
++        const pos = ih.getCursorPosition();
++        const p = OUTLINE_PRESETS[v.preset];
++        ih.executeOperation({
++          kind: 'snapshot',
++          operationType: 'setOutlineNumbering',
++          operation: (wasm) => {
++            const id = wasm.createNumbering(JSON.stringify({ levelFormats: p.levelFormats, numberFormats: p.numberFormats, startNumber: 1 }));
++            const def = { outlineNumberingId: id } as any;
++            const r = v.all ? wasm.setSectionDefAll(def) : wasm.setSectionDef(pos.sectionIndex, def);
++            return r.ok ? pos : null;
++          },
++        });
++      }).show();
++    },
++  },
+   {
+     id: 'format:level-increase',
+     label: t('command.format.levelIncrease.label'),
+diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
+index 6f7cede6..5391b47a 100644
+--- a/rhwp-studio/src/engine/input-handler.ts
++++ b/rhwp-studio/src/engine/input-handler.ts
+@@ -6732,6 +6732,16 @@ export class InputHandler {
+     }
+   }
+ 
++  toggleOutline(): boolean {
++    const styles = this.wasm.getStyleList();
++    const target = this.getParaProperties().headType === 'Outline'
++      ? styles.find((s) => s.name === '바탕글') ?? styles[0]
++      : styles.find((s) => /^개요\s*1$/.test(s.name));
++    if (!target) return false;
++    this.applyStyle(target.id);
++    return true;
++  }
++
+   /** 문단 번호 토글: None→Number, Number/Outline→None */
+   toggleNumbering(): void {
+     try {
+diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
+index 7784d3cb..e0bdf36a 100644
+--- a/rhwp-studio/src/i18n/locales/en.ts
++++ b/rhwp-studio/src/i18n/locales/en.ts
+@@ -52,6 +52,8 @@ const catalog = {
+   "command.edit.toHangul.label": "Convert to Hangul",
+   "command.edit.eraseCode.label": "Erase Control Codes",
+   "command.edit.modify.label": "Modify",
++  "command.format.outlineToggle.label": "Apply/Remove Outline",
++  "command.format.outlineNumbering.label": "Outline Numbering",
+   "command.edit.goto.label": "Go To(G)",
+   "command.edit.goto.splitLabel": "Go To(G)",
+   "command.edit.paste.label": "Paste",
+diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
+index 6fcbf3d1..b9aeda06 100644
+--- a/rhwp-studio/src/i18n/locales/ko.ts
++++ b/rhwp-studio/src/i18n/locales/ko.ts
+@@ -52,6 +52,8 @@ const catalog = {
+   "command.edit.toHangul.label": "한글로 바꾸기",
+   "command.edit.eraseCode.label": "조판 부호 지우기",
+   "command.edit.modify.label": "고치기",
++  "command.format.outlineToggle.label": "개요 적용/해제",
++  "command.format.outlineNumbering.label": "개요 번호 모양",
+   "command.edit.goto.label": "찾아가기(G)",
+   "command.edit.goto.splitLabel": "찾아가기(G) ",
+   "command.edit.paste.label": "붙이기",
+diff --git a/rhwp-studio/src/ui/numbering-dialog.ts b/rhwp-studio/src/ui/numbering-dialog.ts
+index 2d5a34fa..c5490ef7 100644
+--- a/rhwp-studio/src/ui/numbering-dialog.ts
++++ b/rhwp-studio/src/ui/numbering-dialog.ts
+@@ -33,7 +33,7 @@ import { BULLET_PRESETS } from '@/core/numbering-defaults';
+ 
+ import { t as i18nText } from '../i18n/index.ts';
+ /** 번호 형식 코드 (HWP 표 43) */
+-const NUM_FMT = {
++export const NUM_FMT = {
+   DIGIT: 0,       // 1, 2, 3
+   CIRCLE_DIGIT: 1,// ①, ②, ③
+   ROMAN_UPPER: 2, // I, II, III
+@@ -47,13 +47,13 @@ const NUM_FMT = {
+ };
+ 
+ /** 프리셋 정의 */
+-interface NumberingPreset {
++export interface NumberingPreset {
+   label: string;
+   levelFormats: string[];
+   numberFormats: number[];
+ }
+ 
+-const PRESETS: NumberingPreset[] = [
++export const PRESETS: NumberingPreset[] = [
+   {
+     label: i18nText('dialog.numbering.label'),
+     levelFormats: ['', '', '', '', '', '', ''],
+diff --git a/rhwp-studio/src/ui/outline-numbering-dialog.ts b/rhwp-studio/src/ui/outline-numbering-dialog.ts
+new file mode 100644
+index 00000000..0435f0d9
+--- /dev/null
++++ b/rhwp-studio/src/ui/outline-numbering-dialog.ts
+@@ -0,0 +1,40 @@
++import { ModalDialog } from './dialog';
++import { NUM_FMT, PRESETS, type NumberingPreset } from './numbering-dialog';
++
++const D = NUM_FMT.DIGIT;
++export const OUTLINE_PRESETS: NumberingPreset[] = [
++  ...PRESETS.slice(1),
++  {
++    label: '1. 1.1 1.1.1 1.1.1.1',
++    levelFormats: ['^1.', '^1.^2', '^1.^2.^3', '^1.^2.^3.^4', '^1.^2.^3.^4.^5', '^1.^2.^3.^4.^5.^6', '^1.^2.^3.^4.^5.^6.^7'],
++    numberFormats: [D, D, D, D, D, D, D],
++  },
++];
++
++export interface OutlineNumberingValue { preset: number; all: boolean }
++
++export class OutlineNumberingDialog extends ModalDialog {
++  private preset!: HTMLSelectElement;
++  private scope!: HTMLSelectElement;
++  constructor(private onSave: (v: OutlineNumberingValue) => void) {
++    super('개요 번호 모양', 360);
++  }
++
++  protected createBody(): HTMLElement {
++    const body = document.createElement('div');
++    body.style.cssText = 'padding:8px 16px;display:grid;grid-template-columns:auto 1fr;gap:6px;align-items:center';
++    this.preset = document.createElement('select');
++    this.preset.name = 'outline-preset';
++    OUTLINE_PRESETS.forEach((p, i) => this.preset.add(new Option(p.label, String(i))));
++    this.scope = document.createElement('select');
++    this.scope.name = 'outline-scope';
++    this.scope.add(new Option('문서 전체', 'all')); this.scope.add(new Option('현재 구역', 'section'));
++    body.append('번호 모양', this.preset, '적용 범위', this.scope);
++    setTimeout(() => this.preset.focus(), 0);
++    return body;
++  }
++
++  protected onConfirm(): void | boolean {
++    this.onSave({ preset: Number(this.preset.value), all: this.scope.value === 'all' });
++  }
++}
+diff --git a/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts b/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts
+index bffc767a..d08f8ece 100644
+--- a/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts
++++ b/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts
+@@ -74,6 +74,7 @@ test('책갈피 바로 넣기·기억된 위치로 이동: Ctrl+K,1..0 / Ctrl+Q,
+   }
+   // 기존 겹글쇠는 그대로다.
+   assert.deepEqual(chord('k', 'b'), { command: 'insert:bookmark' });
++  assert.deepEqual(chord('k', 'o'), { command: 'format:outline-numbering' }); // 개요 번호 모양
+   assert.deepEqual(chord('k', 'c'), { command: 'insert:date-code' }); // 날짜/시간 코드
+   assert.deepEqual(chord('k', 'r'), { command: 'insert:cross-ref' }); // 상호 참조
+   assert.deepEqual(chord('k', 't'), { command: 'tool:title-mark' }); // 제목 차례 표시

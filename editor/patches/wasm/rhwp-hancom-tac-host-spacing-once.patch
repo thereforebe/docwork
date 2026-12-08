@@ -1,0 +1,337 @@
+diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
+index abbb3316..18021e6b 100755
+--- a/src/renderer/typeset.rs
++++ b/src/renderer/typeset.rs
+@@ -4741,7 +4741,14 @@ impl TypesetEngine {
+             && ft.total_height > table_height + 0.5;
+         let owns_tac_band =
+             ladder_omits_band || hwpx_rowbreak_tac_missing_owned_line || unstored_cell_band;
++        let mut table_included_spacing = (0.0, 0.0);
+         let table_height = if owns_tac_band {
++            if !para.line_segs.is_empty() && para.line_segs.iter().all(is_synthetic_line_seg) {
++                table_included_spacing = (
++                    (ft.host_spacing.before - ft.host_spacing.column_top_before).max(0.0),
++                    ft.host_spacing.spacing_after_only,
++                );
++            }
+             if std::env::var("RHWP_5699_DBG").is_ok() {
+                 eprintln!(
+                     "DBG5699_TS pi={} ci={} th_charge={:.1} decl={:.1} meas={:.1} gap={:?} unowned_hwpx={}",
+@@ -4811,6 +4818,9 @@ impl TypesetEngine {
+         let table_height = stored_host_frame.as_ref().map_or(table_height, |frame| {
+             hwpunit_to_px(frame.object_advance_hu, self.dpi)
+         });
++        if stored_host_frame.is_some() {
++            table_included_spacing = (0.0, 0.0); // [docwork W78] 값을 대체한다
++        }
+         // 앞선 TAC 소유 줄은 이미 각자의 표 경로에서 소비됐다.
+         let before_text: f64 = if owned_row.is_some() {
+             0.0
+@@ -4902,6 +4912,9 @@ impl TypesetEngine {
+             // Edited cell content can outgrow its saved object row even when
+             // the table is too wide for an inline side-wrap placement. Fit the
+             // same prefix and measured band that paint will actually consume.
++            if before_text + band_height > table_height {
++                table_included_spacing = (0.0, 0.0); // [docwork W78] 값을 대체한다
++            }
+             table_height.max(before_text + band_height)
+         } else {
+             table_height
+@@ -5160,7 +5173,7 @@ impl TypesetEngine {
+             st.protect_current_ladder_floor();
+             return;
+         }
+-        self.place_table_with_text(
++        self.place_table_with_text_included(
+             st,
+             para_idx,
+             ctrl_idx,
+@@ -5169,6 +5182,7 @@ impl TypesetEngine {
+             fmt,
+             st.current_height,
+             table_height,
++            table_included_spacing,
+             is_first_placed,
+             is_last_placed,
+             // 이 형상은 host LINE_SEG가 표의 물리 하단을 전혀 나타내지 않는다.
+@@ -5242,6 +5256,40 @@ impl TypesetEngine {
+         is_last_placed: bool,
+         strict_following_plain_text_fit: bool,
+         styles: &ResolvedStyleSet,
++    ) {
++        self.place_table_with_text_included(
++            st,
++            para_idx,
++            ctrl_idx,
++            para,
++            table,
++            fmt,
++            para_start_height,
++            table_total_height,
++            (0.0, 0.0),
++            is_first_placed,
++            is_last_placed,
++            strict_following_plain_text_fit,
++            styles,
++        )
++    }
++
++    #[allow(clippy::too_many_arguments)]
++    fn place_table_with_text_included(
++        &self,
++        st: &mut TypesetState,
++        para_idx: usize,
++        ctrl_idx: usize,
++        para: &Paragraph,
++        table: &crate::model::table::Table,
++        fmt: &FormattedParagraph,
++        para_start_height: f64,
++        table_total_height: f64,
++        table_included_spacing: (f64, f64),
++        is_first_placed: bool,
++        is_last_placed: bool,
++        strict_following_plain_text_fit: bool,
++        styles: &ResolvedStyleSet,
+     ) {
+         // [#2279 footer-오염] PAGE-앵커 Top 절대배치 표 기록 — 같은 쪽 후속
+         // footer 의 저장 vpos 동기화 차단용. 이 표들의 저장 누적은 절대 위치
+@@ -5946,7 +5994,11 @@ impl TypesetEngine {
+             // [#2279 sec0] host 문단에 표 줄 외 추가 줄박스(트레일러 빈 줄)가
+             // 이미 있으면 그 줄의 fmt 가 spacing 을 계상하므로 제외(36392557
+             // sec0 표지: 표 892.5 + 트레일러 25.6 = 918.1 로 한글 1쪽).
+-            Some(fmt.spacing_before + fmt.spacing_after)
++            Some({
++                let (included_sb, included_sa) = table_included_spacing;
++                (fmt.spacing_before - included_sb).max(0.0)
++                    + (fmt.spacing_after - included_sa).max(0.0)
++            })
+         } else {
+             None
+         } {
+@@ -9319,6 +9371,226 @@ mod tests {
+         );
+     }
+ 
++    #[derive(Clone, Copy)]
++    struct W78Shape {
++        lead: bool,
++        cell_rebuilt: bool,
++        host_synthetic: bool,
++        cell_synthetic: bool,
++    }
++
++    const W78_MAIN: W78Shape = W78Shape {
++        lead: true,
++        cell_rebuilt: true,
++        host_synthetic: true,
++        cell_synthetic: true,
++    };
++
++    fn w78_section(shape: W78Shape, sb_hu: i32) -> (Vec<Paragraph>, ResolvedStyleSet) {
++        let mut styles = ResolvedStyleSet::default();
++        styles
++            .para_styles
++            .push(crate::renderer::style_resolver::ResolvedParaStyle::default());
++        styles
++            .para_styles
++            .push(crate::renderer::style_resolver::ResolvedParaStyle {
++                spacing_before: hwpunit_to_px(sb_hu, DEFAULT_DPI),
++                ..Default::default()
++            });
++        styles
++            .char_styles
++            .push(crate::renderer::style_resolver::ResolvedCharStyle::default());
++        let rows: u16 = 2;
++        let row_h: i32 = 4000;
++        let table_h = row_h * i32::from(rows);
++        let cells = (0..rows)
++            .map(|row| {
++                let mut cell = Cell::new_empty(0, row, 3_000, row_h as u32, 1);
++                let text = if shape.cell_rebuilt {
++                    "가나다라마바사아자차카타파하".repeat(2)
++                } else {
++                    "가".to_string()
++                };
++                cell.paragraphs[0].char_count = text.chars().count() as u32 + 1;
++                cell.paragraphs[0].text = text;
++                if shape.cell_synthetic {
++                    cell.paragraphs[0].line_segs[0].tag |= LineSeg::TAG_IMPLEMENTATION_PROPERTY;
++                }
++                cell
++            })
++            .collect();
++        let table = Table {
++            attr: 1,
++            row_count: rows,
++            col_count: 1,
++            page_break: TablePageBreak::RowBreak,
++            cells,
++            common: CommonObjAttr {
++                treat_as_char: true,
++                flow_with_text: true,
++                text_wrap: TextWrap::TopAndBottom,
++                width: 3_000,
++                height: table_h as u32,
++                ..Default::default()
++            },
++            ..Default::default()
++        };
++        let reflow_tag = LineSeg::TAG_IMPLEMENTATION_PROPERTY | LineSeg::TAG_SINGLE_SEGMENT_LINE;
++        let host_tag = if shape.host_synthetic {
++            reflow_tag
++        } else {
++            LineSeg::TAG_SINGLE_SEGMENT_LINE
++        };
++        let lead_h = if shape.lead { 3000 } else { 0 };
++        let mut paras = Vec::new();
++        if shape.lead {
++            paras.push(Paragraph {
++                text: "lead".to_string(),
++                char_count: 5,
++                line_segs: vec![LineSeg {
++                    vertical_pos: 0,
++                    line_height: lead_h,
++                    text_height: lead_h,
++                    baseline_distance: 2550,
++                    tag: reflow_tag,
++                    ..Default::default()
++                }],
++                ..Default::default()
++            });
++        }
++        paras.push(Paragraph {
++            para_shape_id: 1,
++            char_count: 9,
++            char_shapes: vec![crate::model::paragraph::CharShapeRef {
++                start_pos: 0,
++                char_shape_id: 0,
++            }],
++            controls: vec![Control::Table(Box::new(table))],
++            line_segs: vec![LineSeg {
++                vertical_pos: lead_h + sb_hu,
++                line_height: table_h,
++                text_height: table_h,
++                baseline_distance: table_h * 85 / 100,
++                tag: host_tag,
++                ..Default::default()
++            }],
++            ..Default::default()
++        });
++        (paras, styles)
++    }
++
++    fn w78_run(shape: W78Shape, sb_hu: i32) -> (f64, bool, Option<f64>, f64, f64) {
++        let engine = TypesetEngine::with_default_dpi();
++        let (paras, styles) = w78_section(shape, sb_hu);
++        let host = paras.len() - 1;
++        let composed: Vec<ComposedParagraph> = paras
++            .iter()
++            .map(crate::renderer::composer::compose_paragraph)
++            .collect();
++        let measured =
++            HeightMeasurer::new(DEFAULT_DPI).measure_section(&paras, &composed, &styles, None);
++        let result = engine.typeset_section_with_variant(
++            &paras,
++            &composed,
++            &styles,
++            &a4_page_def(),
++            &ColumnDef::default(),
++            0,
++            &measured.tables,
++            false,
++            crate::model::provenance::LayoutCompatibilityProfile::new(
++                false, false, true, true, false, false,
++            ),
++            false,
++            false,
++            None,
++            None,
++            &std::collections::HashSet::new(),
++            EndnoteDeferral::None,
++        );
++        assert_eq!(result.pages.len(), 1);
++        let Control::Table(table) = &paras[host].controls[0] else {
++            unreachable!()
++        };
++        let fmt = engine.format_paragraph(&paras[host], Some(&composed[host]), &styles, None);
++        let ft = engine.format_table(
++            &paras[host],
++            host,
++            0,
++            table,
++            &measured.tables,
++            &styles,
++            Some(&composed[host]),
++            None,
++            !shape.lead,
++        );
++        let current_rows = engine
++            .tac_flow_query()
++            .single_tac_line_has_current_cell_rows(&paras[host], table, &fmt, 1, &ft.cells);
++        (
++            result.pages[0].column_contents[0].used_height,
++            current_rows,
++            engine.tac_topbottom_conflict_host_line_px(&paras[host], table, &styles),
++            ft.total_height,
++            ft.effective_height,
++        )
++    }
++
++    fn w78_delta(shape: W78Shape) -> f64 {
++        w78_run(shape, 1000).0 - w78_run(shape, 500).0
++    }
++
++    #[test]
++    fn w78_reflow_tac_host_band_counts_spacing_before_once() {
++        for sb_hu in [1000, 500] {
++            let (_, current_rows, host_line, ft_total, ft_eff) = w78_run(W78_MAIN, sb_hu);
++            let sb = hwpunit_to_px(sb_hu, DEFAULT_DPI);
++            assert!(current_rows, "전제: 현재 셀 행(sb {sb_hu})");
++            assert!(host_line.is_some(), "전제: #2279 모순 호스트(sb {sb_hu})");
++            assert!(ft_eff > hwpunit_to_px(8000, DEFAULT_DPI) + 0.5, "전제: 표 {ft_eff} 커짐");
++            assert!(
++                (ft_total - (ft_eff + sb)).abs() < 0.01,
++                "전제: ft.total {ft_total} = 표 {ft_eff} + sb {sb}"
++            );
++        }
++        let delta = w78_delta(W78_MAIN);
++        let once = hwpunit_to_px(500, DEFAULT_DPI);
++        assert!((delta - once).abs() < 0.01, "delta {delta} != {once}");
++    }
++
++    #[test]
++    fn w78_reflow_tac_host_band_column_top_keeps_spacing_before() {
++        let delta = w78_delta(W78Shape {
++            lead: false,
++            ..W78_MAIN
++        });
++        let once = hwpunit_to_px(500, DEFAULT_DPI);
++        assert!((delta - once).abs() < 0.01, "delta {delta} != {once}");
++    }
++
++    #[test]
++    fn w78_reflow_tac_host_unchanged_cell_rows_is_unaffected() {
++        let shape = W78Shape {
++            cell_rebuilt: false,
++            cell_synthetic: false,
++            ..W78_MAIN
++        };
++        assert!(!w78_run(shape, 1000).1, "전제: 현재 셀 행 아님");
++        let delta = w78_delta(shape);
++        let expected = hwpunit_to_px(500, DEFAULT_DPI);
++        assert!((delta - expected).abs() < 0.01, "delta {delta} != {expected}");
++    }
++
++    #[test]
++    fn w78_reflow_tac_host_stored_host_line_is_unaffected() {
++        let delta = w78_delta(W78Shape {
++            host_synthetic: false,
++            ..W78_MAIN
++        });
++        let expected = hwpunit_to_px(1000, DEFAULT_DPI);
++        assert!((delta - expected).abs() < 0.01, "delta {delta} != {expected}");
++    }
++
+     /// [Task #1363 v3 Stage 2] scratch 측정 부작용 격리 회귀 가드.
+     ///
+     /// `measure_endnote_para_advance` 는 매 호출 `LayoutEngine::new()` 로 독립 인스턴스를

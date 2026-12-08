@@ -1,0 +1,208 @@
+diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
+index 7f81ea9e..3c5f6d99 100644
+--- a/src/document_core/commands/document.rs
++++ b/src/document_core/commands/document.rs
+@@ -1507,6 +1507,16 @@ impl DocumentCore {
+                                 }),
+                         );
+                     }
++                    let stacked_tables_bottom =
++                        crate::renderer::float_placement::blank_host_stacked_para_topbottom_tables(para)
++                            .then(|| {
++                        crate::renderer::float_placement::stacked_para_topbottom_tables_bottom_hu(
++                            para,
++                        )
++                    });
++                    if let Some(bottom) = stacked_tables_bottom {
++                        running_vpos = running_vpos.saturating_add(bottom);
++                    }
+                     // 문단의 첫 LINE_SEG vpos를 running_vpos로 갱신
+                     if let Some(first_seg) = para.line_segs.first_mut() {
+                         first_seg.vertical_pos = running_vpos;
+@@ -1584,7 +1594,7 @@ impl DocumentCore {
+                     // 비-TAC TopAndBottom Picture/Table: 개체 높이를 vpos에 반영
+                     let host_first_vpos = running_vpos;
+                     for ctrl in para.controls.iter() {
+-                        if owns_float_bands {
++                        if owns_float_bands || stacked_tables_bottom.is_some() {
+                             // 저장 줄 사이의 띠와 그 뒤 줄을 이미 한 번 예약했다.
+                             continue;
+                         }
+diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
+index 0f64f1b3..b1f50338 100644
+--- a/src/renderer/float_placement.rs
++++ b/src/renderer/float_placement.rs
+@@ -10652,6 +10652,44 @@ pub(crate) fn blank_host_offset_para_topbottom_owns_outer_margin_top(
+             .any(Control::is_treat_as_char_object)
+ }
+ 
++pub(crate) fn blank_host_stacked_para_topbottom_tables(para: &Paragraph) -> bool {
++    crate::renderer::para_has_no_stored_line_segs(para)
++        && para.text.is_empty()
++        && para
++            .controls
++            .iter()
++            .filter(|control| matches!(control, Control::Table(_)))
++            .count()
++            >= 2
++        && para.controls.iter().all(|control| match control {
++            Control::Table(table) => {
++                is_para_topbottom_float(&table.common)
++                    && table.common.flow_with_text
++                    && table.common.vert_align == VertAlign::Top
++                    && !table.common.allow_overlap
++            }
++            marker => crate::renderer::control_is_body_flow_neutral_marker(marker),
++        })
++}
++
++pub(crate) fn stacked_para_topbottom_tables_bottom_hu(para: &Paragraph) -> i32 {
++    para.controls
++        .iter()
++        .filter_map(|control| match control {
++            Control::Table(table) => Some(table),
++            _ => None,
++        })
++        .fold((0i32, 0i32), |(flow, bottom), table| {
++            let top = flow.max(signed_hwpunit(table.common.vertical_offset));
++            let end = top
++                .saturating_add(i32::from(table.outer_margin_top))
++                .saturating_add(signed_hwpunit(table.common.height))
++                .saturating_add(i32::from(table.outer_margin_bottom));
++            (end, bottom.max(end))
++        })
++        .1
++}
++
+ /// [#7063] 왼쪽 정렬 **자리차지(TopAndBottom)** 표의 왼쪽 바깥여백 (HU).
+ ///
+ /// 위 [`para_relative_left_aligned_outer_margin_left_hu`] 와 같은 규칙이지만 **다른
+@@ -12372,4 +12410,71 @@ mod tests {
+             assert_eq!(f(tbl, host, *ci), *want, "case {i}");
+         }
+     }
++
++    #[test]
++    fn blank_host_stacked_para_topbottom_tables_needs_two_tables_only() {
++        let table_with = |wrap: TextWrap, flow: bool, align: VertAlign, overlap: bool| {
++            Control::Table(Box::new(Table {
++                common: CommonObjAttr {
++                    text_wrap: wrap,
++                    vert_rel_to: VertRelTo::Para,
++                    flow_with_text: flow,
++                    vert_align: align,
++                    allow_overlap: overlap,
++                    ..Default::default()
++                },
++                ..Default::default()
++            }))
++        };
++        let table = |wrap: TextWrap| table_with(wrap, true, VertAlign::Top, false);
++        let tb = || table(TextWrap::TopAndBottom);
++        let picture = Control::Picture(Box::new(Picture {
++            common: CommonObjAttr {
++                text_wrap: TextWrap::TopAndBottom,
++                vert_rel_to: VertRelTo::Para,
++                ..Default::default()
++            },
++            ..Default::default()
++        }));
++        let para = |text: &str, controls: Vec<Control>| Paragraph {
++            text: text.to_string(),
++            controls,
++            ..Default::default()
++        };
++        let section = || Control::SectionDef(Box::default());
++        let mut stored = para("", vec![tb(), tb()]);
++        stored.line_segs.push(LineSeg::default());
++        #[rustfmt::skip]
++        let cases = [
++            (para("", vec![tb(), tb()]), true),
++            (para("", vec![section(), tb(), tb(), tb()]), true),
++            (para("", vec![tb()]), false),
++            (para("", vec![tb(), picture]), false),
++            (para("본문", vec![tb(), tb()]), false),
++            (para("", vec![tb(), table(TextWrap::Square)]), false),
++            (para("", vec![tb(), table_with(TextWrap::TopAndBottom, false, VertAlign::Top, false)]), false),
++            (para("", vec![tb(), table_with(TextWrap::TopAndBottom, true, VertAlign::Center, false)]), false),
++            (para("", vec![tb(), table_with(TextWrap::TopAndBottom, true, VertAlign::Top, true)]), false),
++            (stored, false),
++        ];
++        for (i, (host, want)) in cases.iter().enumerate() {
++            assert_eq!(blank_host_stacked_para_topbottom_tables(host), *want, "case {i}");
++        }
++        let sized = |height: u32, voff: i32| {
++            Control::Table(Box::new(Table {
++                common: CommonObjAttr {
++                    height,
++                    vertical_offset: voff as u32,
++                    ..Default::default()
++                },
++                outer_margin_top: 283,
++                outer_margin_bottom: 283,
++                ..Default::default()
++            }))
++        };
++        let host = para("", vec![sized(2994, 0), sized(2231, -15162), sized(12679, 0)]);
++        assert_eq!(stacked_para_topbottom_tables_bottom_hu(&host), 19602);
++        let host = para("", vec![sized(1000, 0), sized(1000, 5000)]);
++        assert_eq!(stacked_para_topbottom_tables_bottom_hu(&host), 5000 + 1566);
++    }
+ }
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index ea92c266..b5b59b75 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -16170,7 +16170,7 @@ impl LayoutEngine {
+                         return None;
+                     };
+                     crate::renderer::reflow_float_host_line::trailing_advance(
+-                        para, table, comp, styles, self.dpi,
++                        para, table, control_index, comp, styles, self.dpi,
+                     )
+                 });
+                 // [#8426] 비-TAC 표 뒤의 host 저장 줄을 typeset 이 별도 문단 조각으로 남겼으면 그 조각이
+diff --git a/src/renderer/reflow_float_host_line.rs b/src/renderer/reflow_float_host_line.rs
+index 399e70e0..5e70fce7 100644
+--- a/src/renderer/reflow_float_host_line.rs
++++ b/src/renderer/reflow_float_host_line.rs
+@@ -152,11 +152,25 @@ pub(crate) fn hwp_topbottom_band_host_metrics(
+ pub(crate) fn trailing_advance(
+     para: &Paragraph,
+     table: &Table,
++    control_index: usize,
+     composed: Option<&ComposedParagraph>,
+     styles: &ResolvedStyleSet,
+     dpi: f64,
+ ) -> Option<f64> {
+-    if !super::para_has_no_stored_line_segs(para)
++    let stacked = super::float_placement::blank_host_stacked_para_topbottom_tables(para);
++    if stacked {
++        let last_table = para
++            .controls
++            .iter()
++            .rposition(|control| matches!(control, Control::Table(_)));
++        if last_table != Some(control_index) {
++            return Some(0.0);
++        }
++        return para
++            .line_segs
++            .first()
++            .map(|line| super::hwpunit_to_px(line.line_height + line.line_spacing, dpi));
++    } else if !super::para_has_no_stored_line_segs(para)
+         || !is_para_topbottom_float(&table.common)
+         || !table.common.flow_with_text
+         || table.common.vert_align != VertAlign::Top
+diff --git a/src/renderer/typeset/table/host_spacing.rs b/src/renderer/typeset/table/host_spacing.rs
+index c27338e8..fe200b66 100644
+--- a/src/renderer/typeset/table/host_spacing.rs
++++ b/src/renderer/typeset/table/host_spacing.rs
+@@ -214,7 +214,7 @@ pub(super) fn resolve(
+                 if is_para_topbottom_float(&following.common) || following.common.treat_as_char)
+         });
+     let reflow_host_tail = crate::renderer::reflow_float_host_line::trailing_advance(
+-        para, table, composed, styles, dpi,
++        para, table, ctrl_idx, composed, styles, dpi,
+     );
+     let host_line_spacing = if let Some(advance) = reflow_host_tail {
+         advance

@@ -1,0 +1,106 @@
+diff --git a/rhwp-studio/src/command/commands/format.ts b/rhwp-studio/src/command/commands/format.ts
+index 99fa75dd..23db3919 100644
+--- a/rhwp-studio/src/command/commands/format.ts
++++ b/rhwp-studio/src/command/commands/format.ts
+@@ -259,10 +259,9 @@ export const formatCommands: CommandDef[] = [
+       if (!savedSel) return;
+       const dialog = new CharShapeDialog(services.wasm, services.eventBus);
+       dialog.onApply = (mods) => {
+-        // fontName → fontId 변환 (WASM parse_char_shape_mods는 fontId만 인식)
++        // fontName → 언어별 fontIds 변환 (WASM parse_char_shape_mods는 글꼴 ID만 인식)
+         if (mods.fontName) {
+-          const fontId = services.wasm.findOrCreateFontId(mods.fontName);
+-          if (fontId >= 0) mods.fontId = fontId;
++          mods.fontIds = services.wasm.findOrCreateFontIds(mods.fontName);
+           delete mods.fontName;
+         }
+         ih.applyCharPropsToRange(savedSel.start, savedSel.end, mods);
+diff --git a/rhwp-studio/src/core/mutation-method-registry.ts b/rhwp-studio/src/core/mutation-method-registry.ts
+index 9ef037ca..fda19547 100755
+--- a/rhwp-studio/src/core/mutation-method-registry.ts
++++ b/rhwp-studio/src/core/mutation-method-registry.ts
+@@ -67,7 +67,7 @@ export const MUTATING_METHODS: readonly string[] = [
+   // 스타일/번호 정의 (DocInfo 변이 포함)
+   'updateStyle', 'updateStyleShapes', 'createStyle', 'deleteStyle', 'applyStyle',
+   'applyCellStyle', 'createNumbering', 'ensureDefaultNumbering', 'ensureDefaultBullet',
+-  'findOrCreateFontId', 'findOrCreateFontIdForLang',
++  'findOrCreateFontId', 'findOrCreateFontIds', 'findOrCreateFontIdForLang',
+   // 머리말/꼬리말
+   'createHeaderFooter', 'deleteHeaderFooter', 'toggleHideHeaderFooter',
+   'insertTextInHeaderFooter', 'deleteTextInHeaderFooter', 'replaceRangeInHeaderFooter',
+diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
+index 96e424d9..c67bc540 100644
+--- a/rhwp-studio/src/core/wasm-bridge.ts
++++ b/rhwp-studio/src/core/wasm-bridge.ts
+@@ -3320,6 +3320,11 @@ export class WasmBridge {
+     return this.doc.findOrCreateFontId(name);
+   }
+ 
++  findOrCreateFontIds(name: string): number[] {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return Array.from((this.doc as any).findOrCreateFontIds(name) as Uint16Array);
++  }
++
+   findOrCreateFontIdForLang(lang: number, name: string): number {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+     return (this.doc as any).findOrCreateFontIdForLang(lang, name) as number;
+diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
+index c3d8f6d9..dc2edede 100644
+--- a/rhwp-studio/src/engine/input-handler.ts
++++ b/rhwp-studio/src/engine/input-handler.ts
+@@ -6034,10 +6034,11 @@ export class InputHandler {
+     const currentCharProps = this.getCharProperties();
+     const charProps = pickDefined(currentCharProps, FORMAT_COPY_CHAR_KEYS) as Partial<CharProperties>;
+     if (charProps.fontIds === undefined && charProps.fontId === undefined) {
+-      const fontFamily = currentCharProps.fontFamily;
+-      if (fontFamily) {
+-        const fontId = this.wasm.findOrCreateFontId(fontFamily);
+-        if (fontId >= 0) charProps.fontId = fontId;
++      const families = currentCharProps.fontFamilies;
++      if (families?.length === 7 && families.every(Boolean)) {
++        charProps.fontIds = families.map((name, lang) => this.wasm.findOrCreateFontIdForLang(lang, name));
++      } else if (currentCharProps.fontFamily) {
++        charProps.fontIds = this.wasm.findOrCreateFontIds(currentCharProps.fontFamily);
+       }
+     }
+     const paraProps = normalizeFormatCopyParaProps(
+diff --git a/rhwp-studio/src/ui/style-edit-dialog.ts b/rhwp-studio/src/ui/style-edit-dialog.ts
+index 1ca31dcc..030d0946 100644
+--- a/rhwp-studio/src/ui/style-edit-dialog.ts
++++ b/rhwp-studio/src/ui/style-edit-dialog.ts
+@@ -255,8 +255,7 @@ export class StyleEditDialog extends ModalDialog {
+       const dialog = new CharShapeDialog(this.wasm, this.eventBus);
+       dialog.onApply = (mods) => {
+         if (mods.fontName) {
+-          const fontId = this.wasm.findOrCreateFontId(mods.fontName);
+-          if (fontId >= 0) mods.fontId = fontId;
++          mods.fontIds = this.wasm.findOrCreateFontIds(mods.fontName);
+           delete mods.fontName;
+         }
+         this.charModsJson = JSON.stringify(mods);
+@@ -269,8 +268,7 @@ export class StyleEditDialog extends ModalDialog {
+       const dialog = new CharShapeDialog(this.wasm, this.eventBus);
+       dialog.onApply = (mods) => {
+         if (mods.fontName) {
+-          const fontId = this.wasm.findOrCreateFontId(mods.fontName);
+-          if (fontId >= 0) mods.fontId = fontId;
++          mods.fontIds = this.wasm.findOrCreateFontIds(mods.fontName);
+           delete mods.fontName;
+         }
+         this.charModsJson = JSON.stringify(mods);
+diff --git a/rhwp-studio/src/ui/toolbar.ts b/rhwp-studio/src/ui/toolbar.ts
+index 2ae37d13..d848f3f1 100644
+--- a/rhwp-studio/src/ui/toolbar.ts
++++ b/rhwp-studio/src/ui/toolbar.ts
+@@ -285,10 +285,7 @@ export class Toolbar {
+       const langVal = this.fontLang.value;
+       if (langVal === 'all') {
+         // 전체 언어 일괄 적용
+-        const fontId = this.wasm.findOrCreateFontId(name);
+-        if (fontId >= 0) {
+-          this.eventBus.emit('format-char', { fontId } as CharProperties);
+-        }
++        this.eventBus.emit('format-char', { fontIds: this.wasm.findOrCreateFontIds(name) } as CharProperties);
+       } else {
+         // 특정 언어만 적용 (fontIds 배열)
+         const langIdx = parseInt(langVal, 10);

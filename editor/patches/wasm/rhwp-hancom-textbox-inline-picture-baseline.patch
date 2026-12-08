@@ -1,0 +1,95 @@
+diff --git a/src/renderer/layout/shape_layout.rs b/src/renderer/layout/shape_layout.rs
+index 1f99fffe..30323edd 100644
+--- a/src/renderer/layout/shape_layout.rs
++++ b/src/renderer/layout/shape_layout.rs
+@@ -4708,7 +4708,14 @@ impl LayoutEngine {
+                                     f64::from(line.baseline_distance)
+                                         / f64::from(line.line_height)
+                                 })
+-                                .unwrap_or(1.0);
++                                .unwrap_or_else(|| {
++                                    crate::renderer::composer::inline_picture_ascent_ratio(
++                                        styles
++                                            .para_styles
++                                            .get(para.para_shape_id as usize)
++                                            .map_or(0, |style| style.vertical_alignment),
++                                    )
++                                });
+                             let pic_container = LayoutRect {
+                                 x: inline_x,
+                                 // [#6465] 개체가 뒤 줄에 배정됐으면 그 줄의 y 를 쓴다.
+diff --git a/src/renderer/layout/tests.rs b/src/renderer/layout/tests.rs
+index 2a08356f..b5574b6f 100644
+--- a/src/renderer/layout/tests.rs
++++ b/src/renderer/layout/tests.rs
+@@ -2868,6 +2868,70 @@ fn master_page_paper_relative_picture_uses_page_origin() {
+     assert!((bbox.y - hwpunit_to_px(2_250, DEFAULT_DPI)).abs() < 0.01);
+ }
+ 
++#[test]
++fn textbox_inline_pictures_without_stored_line_share_the_baseline_ascent() {
++    let picture = |width: u32, height: u32| {
++        Control::Picture(Box::new(Picture {
++            common: CommonObjAttr {
++                width,
++                height,
++                treat_as_char: true,
++                ..Default::default()
++            },
++            ..Default::default()
++        }))
++    };
++    let para = Paragraph {
++        char_count: 17,
++        controls: vec![picture(6_000, 3_000), picture(4_500, 1_500)],
++        ..Default::default()
++    };
++    let tree = render_tree_with_master_page_control(Control::Shape(Box::new(
++        ShapeObject::Rectangle(RectangleShape {
++            common: CommonObjAttr {
++                width: 30_000,
++                height: 6_000,
++                horizontal_offset: 1_500,
++                vertical_offset: 2_250,
++                horz_rel_to: HorzRelTo::Paper,
++                vert_rel_to: VertRelTo::Paper,
++                text_wrap: TextWrap::InFrontOfText,
++                ..Default::default()
++            },
++            drawing: crate::model::shape::DrawingObjAttr {
++                text_box: Some(crate::model::shape::TextBox {
++                    paragraphs: vec![para],
++                    ..Default::default()
++                }),
++                ..Default::default()
++            },
++            ..Default::default()
++        }),
++    )));
++
++    fn collect(node: &RenderNode, out: &mut Vec<BoundingBox>) {
++        if matches!(
++            node.node_type,
++            RenderNodeType::Image(_) | RenderNodeType::Placeholder(_)
++        ) {
++            out.push(node.bbox);
++        }
++        for child in &node.children {
++            collect(child, out);
++        }
++    }
++    let mut pictures = Vec::new();
++    collect(&tree.root, &mut pictures);
++    assert_eq!(pictures.len(), 2, "글상자 안 글자처럼 그림 둘: {pictures:?}");
++    pictures.sort_by(|a, b| a.x.total_cmp(&b.x));
++    let (tall, short) = (pictures[0], pictures[1]);
++    let offset = short.y - tall.y;
++    assert!(
++        (offset - 17.0).abs() < 0.01,
++        "작은 그림은 큰 그림 top보다 round(0.85·40) − 0.85·20 = 17 px 아래여야 한다(끔 20): {offset:.3}"
++    );
++}
++
+ fn first_header_child_bbox<F>(tree: &PageRenderTree, predicate: F) -> BoundingBox
+ where
+     F: Fn(&RenderNodeType) -> bool + Copy,

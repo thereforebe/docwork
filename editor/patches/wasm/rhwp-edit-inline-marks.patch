@@ -1,0 +1,334 @@
+diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
+index 803e380d..3786a8b7 100644
+--- a/src/document_core/commands/footnote_ops.rs
++++ b/src/document_core/commands/footnote_ops.rs
+@@ -1124,6 +1124,43 @@ mod tests {
+         assert_eq!(back.document.sections[0].paragraphs[0].text, "ABC ｄｅｆ");
+     }
+ 
++    #[test]
++    fn hidden_comment_insert_roundtrip() {
++        use crate::model::control::Control;
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "abcd").unwrap();
++        assert!(core.insert_hidden_comment_native(0, 0, 2, "메모 한 줄\n둘째").unwrap().contains("\"ok\":true"));
++        core.insert_text_native(0, 0, 4, "X").unwrap();
++        let comment = |core: &DocumentCore| core.document.sections[0].paragraphs[0].controls.iter().find_map(|c| match c {
++            Control::HiddenComment(h) => Some(h.paragraphs.iter().map(|p| p.text.clone()).collect::<Vec<_>>().join("|")),
++            _ => None,
++        });
++        assert_eq!(comment(&core).as_deref(), Some("메모 한 줄|둘째"));
++        let body = core.document.sections[0].paragraphs[0].text.clone();
++        for bytes in [core.export_hwp_native().unwrap(), core.export_hwpx_native().unwrap()] {
++            let back = DocumentCore::from_bytes(&bytes).unwrap();
++            assert_eq!(back.document.sections[0].paragraphs[0].text, body);
++            assert_eq!(comment(&back).as_deref(), Some("메모 한 줄|둘째"));
++        }
++        let found = core.hidden_comment_at_native(0, 0, 2).unwrap();
++        assert!(found.contains("\"text\":\"메모 한 줄\\n둘째\""), "{found}");
++        let ci: usize = serde_json::from_str::<serde_json::Value>(&found).unwrap()["controlIdx"].as_u64().unwrap() as usize;
++        assert!(core.hidden_comment_at_native(0, 0, 3).unwrap().contains(&format!("\"controlIdx\":{ci}")));
++        assert!(core.hidden_comment_at_native(0, 0, 5).unwrap().contains("\"controlIdx\":-1"));
++        core.set_hidden_comment_native(0, 0, ci, "고친 메모").unwrap();
++        assert_eq!(comment(&core).as_deref(), Some("고친 메모"));
++        assert_eq!(core.document.sections[0].paragraphs[0].text, body);
++        for bytes in [core.export_hwp_native().unwrap(), core.export_hwpx_native().unwrap()] {
++            assert_eq!(comment(&DocumentCore::from_bytes(&bytes).unwrap()).as_deref(), Some("고친 메모"));
++        }
++        assert!(core.set_hidden_comment_native(0, 0, ci + 9, "x").is_err());
++        let max = (usize::MAX, usize::MAX, usize::MAX);
++        assert!(core.erase_controls_native((0, 0, 0), max, &["hiddenComment".into()]).unwrap().contains("\"deleted\":1"));
++        assert_eq!(comment(&core), None);
++        assert_eq!(core.document.sections[0].paragraphs[0].text, body);
++    }
++
+     /// [docwork] 각주↔미주: 종류·안쪽 번호 종류가 바뀌고 번호를 다시 매기며 저장 왕복 뒤에도 유지된다.
+     #[test]
+     fn convert_notes_between_footnote_and_endnote() {
+@@ -1235,6 +1272,69 @@ mod tests {
+         }
+     }
+ 
++    /// [docwork] 문단 띠: 너비 '문단에 따라 100%'(widthRelTo Para)는 단 폭을 따라 2단이면 대략 절반으로 그린다.
++    #[test]
++    fn para_relative_shape_width_follows_column() {
++        let band_width = |columns: u16| {
++            let mut core = DocumentCore::new_empty();
++            core.create_blank_document_native().unwrap();
++            if columns > 1 { core.set_column_def_native(0, columns, 0, true, 0).unwrap(); }
++            core.insert_text_native(0, 0, 0, "a").unwrap();
++            let r: serde_json::Value = serde_json::from_str(&core.create_shape_control_native(
++                0, 0, 0, 40000, 300, 0, 0, false, "TopAndBottom", "rectangle", false, false, &[]).unwrap()).unwrap();
++            let (pi, ci) = (r["paraIdx"].as_u64().unwrap() as usize, r["controlIdx"].as_u64().unwrap() as usize);
++            core.set_shape_properties_native(0, pi, ci,
++                r#"{"horzRelTo":"Para","vertRelTo":"Para","widthRelTo":"Para","widthPercent":100}"#).unwrap();
++            let svg = core.render_page_svg_native(0).unwrap();
++            let rect = svg.split("<rect").skip(1).filter_map(|r| {
++                let w = r.split("width=\"").nth(1)?.split('"').next()?.parse::<f64>().ok()?;
++                let h = r.split("height=\"").nth(1)?.split('"').next()?.parse::<f64>().ok()?;
++                (h < 20.0 && w > 20.0).then_some(w)
++            }).next();
++            let back = DocumentCore::from_bytes(&core.export_hwpx_native().unwrap()).unwrap();
++            let kept = back.document.sections[0].paragraphs.iter().flat_map(|p| p.controls.iter()).any(|c| matches!(c,
++                crate::model::control::Control::Shape(s) if s.common().width_criterion == crate::model::shape::SizeCriterion::Para && s.common().width == 10000));
++            assert!(kept, "HWPX 왕복 뒤 너비 기준·100%");
++            rect.unwrap_or_else(|| panic!("띠 사각형 없음: {}", &svg[..svg.len().min(400)]))
++        };
++        let (one, two) = (band_width(1), band_width(2));
++        assert!(two < one * 0.6 && two > one * 0.3, "1단 {one} 2단 {two}");
++    }
++
++    #[test]
++    fn erase_controls_inside_textbox() {
++        use crate::model::control::Control;
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.create_shape_control_native(0, 0, 0, 9000, 6750, 0, 0, false, "InFrontOfText", "textbox", false, false, &[]).unwrap();
++        let (ppi, si) = core.document.sections[0].paragraphs.iter().enumerate()
++            .find_map(|(pi, p)| p.controls.iter().position(|c| matches!(c, Control::Shape(_))).map(|ci| (pi, ci))).unwrap();
++        let tb = |core: &mut DocumentCore| match &mut core.document.sections[0].paragraphs[ppi].controls[si] {
++            Control::Shape(s) => crate::document_core::helpers::get_textbox_from_shape_mut(s).unwrap().paragraphs[0].clone(),
++            _ => unreachable!(),
++        };
++        if let Control::Shape(s) = &mut core.document.sections[0].paragraphs[ppi].controls[si] {
++            let p = &mut crate::document_core::helpers::get_textbox_from_shape_mut(s).unwrap().paragraphs[0];
++            p.controls.push(Control::Bookmark(crate::model::control::Bookmark { name: "x".into() }));
++            p.ctrl_data_records.push(None);
++            p.char_count += 8;
++            p.char_offsets.iter_mut().for_each(|o| *o += 8);
++        }
++        let max = (usize::MAX, usize::MAX, usize::MAX);
++        let counted = core.erase_controls_native((0, 0, 0), max, &[]).unwrap();
++        assert!(counted.contains("\"bookmark\":1") && counted.contains("\"shape\":1"), "{counted}");
++        let r = core.erase_controls_native((0, 0, 0), max, &["bookmark".into()]).unwrap();
++        assert!(r.contains("\"deleted\":1"), "{r}");
++        assert!(tb(&mut core).controls.is_empty());
++        assert!(matches!(core.document.sections[0].paragraphs[ppi].controls[si], Control::Shape(_)));
++        for bytes in [core.export_hwp_native().unwrap(), core.export_hwpx_native().unwrap()] {
++            let back = DocumentCore::from_bytes(&bytes).unwrap();
++            let shape = back.document.sections[0].paragraphs.iter().flat_map(|p| p.controls.iter())
++                .find_map(|c| match c { Control::Shape(s) => crate::document_core::helpers::get_textbox_from_shape(s), _ => None }).unwrap();
++            assert!(shape.paragraphs[0].controls.is_empty());
++        }
++    }
++
+     /// [docwork] 정렬: 구역 첫 문단을 포함해 바꿔도 구역 정의가 새 첫 문단에 남고, 표 줄 내용도 바꾼다.
+     #[test]
+     fn reorder_paragraphs_and_table_rows() {
+diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core/commands/object_ops/common.rs
+index 614902b4..e346d52c 100644
+--- a/src/document_core/commands/object_ops/common.rs
++++ b/src/document_core/commands/object_ops/common.rs
+@@ -389,6 +389,20 @@ impl DocumentCore {
+                 c.attr &= !0x01;
+             }
+         }
++        if let Some(v) = json_str(props_json, "widthRelTo") {
++            use crate::model::shape::SizeCriterion;
++            c.width_criterion = match v.as_str() {
++                "Paper" => SizeCriterion::Paper,
++                "Page" => SizeCriterion::Page,
++                "Column" => SizeCriterion::Column,
++                "Para" => SizeCriterion::Para,
++                "Absolute" => SizeCriterion::Absolute,
++                _ => c.width_criterion,
++            };
++        }
++        if let Some(p) = crate::document_core::helpers::json_f64(props_json, "widthPercent") {
++            c.width = (p.clamp(1.0, 100.0) * 100.0).round() as u32;
++        }
+         if let Some(v) = json_str(props_json, "vertRelTo") {
+             c.vert_rel_to = match v.as_str() {
+                 "Paper" => crate::model::shape::VertRelTo::Paper,
+@@ -1051,17 +1065,47 @@ impl crate::document_core::DocumentCore {
+     ) -> Result<String, crate::error::HwpError> {
+         let mut counts: std::collections::BTreeMap<&'static str, usize> = Default::default();
+         let mut targets: Vec<(usize, usize, usize)> = Vec::new();
+         let mut cell_targets: Vec<(usize, usize, String, usize)> = Vec::new();
++        type Counts = std::collections::BTreeMap<&'static str, usize>;
++        fn walk_into(
++            control: &crate::model::control::Control,
++            ci: usize,
++            path: &mut Vec<(usize, usize, usize)>,
++            kinds: &[String],
++            counts: &mut Counts,
++            out: &mut Vec<(String, usize)>,
++        ) {
++            use crate::model::control::Control;
++            match control {
++                Control::Table(table) => for (cell_idx, cell) in table.cells.iter().enumerate() {
++                    walk_paras(&cell.paragraphs, ci, cell_idx, path, kinds, counts, out);
++                },
++                Control::Shape(shape) => if let Some(tb) = crate::document_core::helpers::get_textbox_from_shape(shape) {
++                    walk_paras(&tb.paragraphs, ci, 0, path, kinds, counts, out);
++                },
++                _ => {}
++            }
++        }
++        fn walk_paras(
++            paras: &[crate::model::paragraph::Paragraph],
++            container_ci: usize,
++            cell_idx: usize,
+             path: &mut Vec<(usize, usize, usize)>,
+             kinds: &[String],
++            counts: &mut Counts,
+             out: &mut Vec<(String, usize)>,
+         ) {
++            for (cpi, para) in paras.iter().enumerate() {
++                path.push((container_ci, cell_idx, cpi));
+                 for (ci, control) in para.controls.iter().enumerate() {
+                     let Some(kind) = crate::document_core::DocumentCore::erasable_control_kind(control) else { continue };
+                     *counts.entry(kind).or_default() += 1;
++                    if kinds.iter().any(|k| k == kind) {
+                         let json = path.iter().map(|(t, c, p)| format!("{{\"controlIndex\":{t},\"cellIndex\":{c},\"cellParaIndex\":{p}}}"))
+                             .collect::<Vec<_>>().join(",");
+                         out.push((format!("[{json}]"), ci));
++                    } else {
++                        walk_into(control, ci, path, kinds, counts, out);
+                     }
+                 }
+                 path.pop();
+@@ -1084,12 +1128,14 @@ impl crate::document_core::DocumentCore {
+                     let erase = kinds.iter().any(|k| k == kind);
+                     if erase {
+                         targets.push((si, pi, ci));
++                    } else {
+                         let mut inner = Vec::new();
++                        walk_into(control, ci, &mut Vec::new(), kinds, &mut counts, &mut inner);
+                         cell_targets.extend(inner.into_iter().map(|(path, ci)| (si, pi, path, ci)));
+                     }
+                 }
+             }
+         }
+         for (si, pi, path, ci) in cell_targets.iter().rev() {
+             self.delete_cell_control_by_path_native(*si, *pi, path, *ci, |c| Self::erasable_control_kind(c).is_some(), "조판 부호가")?;
+         }
+@@ -1202,6 +1248,101 @@ impl crate::document_core::DocumentCore {
+     }
+ }
+ 
++impl crate::document_core::DocumentCore {
++    pub fn insert_hidden_comment_native(
++        &mut self,
++        section_idx: usize,
++        para_idx: usize,
++        logical_offset: usize,
++        text: &str,
++    ) -> Result<String, crate::error::HwpError> {
++        use crate::model::control::{Control, HiddenComment};
++        use crate::model::paragraph::Paragraph;
++        let para = self
++            .document
++            .sections
++            .get_mut(section_idx)
++            .and_then(|s| s.paragraphs.get_mut(para_idx))
++            .ok_or_else(|| crate::error::HwpError::RenderError("문단 범위 초과".into()))?;
++        let paragraphs = text
++            .split('\n')
++            .map(|line| {
++                let mut p = Paragraph::new_empty_like(para);
++                if !line.is_empty() {
++                    p.insert_text_at(0, line);
++                }
++                p
++            })
++            .collect();
++        self.insert_inline_control_native(section_idx, para_idx, logical_offset, Control::HiddenComment(Box::new(HiddenComment { paragraphs })))
++    }
++
++    pub(crate) fn insert_inline_control_native(
++        &mut self,
++        section_idx: usize,
++        para_idx: usize,
++        logical_offset: usize,
++        control: crate::model::control::Control,
++    ) -> Result<String, crate::error::HwpError> {
++        let para = self.document.sections.get_mut(section_idx).and_then(|s| s.paragraphs.get_mut(para_idx))
++            .ok_or_else(|| crate::error::HwpError::RenderError("문단 범위 초과".into()))?;
++        let (text_offset, _) = crate::document_core::helpers::logical_to_text_offset(para, logical_offset);
++        let positions = para.control_text_positions();
++        let insert_idx = positions.iter().position(|&pos| pos > text_offset).unwrap_or(para.controls.len());
++        para.align_ctrl_data_records();
++        para.controls.insert(insert_idx, control);
++        para.ctrl_data_records.insert(insert_idx, None);
++        para.shift_for_inline_control_insert(insert_idx, text_offset);
++        para.char_count += 8;
++        para.has_para_text = true;
++        para.stored_text_partition_dirty = true;
++        self.shift_active_field_for_control_insert(section_idx, para_idx, insert_idx);
++        self.document.sections[section_idx].raw_stream = None;
++        self.recompose_section(section_idx);
++        Ok(format!("{{\"ok\":true,\"controlIdx\":{}}}", insert_idx))
++    }
++
++    pub fn hidden_comment_at_native(&self, section_idx: usize, para_idx: usize, logical: usize) -> Result<String, crate::error::HwpError> {
++        use crate::model::control::Control;
++        let para = self.document.sections.get(section_idx).and_then(|s| s.paragraphs.get(para_idx))
++            .ok_or_else(|| crate::error::HwpError::RenderError("문단 범위 초과".into()))?;
++        let positions = para.logical_control_positions();
++        let found = [logical, logical.wrapping_sub(1)].into_iter().find_map(|at| {
++            para.controls.iter().enumerate().find_map(|(ci, c)| match c {
++                Control::HiddenComment(h) if positions.get(ci) == Some(&at) => Some((ci, h)),
++                _ => None,
++            })
++        });
++        Ok(match found {
++            Some((ci, h)) => serde_json::json!({ "controlIdx": ci,
++                "text": h.paragraphs.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join("\n") }),
++            None => serde_json::json!({ "controlIdx": -1 }),
++        }.to_string())
++    }
++
++    /// [docwork] 숨은 설명 내용 바꾸기. 줄마다 문단 하나(넣기와 같은 규칙), 본문 글자 위치는 그대로다.
++    pub fn set_hidden_comment_native(&mut self, section_idx: usize, para_idx: usize, control_idx: usize, text: &str) -> Result<String, crate::error::HwpError> {
++        use crate::model::control::Control;
++        use crate::model::paragraph::Paragraph;
++        let para = self.document.sections.get_mut(section_idx).and_then(|s| s.paragraphs.get_mut(para_idx))
++            .ok_or_else(|| crate::error::HwpError::RenderError("문단 범위 초과".into()))?;
++        let template = para.clone();
++        let Some(Control::HiddenComment(h)) = para.controls.get_mut(control_idx) else {
++            return Err(crate::error::HwpError::RenderError("숨은 설명이 아닙니다".into()));
++        };
++        h.paragraphs = text.split('\n').map(|line| {
++            let mut p = Paragraph::new_empty_like(&template);
++            if !line.is_empty() { p.insert_text_at(0, line); }
++            p
++        }).collect();
++        self.document.sections[section_idx].raw_stream = None;
++        Ok("{\"ok\":true}".to_string())
++    }
++}
++
++impl crate::document_core::DocumentCore {
++}
++
+ impl crate::document_core::DocumentCore {
+     /// [docwork] 한글 2022 정렬(셀 안): cell_path_json 이 가리키는 셀의 문단 first.. 을 order 순서로 바꾼다.
+     /// 경로 마지막 칸의 cellParaIndex 는 보지 않는다. 결과 `{"ok":true}`.
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index 8bf4956d..76223c8a 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -3130,6 +3130,21 @@ impl HwpDocument {
+     }
+ 
+     /// 새 번호 지정 컨트롤 삽입 (쪽 > 새 번호로 시작)
++    #[wasm_bindgen(js_name = insertHiddenComment)]
++    pub fn insert_hidden_comment(&mut self, sec: u32, para: u32, logical_offset: u32, text: &str) -> Result<String, JsValue> {
++        self.insert_hidden_comment_native(sec as usize, para as usize, logical_offset as usize, text).map_err(|e| e.into())
++    }
++
++    #[wasm_bindgen(js_name = hiddenCommentAt)]
++    pub fn hidden_comment_at(&self, sec: u32, para: u32, logical_offset: u32) -> Result<String, JsValue> {
++        self.hidden_comment_at_native(sec as usize, para as usize, logical_offset as usize).map_err(|e| e.into())
++    }
++
++    #[wasm_bindgen(js_name = setHiddenComment)]
++    pub fn set_hidden_comment(&mut self, sec: u32, para: u32, control_idx: u32, text: &str) -> Result<String, JsValue> {
++        self.set_hidden_comment_native(sec as usize, para as usize, control_idx as usize, text).map_err(|e| e.into())
++    }
++
+     /// [docwork] 각주↔미주. mode `toEndnote`·`toFootnote`·`swap`.
+     #[wasm_bindgen(js_name = convertNotes)]
+     pub fn convert_notes(&mut self, mode: &str) -> Result<String, JsValue> {

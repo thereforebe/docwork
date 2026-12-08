@@ -1,0 +1,128 @@
+diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
+index 5db37d34..a02369b8 100644
+--- a/rhwp-studio/index.html
++++ b/rhwp-studio/index.html
+@@ -167,6 +167,7 @@
+           <div class="md-item" data-cmd="insert:footnote"><span class="md-icon icon-footnote"></span><span class="md-label" data-i18n="command.insert.footnote.label">각주</span></div>
+           <div class="md-item" data-cmd="insert:endnote"><span class="md-icon icon-endnote"></span><span class="md-label" data-i18n="command.insert.endnote.label">미주</span></div>
+           <div class="md-item" data-cmd="insert:endnote-shape"><span class="md-icon icon-endnote"></span><span class="md-label" data-i18n="command.insert.endnoteShape.label">미주 모양</span></div>
++          <div class="md-item disabled" data-cmd="insert:note-convert"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.noteConvert.label">각주↔미주</span></div>
+           <div class="md-sep"></div>
+           <div class="md-item" data-cmd="insert:symbols"><span class="md-icon icon-symbols"></span><span class="md-label" data-i18n="command.insert.symbols.label">문자표</span><span class="md-shortcut">Alt+F10</span></div>
+           <div class="md-item disabled" data-cmd="insert:romanize"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.romanize.label">로마자로 바꾸기</span></div>
+diff --git a/rhwp-studio/src/command/commands/insert.ts b/rhwp-studio/src/command/commands/insert.ts
+index e29bc923..f8c09834 100644
+--- a/rhwp-studio/src/command/commands/insert.ts
++++ b/rhwp-studio/src/command/commands/insert.ts
+@@ -9,6 +9,7 @@ import { SymbolsDialog } from '@/ui/symbols-dialog';
+ import { AutotextListDialog, runAutotext } from '@/ui/autotext-dialog';
+ import { BookmarkDialog } from '@/ui/bookmark-dialog';
+ import { EndnoteShapeDialog } from '@/ui/endnote-shape-dialog';
++import { NoteConvertDialog } from '@/ui/note-convert-dialog';
+ import { FieldInsertDialog } from '@/ui/field-insert-dialog';
+ import {
+   MAX_FIELD_GUIDE_LEN,
+@@ -394,6 +395,22 @@ export const insertCommands: CommandDef[] = [
+       (ih as any).textarea?.focus();
+     },
+   },
++  {
++    // [docwork] 한글 2022 입력-주석-각주↔미주: 파일 전체를 바꾼다.
++    id: 'insert:note-convert',
++    opensDialog: true,
++    label: t('command.insert.noteConvert.label'),
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (!ih) return;
++      const counts = (ih as any).eraseControls([]) ?? {};
++      if (!counts.footnote && !counts.endnote) { showToast({ message: '각주나 미주가 없습니다' }); return; }
++      new NoteConvertDialog(counts.footnote ?? 0, counts.endnote ?? 0, (mode) => {
++        recordObjectMutation(ih, 'convertNotes', (wasm) => wasm.convertNotes(mode).changed > 0);
++      }).show();
++    },
++  },
+   {
+     id: 'insert:endnote-shape',
+     opensDialog: true,
+diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
+index 2372eafc..3f4eb161 100644
+--- a/rhwp-studio/src/core/wasm-bridge.ts
++++ b/rhwp-studio/src/core/wasm-bridge.ts
+@@ -3046,6 +3046,12 @@ export class WasmBridge {
+   }
+ 
+   /** [docwork] 차례 만들기(asField: 필드로 넣기, 아니면 문자열로 넣기, 글자 위치). 모을 항목이 없으면 throw. end = 넣은 차례 뒤 커서. */
++  /** [docwork] 각주↔미주. mode toEndnote·toFootnote·swap. */
++  convertNotes(mode: string): { changed: number } {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse((this.doc as any).convertNotes(mode));
++  }
++
+   /** [docwork] 조판 부호 지우기. range [s0,p0,o0,s1,p1,o1](끝 제외), kinds가 비면 세기만. */
+   eraseControls(range: number[], kinds: string[]): { counts: Record<string, number>; deleted: number } {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
+index e21956b8..301bb044 100644
+--- a/rhwp-studio/src/i18n/locales/en.ts
++++ b/rhwp-studio/src/i18n/locales/en.ts
+@@ -181,6 +181,7 @@ const catalog = {
+   "command.insert.endnote.toolbarLabel.x25a949": "Endnote",
+   "command.insert.endnote.tooltip.x25a949": "Endnote",
+   "command.insert.endnoteShape.label": "Endnote Styles",
++  "command.insert.noteConvert.label": "Convert Footnotes/Endnotes",
+   "command.insert.romanize.label": "Romanize",
+   "command.insert.endnoteShape.toolbarLabel": "Footnote/Endnote\nStyles",
+   "command.insert.endnoteShape.tooltip": "Footnote/Endnote Styles",
+diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
+index 698c4578..753099ec 100644
+--- a/rhwp-studio/src/i18n/locales/ko.ts
++++ b/rhwp-studio/src/i18n/locales/ko.ts
+@@ -181,6 +181,7 @@ const catalog = {
+   "command.insert.endnote.toolbarLabel.x25a949": "미주",
+   "command.insert.endnote.tooltip.x25a949": "미주",
+   "command.insert.endnoteShape.label": "미주 모양",
++  "command.insert.noteConvert.label": "각주↔미주",
+   "command.insert.romanize.label": "로마자로 바꾸기",
+   "command.insert.endnoteShape.toolbarLabel": "각주/미주\n모양",
+   "command.insert.endnoteShape.tooltip": "각주/미주 모양",
+diff --git a/rhwp-studio/src/ui/note-convert-dialog.ts b/rhwp-studio/src/ui/note-convert-dialog.ts
+new file mode 100644
+index 00000000..a5e9ff64
+--- /dev/null
++++ b/rhwp-studio/src/ui/note-convert-dialog.ts
+@@ -0,0 +1,34 @@
++import { ModalDialog } from './dialog';
++
++export class NoteConvertDialog extends ModalDialog {
++  private mode = '';
++  constructor(private footnotes: number, private endnotes: number, private onConvert: (mode: string) => void) {
++    super('각주/미주 변환', 320);
++  }
++
++  protected createBody(): HTMLElement {
++    const body = document.createElement('div');
++    body.style.padding = '8px 16px';
++    const options: [string, string, boolean][] = [
++      ['toEndnote', '모든 각주를 미주로 바꾸기', this.footnotes > 0],
++      ['toFootnote', '모든 미주를 각주로 바꾸기', this.endnotes > 0],
++      ['swap', '각주와 미주 서로 바꾸기', this.footnotes > 0 && this.endnotes > 0],
++    ];
++    for (const [value, label, enabled] of options) {
++      const row = document.createElement('label');
++      row.style.display = 'block'; row.style.padding = '2px 0';
++      if (!enabled) row.style.opacity = '0.5';
++      const radio = document.createElement('input');
++      radio.type = 'radio'; radio.name = 'note-convert-mode'; radio.value = value; radio.disabled = !enabled;
++      if (enabled && !this.mode) { radio.checked = true; this.mode = value; }
++      radio.addEventListener('change', () => { this.mode = value; });
++      row.append(radio, ` ${label}`);
++      body.appendChild(row);
++    }
++    return body;
++  }
++
++  protected onConfirm(): void {
++    if (this.mode) this.onConvert(this.mode);
++  }
++}

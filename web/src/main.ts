@@ -1,0 +1,677 @@
+import {readPersonalFonts,supplyPersonalFonts} from './hancom-fonts.mjs';
+import {createEditor, type RhwpEditor} from '@rhwp/editor';
+import './style.css';
+import {renderLaw, setupLaw, ymd, type LawRef} from './law';
+import {initResearch, renderView, setupResearch, type ResearchView} from './research';
+import {badgeOf, crumbParts, expiredDraftKeys, rememberRecent, shortTime} from './ui-helpers.mjs';
+import {clearDrafts, deleteDraft, getDraft, listDrafts, putDraft, type Draft} from './drafts';
+
+type Doc = {id: string; path: string; name: string; size?: number; mtime?: number; status?: string; error?: string; contexts?: string[]};
+type Saved = Doc & {hash: string; saved: boolean; indexed: boolean; warning?: string};
+type Tab = {doc: Doc | null; law: LawRef | null; view: ResearchView | null; etag: string; editor: RhwpEditor | null; pdfUrl: string; dirty: boolean;
+  creating: boolean; loaded: boolean; pane: HTMLDivElement; button: HTMLDivElement;
+  // Device draft: key in IndexedDB, last autosave time or problem, an offered draft from an earlier visit, and whether one was restored.
+  draftKey: string; draftAt: number; draftNote: string; draftTimer: number; offered: Draft | null; restored: boolean};
+const tabName = (tab: Tab) => tab.doc?.name ?? tab.view?.name ?? (tab.law ? `${tab.law.name} (${ymd(tab.law.effective)})` : '새 문서');
+const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const input = (id: string) => element<HTMLInputElement>(id);
+// ponytail: fixed cap because every editor tab holds its own WASM instance; raise it if client devices have memory to spare.
+const MAX_TABS = 8;
+const TABS_KEY = 'docwork.tabs', SIDEBAR_KEY = 'docwork.sidebar', SEARCH_KEY = 'docwork.search', RECENT_KEY = 'docwork.recent';
+const OPTIONS = ['content', 'regex', 'word', 'case', 'path'] as const;
+let csrf = '', folder = '.', busy = false, busyText = '', job = '';
+let tabs: Tab[] = [], active: Tab | null = null;
+// Phones (and short landscape screens) use three screens: function menu → function screen → document. Wider screens keep the
+// sidebar and the document side by side.
+const PHONE = matchMedia('(max-width:800px),(max-height:500px)');
+type Screen = 'menu' | 'list' | 'doc';
+let closing = false, closeAfterSave = false, messageTimer = 0;
+const message = (text: string, error = false) => {
+  const box = element('message'); box.textContent = text; box.classList.toggle('error', error);
+  clearTimeout(messageTimer);
+  // The status floats over the content, so notices clear themselves; errors stay until the next message or a tap.
+  if (text && !error) messageTimer = window.setTimeout(() => {if (box.textContent === text) box.textContent = '';}, 5000);
+};
+const isPdf = (doc: Doc | null) => !!doc?.name.toLowerCase().endsWith('.pdf');
+const formatOf = (name?: string) => name?.toLowerCase().endsWith('.hwp') ? 'hwp' : 'hwpx';
+const lossy = (exported: {contentLoss: {count: number; losses: unknown[]}}) => exported.contentLoss.count !== 0 || exported.contentLoss.losses.length !== 0;
+const toBuffer = (bytes: Uint8Array) => new Uint8Array(bytes).buffer;
+
+async function api(url: string, options: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(options.headers);
+  if (options.method && options.method !== 'GET') headers.set('X-CSRF-Token', csrf);
+  const response = await fetch(url, {...options, headers});
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({detail: '서버 연결에 실패했습니다'}));
+    if (response.status === 401) {element('login').hidden=false;element('app').hidden=true;}
+    throw new Error(body.detail ?? '요청 실패');
+  }
+  return response;
+}
+async function json(url: string, options: RequestInit = {}) {return (await api(url, options)).json();}
+function action(work: () => Promise<void>, label = '처리 중') {return async () => {
+  // Clicks during work are ignored on purpose; say why instead of doing nothing.
+  if (busy) {message(`${busyText}입니다. 끝나면 다시 선택하세요`); return;}
+  busy = true; busyText = label; document.body.classList.add('busy'); updateControls();
+  element('panes').inert=true;
+  active?.pane.querySelector('iframe')?.blur();
+  try {await work();} catch (error) {message(error instanceof Error ? error.message : String(error), true);}
+  finally {busy = false; document.body.classList.remove('busy'); element('panes').inert=false; updateControls();}
+};}
+function updateControls() {
+  const doc = active?.doc ?? null;
+  const editable = !!active?.editor && !isPdf(doc);
+  for (const id of ['new', 'refresh', 'upload', 'logout']) (element(id) as HTMLButtonElement).disabled = busy;
+  (element('more') as HTMLButtonElement).disabled = busy || !active;
+  for (const id of ['save', 'save-as']) (element(id) as HTMLButtonElement).disabled = busy || !editable;
+  for (const id of ['reopen', 'download', 'versions', 'delete']) (element(id) as HTMLButtonElement).disabled = busy || !doc;
+  (element('close') as HTMLButtonElement).disabled = busy || !active;
+  element('document-name').textContent = active ? (active.law ? `법령 · ${tabName(active)}` : active.view ? active.view.name : (doc?.path ?? '새 문서')) : '';
+  element('doc-title').textContent = active ? tabName(active) : '';
+  const documentArea = document.querySelector('.document')!;
+  documentArea.classList.toggle('no-doc', !active); documentArea.classList.toggle('dirty', !!active?.dirty);
+  document.querySelector<HTMLElement>('.dirty-label')!.hidden = !active?.dirty;
+  const autosave = element('autosave');
+  autosave.textContent = active?.draftNote || (active?.draftAt ? `· 이 기기에 임시저장 ${shortTime(active.draftAt).split(' ').pop()}` : '');
+  autosave.hidden = !active?.dirty || !autosave.textContent;
+  element('draft-bar').hidden = !active?.offered;
+  if (active?.offered) element('draft-text').textContent = `이 기기에 임시저장본이 있습니다 · ${shortTime(active.offered.savedAt)}`
+    + (active.offered.etag !== active.etag ? ' · 그 뒤 원본이 바뀌었습니다' : '');
+  document.querySelector<HTMLElement>('.start')!.hidden = !!active;
+  for (const proxy of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-proxy]'))) proxy.disabled = (element(proxy.dataset.proxy!) as HTMLButtonElement).disabled;
+  for (const row of Array.from(document.querySelectorAll<HTMLElement>('#results .doc-row'))) row.classList.toggle('open', row.dataset.id === doc?.id);
+  for (const tab of tabs) {
+    const name = tab.button.querySelector<HTMLButtonElement>('.name')!;
+    name.textContent = (tab.dirty ? '● ' : '') + tabName(tab);
+    name.title = tab.doc?.path ?? tabName(tab);
+    tab.button.querySelector<HTMLButtonElement>('.close')!.setAttribute('aria-label', `${tabName(tab)} 닫기`);
+  }
+}
+async function refreshDirty(tab: Tab) {
+  if (tab.editor) try {tab.dirty = tab.creating || tab.restored || (await tab.editor.getDocumentState()).dirty;} catch {/* keep last state */}
+  return tab.dirty;
+}
+
+function storeTabs() {
+  try {
+    sessionStorage.setItem(TABS_KEY, JSON.stringify({active: active?.doc?.id ?? '',
+      tabs: tabs.filter(tab => tab.doc).map(tab => ({id: tab.doc!.id, path: tab.doc!.path, name: tab.doc!.name}))}));
+  } catch {/* restoring tabs is a convenience only */}
+}
+function newTab(doc: Doc | null, law: LawRef | null = null, view: ResearchView | null = null): Tab {
+  if (tabs.length >= MAX_TABS) throw new Error(`탭은 ${MAX_TABS}개까지 열 수 있습니다. 다른 탭을 닫으세요`);
+  const pane = document.createElement('div'); pane.className = 'pane'; element('panes').append(pane);
+  const button = document.createElement('div'); button.className = 'tab';
+  const name = document.createElement('button'); name.className = 'name'; name.setAttribute('role', 'tab');
+  const close = document.createElement('button'); close.className = 'close'; close.textContent = '×';
+  button.append(name, close); element('tabs').append(button);
+  const tab: Tab = {doc, law, view, etag: '', editor: null, pdfUrl: '', dirty: false, creating: false, loaded: false, pane, button,
+    draftKey: doc ? `doc:${doc.id}` : `new:${Date.now()}`, draftAt: 0, draftNote: '', draftTimer: 0, offered: null, restored: false};
+  name.onclick = action(async () => activate(tab), '문서 여는 중');
+  close.onclick = action(async () => closeTab(tab));
+  button.onauxclick = event => {if (event.button === 1) void action(async () => closeTab(tab))();};
+  tabs.push(tab);
+  return tab;
+}
+async function activate(tab: Tab) {
+  active = tab;
+  for (const other of tabs) {
+    other.pane.classList.toggle('active', other === tab);
+    other.button.querySelector('.name')!.setAttribute('aria-selected', String(other === tab));
+  }
+  element('history').hidden = true;
+  tab.button.scrollIntoView({block: 'nearest', inline: 'nearest'});
+  // The pane must be on screen before the editor starts: an iframe created while hidden measures zero.
+  go('doc');
+  updateControls(); storeTabs();
+  if (!tab.loaded && (tab.doc || tab.law || tab.view)) {
+    try {
+      await loading(tab, async () => {
+        if (tab.law) {await renderLaw(tab.pane, tab.law); tab.loaded = true; message('법령 열기 완료');}
+        else if (tab.view) {await renderView(tab.pane, tab.view); tab.loaded = true; message(`${{papers: '선별표', stats: '근거표', rnd: 'R&D 과제', bills: '의안', budget: '예산'}[tab.view.kind]} 열기 완료`);}
+        else await load(tab);
+      });
+    } catch (error) {await closeTab(tab, true); throw error;}
+  }
+}
+async function closeTab(tab: Tab, force = false) {
+  if (!force && await refreshDirty(tab)) {
+    if (!confirm(`${tabName(tab)}의 미저장 변경을 버리고 닫을까요?`)) return;
+    await dropDraft(tab);  // the user chose to discard the changes, so the device copy goes too
+  }
+  clearTimeout(tab.draftTimer);
+  tab.editor?.destroy();
+  if (tab.pdfUrl) URL.revokeObjectURL(tab.pdfUrl);
+  tab.pane.remove(); tab.button.remove();
+  const index = tabs.indexOf(tab); tabs.splice(index, 1);
+  if (active === tab) {
+    active = null;
+    const next = tabs[Math.min(index, tabs.length - 1)];
+    // On phones closing a document returns to the list instead of showing another open tab.
+    if (next && !PHONE.matches) await activate(next);
+  }
+  updateControls(); storeTabs();
+  if (PHONE.matches && !active && screenOf() === 'doc') history.back();
+}
+async function loading<T>(tab: Tab, work: () => Promise<T>) {
+  tab.pane.dataset.loading = tab.view ? '자료 불러오는 중…' : tab.law ? '법령 불러오는 중…' : isPdf(tab.doc) ? '문서 여는 중…' : '편집기 준비 중…';
+  try {return await work();} finally {delete tab.pane.dataset.loading;}
+}
+async function ensureEditor(tab: Tab) {
+  if (tab.editor) return tab.editor;
+  busyText = '편집기 준비 중';
+  message('편집기 준비 중…');
+  const fonts = await readPersonalFonts();
+  const editor = await createEditor(tab.pane, {studioUrl: `${location.origin}/rhwp/?chrome=embed&keyboard=hancom`, renderer:fonts ? 'canvaskit' : 'canvas2d', handshakeTimeoutMs: 30000, requestTimeoutMs: 60000});
+  try {if (fonts) await supplyPersonalFonts(editor.element.contentWindow,fonts,new URL('/hancom-fonts/',location.origin));}
+  catch (error) {editor.destroy(); throw error;}
+  tab.editor = editor;
+  // Input events in the editor frame (IME composition, the editor's own dialogs) do not always change the document. Mark the
+  // tab at once so unload and close stay guarded, then let the editor's saved state decide shortly after: a stray event after
+  // a save no longer leaves the tab marked unsaved.
+  let verify: number | undefined;
+  const changed = () => {
+    tab.dirty = true; updateControls(); scheduleDraft(tab);
+    clearTimeout(verify); verify = window.setTimeout(() => void refreshDirty(tab).then(updateControls), 800);
+  };
+  editor.onDocumentChanged(changed);
+  // Same-origin iframe key capture runs before embed mode consumes Ctrl+S.
+  editor.element.contentWindow!.addEventListener('keydown', saveKey, true);
+  editor.element.contentWindow!.addEventListener('input', changed, true);
+  return editor;
+}
+function saveKey(event: KeyboardEvent) {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+    event.preventDefault(); event.stopImmediatePropagation(); void action(save)();
+  }
+}
+window.addEventListener('keydown', saveKey, true);
+window.addEventListener('beforeunload', event => {if (busy || tabs.some(tab => tab.dirty)) {event.preventDefault(); event.returnValue='';}});
+
+async function load(tab: Tab) {
+  const doc = tab.doc!;
+  const response = await api(`/api/documents/${doc.id}/content`);
+  const bytes = await response.arrayBuffer();
+  const etag = response.headers.get('ETag');
+  if (!etag) throw new Error('서버 원본 버전을 확인할 수 없습니다');
+  if (isPdf(doc)) {
+    if (tab.pdfUrl) URL.revokeObjectURL(tab.pdfUrl);
+    tab.pdfUrl = URL.createObjectURL(new Blob([bytes], {type:'application/pdf'}));
+    let frame = tab.pane.querySelector('iframe');
+    if (!frame) {
+      // iOS Safari shows only the first page of a PDF inside an iframe; a new tab shows every page.
+      const link = document.createElement('a'); link.className = 'button-link'; link.textContent = '새 탭에서 PDF 열기';
+      link.href = `/api/documents/${doc.id}/content`; link.target = '_blank'; link.rel = 'noopener';
+      frame = document.createElement('iframe'); frame.title = `${doc.name} PDF 조회`; tab.pane.classList.add('pdf'); tab.pane.append(link, frame);
+    }
+    frame.src = tab.pdfUrl;
+  } else {
+    await (await ensureEditor(tab)).loadFile(bytes, doc.name, {skipUnsavedGuard:true, suppressDialogs:true});
+  }
+  tab.etag = etag; tab.loaded = true; tab.creating = false; tab.dirty = false; tab.restored = false; tab.draftAt = 0; tab.draftNote = '';
+  tab.offered = isPdf(doc) ? null : await getDraft(tab.draftKey) ?? null;
+  rememberOpened(doc);
+  message('문서 열기 완료'); updateControls();
+}
+async function openLaw(law: LawRef) {
+  const existing = tabs.find(tab => tab.law?.mst === law.mst && tab.law.effective === law.effective);
+  await activate(existing ?? newTab(null, {id: law.id, mst: law.mst, name: law.name, effective: law.effective, admrul: law.admrul}));
+}
+setupLaw({json, run: action, message, openLaw});
+async function openView(view: ResearchView) {
+  const key = (v: ResearchView) => v.kind === 'papers' ? `p${v.id}` : v.kind === 'stats' ? `s${v.ids.join(',')}` : JSON.stringify({...v, name: ''});
+  const existing = tabs.find(tab => tab.view && key(tab.view) === key(view));
+  if (existing) {existing.loaded = false; existing.view = view;}  // reopening refreshes the table
+  await activate(existing ?? newTab(null, null, view));
+}
+async function closeViews(match: (view: ResearchView) => boolean) {
+  for (const tab of tabs.filter(tab => tab.view && match(tab.view))) await closeTab(tab, true);
+}
+setupResearch({json, run: action, message, openView, closeViews});
+const MODES = ['docs', 'law', 'papers', 'stats', 'rnd', 'bills', 'budget'] as const;
+for (const mode of MODES) element(`mode-${mode}`).onclick = () => {
+  element('mode-title').textContent = element(`mode-${mode}`).textContent!;
+  for (const other of MODES) {
+    element(`${other}-panel`).hidden = other !== mode;
+    element(`mode-${other}`).setAttribute('aria-pressed', String(other === mode));
+  }
+  // On touch screens focusing raises the keyboard over the law text.
+  if (mode === 'law' && matchMedia('(pointer:fine)').matches) input('law-query').focus();
+};
+async function open(doc: Doc) {
+  const existing = tabs.find(tab => tab.doc?.id === doc.id);
+  await activate(existing ?? newTab(doc));
+}
+function sortParams() {
+  return `sort=${element<HTMLSelectElement>('sort').value}&desc=${element<HTMLSelectElement>('sort-dir').value === 'desc'}`;
+}
+function searchParams() {
+  return OPTIONS.filter(name => input(`opt-${name}`).checked).map(name => `&${name}=true`).join('') + '&' + sortParams();
+}
+function storeSearchOptions() {
+  try {
+    localStorage.setItem(SEARCH_KEY, JSON.stringify({sort: element<HTMLSelectElement>('sort').value,
+      dir: element<HTMLSelectElement>('sort-dir').value, ...Object.fromEntries(OPTIONS.map(name => [name, input(`opt-${name}`).checked]))}));
+  } catch {/* options are a convenience only */}
+}
+try {
+  const saved = JSON.parse(localStorage.getItem(SEARCH_KEY) ?? 'null');
+  if (saved) {
+    for (const name of OPTIONS) input(`opt-${name}`).checked = !!saved[name];
+    if (saved.sort) element<HTMLSelectElement>('sort').value = saved.sort;
+    if (saved.dir) element<HTMLSelectElement>('sort-dir').value = saved.dir;
+  }
+} catch {/* ignore */}
+// File names are searched by default; document text only with the 내용 포함 option (slow on a large library).
+const queryHint = () => {input('query').placeholder = input('opt-content').checked ? '이름·내용 검색 (검색어 모두 포함)' : '파일 이름 검색 (검색어 모두 포함)';};
+queryHint();
+const formatSize = (bytes: number) => bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(bytes / 1024))}KB`;
+const FOLDER_ICON = '<svg class="i" aria-hidden="true"><use href="#i-folder"/></svg>';
+/** One list row: format badge (or folder icon), name, then small lines. Text goes through textContent only. */
+function docRow(badge: string, name: string, lines: string[]) {
+  const button = document.createElement('button'); button.type = 'button'; button.className = 'doc-row';
+  const icon = document.createElement('span'); icon.className = `ico ${badge ? badge.toLowerCase() : 'dir'}`;
+  if (badge) icon.textContent = badge; else icon.innerHTML = FOLDER_ICON;
+  const text = document.createElement('span'); text.className = 't';
+  const title = document.createElement('b'); title.textContent = name; text.append(title);
+  for (const line of lines) {const small = document.createElement('small'); small.textContent = line; text.append(small);}
+  button.append(icon, text);
+  return button;
+}
+function renderCrumbs() {
+  const nav = element('crumbs'); nav.replaceChildren();
+  const parts = crumbParts(folder);
+  parts.forEach((part, index) => {
+    if (index) {const sep = document.createElement('span'); sep.className = 'sep'; sep.textContent = '›'; sep.setAttribute('aria-hidden', 'true'); nav.append(sep);}
+    if (index === parts.length - 1) {
+      const current = document.createElement('span'); current.className = 'cur'; current.textContent = part.name; current.setAttribute('aria-current', 'page'); nav.append(current);
+    } else {
+      const button = document.createElement('button'); button.type = 'button'; button.textContent = part.name;
+      button.onclick = action(async () => {folder = part.path; await browse(); await search();}); nav.append(button);
+    }
+  });
+  element('drop-folder').textContent = parts[parts.length - 1].name;
+}
+async function browse() {
+  const data = await json(`/api/folders?path=${encodeURIComponent(folder)}&${sortParams()}`);
+  renderCrumbs();
+  element('folders').replaceChildren();
+  for (const item of data.folders) {
+    const button = docRow('', item.name, []);
+    button.onclick = action(async () => {folder=item.path; await browse(); await search();}); element('folders').append(button);
+  }
+  if (!input('query').value.trim()) {results(data.documents, false); element('list-count').textContent = `폴더 ${data.folders.length} · 문서 ${data.documents.length}`;}
+}
+function results(docs: Doc[], showPath: boolean) {
+  element('results').replaceChildren();
+  for (const doc of docs) {
+    const lines: string[] = [];
+    if (showPath) lines.push(doc.path);
+    if (doc.mtime) lines.push(`${shortTime(doc.mtime * 1000)} · ${formatSize(doc.size ?? 0)}`);
+    if (doc.status && doc.status !== 'ready') lines.push(doc.error || ({pending:'색인 대기',deferred:'유휴 시 색인',empty:'본문 없음',error:'읽기 오류'}[doc.status] ?? doc.status));
+    lines.push(...doc.contexts ?? []);
+    const button = docRow(badgeOf(doc.name), doc.name, lines); button.dataset.id = doc.id;
+    button.onclick = action(async () => open(doc), '문서 여는 중'); element('results').append(button);
+  }
+  updateControls();
+}
+async function search() {
+  if (!input('query').value.trim()) {await browse(); return;}
+  element('list-count').textContent = '검색 중…';
+  const data = await json(`/api/search?q=${encodeURIComponent(input('query').value)}&folder=${encodeURIComponent(folder)}${searchParams()}`);
+  results(data.results, true); element('list-count').textContent = `${data.total}건${data.limited ? ' · 처음 200건 표시' : ''}`;
+}
+// Recently opened documents (this browser only), shown on the start card and the phone menu.
+function readRecent(): Doc[] {try {return JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]');} catch {return [];}}
+function renderRecent() {
+  const list = readRecent();
+  for (const section of Array.from(document.querySelectorAll<HTMLElement>('.recent-sec'))) {
+    section.hidden = !list.length;
+    const box = section.querySelector('.recent-list')!; box.replaceChildren();
+    for (const doc of list) {
+      const folderPath = doc.path.includes('/') ? doc.path.slice(0, doc.path.lastIndexOf('/')) : '전체';
+      const button = docRow(badgeOf(doc.name), doc.name, [folderPath]);
+      button.onclick = action(async () => open(doc), '문서 여는 중'); box.append(button);
+    }
+  }
+}
+function rememberOpened(doc: Doc) {
+  try {localStorage.setItem(RECENT_KEY, JSON.stringify(rememberRecent(readRecent(), doc, Date.now())));} catch {/* convenience only */}
+  renderRecent();
+}
+function showSaveDialog() {
+  const doc = active?.doc;
+  input('save-folder').value = doc?.path.includes('/') ? doc.path.slice(0,doc.path.lastIndexOf('/')) : folder;
+  input('save-name').value = doc?.name.replace(/\.(hwp|hwpx)$/i,'') ?? '새 문서';
+  element<HTMLSelectElement>('save-format').value = formatOf(doc?.name);
+  element<HTMLDialogElement>('save-dialog').showModal();
+}
+async function persist(path: string, original: boolean) {
+  const tab = active;
+  if (!tab?.editor) throw new Error('편집기가 준비되지 않았습니다');
+  const editor = tab.editor;
+  const format = formatOf(path);
+  const closeAfter = closeAfterSave; closeAfterSave = false;
+  // Prevent editing during export/commit, so notifySaved cannot clear newer edits.
+  tab.pane.inert = true;
+  editor.element.blur();
+  try {
+    const exported = await editor.exportWithReport(format);
+    if (lossy(exported)) {
+      throw new Error(`내용 손실 ${exported.contentLoss.count}건: 원본 저장 차단. ${exported.contentLoss.losses.map(loss=>`${loss.code} (${loss.path})`).join(', ')}`);
+    }
+    const body = toBuffer(exported.bytes);
+    const headers: Record<string,string> = {'Content-Type':'application/octet-stream','X-Export-Report':JSON.stringify(exported.contentLoss)};
+    if (original) headers['If-Match']=tab.etag;
+    const saved: Saved = await json(original ? `/api/documents/${tab.doc!.id}/content` : `/api/documents?path=${encodeURIComponent(path)}`, {method:original?'PUT':'POST',headers,body});
+    if (!saved.saved) throw new Error('서버 저장을 확인할 수 없습니다');
+    tab.doc=saved; tab.etag=`"${saved.hash}"`; tab.creating=false; tab.loaded=true; tab.restored=false; storeTabs();
+    // Saved on the NAS: the device copy (and a new document's temporary key) is no longer needed.
+    await dropDraft(tab); tab.draftKey = `doc:${saved.id}`; await dropDraft(tab);
+    try {await editor.notifySaved(saved.name); tab.dirty=false;}
+    catch {throw new Error('NAS 저장 완료·편집기 미저장 표시 해제 실패. 다시 열기로 확인하세요');}
+    element<HTMLDialogElement>('save-dialog').close();
+    await browse();
+    message(saved.warning ?? (saved.indexed ? 'NAS 저장 완료' : '파일 저장 완료·색인 갱신 실패. 새로고침하세요'));
+    if (closeAfter && PHONE.matches && active === tab) {closing = true; history.back();}
+  } finally {tab.pane.inert=false;}
+}
+async function save() {
+  if (!active?.editor || isPdf(active.doc)) return;
+  if (active.doc) await persist(active.doc.path,true); else showSaveDialog();
+}
+async function uploadFile(file: File) {
+  if (file.size>100*1024*1024) throw new Error(`${file.name}: 파일당 100MiB까지 지원합니다`);
+  const path=(folder==='.'?'':folder+'/')+file.name;
+  return json(`/api/uploads?path=${encodeURIComponent(path)}`,{method:'POST',body:file,headers:{'Content-Type':'application/octet-stream'}});
+}
+async function uploadAll(files: File[]) {
+  const accepted = files.filter(file => /\.(hwp|hwpx|pdf)$/i.test(file.name));
+  const failed: string[] = []; let indexed = 0;
+  for (const file of accepted) {
+    try {if ((await uploadFile(file)).indexed) indexed++;}
+    catch (error) {failed.push(`${file.name}: ${error instanceof Error ? error.message : error}`);}
+  }
+  await browse();
+  const skipped = files.length - accepted.length;
+  message([`업로드 ${accepted.length - failed.length}건(색인 ${indexed}건)`, skipped ? `HWP·HWPX·PDF가 아닌 ${skipped}건 건너뜀` : '',
+    ...failed].filter(Boolean).join(' · '));
+}
+
+element('search-form').onsubmit = event => {event.preventDefault(); void action(search, '검색 중')();};
+for (const id of [...OPTIONS.map(name => `opt-${name}`), 'sort', 'sort-dir'])
+  element(id).addEventListener('change', () => {storeSearchOptions(); queryHint(); void action(search, '검색 중')();});
+element('save').onclick = action(save);
+element('save-as').onclick = showSaveDialog;
+element('save-cancel').onclick = () => element<HTMLDialogElement>('save-dialog').close();
+element('save-dialog').addEventListener('cancel', () => {closeAfterSave = false;});
+element('save-cancel').addEventListener('click', () => {closeAfterSave = false;});
+element('save-form').onsubmit = event => {event.preventDefault(); void action(async () => {
+  const name=input('save-name').value.trim();
+  if (!name || /[\/\\]/.test(name)) throw new Error('파일 이름에는 경로 구분자를 사용할 수 없습니다');
+  const directory=input('save-folder').value.trim();
+  await persist((directory==='.'?'':directory.replace(/\/$/,'')+'/') + name + '.' + element<HTMLSelectElement>('save-format').value,false);
+})();};
+element('new').onclick=action(async () => {
+  const tab = newTab(null);
+  try {
+    await activate(tab);
+    await loading(tab, async () => (await ensureEditor(tab)).newDocument({skipUnsavedGuard:true}));
+  } catch (error) {await closeTab(tab, true); throw error;}
+  tab.creating=true; tab.dirty=true; tab.loaded=true; updateControls();
+  message('새 문서 · 기본 저장 형식 HWPX');
+}, '새 문서 준비 중');
+element('close').onclick=action(async () => {if (active) await closeTab(active);});
+element('delete').onclick=action(async () => {
+  const tab = active;
+  if (!tab?.doc) return;
+  if (await refreshDirty(tab) && !confirm('미저장 변경이 있습니다. 버리고 진행할까요?')) return;
+  if (!confirm(`${tab.doc.path}을(를) 삭제할까요? 지운 파일은 서버 백업(이전 버전)에 보관됩니다.`)) return;
+  await json(`/api/documents/${tab.doc.id}`, {method: 'DELETE', headers: {'If-Match': tab.etag}});
+  await dropDraft(tab);
+  const path = tab.doc.path;
+  await closeTab(tab, true); await browse();
+  message(`${path} 삭제 완료`);
+}, '삭제 중');
+element('reopen').onclick=action(async () => {
+  const tab = active;
+  if (!tab?.doc || (await refreshDirty(tab) && !confirm('미저장 변경을 버리고 다시 열까요?'))) return;
+  await loading(tab, () => load(tab));
+}, '문서 여는 중');
+function download(url: string) {const link=document.createElement('a');link.href=url;link.download=active?.doc?.name ?? '';link.click();}
+element('download').onclick=()=>{if(active?.doc) download(`/api/documents/${active.doc.id}/content`);};
+input('upload').onchange=()=>{void action(async () => {
+  const file=input('upload').files?.[0];if(!file)return;
+  const result=await uploadFile(file);
+  await browse();message(result.indexed?'업로드·색인 완료':'파일 업로드 완료·색인 갱신 실패');
+})().finally(()=>{input('upload').value='';});};
+const aside = document.querySelector('aside')!;
+aside.addEventListener('dragover', event => {
+  if (!event.dataTransfer?.types.includes('Files')) return;
+  event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; aside.classList.add('dropping');
+});
+aside.addEventListener('dragleave', event => {if (!aside.contains(event.relatedTarget as Node)) aside.classList.remove('dropping');});
+aside.addEventListener('drop', event => {
+  event.preventDefault(); aside.classList.remove('dropping');
+  const files = Array.from(event.dataTransfer?.files ?? []);
+  if (files.length) void action(() => uploadAll(files))();
+});
+element('versions').onclick=action(async()=>{
+  const tab = active;
+  if(!tab?.doc)return;
+  const versions=await json(`/api/documents/${tab.doc.id}/versions`);element('version-list').replaceChildren();element('history').hidden=false;
+  for(const version of versions){
+    const row=document.createElement('div');row.className='version';
+    const label=document.createElement('span');label.textContent=`${new Date(version.created_at*1000).toLocaleString('ko-KR')} · ${version.size}바이트`;row.append(label);
+    const get=document.createElement('button');get.textContent='다운로드';get.onclick=()=>download(`/api/documents/${tab.doc!.id}/versions/${version.id}/content`);row.append(get);
+    const restore=document.createElement('button');restore.textContent='복원';restore.onclick=action(async()=>{
+      if((await refreshDirty(tab) && !confirm('미저장 변경을 버리고 진행할까요?'))||!confirm('현재 원본을 백업하고 이 버전으로 복원할까요?'))return;
+      const result=await json(`/api/documents/${tab.doc!.id}/versions/${version.id}/restore`,{method:'POST',headers:{'If-Match':tab.etag}});
+      tab.doc=result;await load(tab);await activate(tab);await browse();message(result.indexed?'복원 완료':'파일 복원 완료·색인 갱신 실패');
+    });row.append(restore);element('version-list').append(row);
+  }
+  if(!versions.length)element('version-list').textContent='이전 버전 없음';
+});
+async function watchIndex(){
+  try{const state=await json(`/api/index/${job}`);const label: Record<string,string>={running:'갱신 중',completed:'완료',failed:'실패',cancelled:'중단',interrupted:'중단됨'};element('index-status').textContent=`${state.kind==='deferred'?'대용량 ':''}색인 ${label[state.state]??state.state} · 처리 ${state.processed} · 변경 ${state.updated} · 건너뜀 ${state.skipped} · 오류 ${state.errors}${state.deferred ? ` · 대기열 ${state.deferred}` : ''}${state.state==='failed'&&state.message ? ` · ${state.message}` : ''}`;
+    if(state.state==='running'){setTimeout(()=>void watchIndex(),1500);}else{element('cancel').hidden=true;job='';await browse();await search();}
+  }catch(error){message(String(error));element('cancel').hidden=true;}
+}
+element('refresh').onclick=action(async()=>{job=(await json('/api/index',{method:'POST'})).id;element('cancel').hidden=false;void watchIndex();});
+element('cancel').onclick=action(async()=>{if(job)await json(`/api/index/${job}/cancel`,{method:'POST'});});
+element('logout').onclick=action(async()=>{
+  for (const tab of tabs) await refreshDirty(tab);
+  if (tabs.some(tab => tab.dirty) && !confirm('미저장 탭이 있습니다. 변경을 버리고 로그아웃할까요?')) return;
+  await json('/api/logout',{method:'POST'});
+  for (const tab of [...tabs]) await closeTab(tab, true);
+  try {sessionStorage.removeItem(TABS_KEY); localStorage.removeItem(RECENT_KEY);} catch {/* ignore */}
+  await clearDrafts(); renderRecent(); await renderDrafts();
+  element('app').hidden=true;element('login').hidden=false;
+});
+element('login-form').onsubmit=event=>{event.preventDefault();element('login-error').textContent='';void (async()=>{
+  try{const response=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:input('password').value})});
+    const data=await response.json();if(!response.ok)throw new Error(data.detail);csrf=data.csrf;input('password').value='';await signedIn();
+  }catch(error){element('login-error').textContent=error instanceof Error?error.message:String(error);}
+})();};
+async function restoreTabs() {
+  let saved: {active: string; tabs: Doc[]} | null = null;
+  try {saved = JSON.parse(sessionStorage.getItem(TABS_KEY) ?? 'null');} catch {return;}
+  if (!saved?.tabs?.length || tabs.length) return;
+  // Phones show one document at a time, so only the selected tab comes back there.
+  const restore = PHONE.matches ? saved.tabs.filter(doc => doc.id === saved!.active).slice(0, 1) : saved.tabs.slice(0, MAX_TABS);
+  for (const doc of restore.length ? restore : saved.tabs.slice(0, 1)) newTab(doc);
+  // Only the selected tab loads now; the rest load when first selected.
+  await activate(tabs.find(tab => tab.doc!.id === saved!.active) ?? tabs[0]);
+}
+async function signedIn(){
+  element('login').hidden=true;element('app').hidden=false;
+  try {
+    const state = await json('/api/session');
+    element('mode-law').hidden = !state.law; element('mode-stats').hidden = !state.stats; element('mode-rnd').hidden = !state.ntis;
+    for (const mode of ['law', 'stats', 'rnd']) document.querySelector<HTMLElement>(`#home-modes [data-mode=${mode}]`)!.hidden = element(`mode-${mode}`).hidden;
+    await initResearch(state);
+  } catch {/* optional tools stay hidden */}
+  await browse();updateControls();renderRecent();
+  for (const key of expiredDraftKeys(await listDrafts(), Date.now())) await deleteDraft(key);
+  await renderDrafts();
+  await action(restoreTabs)();
+}
+void (async()=>{try{const state=await json('/api/session');csrf=state.csrf;await signedIn();
+  if(state.job){job=state.job;element('cancel').hidden=false;void watchIndex();}}catch{element('login').hidden=false;}})();
+let checkingDirty=false;
+setInterval(async()=>{
+  if(!active?.editor||busy||checkingDirty)return;
+  checkingDirty=true;
+  try{await refreshDirty(active);updateControls();}
+  finally{checkingDirty=false;}
+},2000);
+
+// Sidebar width: drag the separator, arrow keys, double-click to reset.
+const splitter = element('splitter'), workspace = document.querySelector<HTMLElement>('.workspace')!;
+function setSidebar(width: number, remember = true) {
+  const clamped = Math.round(Math.max(220, Math.min(width, window.innerWidth * 0.6)));
+  workspace.style.setProperty('--sidebar', `${clamped}px`);
+  splitter.setAttribute('aria-valuenow', String(clamped));
+  if (remember) try {localStorage.setItem(SIDEBAR_KEY, String(clamped));} catch {/* ignore */}
+}
+try {const width = Number(localStorage.getItem(SIDEBAR_KEY)); if (width) setSidebar(width, false);} catch {/* ignore */}
+splitter.addEventListener('pointerdown', event => {
+  splitter.setPointerCapture(event.pointerId); document.body.classList.add('resizing');
+});
+splitter.addEventListener('pointermove', event => {
+  if (splitter.hasPointerCapture(event.pointerId)) setSidebar(event.clientX - workspace.getBoundingClientRect().left);
+});
+splitter.addEventListener('pointerup', event => {
+  splitter.releasePointerCapture(event.pointerId); document.body.classList.remove('resizing');
+});
+splitter.addEventListener('lostpointercapture', () => document.body.classList.remove('resizing'));
+splitter.addEventListener('dblclick', () => setSidebar(330));
+splitter.addEventListener('keydown', event => {
+  const step = event.key === 'ArrowLeft' ? -20 : event.key === 'ArrowRight' ? 20 : 0;
+  if (step) {event.preventDefault(); setSidebar(aside.getBoundingClientRect().width + step);}
+});
+
+// ---- Phone screens: menu → function → document, with the browser history so Safari back and edge swipes match the back buttons.
+function screenOf() {return element('app').dataset.screen as Screen;}
+function go(screen: Screen) {
+  if (!PHONE.matches || screenOf() === screen) return;
+  if (screen === 'doc') element('doc-back-label').textContent = screenOf() === 'list' ? '목록' : '메뉴';
+  element('app').dataset.screen = screen; history.pushState({screen}, '');
+}
+history.replaceState({screen: 'menu'}, '');
+for (const item of Array.from(document.querySelectorAll<HTMLButtonElement>('#home-modes [data-mode]'))) item.onclick = () => {
+  element(`mode-${item.dataset.mode}`).click(); go('list');
+};
+function openCloseSheet(tab: Tab) {
+  element('close-desc').textContent = `'${tabName(tab)}'을(를) 닫으면 변경 내용이 사라집니다.`;
+  element('close-sheet').hidden = false;
+  element('close-sheet').querySelector<HTMLButtonElement>('[data-close=cancel]')!.focus();
+}
+for (const back of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-back]'))) back.onclick = async () => {
+  const tab = active;
+  if (screenOf() === 'doc' && tab && await refreshDirty(tab)) openCloseSheet(tab);
+  else history.back();
+};
+window.addEventListener('popstate', event => {
+  if (!PHONE.matches) return;
+  const next: Screen = event.state?.screen ?? 'menu';
+  const tab = active;
+  if (screenOf() === 'doc' && next !== 'doc' && tab) {
+    // A swipe has already moved the history back; put the document entry back and ask first.
+    if (!closing && tab.dirty) {history.pushState({screen: 'doc'}, ''); openCloseSheet(tab); return;}
+    closing = false;
+    element('app').dataset.screen = next;
+    void closeTab(tab, true).catch(error => message(String(error), true));
+    return;
+  }
+  if (next === 'doc' && !active) {history.back(); return;}  // forward into a closed document
+  element('app').dataset.screen = next;
+});
+element('close-sheet').onclick = event => {
+  const target = event.target as HTMLElement;
+  const choice = target.closest<HTMLElement>('[data-close]')?.dataset.close;
+  if (!choice && target !== element('close-sheet')) return;
+  element('close-sheet').hidden = true;
+  if (choice === 'discard') {closing = true; if (active) void dropDraft(active); history.back();}
+  else if (choice === 'save') {closeAfterSave = true; void action(save)();}
+};
+// ---- Toolbar menu, search options, proxies for buttons that phones keep in the menu or the start card.
+const more = element('more'), moreMenu = element('more-menu');
+function setMenu(open: boolean) {moreMenu.hidden = !open; more.setAttribute('aria-expanded', String(open));}
+more.onclick = () => setMenu(moreMenu.hidden);
+moreMenu.addEventListener('click', event => {if ((event.target as HTMLElement).closest('button,label')) setMenu(false);});
+document.addEventListener('click', event => {if (!moreMenu.hidden && !(event.target as HTMLElement).closest('.more-wrap')) setMenu(false);});
+document.addEventListener('keydown', event => {if (event.key === 'Escape') {setMenu(false); element('close-sheet').hidden = true;}});
+for (const proxy of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-proxy]'))) proxy.onclick = () => element(proxy.dataset.proxy!).click();
+element('opt-toggle').onclick = () => {
+  const open = element('search-options').classList.toggle('open');
+  element('opt-toggle').setAttribute('aria-expanded', String(open));
+};
+element('start-search').onclick = () => {
+  // The card promises a document-text search, which is not the default.
+  const content = input('opt-content');
+  if (!content.checked) {content.checked = true; content.dispatchEvent(new Event('change'));}
+  input('query').focus();
+};
+element('message').onclick = () => message('');
+
+// ---- Device drafts. Autosave runs 30 s after the last change and when the page is hidden (tab closed, address changed, app
+// switched): iOS Safari does not reliably fire beforeunload, and a page may be frozen soon after it is hidden, so the timer is the
+// main safeguard and the hidden-page save is extra. The NAS original is never written here.
+const DRAFT_DELAY_MS = 30000;
+function scheduleDraft(tab: Tab) {
+  clearTimeout(tab.draftTimer);
+  tab.draftTimer = window.setTimeout(() => void saveDraft(tab), DRAFT_DELAY_MS);
+}
+async function saveDraft(tab: Tab) {
+  clearTimeout(tab.draftTimer);
+  if (!tab.editor || !tab.dirty || !tabs.includes(tab)) return;
+  const format = formatOf(tab.doc?.name);
+  try {
+    const exported = await tab.editor.exportWithReport(format);
+    // A lossy export must not become a way around the save block in persist().
+    if (lossy(exported)) {tab.draftNote = '· 임시저장 불가(내용 손실 위험)'; updateControls(); return;}
+    const saved = await putDraft({key: tab.draftKey, docId: tab.doc?.id ?? '', path: tab.doc?.path ?? '', name: tab.doc?.name ?? '새 문서.hwpx',
+      etag: tab.etag, savedAt: Date.now(), bytes: toBuffer(exported.bytes)});
+    if (saved) {tab.draftAt = Date.now(); tab.draftNote = '';} else tab.draftNote = '· 이 기기에 임시저장 실패';
+  } catch {tab.draftNote = '· 이 기기에 임시저장 실패';}
+  updateControls(); void renderDrafts();
+}
+async function dropDraft(tab: Tab) {
+  clearTimeout(tab.draftTimer); tab.draftAt = 0; tab.draftNote = ''; tab.offered = null;
+  await deleteDraft(tab.draftKey); void renderDrafts();
+}
+const saveHiddenDrafts = () => {for (const tab of tabs) if (tab.dirty) void saveDraft(tab);};
+document.addEventListener('visibilitychange', () => {if (document.visibilityState === 'hidden') saveHiddenDrafts();});
+window.addEventListener('pagehide', saveHiddenDrafts);
+element('draft-restore').onclick = action(async () => {
+  const tab = active, draft = tab?.offered;
+  if (!tab?.editor || !draft) return;
+  await tab.editor.loadFile(draft.bytes, tab.doc?.name ?? draft.name, {skipUnsavedGuard: true, suppressDialogs: true});
+  const changed = draft.etag !== tab.etag;
+  // Keep the draft's version so saving over an original that changed since is refused (If-Match) instead of overwriting it.
+  tab.etag = draft.etag; tab.restored = true; tab.dirty = true; tab.offered = null; tab.draftAt = draft.savedAt;
+  message(changed ? '임시저장본 복구 · 그 뒤 원본이 바뀌어 원본에 저장하면 충돌로 거절됩니다. 다른 이름으로 저장하세요' : '임시저장본을 복구했습니다');
+}, '임시저장본 여는 중');
+element('draft-drop').onclick = action(async () => {if (active) {await dropDraft(active); message('임시저장본을 버렸습니다');}});
+async function openDraft(draft: Draft) {
+  if (draft.docId) {await open({id: draft.docId, path: draft.path, name: draft.name}); return;}
+  const tab = newTab(null); tab.draftKey = draft.key;
+  try {
+    await activate(tab);
+    await loading(tab, async () => (await ensureEditor(tab)).loadFile(draft.bytes, draft.name, {skipUnsavedGuard: true, suppressDialogs: true}));
+  } catch (error) {await closeTab(tab, true); throw error;}
+  tab.creating = true; tab.dirty = true; tab.loaded = true; tab.draftAt = draft.savedAt; updateControls();
+  message('임시저장한 새 문서를 열었습니다');
+}
+async function renderDrafts() {
+  const drafts = (await listDrafts()).sort((a, b) => b.savedAt - a.savedAt);
+  for (const section of Array.from(document.querySelectorAll<HTMLElement>('.draft-sec'))) {
+    section.hidden = !drafts.length;
+    const box = section.querySelector('.draft-list')!; box.replaceChildren();
+    for (const draft of drafts) {
+      const button = docRow(badgeOf(draft.name), draft.docId ? draft.name : '새 문서', [`임시저장 ${shortTime(draft.savedAt)}`]);
+      button.onclick = action(async () => openDraft(draft), '문서 여는 중'); box.append(button);
+    }
+  }
+}

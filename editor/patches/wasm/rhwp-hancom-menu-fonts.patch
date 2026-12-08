@@ -1,0 +1,115 @@
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+index 084e4e60..978bf171 100644
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -1142,6 +1142,51 @@ impl DocumentCore {
+         ids
+     }
+ 
++    pub fn find_or_create_menu_font_ids_native(&mut self, name: &str) -> Option<[u16; 7]> {
++        const MENU_FACES: &[(&str, [&str; 7])] = &[
++            ("가는한", ["가는한", "가는한", "한양중고딕", "한양중고딕", "한양신명조", "한양중고딕", "명조"]),
++            ("신명 세명조", ["신명 세명조", "신명 세명조", "신명 세명조", "신명 신명조", "한양신명조", "한양신명조", "명조"]),
++            ("신명조", ["한양신명조", "한양신명조", "한양신명조", "한양신명조", "한양신명조", "한양신명조", "명조"]),
++            ("양재 이니셜", ["양재 이니셜", "양재 이니셜", "한양중고딕", "한양중고딕", "한양신명조", "한양중고딕", "명조"]),
++            ("한양신명조", ["한양신명조", "한양신명조", "한양신명조", "한양신명조", "한양신명조", "한양신명조", "명조"]),
++            ("휴먼명조", ["휴먼명조", "HCI Poppy", "한양신명조", "한양신명조", "한양신명조", "한양신명조", "명조"]),
++        ];
++        let faces = MENU_FACES.iter().find(|(menu, _)| *menu == name)?.1;
++        let doc_info = &mut self.document.doc_info;
++        while doc_info.font_faces.len() < 7 {
++            doc_info.font_faces.push(Vec::new());
++        }
++        let mut ids = [0u16; 7];
++        let mut created = false;
++        for (lang, list) in doc_info.font_faces.iter_mut().take(7).enumerate() {
++            let face = faces[lang];
++            ids[lang] = match list.iter().position(|f| f.name == face) {
++                Some(i) => i as u16,
++                None => {
++                    list.push(crate::model::style::Font {
++                        raw_data: None,
++                        name: face.to_string(),
++                        alt_type: 2,
++                        is_embedded: false,
++                        bin_item_id_ref: String::new(),
++                        resolved_bin_data_id: None,
++                        alt_name: None,
++                        type_info: None,
++                        default_name: None,
++                        subst_font: None,
++                        native_program: None,
++                    });
++                    created = true;
++                    (list.len() - 1) as u16
++                }
++            };
++        }
++        if created {
++            doc_info.raw_stream_dirty = true;
++        }
++        Some(ids)
++    }
++
+     /// 특정 언어 카테고리에서 글꼴 이름으로 ID를 찾거나, 없으면 해당 카테고리에만 등록한다.
+     pub fn find_or_create_font_id_for_lang(&mut self, lang: usize, name: &str) -> i32 {
+         if lang >= 7 {
+@@ -3098,6 +3143,42 @@ mod tests {
+     use crate::model::style::{CharShapeMods, ParaShapeMods};
+     use crate::model::table::{Cell, Table};
+ 
++    #[test]
++    fn docwork_hancom_menu_face_sets() {
++        let want: [(&str, [&str; 7]); 6] = [
++            ("휴먼명조", ["휴먼명조", "HCI Poppy", "한양신명조", "한양신명조", "한양신명조", "한양신명조", "명조"]),
++            ("가는한", ["가는한", "가는한", "한양중고딕", "한양중고딕", "한양신명조", "한양중고딕", "명조"]),
++            ("한양신명조", ["한양신명조", "한양신명조", "한양신명조", "한양신명조", "한양신명조", "한양신명조", "명조"]),
++            ("신명조", ["한양신명조", "한양신명조", "한양신명조", "한양신명조", "한양신명조", "한양신명조", "명조"]),
++            ("신명 세명조", ["신명 세명조", "신명 세명조", "신명 세명조", "신명 신명조", "한양신명조", "한양신명조", "명조"]),
++            ("양재 이니셜", ["양재 이니셜", "양재 이니셜", "한양중고딕", "한양중고딕", "한양신명조", "한양중고딕", "명조"]),
++        ];
++        let slots = |c: &DocumentCore, ids: &[u16; 7]| -> Vec<(String, u8)> {
++            (0..7).map(|l| { let f = &c.document.doc_info.font_faces[l][ids[l] as usize]; (f.name.clone(), f.alt_type) }).collect()
++        };
++        let expect = |faces: &[&str; 7]| -> Vec<(String, u8)> { faces.iter().map(|f| (f.to_string(), 2)).collect() };
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        assert!(core.find_or_create_menu_font_ids_native("함초롬바탕").is_none());
++        let ids: Vec<[u16; 7]> = want.iter().map(|(n, _)| core.find_or_create_menu_font_ids_native(n).unwrap()).collect();
++        for ((name, faces), ids) in want.iter().zip(&ids) {
++            assert_eq!(slots(&core, ids), expect(faces), "{name}");
++        }
++        for bytes in [core.export_hwp_native().unwrap(), core.export_hwpx_native().unwrap()] {
++            let back = DocumentCore::from_bytes(&bytes).unwrap();
++            for ((name, faces), ids) in want.iter().zip(&ids) {
++                assert_eq!(slots(&back, ids), expect(faces), "다시 연 {name}");
++            }
++        }
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        let old = core.find_or_create_font_ids_native("한양중고딕");
++        let old_type = core.document.doc_info.font_faces[2][old[2] as usize].alt_type;
++        let ids = core.find_or_create_menu_font_ids_native("가는한").unwrap();
++        assert_eq!(ids[2], old[2]);
++        assert_eq!(core.document.doc_info.font_faces[2][ids[2] as usize].alt_type, old_type);
++    }
++
+     #[test]
+     fn char_ratio_and_spacing_changes_require_text_reflow() {
+         let mods = CharShapeMods {
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index 9d5338ed..afcc9b37 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -9651,6 +9651,11 @@ impl HwpDocument {
+         self.core.find_or_create_font_ids_native(name).to_vec()
+     }
+ 
++    #[wasm_bindgen(js_name = findOrCreateMenuFontIds)]
++    pub fn find_or_create_menu_font_ids(&mut self, name: &str) -> Vec<u16> {
++        self.core.find_or_create_menu_font_ids_native(name).map_or_else(Vec::new, |ids| ids.to_vec())
++    }
++
+     /// 특정 언어 카테고리에서 글꼴 이름으로 ID를 찾거나 등록한다.
+     #[wasm_bindgen(js_name = findOrCreateFontIdForLang)]
+     pub fn wasm_find_or_create_font_id_for_lang(&mut self, lang: u32, name: &str) -> i32 {

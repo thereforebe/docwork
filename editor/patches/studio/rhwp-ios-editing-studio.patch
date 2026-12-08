@@ -1,0 +1,429 @@
+diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
+index 2de847a0..2283d732 100755
+--- a/rhwp-studio/src/engine/input-handler-keyboard.ts
++++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
+@@ -731,11 +731,10 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+     return;
+   }
+ 
+-  // [iOS] Return과 입력 묶음 안의 Backspace는 iOS 키보드가 처리하게 둔다. 여기서 막으면 키보드가 자기 조합 상태를
+   // 갱신하지 못해 다음 자모가 앞 음절에 붙는다(Return 뒤 ㄱ → '욕'→'요가', 시뮬레이터 한글 키보드 재현).
+-  // Return은 beforeinput(insertParagraph)이 다시 부르고(iosReturn), Backspace는 input의 묶음 다시 쓰기가 반영한다.
+   if (this._isIOS && !(e as any).iosReturn && !e.metaKey && !e.ctrlKey && !e.altKey
+-    && (e.key === 'Enter' || (e.key === 'Backspace' && this.textarea.value))) {
++    && ((e.key === 'Enter' && (this.isComposing || this.textarea.value))
++      || (e.key === 'Backspace' && this.textarea.value && !this.cursor.hasSelection()))) {
+     return;
+   }
+ 
+diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
+index dc2edede..f923f075 100644
+--- a/rhwp-studio/src/engine/input-handler.ts
++++ b/rhwp-studio/src/engine/input-handler.ts
+@@ -11,6 +11,7 @@ import type { DeferredFocusedPagePatch } from '@/core/wasm-bridge';
+ import { EventBus } from '@/core/event-bus';
+ import { CursorState } from './cursor';
+ import { CaretRenderer } from './caret-renderer';
++import { bindTouchSelection } from './touch-selection';
+ import { resolveGlyphStartRect, isCompositionBoxRepresentable } from './line-start-affinity';
+ import { FieldMarkerRenderer } from './field-marker-renderer';
+ import { SelectionRenderer } from './selection-renderer';
+@@ -578,6 +579,7 @@ export class InputHandler {
+     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+ 
+   private onClickBound: (e: MouseEvent) => void;
++  private touchCleanup?: () => void;
+   private onDblClickBound: (e: MouseEvent) => void;
+   private onKeyDownBound: (e: KeyboardEvent) => void;
+   private onKeyUpBound: (e: KeyboardEvent) => void;
+@@ -698,6 +700,20 @@ export class InputHandler {
+     container.addEventListener('dblclick', this.onDblClickBound);
+     container.addEventListener('contextmenu', this.onContextMenuBound);
+     container.addEventListener('mousemove', this.onMouseMoveBound);
++    if (this._isIOS) this.touchCleanup = bindTouchSelection(container, () => this.active, () => {
++      const c = this.cursor;
++      if (c.isInPictureObjectSelection() || c.isInTableObjectSelection() || c.isInCellSelectionMode()) return;
++      c.clearSelection();
++      if (c.isInHeaderFooter()) {
++        c.moveToParagraphEdgeInHf(-1); c.setHfAnchor(); c.moveToParagraphEdgeInHf(1);
++      } else if (c.isInFootnote()) {
++        c.moveToParagraphEdgeInFn(-1); c.setFnAnchor(); c.moveToParagraphEdgeInFn(1);
++      } else {
++        c.moveToLineStart(); c.setAnchor(); c.moveToLineEnd();
++      }
++      this.updateCaret();
++      this.updateSelection();
++    });
+     this.textarea.addEventListener('keydown', this.onKeyDownBound);
+     // Capture keyup even when a replayed Tab/Escape moves focus away from the textarea.
+     document.addEventListener('keyup', this.onKeyUpBound, true);
+@@ -4670,6 +4686,7 @@ export class InputHandler {
+   dispose(): void {
+     this.cancelPendingObjectCut?.();
+     this.cancelPendingObjectCut = null;
++    this.touchCleanup?.();
+     this.flushDeferredPaginationIfNeeded('before-dispose', false);
+     if (this.isResizeDragging) {
+       this.cleanupResizeDrag();
+diff --git a/rhwp-studio/src/engine/touch-selection.ts b/rhwp-studio/src/engine/touch-selection.ts
+new file mode 100644
+index 00000000..2eb3f2ad
+--- /dev/null
++++ b/rhwp-studio/src/engine/touch-selection.ts
+@@ -0,0 +1,86 @@
++export function bindTouchSelection(container: HTMLElement, enabled: () => boolean, selectLine: () => void): () => void {
++  type Point = { clientX: number; clientY: number };
++  let start: (Point & { id: number; target: Element }) | null = null;
++  let last: Point | null = null;
++  let dragging = false;
++  let previousTap: (Point & { time: number }) | null = null;
++  let timer: ReturnType<typeof setTimeout> | undefined;
++  const mouse = (type: string, point: Point) => {
++    const target = type === 'mouseup' ? container.ownerDocument : start?.target;
++    target?.dispatchEvent(new MouseEvent(type, {
++      bubbles: true, cancelable: true, clientX: point.clientX, clientY: point.clientY,
++      button: 0, buttons: type === 'mouseup' ? 0 : 1,
++      view: container.ownerDocument.defaultView,
++    }));
++  };
++  const finish = () => {
++    clearTimeout(timer);
++    if (dragging && last) mouse('mouseup', last);
++    start = last = null;
++    dragging = false;
++  };
++  const down = (e: TouchEvent) => {
++    finish();
++    if (!enabled() || e.touches.length !== 1) { previousTap = null; return; }
++    const target = e.target as Element;
++    if (!target.closest?.('#scroll-content')) return;
++    const t = e.touches[0];
++    start = { id: t.identifier, target, clientX: t.clientX, clientY: t.clientY };
++    last = start;
++    timer = setTimeout(() => {
++      if (!start || !enabled()) return finish();
++      previousTap = null;
++      dragging = true;
++      mouse('mousedown', start);
++    }, 400);
++  };
++  const move = (e: TouchEvent) => {
++    if (!start) return;
++    if (!enabled() || e.touches.length !== 1) { previousTap = null; return finish(); }
++    const t = e.touches[0];
++    if (t.identifier !== start.id) return finish();
++    last = t;
++    if (dragging) {
++      e.preventDefault();
++      mouse('mousemove', t);
++    } else if (Math.hypot(t.clientX - start.clientX, t.clientY - start.clientY) > 8) {
++      previousTap = null;
++      finish();
++    }
++  };
++  const up = (e: TouchEvent) => {
++    if (!start) return;
++    if (!enabled()) return finish();
++    const t = Array.from(e.changedTouches).find(t => t.identifier === start!.id);
++    if (!t) return;
++    last = t;
++    e.preventDefault(); // 호환 마우스 이벤트가 같은 탭을 두 번 처리하지 않게 한다.
++    const tap = !dragging;
++    const doubleTap = tap && previousTap && Date.now() - previousTap.time <= 350
++      && Math.hypot(t.clientX - previousTap.clientX, t.clientY - previousTap.clientY) <= 24;
++    if (tap) {
++      dragging = true;
++      mouse('mousedown', t);
++    }
++    finish();
++    previousTap = tap && !doubleTap ? { clientX: t.clientX, clientY: t.clientY, time: Date.now() } : null;
++    if (doubleTap) selectLine();
++  };
++  const cancel = () => { previousTap = null; finish(); };
++  const context = (e: Event) => {
++    if (dragging) { e.preventDefault(); e.stopImmediatePropagation(); }
++  };
++  container.addEventListener('touchstart', down, { passive: true });
++  container.addEventListener('touchmove', move, { passive: false });
++  container.addEventListener('touchend', up, { passive: false });
++  container.addEventListener('touchcancel', cancel);
++  container.addEventListener('contextmenu', context, true);
++  return () => {
++    finish();
++    container.removeEventListener('touchstart', down);
++    container.removeEventListener('touchmove', move);
++    container.removeEventListener('touchend', up);
++    container.removeEventListener('touchcancel', cancel);
++    container.removeEventListener('contextmenu', context, true);
++  };
++}
+diff --git a/rhwp-studio/src/view/viewport-manager.ts b/rhwp-studio/src/view/viewport-manager.ts
+index b293ed8e..150bb97c 100644
+--- a/rhwp-studio/src/view/viewport-manager.ts
++++ b/rhwp-studio/src/view/viewport-manager.ts
+@@ -35,6 +35,8 @@ export class ViewportManager {
+   private zoomAnchor: ZoomAnchor = CENTER_ZOOM_ANCHOR;
+   private zoomFitMode: ZoomFitMode = 'none';
+   private pageMovement: PageMovementSettings = { ...DEFAULT_PAGE_MOVEMENT };
++  private pinch: { distance: number; zoom: number; ids: number[] } | null = null;
++  private onTouchBound: (e: TouchEvent) => void;
+   private onScrollBound: () => void;
+   private onWheelBound: (e: WheelEvent) => void;
+   private onZoomAnimationFrameBound: (timestamp: number) => void;
+@@ -48,6 +50,7 @@ export class ViewportManager {
+       generation => this.eventBus.emit('zoom-raster-ready', generation), settleHost, quietMs,
+     );
+     this.onScrollBound = this.onScroll.bind(this);
++    this.onTouchBound = this.onTouch.bind(this);
+     this.onWheelBound = this.onWheel.bind(this);
+     this.onZoomAnimationFrameBound = this.onZoomAnimationFrame.bind(this);
+     this.onResizeObserverErrorBound = this.onResizeObserverError.bind(this);
+@@ -59,6 +62,9 @@ export class ViewportManager {
+     this.container = container;
+     container.addEventListener('scroll', this.onScrollBound, { passive: true });
+     container.addEventListener('wheel', this.onWheelBound, { passive: false });
++    for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
++      container.addEventListener(type, this.onTouchBound as EventListener, { passive: false });
++    }
+ 
+     // 크로미움은 이 경고를 실제 스크립트 예외가 아니라 window `error` 이벤트로 합성
+     // 보고한다. 아래 콜백이 동기 DOM 변이를 하지 않아도(매크로태스크로 미룸) 대형
+@@ -90,6 +96,9 @@ export class ViewportManager {
+     if (this.container) {
+       this.container.removeEventListener('scroll', this.onScrollBound);
+       this.container.removeEventListener('wheel', this.onWheelBound);
++      for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
++        this.container.removeEventListener(type, this.onTouchBound as EventListener);
++      }
+     }
+     this.resizeObserver?.disconnect();
+     this.resizeObserver = null;
+@@ -104,6 +113,7 @@ export class ViewportManager {
+     }
+     this.cancelPendingZoomRaster();
+     this.cancelZoomAnimation();
++    this.pinch = null;
+     this.container = null;
+   }
+ 
+@@ -187,6 +197,35 @@ export class ViewportManager {
+     this.applySmoothZoomTo(target, anchor, 'none');
+   }
+ 
++  private onTouch(e: TouchEvent): void {
++    if (!this.container || e.touches.length !== 2 || e.type === 'touchcancel' || e.type === 'touchend') {
++      this.pinch = null;
++      return;
++    }
++    const [a, b] = Array.from(e.touches);
++    const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
++    if (e.type === 'touchstart') {
++      this.pinch = distance > 0 ? { distance, zoom: this.zoomTarget, ids: [a.identifier, b.identifier] } : null;
++      if (this.pinch) e.preventDefault();
++      return;
++    }
++    if (!this.pinch) return;
++    if (![a, b].every(t => this.pinch!.ids.includes(t.identifier))) {
++      this.pinch = null;
++      return;
++    }
++    e.preventDefault();
++    const target = this.clampZoom(this.pinch.zoom * distance / this.pinch.distance);
++    if (target === this.zoomTarget) return;
++    const rect = this.container.getBoundingClientRect();
++    const anchor = normalizeZoomAnchor({
++      x: ((a.clientX + b.clientX) / 2 - rect.left) / Math.max(1, rect.width),
++      y: ((a.clientY + b.clientY) / 2 - rect.top) / Math.max(1, rect.height),
++    });
++    this.zoomInputSettle.input();
++    this.applySmoothZoomTo(target, anchor, 'none');
++  }
++
+   private wheelDeltaPixels(delta: number, deltaMode: number): number {
+     return deltaMode === 1
+       ? delta * 16
+diff --git a/rhwp-studio/tests/touch-selection.test.ts b/rhwp-studio/tests/touch-selection.test.ts
+new file mode 100644
+index 00000000..d6ab699c
+--- /dev/null
++++ b/rhwp-studio/tests/touch-selection.test.ts
+@@ -0,0 +1,99 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { bindTouchSelection } from '../src/engine/touch-selection.ts';
++
++(globalThis as any).MouseEvent = class extends Event {
++  constructor(type: string, init: any) {
++    super(type, init);
++    const { bubbles, cancelable, ...point } = init;
++    Object.assign(this, point);
++  }
++};
++
++function setup(enabled = () => true) {
++  const doc = Object.assign(new EventTarget(), { defaultView: null });
++  const container = Object.assign(new EventTarget(), { ownerDocument: doc, closest: () => container });
++  const events: string[] = [];
++  let selectedLines = 0;
++  for (const type of ['mousedown', 'mousemove']) container.addEventListener(type, () => events.push(type));
++  doc.addEventListener('mouseup', () => events.push('mouseup'));
++  const dispose = bindTouchSelection(container as any, enabled, () => selectedLines++);
++  function touch(type: string, x = 20, count = 1) {
++    const point = { identifier: 1, clientX: x, clientY: 30 };
++    const e = Object.assign(new Event(type, { cancelable: true }), {
++      touches: type === 'touchend' || type === 'touchcancel' ? [] : Array(count).fill(point),
++      changedTouches: [point],
++    });
++    container.dispatchEvent(e);
++    return e;
++  }
++  return { events, touch, dispose, container, get selectedLines() { return selectedLines; } };
++}
++
++test('탭은 한 번의 커서 배치로 연결하고 호환 마우스 이벤트를 막는다', (t) => {
++  t.mock.timers.enable({ apis: ['setTimeout'] });
++  const s = setup();
++  s.touch('touchstart');
++  assert.deepEqual(s.events, []);
++  assert.equal(s.touch('touchend').defaultPrevented, true);
++  assert.deepEqual(s.events, ['mousedown', 'mouseup']);
++  t.mock.timers.tick(500);
++  assert.deepEqual(s.events, ['mousedown', 'mouseup']);
++  s.dispose();
++});
++
++test('짧은 끌기와 두 손가락은 스크롤·확대를 가로채지 않는다', (t) => {
++  t.mock.timers.enable({ apis: ['setTimeout'] });
++  const s = setup();
++  s.touch('touchstart');
++  assert.equal(s.touch('touchmove', 40).defaultPrevented, false);
++  assert.equal(s.touch('touchend', 40).defaultPrevented, false);
++  s.touch('touchstart', 20, 2);
++  t.mock.timers.tick(500);
++  assert.deepEqual(s.events, []);
++  s.dispose();
++});
++
++test('길게 누른 뒤 끌기는 선택으로 연결하고 취소·해제 때 끌기를 끝낸다', (t) => {
++  t.mock.timers.enable({ apis: ['setTimeout'] });
++  const s = setup();
++  s.touch('touchstart');
++  t.mock.timers.tick(400);
++  assert.equal(s.touch('touchmove', 60).defaultPrevented, true);
++  s.touch('touchcancel');
++  assert.deepEqual(s.events, ['mousedown', 'mousemove', 'mouseup']);
++  s.touch('touchstart');
++  s.dispose();
++  t.mock.timers.tick(500);
++  assert.deepEqual(s.events, ['mousedown', 'mousemove', 'mouseup']);
++});
++
++test('편집이 비활성화되면 터치를 가로채지 않는다', (t) => {
++  t.mock.timers.enable({ apis: ['setTimeout'] });
++  const s = setup(() => false);
++  s.touch('touchstart');
++  t.mock.timers.tick(500);
++  assert.equal(s.touch('touchend').defaultPrevented, false);
++  assert.deepEqual(s.events, []);
++  s.dispose();
++});
++
++
++test('두 번 탭은 줄을 선택하며 먼 탭·스크롤·길게 누르기는 두 번 탭으로 세지 않는다', (t) => {
++  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
++  const s = setup();
++  const tap = (x = 20) => { s.touch('touchstart', x); s.touch('touchend', x); };
++  tap(); t.mock.timers.tick(150); tap(25);
++  assert.equal(s.selectedLines, 1);
++  tap(); t.mock.timers.tick(400); tap();
++  assert.equal(s.selectedLines, 1);
++  tap(100);
++  assert.equal(s.selectedLines, 1);
++  s.touch('touchstart', 100); s.touch('touchmove', 150); s.touch('touchend', 150);
++  tap(100);
++  assert.equal(s.selectedLines, 1);
++  s.touch('touchstart', 100); t.mock.timers.tick(400); s.touch('touchend', 100);
++  tap(100);
++  assert.equal(s.selectedLines, 1);
++  s.dispose();
++});
+diff --git a/rhwp-studio/tests/viewport-manager-touch-zoom.test.ts b/rhwp-studio/tests/viewport-manager-touch-zoom.test.ts
+new file mode 100644
+index 00000000..b3e42326
+--- /dev/null
++++ b/rhwp-studio/tests/viewport-manager-touch-zoom.test.ts
+@@ -0,0 +1,74 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { EventBus } from '../src/core/event-bus.ts';
++import { ViewportManager } from '../src/view/viewport-manager.ts';
++
++function setup(t: test.TestContext) {
++  const frames = new Map<number, FrameRequestCallback>();
++  let id = 0;
++  const old = { requestAnimationFrame: globalThis.requestAnimationFrame, cancelAnimationFrame: globalThis.cancelAnimationFrame,
++    window: globalThis.window, ResizeObserver: globalThis.ResizeObserver };
++  Object.assign(globalThis, {
++    requestAnimationFrame: (cb: FrameRequestCallback) => { frames.set(++id, cb); return id; },
++    cancelAnimationFrame: (id: number) => frames.delete(id),
++    window: new EventTarget(),
++    ResizeObserver: class { observe() {} disconnect() {} },
++  });
++  const container = Object.assign(new EventTarget(), { clientWidth: 400, clientHeight: 600, scrollTop: 0, scrollLeft: 0,
++    getBoundingClientRect: () => ({ left: 10, top: 20, width: 400, height: 600 }) });
++  const bus = new EventBus();
++  const vm = new ViewportManager(bus);
++  const anchors: unknown[] = [];
++  bus.on('zoom-changed', (_zoom, anchor) => anchors.push(anchor));
++  vm.attachTo(container as any);
++  const touch = (type: string, span: number, count = 2, firstId = 1) => {
++    const touches = [
++      { identifier: firstId, clientX: 210 - span / 2, clientY: 170 },
++      { identifier: 2, clientX: 210 + span / 2, clientY: 170 },
++      { identifier: 3, clientX: 210, clientY: 200 },
++    ].slice(0, count);
++    const e = Object.assign(new Event(type, { cancelable: true }), { touches });
++    container.dispatchEvent(e);
++    return e.defaultPrevented;
++  };
++  const settle = () => {
++    for (let tick = 16; frames.size && tick < 1000; tick += 16) {
++      const callbacks = [...frames.values()]; frames.clear();
++      callbacks.forEach(cb => cb(tick));
++    }
++  };
++  t.after(() => { vm.detach(); Object.assign(globalThis, old); });
++  return { vm, touch, settle, anchors };
++}
++
++test('핀치는 두 손가락 중심을 기준으로 문서만 확대·축소하고 배율 한도를 지킨다', t => {
++  const s = setup(t);
++  assert.equal(s.touch('touchstart', 100), true);
++  assert.equal(s.touch('touchmove', 200), true);
++  s.settle();
++  assert.equal(s.vm.getZoom(), 2);
++  assert.deepEqual(s.anchors.at(-1), { x: .5, y: .25 });
++  s.touch('touchmove', 50); s.settle();
++  assert.equal(s.vm.getZoom(), .5);
++  s.touch('touchmove', 10000); s.settle();
++  assert.equal(s.vm.getZoom(), 5);
++  s.touch('touchmove', 1); s.settle();
++  assert.equal(s.vm.getZoom(), .1);
++});
++
++test('한 손가락·세 손가락·취소 뒤 이동은 배율을 바꾸지 않고 해제하면 리스너가 사라진다', t => {
++  const s = setup(t);
++  assert.equal(s.touch('touchstart', 100, 1), false);
++  assert.equal(s.touch('touchmove', 200, 1), false);
++  s.touch('touchstart', 100); s.touch('touchstart', 100, 3);
++  assert.equal(s.touch('touchmove', 200), false);
++  s.touch('touchstart', 100); s.touch('touchcancel', 0, 0);
++  assert.equal(s.touch('touchmove', 200), false);
++  s.touch('touchstart', 100); s.touch('touchend', 100, 1);
++  assert.equal(s.touch('touchmove', 200), false);
++  s.touch('touchstart', 100);
++  assert.equal(s.touch('touchmove', 200, 2, 9), false);
++  s.settle(); assert.equal(s.vm.getZoom(), 1);
++  s.vm.detach();
++  assert.equal(s.touch('touchstart', 100), false);
++});

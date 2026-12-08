@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>iPad 어댑터 통합 점검</title>
+  <style>html, body { margin: 0; height: 100%; } #studio { width: 100%; height: 100%; } #studio iframe { border: 0; display: block; }</style>
+  <!-- WKWebView의 messageHandlers를 흉내 낸 뒤 iPad와 같은 순서로 어댑터 → host.js를 읽는다 -->
+  <script>
+    window.__posted = [];
+    window.webkit = { messageHandlers: { hwp: { postMessage: (m) => window.__posted.push(m) } } };
+  </script>
+  <script src="host-adapter.js"></script>
+</head>
+<body>
+  <div id="studio"></div>
+  <div id="error" role="alert"><span id="error-text"></span><button id="error-close" type="button">×</button></div>
+  <script type="module" src="host.js"></script>
+</body>
+</html>

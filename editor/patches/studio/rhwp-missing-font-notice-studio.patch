@@ -1,0 +1,195 @@
+diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
+index aad1ca02..ed70c0d4 100644
+--- a/rhwp-studio/src/i18n/locales/en.ts
++++ b/rhwp-studio/src/i18n/locales/en.ts
+@@ -1832,6 +1832,8 @@ const catalog = {
+   "dialog.tableRowColumn.title.text": "Add",
+   "dialog.tableRowColumn.title.text.x5c6c6e": "Delete",
+   "dialog.toast.ensureContainer.label": "Close",
++  "dialog.toast.missingFonts.message": "Fonts not available here are shown with a substitute font.\n{fonts}",
++  "dialog.toast.missingFonts.more": "and {n} more",
+   "dialog.toolbar.btnNone.text": "No color",
+   "dialog.toolbar.btnOther.text": "More colors...",
+   "dialog.toolbar.empty.text": "There are no fonts to show.",
+diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
+index 861132ca..ca88ae16 100644
+--- a/rhwp-studio/src/i18n/locales/ko.ts
++++ b/rhwp-studio/src/i18n/locales/ko.ts
+@@ -1832,6 +1832,8 @@ const catalog = {
+   "dialog.tableRowColumn.title.text": "추가",
+   "dialog.tableRowColumn.title.text.x5c6c6e": "지우기",
+   "dialog.toast.ensureContainer.label": "닫기",
++  "dialog.toast.missingFonts.message": "이 환경에 없는 글꼴은 다른 글꼴로 표시합니다.\n{fonts}",
++  "dialog.toast.missingFonts.more": "외 {n}개",
+   "dialog.toolbar.btnNone.text": "색 없음",
+   "dialog.toolbar.btnOther.text": "다른 색...",
+   "dialog.toolbar.empty.text": "표시할 글꼴이 없습니다.",
+diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
+index fe4856f3..621dabbd 100644
+--- a/rhwp-studio/src/main.ts
++++ b/rhwp-studio/src/main.ts
+@@ -59,6 +59,7 @@ import { ContextMenu } from '@/ui/context-menu';
+ import { CommandPalette } from '@/ui/command-palette';
+ import { MODAL_DIALOG_CLOSED_EVENT } from '@/ui/dialog';
+ import { showHmlImportWarning } from '@/ui/hml-import-warning';
++import { showMissingFontNotice } from '@/ui/missing-font-notice';
+ import { showToast } from '@/ui/toast';
+ import { addRecentDoc, listRecentDocs } from '@/recent/recent-store';
+ import { setHostRecentReopener } from '@/recent/recent-open';
+@@ -1713,6 +1714,11 @@ async function initializeDocument(
+     } catch (e) {
+       console.warn('[validation] 감지 실패 (치명적이지 않음):', e);
+     }
++    try {
++      showMissingFontNotice(docInfo.fontsUsed);
++    } catch (e) {
++      console.warn('[fonts] 없는 글꼴 알림 실패 (치명적이지 않음):', e);
++    }
+ 
+     // 로컬 글꼴 감지 결과가 뷰를 갱신한 뒤에 캐럿을 연결해야 입력 포커스가 재설정과 경합하지 않는다.
+     console.log('[initDoc] 8. inputHandler activateWithCaretPosition');
+diff --git a/rhwp-studio/src/ui/missing-font-notice-message.ts b/rhwp-studio/src/ui/missing-font-notice-message.ts
+new file mode 100644
+index 00000000..4339a1d5
+--- /dev/null
++++ b/rhwp-studio/src/ui/missing-font-notice-message.ts
+@@ -0,0 +1,35 @@
++import { analyzeDocumentFonts, type DocumentFontStatusItem } from '../core/document-font-status.ts';
++import { hasHostFontProvider, resolveRendererLocalFontCandidates } from '../core/local-fonts.ts';
++import { t } from '../i18n/index.ts';
++
++const MAX_NOTICE_FONTS = 5;
++
++export interface MissingFontNotice {
++  fontNames: string[];
++  message: string;
++}
++
++export function buildMissingFontNotice(
++  fonts: readonly DocumentFontStatusItem[],
++  resolvesFromHost: (fontName: string) => boolean,
++): MissingFontNotice | null {
++  const fontNames = fonts
++    .filter(font => font.status === 'missing' || font.status === 'web-substitute')
++    .map(font => font.fontName)
++    .filter(fontName => !resolvesFromHost(fontName));
++  if (!fontNames.length) return null;
++
++  const shown = fontNames.slice(0, MAX_NOTICE_FONTS).join(', ');
++  const rest = fontNames.length - MAX_NOTICE_FONTS;
++  const list = rest > 0 ? `${shown} ${t('dialog.toast.missingFonts.more', { n: rest })}` : shown;
++  return { fontNames, message: t('dialog.toast.missingFonts.message', { fonts: list }) };
++}
++
++export function getMissingFontNotice(documentFonts: readonly string[] | undefined): MissingFontNotice | null {
++  const hostActive = hasHostFontProvider();
++  const report = analyzeDocumentFonts(documentFonts,
++    hostActive ? { localFonts: [], localSupported: false } : {});
++  return buildMissingFontNotice(report.fonts,
++    fontName => hostActive && resolveRendererLocalFontCandidates(fontName,
++      { weight: 400, slant: 'normal' }).length > 0);
++}
+diff --git a/rhwp-studio/src/ui/missing-font-notice.ts b/rhwp-studio/src/ui/missing-font-notice.ts
+new file mode 100644
+index 00000000..0f69f05c
+--- /dev/null
++++ b/rhwp-studio/src/ui/missing-font-notice.ts
+@@ -0,0 +1,9 @@
++import { showToast } from './toast';
++import { getMissingFontNotice } from './missing-font-notice-message';
++
++export { buildMissingFontNotice } from './missing-font-notice-message';
++
++export function showMissingFontNotice(documentFonts: readonly string[] | undefined): void {
++  const notice = getMissingFontNotice(documentFonts);
++  if (notice) showToast({ message: notice.message });
++}
+diff --git a/rhwp-studio/tests/missing-font-notice.test.ts b/rhwp-studio/tests/missing-font-notice.test.ts
+new file mode 100644
+index 00000000..5b126873
+--- /dev/null
++++ b/rhwp-studio/tests/missing-font-notice.test.ts
+@@ -0,0 +1,83 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++
++import type { DocumentFontStatusItem } from '../src/core/document-font-status.ts';
++import { buildMissingFontNotice, getMissingFontNotice } from '../src/ui/missing-font-notice-message.ts';
++
++function item(fontName: string, status: DocumentFontStatusItem['status']): DocumentFontStatusItem {
++  return { fontName, status, source: 'unknown', substituteFont: null };
++}
++
++const noHost = () => false;
++
++test('없는 글꼴과 웹 대체 글꼴만 알리고 사용 가능·로컬 확인 전 글꼴은 알리지 않는다', () => {
++  const notice = buildMissingFontNotice([
++    item('있는글꼴', 'available'),
++    item('확인전글꼴', 'needs-local-check'),
++    item('없는글꼴', 'missing'),
++    item('웹대체글꼴', 'web-substitute'),
++  ], noHost);
++
++  assert.deepEqual(notice?.fontNames, ['없는글꼴', '웹대체글꼴']);
++  assert.equal(notice?.message, '이 환경에 없는 글꼴은 다른 글꼴로 표시합니다.\n없는글꼴, 웹대체글꼴');
++});
++
++test('호스트 조회로 풀리는 글꼴은 알림에서 뺀다', () => {
++  const notice = buildMissingFontNotice([
++    item('호스트글꼴', 'missing'),
++    item('없는글꼴', 'missing'),
++  ], name => name === '호스트글꼴');
++
++  assert.deepEqual(notice?.fontNames, ['없는글꼴']);
++});
++
++test('알릴 글꼴이 6개 이상이면 5개만 적고 나머지는 개수로 줄인다', () => {
++  const names = ['가', '나', '다', '라', '마', '바', '사'];
++  const notice = buildMissingFontNotice(names.map(name => item(name, 'missing')), noHost);
++
++  assert.equal(notice?.fontNames.length, 7);
++  assert.equal(notice?.message, '이 환경에 없는 글꼴은 다른 글꼴로 표시합니다.\n가, 나, 다, 라, 마 외 2개');
++});
++
++test('알릴 글꼴이 없으면 null을 돌려준다', () => {
++  assert.equal(buildMissingFontNotice([item('있는글꼴', 'available')], noHost), null);
++  assert.equal(buildMissingFontNotice([item('호스트글꼴', 'web-substitute')], () => true), null);
++  assert.equal(buildMissingFontNotice([], noHost), null);
++});
++
++import { detectLocalFonts, resetLocalFontsForTests, setHostFontProvider } from '../src/core/local-fonts.ts';
++
++test('호스트 공급과 브라우저 로컬 확인 상태를 분리한다', async () => {
++  const originalQuery = Object.getOwnPropertyDescriptor(globalThis, 'queryLocalFonts');
++  const missingName = 'NoticeFixtureAbsent';
++  Object.defineProperty(globalThis, 'queryLocalFonts', { configurable: true, value: async () => [{
++    family: missingName, fullName: missingName, postscriptName: `${missingName}-Regular`, style: 'Regular',
++  }] });
++  resetLocalFontsForTests();
++  try {
++    await setHostFontProvider(null);
++    assert.equal(getMissingFontNotice([missingName]), null, '브라우저 미확인은 누락으로 단정하지 않는다');
++    await setHostFontProvider({
++      async getSnapshot() { return { revision: 'notice-fixture', faces: [{
++        id: 'supplied', family: 'NoticeFixtureSupplied', fullName: 'NoticeFixtureSupplied',
++        postscriptName: 'NoticeFixtureSupplied-Regular', style: 'Regular', weight: 400, slant: 'normal',
++      }] }; },
++      async readFace() { throw new Error('알림 판정은 글꼴 바이트를 읽지 않는다'); },
++      subscribe() { return () => {}; },
++    });
++    assert.deepEqual(getMissingFontNotice([missingName])?.fontNames, [missingName],
++      '호스트 활성 때 브라우저 snapshot 부재로 누락 알림을 생략하지 않는다');
++    assert.equal(getMissingFontNotice(['NoticeFixtureSupplied']), null, '호스트 공급 글꼴은 알리지 않는다');
++    assert.equal(getMissingFontNotice(['함초롬바탕']), null, '묶음 글꼴은 알리지 않는다');
++    await detectLocalFonts({ force: true, candidateFamilies: [missingName] });
++    assert.deepEqual(getMissingFontNotice([missingName])?.fontNames, [missingName],
++      'OS에만 있고 호스트에는 없는 글꼴도 알린다');
++    await setHostFontProvider(null);
++    assert.equal(getMissingFontNotice([missingName]), null, '브라우저에서는 확인된 로컬 글꼴을 인정한다');
++  } finally {
++    await setHostFontProvider(null);
++    resetLocalFontsForTests();
++    if (originalQuery) Object.defineProperty(globalThis, 'queryLocalFonts', originalQuery);
++    else Reflect.deleteProperty(globalThis, 'queryLocalFonts');
++  }
++});

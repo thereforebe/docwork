@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>문서 작업실</title></head>
+<body>
+<svg class="sprite" aria-hidden="true"><defs>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 14v5h14v-5"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+<symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+<symbol id="i-next" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.05-4.95M19 4v4h-4"/></symbol>
+</defs></svg>
+<section id="login"><form id="login-form"><h1>문서 작업실</h1><input id="login-username" name="username" autocomplete="username" value="docwork" readonly tabindex="-1" aria-hidden="true"><label>비밀번호 <input id="password" type="password" autocomplete="current-password" required></label><button>로그인</button><p id="login-error" role="alert"></p></form></section>
+<main id="app" hidden data-screen="menu">
+<header><strong>문서 작업실</strong><button id="logout" class="ghost">로그아웃</button></header>
+<div class="workspace">
+<section class="m-home" aria-label="기능 메뉴">
+<h2 class="m-sec">빠른 작업</h2>
+<div class="m-quick"><button type="button" class="main" data-proxy="new"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>새 문서</button><label class="m-upload" for="upload"><svg class="i" aria-hidden="true"><use href="#i-upload"/></svg>파일 올리기</label></div>
+<div class="draft-sec" hidden><h2 class="m-sec">복구할 임시저장</h2><div class="m-list draft-list"></div></div>
+<h2 class="m-sec">기능</h2>
+<div class="m-list" id="home-modes"><button type="button" data-mode="docs"><span class="mi">문</span><span class="t"><b>문서</b><small>NAS 폴더 탐색·본문 검색</small></span><span class="chev"><svg class="i" aria-hidden="true"><use href="#i-next"/></svg></span></button><button type="button" data-mode="law" hidden><span class="mi">법</span><span class="t"><b>법령</b><small>법령·행정규칙, 기준일 시행판</small></span><span class="chev"><svg class="i" aria-hidden="true"><use href="#i-next"/></svg></span></button><button type="button" data-mode="papers"><span class="mi">논</span><span class="t"><b>논문</b><small>선별 프로젝트, PubMed·KCI</small></span><span class="chev"><svg class="i" aria-hidden="true"><use href="#i-next"/></svg></span></button><button type="button" data-mode="stats" hidden><span class="mi">통</span><span class="t"><b>통계</b><small>KOSIS 통계표, 근거표</small></span><span class="chev"><svg class="i" aria-hidden="true"><use href="#i-next"/></svg></span></button><button type="button" data-mode="rnd" hidden><span class="mi">R</span><span class="t"><b>R&amp;D</b><small>NTIS 국가R&amp;D 과제</small></span><span class="chev"><svg class="i" aria-hidden="true"><use href="#i-next"/></svg></span></button><button type="button" data-mode="bills"><span class="mi">의</span><span class="t"><b>의안</b><small>발의법률안, 관심 의안</small></span><span class="chev"><svg class="i" aria-hidden="true"><use href="#i-next"/></svg></span></button><button type="button" data-mode="budget"><span class="mi">예</span><span class="t"><b>예산</b><small>열린재정 세출 예산</small></span><span class="chev"><svg class="i" aria-hidden="true"><use href="#i-next"/></svg></span></button></div>
+<div class="recent-sec" hidden><h2 class="m-sec">최근 연 문서</h2><div class="m-list recent-list"></div></div>
+</section>
+<aside>
+<div class="m-bar"><button type="button" class="m-back" data-back><svg class="i" aria-hidden="true"><use href="#i-back"/></svg>메뉴</button><b id="mode-title">문서</b></div>
+<div id="modes" class="modes"><button type="button" id="mode-docs" aria-pressed="true">문서</button><button type="button" id="mode-law" aria-pressed="false" hidden>법령</button><button type="button" id="mode-papers" aria-pressed="false">논문</button><button type="button" id="mode-stats" aria-pressed="false" hidden>통계</button><button type="button" id="mode-rnd" aria-pressed="false" hidden>R&amp;D</button><button type="button" id="mode-bills" aria-pressed="false">의안</button><button type="button" id="mode-budget" aria-pressed="false">예산</button></div>
+<div class="side-body">
+<div id="docs-panel">
+<form id="search-form"><label for="query" class="sr">문서 검색</label>
+<div class="search"><input id="query" placeholder="파일 이름 검색 (검색어 모두 포함)" type="search" enterkeyhint="search"><button type="button" id="opt-toggle" class="opt" aria-expanded="false" aria-controls="search-options">조건 <svg class="i" aria-hidden="true"><use href="#i-down"/></svg></button></div>
+<fieldset class="search-options" id="search-options"><legend>검색 조건</legend><label class="opt-chip" title="파일 이름뿐 아니라 문서 내용에서도 찾습니다(느림)"><input type="checkbox" id="opt-content"><span>내용 포함</span></label><label class="opt-chip"><input type="checkbox" id="opt-regex"><span>정규식</span></label><label class="opt-chip"><input type="checkbox" id="opt-word"><span>단어 단위</span></label><label class="opt-chip"><input type="checkbox" id="opt-case"><span>대소문자 구분</span></label><label class="opt-chip" title="폴더·파일 이름을 포함한 전체 경로에서도 찾습니다"><input type="checkbox" id="opt-path"><span>경로 포함</span></label></fieldset>
+<div class="idxline"><span class="dot" aria-hidden="true"></span><span id="index-status" aria-live="polite">문서 색인</span><button type="button" id="cancel" class="link" hidden>갱신 중단</button><button type="button" id="refresh" class="link"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg>새로고침</button></div>
+<nav class="crumbs" id="crumbs" aria-label="폴더 경로"></nav>
+<div class="listhead"><span id="list-count"></span><span class="sort"><select id="sort" aria-label="정렬 기준"><option value="name">이름</option><option value="path">경로</option><option value="mtime">수정일</option><option value="size">크기</option></select><select id="sort-dir" aria-label="정렬 방향"><option value="asc">오름차순</option><option value="desc">내림차순</option></select></span></div>
+</form>
+<div id="folders"></div><div id="results" aria-live="polite"></div>
+<p class="drop-hint">파일을 여기로 끌어 놓으면 <b id="drop-folder">전체</b> 폴더에 올라갑니다</p>
+</div>
+<div id="law-panel" hidden><form id="law-form"><div class="pair"><label for="law-query">이름</label><select id="law-kind" aria-label="검색 대상"><option value="law">법령</option><option value="admrul">행정규칙(훈령·고시·예규)</option></select></div><div class="search"><input id="law-query" type="search" placeholder="예: 보건의료기술 진흥법" required><button>검색</button></div>
+<label class="law-date">기준일 <input id="law-date" type="date"></label><p class="hint">기준일에 시행 중인 판을 표시하고, 기준일 이후 시행되는 조문은 '미시행'으로 표시합니다.</p></form><div id="law-results" aria-live="polite"></div></div>
+<div id="papers-panel" hidden><form id="project-form"><label for="project-name">새 선별 프로젝트</label><div class="search"><input id="project-name" placeholder="예: 의사과학자 양성 효과" required maxlength="100"><button>만들기</button></div></form>
+<p class="hint">프로젝트를 열고 PubMed·KCI 검색식으로 논문을 가져옵니다. DOI·제목이 같은 논문은 한 번만 들어갑니다.</p><div id="project-list" aria-live="polite"></div></div>
+<div id="stats-panel" hidden><form id="stat-form" class="stat-form"><label>KOSIS 통계표 주소<input name="url" placeholder="https://kosis.kr/statHtml/statHtml.do?orgId=…&amp;tblId=…"></label>
+<div class="pair"><label>기관ID<input name="org_id" placeholder="주소가 없을 때"></label><label>통계표ID<input name="tbl_id"></label></div>
+<div class="pair"><label>분류 코드(1단)<input name="obj" placeholder="ALL 또는 예: 00" title="KOSIS 통계표의 첫 번째 분류 코드. 여러 개는 +로 연결"></label><label>항목 코드<input name="itm" placeholder="ALL 또는 예: T20" title="KOSIS 항목 코드. 여러 개는 +로 연결"></label></div>
+<p class="hint">큰 표는 40,000셀 제한에 걸리므로 분류·항목 코드로 범위를 좁힙니다. 코드는 KOSIS 통계표의 OpenAPI URL 생성 화면에서 확인합니다. 2단 이상 분류는 전체(ALL)로 요청합니다.</p>
+<label>표 이름<input name="name" placeholder="목록에 보일 이름"></label><label>작성기관(출처 문구)<input name="org_name" placeholder="예: 보건복지부"></label>
+<div class="pair"><label>주기<select name="prd_se"><option value="Y">년</option><option value="H">반기</option><option value="Q">분기</option><option value="M">월</option></select></label><label>최근 시점 수<input name="periods" type="number" min="1" max="60" value="5"></label></div>
+<button>통계표 등록</button></form><h3 class="panel-title">등록한 통계표</h3><div id="stat-list"></div><button type="button" id="stat-evidence">선택한 표로 근거표 만들기</button></div>
+<div id="rnd-panel" hidden><form id="rnd-form" class="stat-form"><label>검색어<input id="rnd-query" required maxlength="100" placeholder="예: 의사과학자"></label>
+<div class="pair"><label>검색 필드<select id="rnd-field"><option value="BI">과제명+요약</option><option value="TI">과제명</option><option value="KW">키워드</option><option value="OA">수행기관</option><option value="RN">연구자</option></select></label><label>연도<input id="rnd-year" placeholder="전체" pattern="\d{4}" maxlength="4"></label></div>
+<button>국가R&amp;D 과제 검색</button></form><p class="hint">NTIS 국가R&amp;D 과제검색 결과를 최근 연도순으로 최대 50건 표시합니다.</p></div>
+<div id="bills-panel" hidden><form id="bill-form" class="stat-form"><label>법률안명<input id="bill-query" required maxlength="100" placeholder="예: 보건의료기술"></label>
+<label>국회 대수<select id="bill-age"><option value="22">제22대</option><option value="21">제21대</option></select></label><button>발의법률안 검색</button></form>
+<h3 class="panel-title">관심 의안</h3><button type="button" id="bill-refresh">상태 다시 확인</button><div id="bill-watch"></div></div>
+<div id="budget-panel" hidden><form id="budget-form" class="stat-form"><div class="pair"><label>회계연도<input id="budget-year" required pattern="\d{4}" maxlength="4"></label><label>소관<input id="budget-office" required value="보건복지부" maxlength="50"></label></div>
+<label>사업명 검색어(선택)<input id="budget-query" maxlength="100" placeholder="예: 연구개발"></label><button>세출 예산 조회</button></form>
+<p class="hint">열린재정의 세부사업 단위 예산 편성현황(정부안·확정)을 조회합니다. 검색어는 프로그램·단위사업·세부사업명에서 찾습니다.</p></div>
+</aside><div id="splitter" role="separator" aria-orientation="vertical" aria-label="문서 목록 너비" aria-valuemin="220" tabindex="0" title="드래그하거나 ←/→ 키로 너비 조정, 두 번 클릭하면 기본 너비"></div><section class="document">
+<div class="m-bar"><button type="button" class="m-back" data-back><svg class="i" aria-hidden="true"><use href="#i-back"/></svg><span id="doc-back-label">목록</span></button><b id="doc-title"></b></div>
+<div id="tabs" role="tablist" aria-label="열린 문서"></div>
+<div class="toolbar">
+<div class="grp d-only"><button id="new">새 문서</button><label class="tool-upload" for="upload">올리기</label></div>
+<span class="vsep d-only"></span>
+<div class="grp"><button id="save" class="primary" disabled><span class="dirty-dot" aria-hidden="true"></span>저장</button><button id="save-as" class="d-only" disabled>다른 이름·형식으로</button></div>
+<span class="vsep d-only"></span>
+<div class="grp d-only"><button id="versions" disabled>이전 버전</button><button id="download" disabled>원본 다운로드</button></div>
+<div class="more-wrap"><button type="button" id="more" aria-haspopup="true" aria-expanded="false" aria-controls="more-menu">더보기 <svg class="i" aria-hidden="true"><use href="#i-down"/></svg></button>
+<div id="more-menu" class="more-menu" hidden><button type="button" class="m-only" data-proxy="save-as">다른 이름·형식으로 저장</button><button type="button" class="m-only" data-proxy="versions">이전 버전</button><button type="button" class="m-only" data-proxy="download">원본 다운로드</button><button type="button" class="m-only" data-proxy="new">새 문서</button><label class="m-only" for="upload">파일 올리기</label><hr class="m-only"><button id="reopen" disabled>다시 열기 (저장 안 한 변경 버림)</button><button id="close" disabled>탭 닫기</button><hr><button id="delete" class="danger" disabled>NAS에서 삭제…</button></div></div>
+</div>
+<div class="docline"><span id="document-name"></span><span class="dirty-label" hidden>· 저장 안 함</span><span id="autosave" class="autosave" hidden></span></div>
+<div class="draft-bar" id="draft-bar" hidden><span id="draft-text"></span><span class="draft-acts"><button type="button" id="draft-restore" class="main">복구</button><button type="button" id="draft-drop">버리기</button></span></div>
+<div class="start" hidden><div class="start-card"><h1>무엇을 할까요?</h1><p>왼쪽에서 문서를 고르거나 아래에서 시작하세요.</p>
+<div class="start-acts"><button type="button" class="start-act main" data-proxy="new"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><b>새 문서</b><small>HWPX로 저장됩니다</small></button><label class="start-act" for="upload"><svg class="i" aria-hidden="true"><use href="#i-upload"/></svg><b>파일 올리기</b><small>HWP·HWPX·PDF</small></label><button type="button" class="start-act" id="start-search"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><b>내용으로 찾기</b><small>전체 문서 본문 검색</small></button></div>
+<div class="draft-sec" hidden><h2>복구할 임시저장</h2><div class="draft-list"></div></div>
+<div class="recent-sec" hidden><h2>최근 연 문서</h2><div class="recent-list"></div></div></div></div>
+<div id="panes"></div>
+<section id="history" hidden><h2>이전 버전</h2><div id="version-list"></div></section>
+</section></div>
+<div id="message" role="status" aria-live="polite" title="눌러서 닫기"></div>
+<input id="upload" type="file" class="sr" tabindex="-1">
+</main>
+<div class="act-sheet-bg" id="close-sheet" hidden><div class="act-sheet" role="alertdialog" aria-modal="true" aria-labelledby="close-title" aria-describedby="close-desc">
+<div class="act-grp"><p><b id="close-title">저장하지 않은 변경이 있습니다</b><small id="close-desc"></small></p><button type="button" class="save" data-close="save">저장하고 닫기</button><button type="button" class="discard" data-close="discard">저장하지 않고 닫기</button></div>
+<div class="act-grp"><button type="button" class="cancel" data-close="cancel">계속 편집</button></div>
+</div></div>
+<dialog id="save-dialog"><form id="save-form"><h2>NAS에 새 문서 저장</h2><label>폴더 <input id="save-folder" required></label><label>파일 이름(확장자 제외) <input id="save-name" required></label><label>형식 <select id="save-format"><option value="hwpx">HWPX</option><option value="hwp">HWP</option></select></label><button type="button" id="save-cancel">취소</button><button>저장</button><p>같은 이름이 있으면 덮어쓰지 않습니다.</p></form></dialog>
+<script type="module" src="/src/main.ts"></script>
+</body></html>

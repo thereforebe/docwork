@@ -1,0 +1,411 @@
+diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
+index f2c3ba6a..43c78a65 100644
+--- a/rhwp-studio/index.html
++++ b/rhwp-studio/index.html
+@@ -26,6 +26,7 @@
+         <span class="menu-title" data-i18n="menu.file">파일</span>
+         <div class="menu-dropdown">
+           <div class="md-item disabled" data-cmd="file:new-doc"><span class="md-icon icon-new-doc"></span><span class="md-label" data-i18n="command.file.newDoc.label">새로 만들기</span></div>
++          <div class="md-item" data-cmd="file:template"><span class="md-icon"></span><span class="md-label">문서마당</span><span class="md-shortcut">Ctrl+Alt+N</span></div>
+           <div class="md-item" data-cmd="file:open"><span class="md-icon"></span><span class="md-label" data-i18n="command.file.open.label">열기</span></div>
+           <div class="md-sub" data-recent>
+             <span class="md-icon"></span><span class="md-label" data-i18n="menu.file.label.x625d99">최근 문서</span><span class="md-arrow">▶</span>
+@@ -247,6 +248,7 @@
+           <div class="md-item" data-cmd="format:line-spacing-decrease"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.lineSpacingDecrease.label">줄 간격 줄임</span><span class="md-shortcut">Alt+Shift+A</span></div>
+           <div class="md-sep"></div>
+           <div class="md-item disabled" data-cmd="format:style-dialog"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.styleDialog.label">스타일</span><span class="md-shortcut">F6</span></div>
++          <div class="md-item disabled" data-cmd="format:style-gallery"><span class="md-icon"></span><span class="md-label">스타일마당</span></div>
+           <div class="md-sep"></div>
+           <div class="md-item" data-cmd="format:object-properties"><span class="md-icon icon-obj-props"></span><span class="md-label" data-i18n="command.format.objectProperties.label">개체 속성</span><span class="md-shortcut">P</span></div>
+         </div>
+diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
+index 9c14661b..5606edcc 100644
+--- a/rhwp-studio/src/command/commands/file.ts
++++ b/rhwp-studio/src/command/commands/file.ts
+@@ -72,6 +72,7 @@ import { openDocumentViaPicker } from '../file-open-picker';
+ import { PdfPrintDialog } from '@/ui/pdf-print-dialog';
+ import { userSettings } from '@/core/user-settings';
+ import { showToast } from '@/ui/toast';
++import { DocTemplateDialog } from '@/ui/doc-template-dialog';
+ import { addRecentDoc, clearRecentDocs, listRecentDocs, removeRecentDoc } from '@/recent/recent-store';
+ import { getHostRecentReopener, openRecentEntry } from '@/recent/recent-open';
+ 
+@@ -549,8 +550,9 @@ export async function confirmSaveBeforeReplacingDocument(
+   // canSave=false면 다이얼로그가 'save'를 낼 수 없다 — 방어적으로 취소와 동일 취급.
+   if (!allowLocalSave) return false;
+ 
++  const before = services.documentState.snapshot();
+   const result = await saveCurrentDocument(services);
+-  return result === 'saved';
++  return result === 'saved' && !services.documentState.editedSince(before);
+ }
+ 
+ function setupPrintDocument(
+@@ -811,6 +813,23 @@ export const fileCommands: CommandDef[] = [
+       services.eventBus.emit('create-new-document');
+     },
+   },
++  {
++    id: 'file:template',
++    opensDialog: true,
++    label: '문서마당',
++    canExecute: () => true,
++    execute(services) {
++      const open = (bytes: Uint8Array, ext: string) =>
++        services.eventBus.emit('open-document-bytes', { bytes, fileName: `빈 문서.${ext}`, fileHandle: null });
++      new DocTemplateDialog((tpl) => {
++        try {
++          open(services.wasm.documentFromHtml(tpl.html), 'hwpx');
++        } catch (err) {
++          showToast({ message: `양식을 열지 못했습니다: ${(err as any)?.message ?? String(err)}` });
++        }
++      }, (bytes, name) => open(bytes, /\.hwpx$/i.test(name) ? 'hwpx' : 'hwp')).show();
++    },
++  },
+   {
+   {
+     id: 'file:open',
+diff --git a/rhwp-studio/src/command/commands/format.ts b/rhwp-studio/src/command/commands/format.ts
+index 069a381c..12f73164 100644
+--- a/rhwp-studio/src/command/commands/format.ts
++++ b/rhwp-studio/src/command/commands/format.ts
+@@ -10,6 +10,8 @@ import { PicturePropsDialog } from '@/ui/picture-props-dialog';
+ import { EquationPropertiesDialog } from '@/ui/equation-props-dialog';
+ import { TableCellPropsDialog } from '@/ui/table-cell-props-dialog';
+ import { DropCapDialog } from '@/ui/drop-cap-dialog';
++import { StyleGalleryDialog } from '@/ui/style-gallery-dialog';
++import { styleLookMods } from '@/ui/style-sets';
+ 
+ import { t } from '../../i18n/index.ts';
+ export const formatCommands: CommandDef[] = [
+@@ -476,6 +478,30 @@ export const formatCommands: CommandDef[] = [
+       services.getInputHandler()?.changeOutlineLevel(1);
+     },
+   },
++  {
++    id: 'format:style-gallery',
++    opensDialog: true,
++    label: '스타일마당',
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (!ih) return;
++      new StyleGalleryDialog((set) => ih.executeOperation({
++        kind: 'snapshot',
++        operationType: 'applyStyleSet',
++        operation: (wasm) => {
++          for (const style of wasm.getStyleList()) {
++            const look = set.looks[style.name];
++            if (!look) continue;
++            const mods = styleLookMods(look);
++            const char = { ...mods.char, fontIds: wasm.findOrCreateFontIds(look.font) };
++            wasm.updateStyleShapes(style.id, JSON.stringify(char), style.type === 0 ? JSON.stringify(mods.para) : '{}');
++          }
++          return ih.getCursorPosition();
++        },
++      })).show();
++    },
++  },
+   // 스타일 대화상자
+   {
+     id: 'format:style-dialog',
+diff --git a/rhwp-studio/src/command/hancom-shortcuts.ts b/rhwp-studio/src/command/hancom-shortcuts.ts
+index f635b7ab..d57b1513 100644
+--- a/rhwp-studio/src/command/hancom-shortcuts.ts
++++ b/rhwp-studio/src/command/hancom-shortcuts.ts
+@@ -42,6 +42,7 @@ export const hancomSingles: Record<string, HancomTarget> = {
+   'A+ ': action('insert-fixed-space'), 'C+A+ ': action('insert-nonbreaking-space'),
+   // [docwork] 문서 닫기 Ctrl+F4, 빠른 메뉴 Shift+F10(단축키 일람 '파일'·'기타').
+   'C+f4': cmd('file:close'), 'S+f10': action('context-menu'),
++  'C+A+n': cmd('file:template'), // [docwork] 문서마당
+   'A+m': cmd('tool:mail-merge'), // [docwork] 메일 머지 만들기(단축키 일람 '도구')
+   'C+o': action('insert-document'), 'C+S+tab': action('hanging-indent'), 'S+tab': action('hanging-indent'),
+ };
+diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
+index bd99c9fb..5e0e8673 100644
+--- a/rhwp-studio/src/core/wasm-bridge.ts
++++ b/rhwp-studio/src/core/wasm-bridge.ts
+@@ -3130,6 +3130,21 @@ export class WasmBridge {
+     return (this.doc as any).mailMerge(JSON.stringify(records));
+   }
+ 
++  /** [docwork] 파일-문서마당: 새 문서 기본 용지의 빈 문서에 양식 HTML을 붙여 만든 HWPX(열린 문서와 무관한 임시 문서). */
++  documentFromHtml(html: string): Uint8Array {
++    const doc = HwpDocument.createEmpty();
++    try {
++      doc.createBlankDocument();
++      const page = userSettings.getNewDocumentPage();
++      if (page) doc.setPageDef(0, JSON.stringify(page));
++      const r = JSON.parse(doc.pasteHtml(0, 0, 0, html));
++      if (!r.ok) throw new Error(r.error ?? '양식을 만들지 못했습니다');
++      return doc.exportHwpx();
++    } finally {
++      doc.free();
++    }
++  }
++
+   /** [docwork] 한/글 메일 머지 데이터 파일(HWP·HWPX)의 레코드. */
+   mailMergeRecordsFromDocument(bytes: Uint8Array): Record<string, string>[] {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+diff --git a/rhwp-studio/src/ui/doc-template-dialog.ts b/rhwp-studio/src/ui/doc-template-dialog.ts
+new file mode 100644
+index 00000000..4ae58013
+--- /dev/null
++++ b/rhwp-studio/src/ui/doc-template-dialog.ts
+@@ -0,0 +1,58 @@
++import { ModalDialog } from './dialog';
++import { DOC_TEMPLATES, type DocTemplate } from './doc-templates';
++
++export class DocTemplateDialog extends ModalDialog {
++  private list!: HTMLSelectElement;
++  private preview!: HTMLDivElement;
++  constructor(private onOpen: (tpl: DocTemplate) => void, private onFile: (bytes: Uint8Array, name: string) => void) {
++    super('문서마당', 600);
++  }
++
++  protected createBody(): HTMLElement {
++    const body = document.createElement('div');
++    body.style.cssText = 'padding:8px 16px;display:grid;grid-template-columns:170px 1fr;gap:12px';
++    this.list = document.createElement('select');
++    this.list.size = 12;
++    this.list.setAttribute('aria-label', '문서마당 꾸러미');
++    for (const group of new Set(DOC_TEMPLATES.map(t => t.group))) {
++      const og = document.createElement('optgroup');
++      og.label = group;
++      DOC_TEMPLATES.forEach((t, i) => { if (t.group === group) og.append(new Option(t.name, String(i))); });
++      this.list.append(og);
++    }
++    this.list.selectedIndex = 0;
++    this.preview = document.createElement('div');
++    this.preview.style.cssText = 'border:1px solid #ccc;background:#fff;color:#000;padding:10px;height:300px;overflow:hidden;font-size:9px;zoom:0.7';
++    this.list.addEventListener('change', () => this.renderPreview());
++    this.list.addEventListener('dblclick', () => { this.onOpen(this.selected()); this.hide(); });
++    const file = document.createElement('button');
++    file.type = 'button';
++    file.className = 'dialog-btn';
++    file.textContent = '서식 파일 불러오기…';
++    file.addEventListener('click', () => {
++      const input = Object.assign(document.createElement('input'), { type: 'file', accept: '.hwt,.hwp,.hwpx' });
++      input.addEventListener('change', async () => {
++        const f = input.files?.[0];
++        if (!f) return;
++        this.onFile(new Uint8Array(await f.arrayBuffer()), f.name);
++        this.hide();
++      });
++      input.click();
++    });
++    body.append(this.list, this.preview, file);
++    this.renderPreview();
++    return body;
++  }
++
++  private selected(): DocTemplate { return DOC_TEMPLATES[Number(this.list.value || 0)]; }
++
++  private renderPreview(): void { this.preview.innerHTML = this.selected().html; }
++
++  show(): void {
++    super.show();
++    const ok = this.dialog.querySelector<HTMLButtonElement>('.dialog-btn-primary');
++    if (ok) ok.textContent = '열기';
++  }
++
++  protected onConfirm(): void { this.onOpen(this.selected()); }
++}
+diff --git a/rhwp-studio/src/ui/doc-templates.ts b/rhwp-studio/src/ui/doc-templates.ts
+new file mode 100644
+index 00000000..a215c4f5
+--- /dev/null
++++ b/rhwp-studio/src/ui/doc-templates.ts
+@@ -0,0 +1,38 @@
++export interface DocTemplate { group: string; name: string; html: string }
++
++const title = (text: string) => `<p style="text-align:center;font-size:20pt"><b>${text}</b></p><p></p>`;
++const cell = (text = '', attrs = '') => `<td ${attrs}style="border:1px solid #000;padding:4px">${text}</td>`;
++const head = (text: string, attrs = '') => cell(`<b>${text}</b>`, `${attrs}bgcolor="#e7e6e6" `);
++const table = (rows: string[]) => `<table style="border-collapse:collapse;width:100%">${rows.map(r => `<tr>${r}</tr>`).join('')}</table><p></p>`;
++const fields = (names: string[]) => table(names.map(n => head(n, 'width="20%" ') + cell()));
++
++export const DOC_TEMPLATES: DocTemplate[] = [
++  {
++    group: '업무 문서', name: '회의록',
++    html: title('회 의 록') + fields(['회의명', '일시', '장소', '참석자', '안건'])
++      + table([head('논의 내용', 'colspan="3" '), cell('<p></p><p></p><p></p>', 'colspan="3" '), head('결정 사항', 'colspan="3" '), cell('<p></p><p></p>', 'colspan="3" '),
++        head('할 일') + head('담당') + head('기한'), cell() + cell() + cell(), cell() + cell() + cell()]),
++  },
++  {
++    group: '업무 문서', name: '업무 보고',
++    html: title('업무 보고') + '<p style="text-align:right">보고 일자:      보고자:     </p><p></p>'
++      + ['추진 배경', '추진 현황', '문제점과 대응', '향후 계획'].map(h => `<p><b>□ ${h}</b></p><p> ○ </p><p>   - </p><p></p>`).join(''),
++  },
++  {
++    group: '업무 문서', name: '기안문',
++    html: title('기 관 명') + fields(['수신', '(경유)', '제목'])
++      + '<p>1. 관련: </p><p>2. </p><p></p><p>붙임  1부.  끝.</p><p></p><p></p><p style="text-align:center;font-size:16pt"><b>발 신 명 의</b></p>',
++  },
++  {
++    group: '업무 문서', name: '팩스 표지',
++    html: title('팩 스') + table([head('받는 곳') + cell() + head('보내는 곳') + cell(), head('전화') + cell() + head('전화') + cell(),
++      head('팩스') + cell() + head('팩스') + cell(), head('날짜') + cell() + head('쪽수(표지 포함)') + cell(), head('제목') + cell('', 'colspan="3" ')])
++      + '<p><b>내용</b></p><p></p><p></p>',
++  },
++  {
++    group: '일정관리 문서', name: '주간 일정표',
++    html: title('주간 일정표') + '<p>기간:      ~     </p><p></p>'
++      + table([head('시간') + ['월', '화', '수', '목', '금', '토', '일'].map(d => head(d)).join(''),
++        ...['오전', '', '오후', '', '저녁'].map(t => cell(t) + cell().repeat(7))]),
++  },
++];
+diff --git a/rhwp-studio/src/ui/style-gallery-dialog.ts b/rhwp-studio/src/ui/style-gallery-dialog.ts
+new file mode 100644
+index 00000000..36e180ba
+--- /dev/null
++++ b/rhwp-studio/src/ui/style-gallery-dialog.ts
+@@ -0,0 +1,62 @@
++import { ModalDialog } from './dialog';
++import { STYLE_SETS, type StyleLook, type StyleSet } from './style-sets';
++
++export class StyleGalleryDialog extends ModalDialog {
++  private list!: HTMLSelectElement;
++  private preview!: HTMLDivElement;
++  constructor(private onApply: (set: StyleSet) => void) {
++    super('스타일마당', 560);
++  }
++
++  protected createBody(): HTMLElement {
++    const body = document.createElement('div');
++    body.style.cssText = 'padding:8px 16px;display:grid;grid-template-columns:180px 1fr;gap:12px';
++    this.list = document.createElement('select');
++    this.list.size = 12;
++    this.list.setAttribute('aria-label', '스타일마당 목록');
++    for (const group of [...new Set(STYLE_SETS.map(s => s.group))].filter(g => g !== '기본')) {
++      const og = document.createElement('optgroup');
++      og.label = group;
++      STYLE_SETS.forEach((s, i) => { if (s.group === group) og.append(new Option(s.name, String(i))); });
++      this.list.append(og);
++    }
++    this.list.selectedIndex = 0;
++    this.preview = document.createElement('div');
++    this.preview.style.cssText = 'border:1px solid #ccc;background:#fff;color:#000;padding:10px 14px;height:260px;overflow:hidden';
++    this.list.addEventListener('change', () => this.renderPreview());
++    this.list.addEventListener('dblclick', () => this.confirm());
++    const reset = document.createElement('button');
++    reset.type = 'button';
++    reset.className = 'dialog-btn';
++    reset.textContent = '처음 값으로';
++    reset.style.gridColumn = '1';
++    reset.addEventListener('click', () => { this.onApply(STYLE_SETS[0]); this.hide(); });
++    body.append(this.list, this.preview, reset);
++    this.renderPreview();
++    return body;
++  }
++
++  private selected(): StyleSet { return STYLE_SETS[Number(this.list.value || 1)]; }
++
++  private renderPreview(): void {
++    const looks = this.selected().looks;
++    const css = (l: StyleLook) => `font-family:'${l.font}';font-size:${l.size * 0.9}pt;font-weight:${l.bold ? 700 : 400};color:${l.color ?? '#000'};`
++      + `text-align:${l.align ?? 'justify'};line-height:${(l.line ?? 160) / 100};margin:${(l.before ?? 0) * 0.6}pt 0 ${(l.after ?? 0) * 0.6}pt ${(l.left ?? 0) * 0.6}pt;text-indent:${(l.indent ?? 0) * 0.6}pt`;
++    const line = (name: string, text: string) => `<div style="${css(looks[name])}">${text}</div>`;
++    this.preview.innerHTML = line('머리말', '머리말')
++      + line('개요 1', '1. 개요 1') + line('본문', '본문 스타일로 쓴 문단입니다. 문단의 모양을 미리 봅니다.')
++      + line('개요 2', '가. 개요 2') + line('개요 3', '1) 개요 3')
++      + line('바탕글', '바탕글 스타일로 쓴 문단입니다. 글자 모양과 문단 모양을 한 번에 바꿉니다.')
++      + line('각주', '1) 각주') + line('쪽 번호', '- 1 -');
++  }
++
++  private confirm(): void { this.onApply(this.selected()); this.hide(); }
++
++  show(): void {
++    super.show();
++    const ok = this.dialog.querySelector<HTMLButtonElement>('.dialog-btn-primary');
++    if (ok) ok.textContent = '적용';
++  }
++
++  protected onConfirm(): void { this.onApply(this.selected()); }
++}
+diff --git a/rhwp-studio/src/ui/style-sets.ts b/rhwp-studio/src/ui/style-sets.ts
+new file mode 100644
+index 00000000..f06bfc3a
+--- /dev/null
++++ b/rhwp-studio/src/ui/style-sets.ts
+@@ -0,0 +1,60 @@
++export interface StyleLook {
++  font: string;
++  size: number; // pt
++  bold?: boolean;
++  color?: string;
++  align?: 'justify' | 'left' | 'center' | 'right';
++  line?: number; // 줄 간격 %
++  left?: number; // 왼쪽 여백 pt
++  indent?: number; // 첫 줄 들여쓰기(음수는 내어 쓰기) pt
++  before?: number; // 문단 위 pt
++  after?: number; // 문단 아래 pt
++}
++export interface StyleSet { group: string; name: string; looks: Record<string, StyleLook> }
++
++export const STYLE_SET_TARGETS = ['바탕글', '본문', ...[1, 2, 3, 4, 5, 6, 7].map(n => `개요 ${n}`), '쪽 번호', '머리말', '각주'];
++
++const B = '함초롬바탕', D = '함초롬돋움';
++const outline = (look: (n: number) => Partial<StyleLook>, base: StyleLook) =>
++  Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map(n => [`개요 ${n}`, { ...base, left: n * 10, ...look(n) }]));
++
++function set(group: string, name: string, body: StyleLook, heads: (n: number) => Partial<StyleLook>, small: Partial<StyleLook> = {}): StyleSet {
++  return {
++    group, name, looks: {
++      바탕글: body,
++      본문: { ...body, left: 15 },
++      ...outline(heads, body),
++      '쪽 번호': { ...body, font: D, line: 160, left: 0, indent: 0, before: 0, after: 0, align: 'justify', ...small, size: 10 },
++      머리말: { ...body, font: D, size: 9, line: 150, left: 0, indent: 0, before: 0, after: 0, ...small },
++      각주: { ...body, size: 9, line: 130, left: 0, indent: -13.1, before: 0, after: 0, align: 'justify', ...small },
++    },
++  };
++}
++
++const plain: StyleLook = { font: B, size: 10, bold: false, color: '#000000', align: 'justify', line: 160, left: 0, indent: 0, before: 0, after: 0 };
++
++export const STYLE_SETS: StyleSet[] = [
++  set('기본', '기본', plain, () => ({})),
++  set('보고서 스타일', '보고서 1', { ...plain, size: 11 }, (n) => n <= 3
++    ? { font: D, size: [15, 13, 11][n - 1], bold: true, left: (n - 1) * 10, before: [12, 8, 4][n - 1], after: [6, 4, 2][n - 1] } : {}),
++  set('보고서 스타일', '보고서 2', { ...plain, font: D, size: 11, line: 170 }, (n) => n <= 3
++    ? { size: [16, 13, 12][n - 1], bold: true, color: ['#1f3864', '#2e74b5', '#000000'][n - 1], left: (n - 1) * 8, before: [14, 10, 6][n - 1], after: 4 } : {}),
++  set('논문 스타일', '논문 1', { ...plain, line: 180 }, (n) => n <= 3
++    ? { size: [13, 11, 10][n - 1], bold: true, align: n === 1 ? 'center' : 'justify', left: n === 1 ? 0 : (n - 2) * 10, before: [20, 10, 6][n - 1], after: [10, 4, 2][n - 1] } : {},
++  { line: 120 }),
++  set('편지글 스타일', '편지글 1', { ...plain, size: 11, line: 200, align: 'left', indent: 11 }, (n) => n === 1
++    ? { size: 14, bold: true, align: 'center', indent: 0, left: 0, after: 10 } : { indent: 0 }),
++  set('프레젠테이션 스타일', '프레젠테이션 1', { ...plain, font: D, size: 16, line: 150, align: 'left' }, (n) => n <= 3
++    ? { size: [28, 20, 16][n - 1], bold: n < 3, color: ['#1f4e79', '#2e74b5', '#404040'][n - 1], left: (n - 1) * 20, before: [0, 12, 6][n - 1], after: [18, 6, 4][n - 1] } : {}),
++];
++
++export function styleLookMods(look: StyleLook): { char: Record<string, unknown>; para: Record<string, unknown> } {
++  const hu = (pt = 0) => Math.round(pt * 200); // 문단 여백·간격은 HWPUNIT×2
++  return {
++    char: { fontSize: Math.round(look.size * 100), bold: !!look.bold, textColor: look.color ?? '#000000' },
++    para: {
++      alignment: look.align ?? 'justify', lineSpacing: look.line ?? 160, lineSpacingType: 'Percent',
++      marginLeft: hu(look.left), indent: hu(look.indent), spacingBefore: hu(look.before), spacingAfter: hu(look.after),
++    },
++  };
++}
+diff --git a/rhwp-studio/tests/style-sets.test.ts b/rhwp-studio/tests/style-sets.test.ts
+new file mode 100644
+index 00000000..39edea6f
+--- /dev/null
++++ b/rhwp-studio/tests/style-sets.test.ts
+@@ -0,0 +1,14 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { STYLE_SETS, STYLE_SET_TARGETS, styleLookMods } from '../src/ui/style-sets.ts';
++
++test('[docwork] 스타일마당: 묶음마다 대상 스타일을 모두 정하고, 기본은 빈 문서 값', () => {
++  for (const set of STYLE_SETS) assert.deepEqual(Object.keys(set.looks).sort(), [...STYLE_SET_TARGETS].sort(), set.name);
++  const base = STYLE_SETS[0].looks;
++  assert.deepEqual(styleLookMods(base['본문']).para, { alignment: 'justify', lineSpacing: 160, lineSpacingType: 'Percent', marginLeft: 3000, indent: 0, spacingBefore: 0, spacingAfter: 0 });
++  assert.equal(styleLookMods(base['개요 3']).para.marginLeft, 6000);
++  assert.deepEqual(styleLookMods(base['각주']).para, { alignment: 'justify', lineSpacing: 130, lineSpacingType: 'Percent', marginLeft: 0, indent: -2620, spacingBefore: 0, spacingAfter: 0 });
++  assert.deepEqual(styleLookMods(base['머리말']).char, { fontSize: 900, bold: false, textColor: '#000000' });
++  assert.equal(base['머리말'].font, '함초롬돋움');
++  assert.equal(styleLookMods(STYLE_SETS[1].looks['개요 1']).char.fontSize, 1500);
++});

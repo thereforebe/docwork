@@ -1,0 +1,424 @@
+diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
+index 0d1c5c4b..c4304608 100644
+--- a/rhwp-studio/src/command/commands/file.ts
++++ b/rhwp-studio/src/command/commands/file.ts
+@@ -143,7 +143,7 @@ function flushDeferredPaginationBeforeExplicitOutput(
+ async function chooseSaveAsFormat(services: CommandServices): Promise<SaveFormat | null> {
+   const sourceFormat = services.wasm.getSourceFormat();
+   if (sourceFormat === 'pdf') return showPdfSaveFormatDialog();
+-  if (sourceFormat !== 'hml') return sourceFormat === 'hwpx' ? 'hwpx' : 'hwp';
++  if (sourceFormat !== 'hml') return resolveSaveTarget(sourceFormat, services.wasm.fileName).format;
+   const context = getHmlSaveContext(services);
+   return showHmlSaveFormatDialog(
+     context.metadata,
+diff --git a/rhwp-studio/src/command/save-target.ts b/rhwp-studio/src/command/save-target.ts
+index 8e1c300b..f1042a05 100644
+--- a/rhwp-studio/src/command/save-target.ts
++++ b/rhwp-studio/src/command/save-target.ts
+@@ -83,8 +83,8 @@ export function resolveSaveTarget(
+   const convertedFormat = hasConvertedHmlTarget
+     ? saveFormatForFileName(convertedTarget)
+     : null;
+   const format: SaveFormat = convertedFormat
+-    ?? (sourceFormat === 'hwpx' ? 'hwpx' : 'hwp');
++    ?? (sourceFormat === 'hwpx' || /\.hwpx$/i.test(fileName) ? 'hwpx' : 'hwp');
+ 
+   return {
+     format,
+diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
+index aa515c9a..99204301 100644
+--- a/rhwp-studio/src/core/wasm-bridge.ts
++++ b/rhwp-studio/src/core/wasm-bridge.ts
+@@ -753,6 +753,11 @@ export class WasmBridge {
+   }
+ 
+   /** [docwork] `writePasswordInfo`로 받은 정보를 되돌려 놓는다(null은 해제). */
++  setWritePasswordInfo(info: string | null): void {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    (this.doc as any).setWritePasswordInfo(info ?? undefined);
++  }
++
+   /** [Task #741 후속] 외부 file path 그림 영역 영역 dev 서버 영역 영역 fetch + inject. */
+   private async populateExternalImagesFromDevServer(): Promise<void> {
+     if (!this.doc) return;
+@@ -815,7 +820,7 @@ export class WasmBridge {
+     this.applyHostFontEnvironment(this.doc);
+     const info = this.getDocumentInfo();
+     this.ensureParagraphStableIds();
+-    this._fileName = '새 문서.hwp';
++    this._fileName = '새 문서.hwpx';
+     this._currentFileHandle = null;
+     this.setRecoveryCipher(null);
+     this._pdfImport = null;
+@@ -911,7 +916,7 @@ export class WasmBridge {
+   }
+ 
+   get isNewDocument(): boolean {
+-    return this._fileName === '새 문서.hwp';
++    return this._fileName === '새 문서.hwpx';
+   }
+ 
+   /**
+diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
+index 9acad059..767eec13 100755
+--- a/rhwp-studio/src/engine/input-handler-keyboard.ts
++++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
+@@ -767,7 +767,7 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+   // (고치기 전: abc ⌘A x = abcx, 열린 묶음이 새 블록을 못 봤다).
+   if (this._isIOS && (e.key.length > 1 || e.metaKey || e.ctrlKey) && !(e.isComposing || e.keyCode === 229)
+     && !IOS_SESSION_KEEP_KEYS.has(e.key) && !(e as any).iosTrackpad) {
+-    this.endIosInputSession();
++    this.endIosInputSession((e.metaKey || e.ctrlKey) && Boolean(this._iosAnchor));
+   }
+ 
+   // 이전 셀 문자 단축키의 compositionend가 브라우저 focus 이동으로 누락됐더라도 다음
+diff --git a/rhwp-studio/src/engine/input-handler-text.ts b/rhwp-studio/src/engine/input-handler-text.ts
+index c7313034..790b3408 100644
+--- a/rhwp-studio/src/engine/input-handler-text.ts
++++ b/rhwp-studio/src/engine/input-handler-text.ts
+@@ -558,6 +558,29 @@ export function onCompositionEnd(this: any): void {
+   }
+ }
+ 
++export function recordIosInputSession(this: any): void {
++  const anchor: DocumentPosition | null = this._iosAnchor;
++  if (!anchor || this._iosLength <= 0 || !this._iosText) return;
++  if (this.cursor.isInHeaderFooter()) {
++    const target = {
++      sectionIdx: this.cursor.hfSectionIdx,
++      isHeader: this.cursor.headerFooterMode === 'header',
++      applyTo: this.cursor.hfApplyTo,
++      previewPage: this.cursor.hfPreviewPage,
++    };
++    this.executeOperation({ kind: 'record', command: new InsertTextInHeaderFooterCommand(target, this.cursor.hfParaIdx, anchor.charOffset, this._iosText) });
++  } else if (this.cursor.isInFootnote()) {
++    const target = {
++      sectionIdx: this.cursor.fnSectionIdx, paraIdx: this.cursor.fnParaIdx, controlIdx: this.cursor.fnControlIdx,
++      footnoteIndex: this.cursor.fnFootnoteIndex, pageNum: this.cursor.fnPageNum,
++    };
++    this.executeOperation({ kind: 'record', command: new InsertTextInFootnoteCommand(target, this.cursor.fnInnerParaIdx, anchor.charOffset, this._iosText) });
++  } else {
++    const insertedText = getTextAt.call(this, anchor, this._iosLength);
++    if (insertedText) this.executeOperation({ kind: 'record', command: new InsertTextCommand(anchor, insertedText) });
++  }
++}
++
+ export function getTextAt(this: any, pos: DocumentPosition, count: number): string {
+   try {
+     if ((pos.cellPath?.length ?? 0) > 0 && pos.parentParaIndex !== undefined) {
+@@ -740,6 +763,7 @@ export function onInput(this: any, e?: InputEvent): void {
+ 
+     this.replaceTextAtRaw(this._iosAnchor, this._iosLength, text);
+     this._iosLength = charCount(text);
++    this._iosText = text;
+ 
+     const boundaryHandled = this.consumeRawTextMutationBeforeCursor();
+     this._iosRequiresFullRefresh = this._iosRequiresFullRefresh || boundaryHandled;
+diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
+index d0bd07ff..ad694df8 100644
+--- a/rhwp-studio/src/engine/input-handler.ts
++++ b/rhwp-studio/src/engine/input-handler.ts
+@@ -590,6 +590,7 @@ export class InputHandler {
+   private _iosAnchor: DocumentPosition | null = null;
+   private _iosBeforePageIndex: number | undefined = undefined;
+   private _iosLength = 0;
++  private _iosText = '';
+   private _iosPrevText = '';
+   private _iosInputTimer: any = null;
+   private _iosRequiresFullRefresh = false;
+@@ -659,7 +660,7 @@ export class InputHandler {
+       // 이동은 방향키로 바꿔 문서 캐럿에 반영하고, 입력 묶음은 채움을 뺀 값만 본다.
+       this.iosTrackpad = bindIosTrackpad(div, {
+         press: (key) => this.onKeyDown(Object.assign(new KeyboardEvent('keydown', { key }), { iosTrackpad: true })),
+-        endBatch: () => { this._iosAnchor = null; this._iosLength = 0; },
++        endBatch: () => { _text.recordIosInputSession.call(this); this._iosAnchor = null; this._iosLength = 0; },
+       });
+       // textarea 인터페이스 호환을 위한 프록시
+       Object.defineProperty(div, 'value', {
+@@ -3653,6 +3654,7 @@ export class InputHandler {
+ 
+   /** Undo 처리 */
+   private handleUndo(): void {
++    this.endIosInputSession(Boolean(this._iosAnchor));
+     this.withCommandErrorBoundary('undo', () => {
+       this.flushDeferredPaginationIfNeeded('before-undo', false);
+       let newPos: DocumentPosition | null;
+@@ -3675,6 +3677,7 @@ export class InputHandler {
+ 
+   /** Redo 처리 */
+   private handleRedo(): void {
++    this.endIosInputSession(Boolean(this._iosAnchor));
+     this.withCommandErrorBoundary('redo', () => {
+       this.flushDeferredPaginationIfNeeded('before-redo', false);
+       let newPos: DocumentPosition | null;
+@@ -4178,6 +4181,7 @@ export class InputHandler {
+     if (keyboardSyllable) this._iosStaleSyllable = this._isIOS ? lastHangulSyllable(this.textarea.value) : null;
+     else if (this._iosAnchor) this._iosStaleSyllable = null;
+     if (!this._iosAnchor) return;
++    _text.recordIosInputSession.call(this);
+     this._iosAnchor = null;
+     this._iosLength = 0;
+     this.textarea.value = '';
+diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
+index 11a2a7a1..aad1ca02 100644
+--- a/rhwp-studio/src/i18n/locales/en.ts
++++ b/rhwp-studio/src/i18n/locales/en.ts
+@@ -1989,7 +1989,7 @@ const catalog = {
+   "ui.sbMessage.filePages": "{p1} — Pages: {p2}",
+   "ui.sbMessage.filePagesTimed": "{p1} — Pages: {p2} ({p3}ms)",
+   "ui.sbMessage.formMode": "Form Mode",
+-  "ui.sbMessage.newDocPages": "새 문서.hwp — Pages: {p1}",
++  "ui.sbMessage.newDocPages": "새 문서.hwpx — Pages: {p1}",
+   "ui.sbMode.label": "Insert",
+   "ui.sbMode.label.overwrite": "Overwrite",
+   "ui.sbPage.label": "Page 1 / 1",
+diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
+index ac9e3eb8..861132ca 100644
+--- a/rhwp-studio/src/i18n/locales/ko.ts
++++ b/rhwp-studio/src/i18n/locales/ko.ts
+@@ -1989,7 +1989,7 @@ const catalog = {
+   "ui.sbMessage.filePages": "{p1} — {p2}페이지",
+   "ui.sbMessage.filePagesTimed": "{p1} — {p2}페이지 ({p3}ms)",
+   "ui.sbMessage.formMode": "양식 모드",
+-  "ui.sbMessage.newDocPages": "새 문서.hwp — {p1}페이지",
++  "ui.sbMessage.newDocPages": "새 문서.hwpx — {p1}페이지",
+   "ui.sbMode.label": "삽입",
+   "ui.sbMode.label.overwrite": "수정",
+   "ui.sbPage.label": "1 / 1 쪽",
+diff --git a/rhwp-studio/tests/canvas-view-load-behavior.test.ts b/rhwp-studio/tests/canvas-view-load-behavior.test.ts
+new file mode 100644
+index 00000000..d6b63680
+--- /dev/null
++++ b/rhwp-studio/tests/canvas-view-load-behavior.test.ts
+@@ -0,0 +1,91 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { readFileSync } from 'node:fs';
++import { stripTypeScriptTypes } from 'node:module';
++import { runInNewContext } from 'node:vm';
++import { functionBodyFrom } from './support/source-guard.ts';
++
++const source = readFileSync(new URL('../src/view/canvas-view.ts', import.meta.url), 'utf8');
++const prepareStart = source.indexOf('  private async prepareRendererRevision(');
++const prepare = source.slice(prepareStart, source.indexOf('\n  private applyRendererSelection(', prepareStart));
++const prepared = source.includes('private async loadPreparedDocument(')
++  ? functionBodyFrom(source, 'private async loadPreparedDocument(').replace(/^private /, '') : '';
++const View = runInNewContext(stripTypeScriptTypes(
++  `(class { ${functionBodyFrom(source, 'async loadDocument(')}\n${prepared}\n${prepare} })`,
++), { window: { innerWidth: 1400 }, console: { log() {}, error() {}, warn() {} } });
++function fixture() {
++  let current = { backend: 'canvaskit', revision: 0 };
++  const applied: unknown[] = [];
++  const events: string[] = [];
++  const state: any = {
++    disposed: false, documentLoadPrepared: true, documentLoadSeq: 0, rendererSelectionEpoch: 0,
++    initialLoad: null, initialLoadGeneration: 0, rendererSelectionPending: false, notifyInitialSelection: null,
++    initialPaintRecoveries: null, currentVisiblePages: [0], canvasPool: { has: () => true },
++    rendererSession: { resolve: async () => current, isCurrent: (s: unknown) => s === current },
++    wasm: { documentGeneration: 1, pageCount: 1, getPageInfo: () => ({ width: 600, height: 800, revision: current.revision }),
++      prepareCanvasMetrics: async () => {} },
++    applyRendererSelection(s: unknown) { applied.push(s); this.rendererSelectionPending = false; this.notifyInitialSelection?.(); },
++    prepareRendererRevision: View.prototype.prepareRendererRevision,
++    loadPreparedDocument: View.prototype.loadPreparedDocument,
++    prepareDocumentLoad() { this.rendererSelectionEpoch++; },
++    recalcLayout() {}, viewportManager: { setScrollLeft() {} },
++    virtualScroll: { getCenteredScrollLeft: () => 0, getTotalHeight: () => 800 },
++    layoutViewportSize: { width: 1000 }, container: { scrollTop: 30 },
++    updateVisiblePages() {}, clearBlankPagePlaceholder() {},
++    eventBus: { emit: (name: string) => events.push(name) },
++  };
++  return { state, applied, events, load: () => View.prototype.loadDocument.call(state),
++    replace(epoch = true) {
++      current = { backend: 'canvaskit', revision: current.revision + 1 };
++      if (epoch) state.rendererSelectionEpoch++;
++      return current;
++    } };
++}
++for (const phase of ['resolve', 'metrics']) {
++  for (const epoch of [true, false]) {
++    test(`TEST-STUDIO-LOAD: ${phase} 대기 중 ${epoch ? 'epoch' : 'session'} 교체는 재시도`, async () => {
++      const f = fixture();
++      const gate = Promise.withResolvers<any>();
++      const entered = Promise.withResolvers<void>();
++      let calls = 0;
++      if (phase === 'resolve') {
++        const resolve = f.state.rendererSession.resolve;
++        f.state.rendererSession.resolve = () => ++calls === 1 ? (entered.resolve(), gate.promise) : resolve();
++      } else {
++        f.state.wasm.prepareCanvasMetrics = () => ++calls === 1 ? (entered.resolve(), gate.promise) : Promise.resolve();
++      }
++      const pending = f.load();
++      await entered.promise;
++      const latest = f.replace(epoch);
++      gate.resolve({ backend: 'canvaskit', revision: 0 });
++      await pending;
++      assert.equal(calls, 2);
++      assert.deepEqual(f.applied, [latest]);
++      assert.deepEqual(f.events, ['document-view-loaded']);
++      assert.equal(f.state.pages[0].revision, 1);
++    });
++  }
++  for (const action of ['newer-load', 'dispose']) {
++    test(`TEST-STUDIO-LOAD: ${phase} 대기 중 ${action} 뒤 오래된 적재는 반영하지 않음`, async () => {
++      const f = fixture();
++      const gate = Promise.withResolvers<any>();
++      const entered = Promise.withResolvers<void>();
++      const host = phase === 'resolve' ? f.state.rendererSession : f.state.wasm;
++      const key = phase === 'resolve' ? 'resolve' : 'prepareCanvasMetrics';
++      const original = host[key];
++      host[key] = () => { host[key] = original; entered.resolve(); return gate.promise; };
++      const old = f.load();
++      await entered.promise;
++      if (action === 'dispose') f.state.disposed = true;
++      else { f.replace(); f.state.wasm.documentGeneration++; await f.load(); }
++      const applied = [...f.applied];
++      const events = [...f.events];
++      gate.resolve({ backend: 'canvaskit', revision: 0 });
++      await old;
++      assert.deepEqual(f.applied, applied);
++      assert.deepEqual(f.events, events);
++      assert.equal(events.length, action === 'dispose' ? 0 : 1);
++      if (action !== 'dispose') assert.equal(f.state.pages[0].revision, 1);
++    });
++  }
++}
+diff --git a/rhwp-studio/tests/edit-history-wasm.test.ts b/rhwp-studio/tests/edit-history-wasm.test.ts
+new file mode 100644
+index 00000000..405de526
+--- /dev/null
++++ b/rhwp-studio/tests/edit-history-wasm.test.ts
+@@ -0,0 +1,11 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { spawnSync } from 'node:child_process';
++import { fileURLToPath } from 'node:url';
++for (const mode of ['body', 'cell', 'nested']) {
++  test(`TEST-STUDIO-${mode === 'body' ? 'INLINE' : mode === 'cell' ? 'CELL' : 'NESTED'}: 실제 WASM 한글·영문·emoji 편집과 Undo/Redo`, () => {
++    const result = spawnSync(process.execPath, ['--experimental-transform-types', '--no-warnings',
++      fileURLToPath(new URL('./support/edit-history-wasm.runner.mjs', import.meta.url)), mode], { encoding: 'utf8', timeout: 30000 });
++    assert.equal(result.status, 0, result.stdout + result.stderr);
++  });
++}
+diff --git a/rhwp-studio/tests/save-target.test.ts b/rhwp-studio/tests/save-target.test.ts
+index 7a7a6a40..516b393a 100644
+--- a/rhwp-studio/tests/save-target.test.ts
++++ b/rhwp-studio/tests/save-target.test.ts
+@@ -83,3 +83,12 @@ test('기존 HWP/HWPX 문서는 출처 포맷 저장 동작을 유지한다', ()
+     suggestedName: 'sample.hwpx',
+   });
+ });
++
++test('[docwork] 빈 문서(원본 형식 hwp)는 이름이 .hwpx면 HWPX로 저장한다', () => {
++  assert.deepEqual(resolveSaveTarget('hwp', '새 문서.hwpx', null), {
++    format: 'hwpx',
++    forceSaveAs: false,
++    suggestedName: '새 문서.hwpx',
++  });
++  assert.equal(resolveSaveTarget('hwp', '보고서.hwpx', { name: '보고서.hwpx' }).format, 'hwpx');
++});
+diff --git a/rhwp-studio/tests/support/edit-history-wasm.runner.mjs b/rhwp-studio/tests/support/edit-history-wasm.runner.mjs
+new file mode 100644
+index 00000000..9cfaa48a
+--- /dev/null
++++ b/rhwp-studio/tests/support/edit-history-wasm.runner.mjs
+@@ -0,0 +1,100 @@
++import assert from 'node:assert/strict';
++import { registerHooks } from 'node:module';
++import { readFileSync } from 'node:fs';
++import { fileURLToPath, pathToFileURL } from 'node:url';
++import { dirname, join } from 'node:path';
++const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
++const src = join(root, 'src');
++const repo = join(root, '..');
++registerHooks({ resolve(specifier, context, next) {
++  if (specifier === '@wasm/rhwp.js') return { url: pathToFileURL(join(repo, 'pkg/rhwp.js')).href, shortCircuit: true };
++  if (specifier.startsWith('@/')) return { url: pathToFileURL(join(src, specifier.slice(2) + '.ts')).href, shortCircuit: true };
++  if (/^\.\.?\//.test(specifier) && !/\.([cm]?[tj]s|json)$/.test(specifier)) return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
++  return next(specifier, context);
++} });
++const { initSync, HwpDocument } = await import(pathToFileURL(join(repo, 'pkg/rhwp.js')));
++initSync({ module: readFileSync(join(repo, 'pkg/rhwp_bg.wasm')) });
++const { WasmBridge } = await import(pathToFileURL(join(src, 'core/wasm-bridge.ts')));
++const { InsertTextCommand, SplitParagraphInCellCommand, MergeParagraphInCellCommand } = await import(pathToFileURL(join(src, 'engine/command.ts')));
++const { CommandHistory } = await import(pathToFileURL(join(src, 'engine/history.ts')));
++const doc = HwpDocument.createEmpty();
++doc.createBlankDocument();
++const wasm = new WasmBridge();
++wasm.doc = doc;
++const history = new CommandHistory();
++const body = { sectionIndex: 0, paragraphIndex: 0, charOffset: 0 };
++let verifyRoundtrip;
++if (process.argv[2] === 'body') {
++  wasm.insertText(0, 0, 0, '앞AB뒤');
++  const table = JSON.parse(doc.createShapeControl(JSON.stringify({ sectionIdx: 0, paraIdx: 0, charOffset: 1, width: 1000, height: 1000, treatAsChar: true })));
++  assert.equal(table.ok, true);
++  assert.equal(doc.getLogicalLength(0, 0), doc.getParagraphLength(0, 0) + 1);
++  const offset = doc.getLogicalLength(0, 0) - 1;
++  const before = doc.getTextRange(0, 0, 0, 100);
++  const pos = history.execute(new InsertTextCommand({ ...body, charOffset: offset }, '한😀Z', 1000), wasm);
++  assert.equal(pos.charOffset, offset + 3);
++  assert.equal(doc.getTextRange(0, 0, 0, 100), '앞AB한😀Z뒤');
++  history.undo(wasm);
++  assert.equal(doc.getTextRange(0, 0, 0, 100), before);
++  history.redo(wasm);
++  assert.equal(doc.getTextRange(0, 0, 0, 100), '앞AB한😀Z뒤');
++  history.undo(wasm);
++  history.execute(new InsertTextCommand({ ...body, charOffset: offset }, '새', 2000), wasm);
++  assert.equal(history.canRedo(), false);
++  assert.equal(doc.getTextRange(0, 0, 0, 100), '앞AB새뒤');
++  verifyRoundtrip = reopened => {
++    assert.equal(reopened.getTextRange(0, 0, 0, 100), '앞AB새뒤');
++    assert.equal(reopened.getLogicalLength(0, 0), reopened.getParagraphLength(0, 0) + 1);
++  };
++} else {
++  const table = wasm.createTable(0, 0, 0, 1, 2);
++  assert.equal(table.ok, true);
++  const nested = process.argv[2] === 'nested';
++  let path;
++  if (nested) {
++    doc.copyControl(0, table.paraIdx, '[]', table.controlIdx);
++    doc.splitParagraphInCell(0, table.paraIdx, table.controlIdx, 0, 0, 0);
++    doc.pasteInternalInCell(0, table.paraIdx, table.controlIdx, 0, 1, 0);
++    path = [
++      { controlIndex: table.controlIdx, cellIndex: 0, cellParaIndex: 1 },
++      { controlIndex: 0, cellIndex: 0, cellParaIndex: 0 },
++    ];
++  }
++  const pos = { ...body, parentParaIndex: table.paraIdx, controlIndex: table.controlIdx,
++    cellIndex: 0, cellParaIndex: nested ? 1 : 0, ...(nested ? { cellPath: path } : {}) };
++  const readFrom = (document, cell, para) => nested
++    ? document.getTextInCellByPath(0, table.paraIdx, JSON.stringify([
++      path[0], { ...path[1], cellIndex: cell, cellParaIndex: para },
++    ]), 0, 100)
++    : document.getTextInCell(0, table.paraIdx, table.controlIdx, cell, para, 0, 100);
++  const read = (cell, para) => readFrom(doc, cell, para);
++  let cursor = history.execute(new InsertTextCommand(pos, '한😀AB끝', 1000), wasm);
++  assert.equal(cursor.charOffset, 5);
++  if (nested) {
++    doc.insertTextInCellByPath(0, table.paraIdx, JSON.stringify([
++      path[0], { ...path[1], cellIndex: 1 },
++    ]), 0, '이웃');
++  } else wasm.insertTextInCell(0, table.paraIdx, table.controlIdx, 1, 0, 0, '이웃');
++  cursor = history.execute(new SplitParagraphInCellCommand({ ...pos, charOffset: 2 }), wasm);
++  assert.equal(read(0, 0), '한😀'); assert.equal(read(0, 1), 'AB끝');
++  assert.equal(nested ? cursor.cellPath.at(-1).cellParaIndex : cursor.cellParaIndex, 1);
++  assert.equal(cursor.charOffset, 0);
++  history.undo(wasm); assert.equal(read(0, 0), '한😀AB끝');
++  history.redo(wasm); assert.equal(read(0, 1), 'AB끝');
++  cursor = history.execute(new MergeParagraphInCellCommand(cursor), wasm);
++  assert.equal(cursor.charOffset, 2); assert.equal(read(0, 0), '한😀AB끝');
++  history.undo(wasm); assert.equal(read(0, 0), '한😀'); assert.equal(read(0, 1), 'AB끝');
++  history.redo(wasm); assert.equal(read(0, 0), '한😀AB끝');
++  assert.equal(read(1, 0), '이웃');
++  verifyRoundtrip = reopened => {
++    assert.equal(readFrom(reopened, 0, 0), '한😀AB끝');
++    assert.equal(readFrom(reopened, 1, 0), '이웃');
++  };
++}
++for (const method of ['exportHwp', 'exportHwpx']) {
++  const reopened = new HwpDocument(doc[method]());
++  verifyRoundtrip(reopened);
++  reopened.free();
++}
++history.clear(wasm);
++doc.free();

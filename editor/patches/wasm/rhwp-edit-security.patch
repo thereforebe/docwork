@@ -1,0 +1,710 @@
+diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
+index 80af389f..3ca7dc6c 100644
+--- a/src/document_core/commands/document.rs
++++ b/src/document_core/commands/document.rs
+@@ -3539,6 +3539,40 @@ impl DocumentCore {
+             for (pi, p) in s.paragraphs.iter().enumerate() {
+                 let tab_at: Vec<usize> = p.text.chars().enumerate().filter(|(_, c)| *c == '\t').map(|(i, _)| i).collect();
+                 if tab_at.is_empty()
++                    || (p.tab_extended.len() == tab_at.len() && !p.tab_extended.iter().any(tab_ext_is_placeholder))
++                {
++                    continue;
++                }
++                let mut found = BTreeMap::new();
++                for page in self.find_pages_for_paragraph(si, pi).unwrap_or_default() {
++                    if let Ok(tree) = self.build_page_tree(page) {
++                        collect(&tree.root, si, pi, &mut found);
++                    }
++                }
++                let ext: Vec<[u16; 7]> = tab_at
++                    .iter()
++                    .enumerate()
++                    .map(|(n, at)| match p.tab_extended.get(n) {
++                        Some(e) if !tab_ext_is_placeholder(e) => *e,
++                        _ => found.get(at).copied().unwrap_or(TAB_EXT_PLACEHOLDER),
++                    })
++                    .collect();
++                if ext != p.tab_extended {
++                    out.push((si, pi, ext));
++                }
++            }
++        }
++        out
++    }
++
++    fn apply_tab_extents(doc: &mut Document, tabs: Vec<(usize, usize, Vec<[u16; 7]>)>) {
++        for (si, pi, ext) in tabs {
++            if let Some(p) = doc.sections.get_mut(si).and_then(|s| s.paragraphs.get_mut(pi)) {
++                p.tab_extended = ext;
++            }
++        }
++    }
++
+     /// HWP3 계보 마커를 export 사본에 심는다(중복 방지).
+     fn push_hwp3_origin_marker(doc: &mut crate::model::document::Document) {
+         if !doc
+@@ -3789,6 +3823,9 @@ impl DocumentCore {
+     /// 배포용(읽기전용) 문서를 편집 가능한 일반 문서로 변환한다 (네이티브 에러 타입).
+     pub fn convert_to_editable_native(&mut self) -> Result<String, HwpError> {
+         let converted = self.document.convert_to_editable();
++        if converted {
++            self.remove_distribute_info();
++        }
+         Ok(format!("{{\"ok\":true,\"converted\":{}}}", converted))
+     }
+ 
+diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
+index eaf93664..fe8bf59f 100644
+--- a/src/document_core/commands/mod.rs
++++ b/src/document_core/commands/mod.rs
+@@ -45,6 +45,8 @@ mod table_formula;
+ mod section_ops;
+ mod table_ops;
+ mod text_editing;
++mod write_password;
++mod track_changes;
+ // [#5769] Stage 4 — 구역 raw 저널. SectionRawCapture 타입이 DocumentCore 필드로
+ // 쓰이므로 pub(crate).
+ pub(crate) mod section_raw_journal;
+diff --git a/src/document_core/commands/track_changes.rs b/src/document_core/commands/track_changes.rs
+new file mode 100644
+index 00000000..4cb5c714
+--- /dev/null
++++ b/src/document_core/commands/track_changes.rs
+@@ -0,0 +1,212 @@
++//! [docwork] 한글 2022 변경 추적 [검토 → 모두 적용·모두 취소](참조 C1, HWPX).
++//! 삽입·삭제 구간은 `hp:t` 안 표지(`MarkpenMark::track`, 글자 위치), 글자 모양 변경은 `charTcId` 비공개 영역 태그(UTF-16 위치),
++//! 원래 글자 모양은 머리 `hh:trackChange type="CharShape"`의 `charshapeID`에 있다.
++//! 끝 표지의 `paraend="1"`은 그 뒤 문단 나누기가 같은 변경에 속함을 뜻한다(새 문단 삽입 등).
++
++use std::collections::HashMap;
++
++use crate::document_core::DocumentCore;
++use crate::error::HwpError;
++use crate::model::paragraph::{TrackMarkKind, CHAR_TC_RANGE_KIND};
++
++fn original_char_shapes(xml: &str) -> HashMap<u32, u32> {
++    let attr = |tag: &str, name: &str| -> Option<u32> {
++        let at = tag.find(&format!(" {name}=\""))? + name.len() + 3;
++        tag[at..].split('"').next()?.parse().ok()
++    };
++    xml.split("<hh:trackChange ")
++        .skip(1)
++        .filter_map(|rest| {
++            let tag = &rest[..rest.find('>')?];
++            if !tag.contains("type=\"CharShape\"") {
++                return None;
++            }
++            Some((attr(tag, "id")?, attr(tag, "charshapeID")?))
++        })
++        .collect()
++}
++
++impl DocumentCore {
++    pub fn has_track_changes_native(&self) -> bool {
++        self.document.doc_info.track_changes_xml.is_some()
++            || self.document.sections.iter().any(|s| {
++                s.paragraphs.iter().any(|p| p.markpen_marks.iter().any(|m| m.track.is_some()))
++            })
++    }
++
++    pub fn resolve_all_track_changes_native(&mut self, accept: bool) -> Result<String, HwpError> {
++        let originals = self
++            .document
++            .doc_info
++            .track_changes_xml
++            .as_deref()
++            .map(original_char_shapes)
++            .unwrap_or_default();
++        let removed_end = if accept { TrackMarkKind::DeleteEnd } else { TrackMarkKind::InsertEnd };
++        let was_batch = self.batch_mode;
++        self.batch_mode = true;
++        let result = (|| -> Result<(), HwpError> {
++            for sec in 0..self.document.sections.len() {
++                for p in (0..self.document.sections[sec].paragraphs.len()).rev() {
++                    let para = &self.document.sections[sec].paragraphs[p];
++                    let ranges: Vec<_> =
++                        para.track_change_ranges().into_iter().filter(|r| r.2 == accept).collect();
++                    let merge_next = para.markpen_marks.iter().any(|m| {
++                        m.track.as_ref().is_some_and(|t| t.para_end && t.kind == removed_end)
++                    });
++                    let shape_reverts: Vec<_> = if accept {
++                        Vec::new()
++                    } else {
++                        para.range_tags
++                            .iter()
++                            .filter(|t| t.tag >> 24 == CHAR_TC_RANGE_KIND)
++                            .filter_map(|t| {
++                                let cs = *originals.get(&(t.tag & 0x00FF_FFFF))?;
++                                Some((para.utf16_pos_to_char_idx(t.start), para.utf16_pos_to_char_idx(t.end), cs))
++                            })
++                            .collect()
++                    };
++                    for (start, end, cs) in shape_reverts {
++                        self.set_char_shape_id_native(sec, p, start, end, cs)?;
++                    }
++                    for &(start, end, _) in ranges.iter().rev() {
++                        self.delete_text_native(sec, p, start, end - start)?;
++                    }
++                    if merge_next && p + 1 < self.document.sections[sec].paragraphs.len() {
++                        self.merge_paragraph_native(sec, p + 1)?;
++                    }
++                }
++                for para in &mut self.document.sections[sec].paragraphs {
++                    para.markpen_marks.retain(|m| m.track.is_none());
++                    para.range_tags.retain(|t| t.tag >> 24 != CHAR_TC_RANGE_KIND);
++                }
++                self.document.sections[sec].raw_stream = None;
++            }
++            Ok(())
++        })();
++        self.document.doc_info.track_changes_xml = None;
++        self.document.doc_info.raw_stream_dirty = true;
++        self.rebuild_resolved_styles();
++        for sec in 0..self.document.sections.len() {
++            self.recompose_section(sec);
++        }
++        self.batch_mode = was_batch;
++        self.paginate_if_needed();
++        result?;
++        Ok(super::super::helpers::json_ok())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::io::{Read, Write};
++
++    const TRACK_HEADER: &str = r#"<hh:trackChanges itemCnt="3"><hh:trackChange type="Insert" date="2026-10-25T17:37:00Z" authorID="1" hide="0" id="1"/><hh:trackChange type="Delete" date="2026-10-25T17:37:00Z" authorID="1" hide="0" id="2"/><hh:trackChange type="CharShape" date="2026-10-25T17:37:00Z" authorID="1" hide="0" id="3" charshapeID="0"/></hh:trackChanges><hh:trackChangeAuthors itemCnt="1"><hh:trackChangeAuthor name="FX검토" mark="1" id="1"/></hh:trackChangeAuthors>"#;
++    const FIRST_RUNS: &str = r#"<hp:run charPrIDRef="0"><hp:t>가나다 <hp:insertBegin Id="1" TcId="1"/>삽입<hp:insertEnd Id="1" TcId="1" paraend="0"/>ABC </hp:t></hp:run><hp:run charPrIDRef="1" charTcId="3"><hp:t>123</hp:t></hp:run>"#;
++    const NEXT_PARAS: &str = r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>가나다 <hp:deleteBegin Id="2" TcId="2"/>ABC<hp:deleteEnd Id="2" TcId="2" paraend="0"/> 123<hp:insertBegin Id="4" TcId="1"/><hp:insertEnd Id="4" TcId="1" paraend="1"/></hp:t></hp:run></hp:p><hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t><hp:insertBegin Id="5" TcId="1"/>추가 문단<hp:insertEnd Id="5" TcId="1" paraend="0"/></hp:t></hp:run></hp:p>"#;
++
++    fn c1_core() -> DocumentCore {
++        let mut blank = DocumentCore::new_empty();
++        blank.create_blank_document_native().unwrap();
++        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(blank.export_hwpx_native().unwrap())).unwrap();
++        let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
++        for i in 0..zip.len() {
++            let mut f = zip.by_index(i).unwrap();
++            let name = f.name().expect("ZIP 엔트리 이름").to_string();
++            let mut data = Vec::new();
++            f.read_to_end(&mut data).unwrap();
++            let text = |data: Vec<u8>, from: &str, to: &str| {
++                let s = String::from_utf8(data).unwrap();
++                assert_eq!(s.matches(from).count(), 1, "{name}: {from}");
++                s.replace(from, to).into_bytes()
++            };
++            let data = match name.as_str() {
++                "Contents/header.xml" => text(data, "</hh:refList>", &format!("{TRACK_HEADER}</hh:refList>")),
++                "Contents/section0.xml" => {
++                    let data = text(data, r#"<hp:run charPrIDRef="0"><hp:t></hp:t></hp:run>"#, FIRST_RUNS);
++                    text(data, "</hp:p></hs:sec>", &format!("</hp:p>{NEXT_PARAS}</hs:sec>"))
++                }
++                _ => data,
++            };
++            let opts = zip::write::SimpleFileOptions::default().compression_method(f.compression());
++            out.start_file(name, opts).unwrap();
++            out.write_all(&data).unwrap();
++        }
++        DocumentCore::from_bytes(&out.finish().unwrap().into_inner()).unwrap()
++    }
++
++    fn texts(core: &DocumentCore) -> Vec<String> {
++        core.document.sections[0].paragraphs.iter().map(|p| p.text.clone()).collect()
++    }
++
++    #[test]
++    fn hancom_char_shape_originals() {
++        let m = original_char_shapes(TRACK_HEADER);
++        assert_eq!(m.get(&3), Some(&0));
++        assert_eq!(m.len(), 1);
++    }
++
++    #[test]
++    fn c1_marks_parse_into_ranges_and_derived_styles() {
++        let core = c1_core();
++        assert!(core.has_track_changes_native());
++        assert_eq!(texts(&core), ["가나다 삽입ABC 123", "가나다 ABC 123", "추가 문단"]);
++        let paras = &core.document.sections[0].paragraphs;
++        assert_eq!(paras[0].track_change_ranges(), [(4, 6, false)]);
++        assert_eq!(paras[1].track_change_ranges(), [(4, 7, true)]);
++        assert_eq!(paras[2].track_change_ranges(), [(0, 5, false)]);
++        let base = core.styles.track_style_base.expect("변경 추적 파생 스타일");
++        let ins = &core.styles.char_styles[core.styles.track_style_id(0, false) as usize];
++        let del = &core.styles.char_styles[core.styles.track_style_id(0, true) as usize];
++        assert_eq!(core.styles.char_styles.len(), base * 3);
++        assert_eq!((ins.text_color, ins.underline_color, ins.strikethrough), (0xFF, 0xFF, false));
++        assert_eq!((del.text_color, del.strike_color, del.strikethrough), (0xFF, 0xFF, true));
++    }
++
++    #[test]
++    fn tracked_text_renders_red_with_change_bars() {
++        let svg = c1_core().render_page_svg_native(0).unwrap();
++        let red_fill = svg.matches(r##"fill="#ff0000""##).count();
++        assert_eq!(red_fill, 2 + 3 + 4 + 3, "삽입·ABC·추가문단(공백 제외) 글자와 변경 막대 3개만 빨강");
++        assert_eq!(svg.matches(r##"stroke="#ff0000""##).count(), 3, "밑줄 2 + 취소선 1");
++        assert_eq!(svg.matches(r##"width="1" height="13.333333333333334" fill="#ff0000""##).count(), 3, "줄마다 변경 막대");
++        let mut accepted = c1_core();
++        accepted.resolve_all_track_changes_native(true).unwrap();
++        assert!(!accepted.render_page_svg_native(0).unwrap().contains("#ff0000"));
++    }
++
++    #[test]
++    fn accept_all_matches_hancom() {
++        let mut core = c1_core();
++        core.resolve_all_track_changes_native(true).unwrap();
++        assert_eq!(texts(&core), ["가나다 삽입ABC 123", "가나다  123", "추가 문단"]);
++        assert!(!core.has_track_changes_native());
++        assert_eq!(core.styles.track_style_base, None);
++        let p0 = &core.document.sections[0].paragraphs[0];
++        assert!(p0.char_shapes.iter().any(|c| c.char_shape_id == 1), "적용은 바뀐 글자 모양 유지");
++        let reopened = DocumentCore::from_bytes(&core.export_hwpx_native().unwrap()).unwrap();
++        assert!(!reopened.has_track_changes_native());
++        assert_eq!(texts(&reopened), texts(&core));
++    }
++
++    #[test]
++    fn hwp_save_reports_dropped_track_changes() {
++        let core = c1_core();
++        let saved = crate::serializer::cfb_writer::serialize_hwp_with_report(&core.document).unwrap();
++        let losses = saved.content_loss().losses();
++        assert_eq!(losses.len(), 1);
++        assert_eq!(losses[0].subject, crate::serializer::content_loss::ContentLossSubject::TrackChanges);
++    }
++
++    #[test]
++    fn reject_all_matches_hancom() {
++        let mut core = c1_core();
++        core.resolve_all_track_changes_native(false).unwrap();
++        assert_eq!(texts(&core), ["가나다 ABC 123", "가나다 ABC 123"]);
++        assert!(!core.has_track_changes_native());
++        let p0 = &core.document.sections[0].paragraphs[0];
++        assert!(p0.char_shapes.iter().all(|c| c.char_shape_id == 0), "{:?}", p0.char_shapes);
++        assert!(p0.range_tags.iter().all(|t| t.tag >> 24 != CHAR_TC_RANGE_KIND));
++    }
++}
+diff --git a/src/document_core/commands/write_password.rs b/src/document_core/commands/write_password.rs
+new file mode 100644
+index 00000000..034c44ce
+--- /dev/null
++++ b/src/document_core/commands/write_password.rs
+@@ -0,0 +1,283 @@
++//! [docwork] 한글 2022 HWPX 쓰기 암호(도움말 `file/password/`).
++//! 한글은 `settings.xml`의 `config-item-set name="ModifyPasswordInfo"`에 PBKDF2 정보를 쓴다
++//! (algorithm-name=PBKDF2, salt 16바이트, iteration-count=1024, hash 16바이트, base64).
++//! 해시는 PBKDF2-HMAC-SHA1(UTF-8 암호, salt, 1024회, 16바이트)이다 — 한글 2022 참조 파일
++//! C2-1·C2-2의 가짜 암호로 확인(검증 문서 5.11). 열기 암호가 있으면 settings.xml은 패키지
++//! 암호화가 그대로 감싼다. 쓰기 암호는 편집 허용 여부만 정하며 본문을 암호화하지 않는다.
++
++use base64::engine::general_purpose::STANDARD as B64;
++use base64::Engine as _;
++use hmac::Hmac;
++use sha1::Sha1;
++
++use crate::document_core::DocumentCore;
++use crate::serializer::hwpx::static_assets::SETTINGS_XML;
++
++const SETTINGS_PATH: &str = "settings.xml";
++const SET_NAME: &str = "ModifyPasswordInfo";
++const ITERATIONS: u32 = 1024;
++const SALT_LEN: usize = 16;
++const HASH_LEN: usize = 16;
++
++struct WritePasswordInfo {
++    salt: Vec<u8>,
++    iterations: u32,
++    hash: Vec<u8>,
++}
++
++fn derive(password: &str, salt: &[u8], iterations: u32, len: usize) -> Vec<u8> {
++    let mut out = vec![0u8; len];
++    pbkdf2::pbkdf2::<Hmac<Sha1>>(password.as_bytes(), salt, iterations, &mut out)
++        .expect("HMAC은 모든 키 길이를 받는다");
++    out
++}
++
++fn info_range(xml: &str) -> Option<(usize, usize)> {
++    set_range(xml, SET_NAME)
++}
++
++fn set_range(xml: &str, set_name: &str) -> Option<(usize, usize)> {
++    let name = xml.find(&format!("name=\"{set_name}\""))?;
++    let start = xml[..name].rfind('<')?;
++    let tag = xml[start + 1..name].trim_end();
++    let close = format!("</{tag}>");
++    let end = xml[name..].find(&close)? + name + close.len();
++    Some((start, end))
++}
++
++fn item_value<'a>(set: &'a str, item: &str) -> Option<&'a str> {
++    let at = set.find(&format!("name=\"{item}\""))?;
++    let open = set[at..].find('>')? + at + 1;
++    let close = set[open..].find('<')? + open;
++    Some(set[open..close].trim())
++}
++
++fn parse_info(xml: &str) -> Option<WritePasswordInfo> {
++    let (start, end) = info_range(xml)?;
++    let set = &xml[start..end];
++    let algorithm = item_value(set, "algorithm-name")?;
++    if !algorithm.eq_ignore_ascii_case("PBKDF2") {
++        return None;
++    }
++    let salt = B64.decode(item_value(set, "salt")?).ok()?;
++    let hash = B64.decode(item_value(set, "hash")?).ok()?;
++    let iterations = item_value(set, "iteration-count")?.parse().ok()?;
++    (!hash.is_empty() && iterations > 0).then_some(WritePasswordInfo { salt, iterations, hash })
++}
++
++fn info_xml(salt: &[u8], hash: &[u8]) -> String {
++    format!(
++        "<config:config-item-set name=\"{SET_NAME}\"><config:config-item name=\"algorithm-name\" type=\"string\">PBKDF2</config:config-item><config:config-item name=\"salt\" type=\"base64Binary\">{}</config:config-item><config:config-item name=\"iteration-count\" type=\"int\">{ITERATIONS}</config:config-item><config:config-item name=\"hash\" type=\"base64Binary\">{}</config:config-item></config:config-item-set>",
++        B64.encode(salt),
++        B64.encode(hash),
++    )
++}
++
++fn rewrite_settings(xml: &str, info: Option<&str>) -> String {
++    let mut out = match info_range(xml) {
++        Some((s, e)) => format!("{}{}", &xml[..s], &xml[e..]),
++        None => xml.to_string(),
++    };
++    let Some(info) = info else { return out };
++    if !out.contains("xmlns:config=") {
++        if let Some(root) = out.find("<ha:HWPApplicationSetting") {
++            let at = root + "<ha:HWPApplicationSetting".len();
++            out.insert_str(at, " xmlns:config=\"urn:oasis:names:tc:opendocument:xmlns:config:1.0\"");
++        }
++    }
++    match out.rfind("</ha:HWPApplicationSetting>") {
++        Some(at) => out.insert_str(at, info),
++        None => out.push_str(info),
++    }
++    out
++}
++
++impl DocumentCore {
++    fn settings_xml(&self) -> Option<&str> {
++        std::str::from_utf8(self.document.hwpx_aux_entry(SETTINGS_PATH)?).ok()
++    }
++
++    pub fn has_write_password_native(&self) -> bool {
++        self.settings_xml().and_then(parse_info).is_some()
++    }
++
++    pub fn check_write_password_native(&self, password: &str) -> bool {
++        let Some(info) = self.settings_xml().and_then(parse_info) else { return true };
++        derive(password, &info.salt, info.iterations, info.hash.len()) == info.hash
++    }
++
++    pub fn set_write_password_native(&mut self, password: Option<&str>) -> Result<(), String> {
++        let info = match password {
++            Some(pw) if !pw.is_empty() => {
++                let mut salt = [0u8; SALT_LEN];
++                getrandom::fill(&mut salt).map_err(|e| format!("salt 생성 실패: {e}"))?;
++                Some(info_xml(&salt, &derive(pw, &salt, ITERATIONS, HASH_LEN)))
++            }
++            _ => None,
++        };
++        self.put_write_password_info(info.as_deref());
++        Ok(())
++    }
++
++    pub fn write_password_info_native(&self) -> Option<String> {
++        let xml = self.settings_xml()?;
++        let (start, end) = info_range(xml)?;
++        Some(xml[start..end].to_string())
++    }
++
++    pub fn set_write_password_info_native(&mut self, info: Option<&str>) -> Result<(), String> {
++        if info.is_some_and(|x| parse_info(x).is_none()) {
++            return Err("쓰기 암호 정보 형식이 아닙니다".into());
++        }
++        self.put_write_password_info(info);
++        Ok(())
++    }
++
++    pub(crate) fn remove_distribute_info(&mut self) {
++        let Some(xml) = self.settings_xml() else { return };
++        let Some((start, end)) = set_range(xml, "DistributeInfo") else { return };
++        let next = format!("{}{}", &xml[..start], &xml[end..]).into_bytes();
++        if let Some(entry) = self.document.hwpx_aux_entries.iter_mut().find(|(path, _)| path == SETTINGS_PATH) {
++            entry.1 = next;
++        }
++    }
++
++    fn put_write_password_info(&mut self, info: Option<&str>) {
++        let current = self.settings_xml().unwrap_or(SETTINGS_XML).to_string();
++        let next = rewrite_settings(&current, info).into_bytes();
++        let entries = &mut self.document.hwpx_aux_entries;
++        match entries.iter_mut().find(|(path, _)| path == SETTINGS_PATH) {
++            Some(entry) => entry.1 = next,
++            None => entries.push((SETTINGS_PATH.to_string(), next)),
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const HANCOM_SETTINGS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes" ?><ha:HWPApplicationSetting xmlns:ha="http://www.hancom.co.kr/hwpml/2011/app" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0"><ha:CaretPosition listIDRef="0" paraIDRef="0" pos="48"/><config:config-item-set name="ModifyPasswordInfo"><config:config-item name="algorithm-name" type="string">PBKDF2</config:config-item><config:config-item name="salt" type="base64Binary">yf7l28ivJyyFvzXwVSnUXQ==</config:config-item><config:config-item name="iteration-count" type="int">1024</config:config-item><config:config-item name="hash" type="base64Binary">e9B4ITXxd7/5weCoSY4BTg==</config:config-item></config:config-item-set></ha:HWPApplicationSetting>"#;
++
++    fn core_with_settings(xml: &str) -> DocumentCore {
++        let mut core = DocumentCore::new_empty();
++        core.document.hwpx_aux_entries.push((SETTINGS_PATH.into(), xml.as_bytes().to_vec()));
++        core
++    }
++
++    #[test]
++    fn hancom_write_password_verifies() {
++        let core = core_with_settings(HANCOM_SETTINGS);
++        assert!(core.has_write_password_native());
++        assert!(core.check_write_password_native("fxwrite1"));
++        assert!(!core.check_write_password_native("fxwrite2"));
++        assert!(!core.check_write_password_native(""));
++    }
++
++    #[test]
++    fn set_change_and_remove_keep_other_settings() {
++        let mut core = core_with_settings(HANCOM_SETTINGS);
++        core.set_write_password_native(Some("새암호12")).unwrap();
++        let xml = core.settings_xml().unwrap().to_string();
++        assert_eq!(xml.matches(SET_NAME).count(), 1, "정보는 하나만: {xml}");
++        assert!(xml.contains("<ha:CaretPosition listIDRef=\"0\" paraIDRef=\"0\" pos=\"48\"/>"));
++        assert!(core.check_write_password_native("새암호12"));
++        assert!(!core.check_write_password_native("fxwrite1"));
++        core.set_write_password_native(None).unwrap();
++        assert!(!core.has_write_password_native());
++        assert!(core.check_write_password_native("아무것"));
++        assert!(core.settings_xml().unwrap().contains("CaretPosition"));
++    }
++
++    #[test]
++    fn write_password_survives_hwpx_save_and_reopen_with_open_password() {
++        let mut core = DocumentCore::new_empty();
++        core.set_write_password_native(Some("fxwrite1")).unwrap();
++        let plain = DocumentCore::from_bytes(&core.export_hwpx_native().unwrap()).unwrap();
++        assert!(plain.has_write_password_native());
++        assert!(plain.check_write_password_native("fxwrite1"));
++        let locked = core.export_hwpx_native_with_password(b"fxopen1").unwrap();
++        let reopened = DocumentCore::from_bytes_with_password(&locked, b"fxopen1").unwrap();
++        assert!(reopened.check_write_password_native("fxwrite1"));
++        assert!(!reopened.check_write_password_native("fxopen1"));
++    }
++
++    #[test]
++    fn set_without_settings_uses_template() {
++        let mut core = DocumentCore::new_empty();
++        assert!(!core.has_write_password_native());
++        core.set_write_password_native(Some("abcde")).unwrap();
++        let xml = core.settings_xml().unwrap();
++        assert!(xml.starts_with("<?xml") && xml.ends_with("</ha:HWPApplicationSetting>"), "{xml}");
++        assert!(xml.contains("xmlns:config="));
++        assert!(core.check_write_password_native("abcde"));
++    }
++
++    #[test]
++    fn write_password_info_restores_previous_hash() {
++        let mut core = core_with_settings(HANCOM_SETTINGS);
++        let before = core.write_password_info_native();
++        core.set_write_password_native(Some("newpass1")).unwrap();
++        assert!(!core.check_write_password_native("fxwrite1"));
++        core.set_write_password_info_native(before.as_deref()).unwrap();
++        assert!(core.check_write_password_native("fxwrite1") && !core.check_write_password_native("newpass1"));
++        assert!(core.settings_xml().unwrap().contains("yf7l28ivJyyFvzXwVSnUXQ=="), "salt도 원래 값");
++
++        let mut plain = DocumentCore::new_empty();
++        assert_eq!(plain.write_password_info_native(), None);
++        plain.set_write_password_native(Some("newpass1")).unwrap();
++        plain.set_write_password_info_native(None).unwrap();
++        assert!(!plain.has_write_password_native());
++        assert!(plain.set_write_password_info_native(Some("<x/>")).is_err());
++    }
++
++    const DISTRIBUTE_SETTINGS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes" ?><ha:HWPApplicationSetting xmlns:ha="http://www.hancom.co.kr/hwpml/2011/app" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0"><ha:CaretPosition listIDRef="0" paraIDRef="0" pos="16"/><config:config-item-set name="DistributeInfo"><config:config-item name="hash-algorithm" type="string">SHA1</config:config-item><config:config-item name="hash" type="base64Binary">yw9XIGd70nbr8SZ4Qmohd2WoJH0=</config:config-item><config:config-item name="noCopy" type="boolean">true</config:config-item><config:config-item name="noPrint" type="boolean">true</config:config-item></config:config-item-set></ha:HWPApplicationSetting>"#;
++
++    #[test]
++    fn distribution_hwpx_opens_and_saves_as_plain_document() {
++        use std::io::{Cursor, Read, Write};
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "배포 본문").unwrap();
++        core.document.hwpx_aux_entries.retain(|(path, _)| path != SETTINGS_PATH);
++        core.document.hwpx_aux_entries.push((SETTINGS_PATH.into(), DISTRIBUTE_SETTINGS.as_bytes().to_vec()));
++        let locked = core.export_hwpx_native_with_password(crate::parser::hwpx::HWPX_DISTRIBUTION_PASSWORD).unwrap();
++        let mark = |bytes: &[u8], on: bool| -> Vec<u8> {
++            let mut src = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
++            let mut out = Cursor::new(Vec::new());
++            {
++                let mut zip = zip::ZipWriter::new(&mut out);
++                for i in 0..src.len() {
++                    let mut file = src.by_index(i).unwrap();
++                    let name = file.name().expect("ZIP 엔트리 이름").to_string();
++                    let mut data = Vec::new();
++                    file.read_to_end(&mut data).unwrap();
++                    if on && name == "Contents/content.hpf" {
++                        data = String::from_utf8(data).unwrap().replacen("<opf:package ", "<opf:package hpf:distribution=\"1\" ", 1).into_bytes();
++                    }
++                    zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
++                    zip.write_all(&data).unwrap();
++                }
++                zip.finish().unwrap();
++            }
++            out.into_inner()
++        };
++        assert!(DocumentCore::from_bytes(&mark(&locked, false)).is_err(), "배포 표시 없는 암호 문서");
++        let mut opened = DocumentCore::from_bytes(&mark(&locked, true)).unwrap();
++        assert!(opened.document.header.distribution);
++        assert!(opened.settings_xml().unwrap().contains("DistributeInfo"));
++        assert!(opened.convert_to_editable_native().unwrap().contains("\"converted\":true"));
++        let saved = opened.export_hwpx_native().unwrap();
++        let entry = |name: &str| {
++            let mut text = String::new();
++            zip::ZipArchive::new(Cursor::new(&saved)).unwrap().by_name(name).unwrap().read_to_string(&mut text).unwrap();
++            text
++        };
++        assert!(!entry("META-INF/manifest.xml").contains("encryption-data"));
++        assert!(!entry("Contents/content.hpf").contains("distribution"));
++        let settings = entry(SETTINGS_PATH);
++        assert!(!settings.contains("DistributeInfo") && settings.contains("CaretPosition"), "{settings}");
++        assert!(entry("Contents/section0.xml").contains("배포 본문"));
++        assert!(!DocumentCore::from_bytes(&saved).unwrap().document.header.distribution);
++    }
++}
+diff --git a/src/parser/hwpx/crypto.rs b/src/parser/hwpx/crypto.rs
+index b1e7e79e..af8fee1f 100644
+--- a/src/parser/hwpx/crypto.rs
++++ b/src/parser/hwpx/crypto.rs
+@@ -26,6 +26,12 @@ fn map_error(error: PasswordCryptoError) -> HwpxError {
+     }
+ }
+ 
++pub(crate) const HWPX_DISTRIBUTION_PASSWORD: &[u8] = b"\"Yang WangSunv!!\"";
++
++pub(super) fn decrypt_distribution_package(data: &[u8]) -> Result<Option<Vec<u8>>, HwpxError> {
++    decrypt_hwpx_package(data, HWPX_DISTRIBUTION_PASSWORD)
++}
++
+ /// 암호 HWPX만 메모리의 평문 ZIP으로 바꾼다. 평문 HWPX이면 `None`을 반환한다.
+ pub(super) fn decrypt_hwpx_package(
+     data: &[u8],
+diff --git a/src/parser/hwpx/mod.rs b/src/parser/hwpx/mod.rs
+index 2da12581..996ad763 100644
+--- a/src/parser/hwpx/mod.rs
++++ b/src/parser/hwpx/mod.rs
+@@ -13,6 +13,8 @@
+ pub mod content;
+ mod contract_streams;
+ mod crypto;
++#[cfg(test)]
++pub(crate) use crypto::HWPX_DISTRIBUTION_PASSWORD;
+ pub mod header;
+ pub mod reader;
+ pub mod section;
+@@ -450,6 +452,8 @@ fn parse_settings_print_method(xml: &str) -> Option<u32> {
+     xml[close..end].trim().parse().ok()
+ }
+ 
++const DISTRIBUTION_MARK: &[u8] = b"hpf:distribution=\"1\"";
++
+ pub fn parse_hwpx(data: &[u8]) -> Result<Document, HwpxError> {
+     parse_hwpx_with_reservation(data, None)
+ }
+@@ -468,6 +472,16 @@ pub(crate) fn parse_hwpx_with_reservation(
+     match reader.read_xml_bytes_limited("META-INF/manifest.xml", reader::MAX_XML_SIZE) {
+         Ok(manifest) => {
+             if let Some(detail) = detect_odf_encryption(&manifest) {
++                let distribution = reader
++                    .read_xml_bytes_limited("Contents/content.hpf", reader::MAX_XML_SIZE)
++                    .is_ok_and(|hpf| hpf.windows(DISTRIBUTION_MARK.len()).any(|w| w == DISTRIBUTION_MARK));
++                if distribution {
++                    if let Ok(Some(plain)) = crypto::decrypt_distribution_package(data) {
++                        let mut doc = parse_hwpx(&plain)?;
++                        doc.header.distribution = true;
++                        return Ok(doc);
++                    }
++                }
+                 return Err(HwpxError::Encrypted(detail));
+             }
+         }
+@@ -1031,6 +1045,32 @@ pub(crate) fn physical_para_margin_units_from_version(xml: &str) -> bool {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn hancom_distribution_settings_decrypts_with_distribution_key() {
++        use base64::Engine as _;
++        use std::io::{Cursor, Read, Write};
++        const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes" ?><odf:manifest xmlns:odf="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><odf:file-entry full-path="settings.xml" media-type="text/xml" size="681"><odf:encryption-data checksum-type="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0#sha256-1k" checksum="RRWmuoACL/U+2O5dZyntJ9SfGvDTGZs1k3lealnf6iU="><odf:algorithm algorithm-name="http://www.w3.org/2001/04/xmlenc#aes256-cbc" initialisation-vector="zp1Lh8pL3JLJyVE0bqJAmQ=="/><odf:key-derivation key-derivation-name="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0#pbkdf2" key-size="32" iteration-count="1024" salt="zp1Lh8pL3JLJyVE0bqJAmQ=="/><odf:start-key-generation start-key-generation-name="http://www.w3.org/2000/09/xmldsig#sha256" key-size="32"/></odf:encryption-data></odf:file-entry></odf:manifest>"#;
++        const SETTINGS: &str = "9aYvfsdAF5xBTZycPtDOTgEJlOds7aGqX0lrgoVCYwM8+jvMVVjox8OgYb4rf+TkzzWOHJiApdQOrUzbd200zdVdoAFKm01OBHQC58c74FPWxOLkpV/PiDP/kdtHQ0Ya0MMcJU308aqTp+J+3c5XL9HAmRijLCNavGrfX1RrIeZVbmObWcVryG+zTkvD0pl0hEFaOpL4uk6O0qXxiRyE/Gsy120pxEpBe7yiIrAlPSnfPxAfjzDM/JcEPY56rEa2KPjqFWcX9HhfIozflCqrHPbgssBOXYS+BpKd7Ub78V0j7eQmzfDUIJmkz9emUig22PLuB1XFxXmuVPyC6k54oAnH8P42u+KSHhEFIR0InQCmy+tQOmBqrQimDsMSerhtqP3jpDRajJLq/RERNpzr96DBb76l7gm7QcGuQ6d5DpuKCVEWHLYGf9ARwRxA57Np";
++        let mut out = Cursor::new(Vec::new());
++        {
++            let mut zip = zip::ZipWriter::new(&mut out);
++            let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
++            zip.start_file("META-INF/manifest.xml", opts).unwrap();
++            zip.write_all(MANIFEST.as_bytes()).unwrap();
++            zip.start_file("settings.xml", opts).unwrap();
++            zip.write_all(&base64::engine::general_purpose::STANDARD.decode(SETTINGS).unwrap()).unwrap();
++            zip.finish().unwrap();
++        }
++        let data = out.into_inner();
++        let plain = crypto::decrypt_distribution_package(&data).unwrap().expect("암호 패키지");
++        let mut settings = String::new();
++        zip::ZipArchive::new(Cursor::new(plain)).unwrap().by_name("settings.xml").unwrap().read_to_string(&mut settings).unwrap();
++        assert!(settings.contains(r#"name="DistributeInfo""#), "{settings}");
++        assert!(settings.contains(r#"name="hash" type="base64Binary">yw9XIGd70nbr8SZ4Qmohd2WoJH0=<"#));
++        assert!(settings.contains(r#"name="noCopy" type="boolean">true<"#) && settings.contains(r#"name="noPrint" type="boolean">true<"#));
++        assert!(crypto::decrypt_hwpx_package(&data, b"fxdist1").is_err());
++    }
++
+     #[test]
+     fn test_parse_hwpx_invalid_data() {
+         let result = parse_hwpx(&[0u8; 10]);
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index 854263d1..9d5338ed 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -8302,6 +8302,41 @@ impl HwpDocument {
+             .map_err(|e| e.into())
+     }
+ 
++    #[wasm_bindgen(js_name = hasWritePassword)]
++    pub fn has_write_password(&self) -> bool {
++        self.has_write_password_native()
++    }
++
++    #[wasm_bindgen(js_name = checkWritePassword)]
++    pub fn check_write_password(&self, password: &str) -> bool {
++        self.check_write_password_native(password)
++    }
++
++    #[wasm_bindgen(js_name = setWritePassword)]
++    pub fn set_write_password(&mut self, password: Option<String>) -> Result<(), JsValue> {
++        self.set_write_password_native(password.as_deref()).map_err(|e| JsValue::from_str(&e))
++    }
++
++    #[wasm_bindgen(js_name = writePasswordInfo)]
++    pub fn write_password_info(&self) -> Option<String> {
++        self.write_password_info_native()
++    }
++
++    #[wasm_bindgen(js_name = setWritePasswordInfo)]
++    pub fn set_write_password_info(&mut self, info: Option<String>) -> Result<(), JsValue> {
++        self.set_write_password_info_native(info.as_deref()).map_err(|e| JsValue::from_str(&e))
++    }
++
++    #[wasm_bindgen(js_name = hasTrackChanges)]
++    pub fn has_track_changes(&self) -> bool {
++        self.has_track_changes_native()
++    }
++
++    #[wasm_bindgen(js_name = resolveAllTrackChanges)]
++    pub fn resolve_all_track_changes(&mut self, accept: bool) -> Result<String, JsValue> {
++        self.resolve_all_track_changes_native(accept).map_err(|e| e.into())
++    }
++
+     /// 비밀번호 HWPX 바이트 + 내용 손실 보고 (#4430).
+     #[wasm_bindgen(js_name = exportHwpxWithPasswordAndReport)]
+     pub fn export_hwpx_with_password_and_report_wasm(

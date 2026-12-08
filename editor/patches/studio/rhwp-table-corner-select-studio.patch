@@ -1,0 +1,76 @@
+diff --git a/rhwp-studio/src/engine/input-handler-mouse.ts b/rhwp-studio/src/engine/input-handler-mouse.ts
+index e810577e..0d6be7c4 100644
+--- a/rhwp-studio/src/engine/input-handler-mouse.ts
++++ b/rhwp-studio/src/engine/input-handler-mouse.ts
+@@ -10,6 +10,7 @@ import { computeLineEndpointRecord } from './object-drag-record';
+ import { emitHeaderFooterModeChanged } from './header-footer-mode';
+ import { cacheTableCellBboxes, ensureTableCellBboxCache } from './table-bbox-cache';
+ import { shouldStartPersistentTableResize } from './table-resize-updates';
++import { isPointNearCellsCorner } from './table-border-hit';
+ 
+ function protectedCellKey(hit: any): string | null {
+   if (!hit || hit.isTextBox) return null;
+@@ -834,6 +835,11 @@ export function onClick(this: any, e: MouseEvent): void {
+   // 표 경계선 클릭 → 리사이즈 드래그 시작
+   if (shouldStartPersistentTableResize(e.button, e.shiftKey) && this.tableResizeRenderer) {
+     const resizeHit = resolveTableResizeHit(this, pageIdx, pageX, pageY);
++    if (resizeHit && isPointNearCellsCorner(pageX, pageY, resizeHit.pageBboxes)) {
++      e.preventDefault();
++      selectTableObject.call(this, resizeHit.tableRef);
++      return;
++    }
+     const edge = resizeHit
+       ? this.tableResizeRenderer.hitTestBorder(pageX, pageY, resizeHit.pageBboxes)
+       : null;
+diff --git a/rhwp-studio/src/engine/table-border-hit.ts b/rhwp-studio/src/engine/table-border-hit.ts
+index 033cb4ff..ba8499bb 100644
+--- a/rhwp-studio/src/engine/table-border-hit.ts
++++ b/rhwp-studio/src/engine/table-border-hit.ts
+@@ -21,3 +21,22 @@ export function isPointNearBoxBorder(
+   return (nearLeft && inVertRange) || (nearRight && inVertRange) ||
+          (nearTop && inHorzRange) || (nearBottom && inHorzRange);
+ }
++
++export function isPointNearCellsCorner(
++  pageX: number,
++  pageY: number,
++  cells: readonly { x: number; y: number; w: number; h: number }[],
++  tolerance = 6,
++): boolean {
++  if (cells.length === 0) return false;
++  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
++  for (const c of cells) {
++    minX = Math.min(minX, c.x);
++    minY = Math.min(minY, c.y);
++    maxX = Math.max(maxX, c.x + c.w);
++    maxY = Math.max(maxY, c.y + c.h);
++  }
++  const nearX = Math.abs(pageX - minX) <= tolerance || Math.abs(pageX - maxX) <= tolerance;
++  const nearY = Math.abs(pageY - minY) <= tolerance || Math.abs(pageY - maxY) <= tolerance;
++  return nearX && nearY;
++}
+diff --git a/rhwp-studio/tests/table-corner-select.test.ts b/rhwp-studio/tests/table-corner-select.test.ts
+new file mode 100644
+index 00000000..b5047f6e
+--- /dev/null
++++ b/rhwp-studio/tests/table-corner-select.test.ts
+@@ -0,0 +1,19 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++
++import { isPointNearCellsCorner } from '../src/engine/table-border-hit.ts';
++
++const cells = [{ x: 10, y: 10, w: 100, h: 20 }, { x: 110, y: 10, w: 100, h: 20 }];
++
++test('네 꼭짓점 근처만 참', () => {
++  for (const [x, y] of [[10, 10], [210, 10], [10, 30], [210, 30], [14, 6], [205, 35]]) {
++    assert.equal(isPointNearCellsCorner(x, y, cells), true, `${x},${y}`);
++  }
++});
++
++test('테두리 한가운데·안쪽 칸 경계·칸 안은 거짓(크기 조절·편집 유지)', () => {
++  for (const [x, y] of [[110, 10], [10, 20], [110, 20], [60, 20], [17, 10]]) {
++    assert.equal(isPointNearCellsCorner(x, y, cells), false, `${x},${y}`);
++  }
++  assert.equal(isPointNearCellsCorner(10, 10, []), false);
++});

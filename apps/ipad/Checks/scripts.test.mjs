@@ -1,0 +1,228 @@
+// host-adapter.js·studio-hooks.js 점검(가짜 window로 실행). 실행: node --test hwp-ipad/Checks
+import test from 'node:test';
+import assert from 'node:assert';
+import fs from 'node:fs';
+import vm from 'node:vm';
+
+const read = (name) => fs.readFileSync(new URL(`../HwpEditor/${name}`, import.meta.url), 'utf8');
+
+function adapterWindow({ noNativeBase64 = false } = {}) {
+  const posted = [];
+  const U8 = class extends Uint8Array {};
+  if (noNativeBase64) {
+    U8.fromBase64 = undefined;
+    U8.prototype.toBase64 = undefined;
+  }
+  const win = { posted, webkit: { messageHandlers: { hwp: { postMessage: (m) => posted.push(m) } } }, addEventListener() {} };
+  win.top = win;
+  const ctx = vm.createContext({ window: win, Uint8Array: U8, atob, btoa, String, Boolean, Error });
+  vm.runInContext(read('host-adapter.js'), ctx);
+  return win;
+}
+
+for (const noNativeBase64 of [false, true]) {
+  test(`문서는 콜백 등록 전에 와도 대기했다가 전달된다(base64 대체 경로: ${noNativeBase64})`, async () => {
+    const win = adapterWindow({ noNativeBase64 });
+    const bytes = Uint8Array.from({ length: 70000 }, (_, i) => i % 251);
+    const ack = win.hwpHost.__deliver('a.hwp', Buffer.from(bytes).toString('base64'));
+    const got = [];
+    win.hwpHost.onLoadFile((name, b) => { got.push([name, Buffer.from(b)]); });
+    assert.strictEqual(JSON.stringify(await ack), '{"ok":true}');
+    assert.deepStrictEqual(got.map((g) => g[0]), ['a.hwp']);
+    assert.ok(got[0][1].equals(Buffer.from(bytes)));
+    assert.strictEqual(JSON.stringify(win.posted), JSON.stringify([{ type: 'ready' }])); // vm 컨텍스트 객체라 JSON으로 비교
+
+    win.__hwpStudio = { exportHwpx: async () => bytes, exportHwp: async () => new Uint8Array() };
+    assert.strictEqual(await win.hwpHost.__exportRaw('hwpx'), Buffer.from(bytes).toString('base64'));
+    await assert.rejects(win.hwpHost.__exportRaw('hwp'), /비어 있음/); // 0바이트는 저장하지 않는다
+  });
+}
+
+test('열기 ACK는 실제 열기가 끝난 뒤에 오고, 취소·실패를 구별해 돌려준다', async () => {
+  const win = adapterWindow();
+  const pending = [];
+  win.hwpHost.onLoadFile((name) => new Promise((resolve, reject) => pending.push({ name, resolve, reject })));
+  const b64 = Buffer.from('x').toString('base64');
+  let done = false;
+  const ok = win.hwpHost.__deliver('a.hwp', b64).then((r) => { done = true; return r; });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.strictEqual(done, false); // Studio가 아직 여는 중
+  pending[0].resolve();
+  assert.strictEqual(JSON.stringify(await ok), '{"ok":true}');
+
+  const cancel = win.hwpHost.__deliver('b.hwp', b64);
+  const broken = win.hwpHost.__deliver('c.hwp', b64);
+  await new Promise((r) => setTimeout(r, 10));
+  pending[1].reject(new Error('문서 열기가 취소되었습니다.'));
+  pending[2].reject(new Error('HWP 파일 손상'));
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(await cancel)), { ok: false, cancelled: true, message: '문서 열기가 취소되었습니다.' });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(await broken)), { ok: false, cancelled: false, message: 'HWP 파일 손상' });
+});
+
+test('준비 전에 연속으로 온 문서는 도착 순서대로 각각 결과를 돌려준다', async () => {
+  const win = adapterWindow();
+  const b64 = Buffer.from('x').toString('base64');
+  const acks = ['a.hwp', 'b.hwp'].map((n) => win.hwpHost.__deliver(n, b64));
+  const order = [];
+  win.hwpHost.onLoadFile(async (name) => { order.push(name); if (name === 'a.hwp') throw new Error('손상'); });
+  const results = await Promise.all(acks);
+  assert.strictEqual(order.join(), 'a.hwp,b.hwp');
+  assert.strictEqual(JSON.stringify(results.map((r) => r.ok)), '[false,true]');
+});
+
+test('최상위 프레임이 아니면(하위 프레임) 어댑터를 만들지 않는다', () => {
+  const win = { webkit: { messageHandlers: { hwp: { postMessage() {} } } }, addEventListener() {}, top: {} };
+  vm.runInContext(read('host-adapter.js'), vm.createContext({ window: win }));
+  assert.strictEqual(win.hwpHost, undefined);
+});
+
+function hooksWindow(pathname, { diagText = false } = {}) {
+  const posted = [];
+  const listeners = [];
+  class HTMLInputElement { constructor(type) { this.type = type; this.clicked = 0; } click() { this.clicked++; } }
+  const win = {
+    webkit: { messageHandlers: { hwp: { postMessage: (m) => posted.push(m) } } },
+    addEventListener: (type, fn, capture) => listeners.push({ type, fn, capture }),
+    print: () => 'native-print',
+  };
+  if (diagText) win.__hwpDiagText = true; // 네이티브가 -HWPDiagText 실행에서만 먼저 주입한다
+  const document = { title: '보고서', documentElement: { outerHTML: '<html><body><div class="page"><svg></svg></div></body></html>' } };
+  const ctx = { window: win, document, location: { pathname }, HTMLInputElement, requestAnimationFrame: () => 0, performance: { now: () => 0 } };
+  vm.runInContext(read('studio-hooks.js'), vm.createContext(ctx));
+  // 실제 브라우저처럼 캡처 단계 처리기 다음에 버블 단계 처리기를 부른다.
+  const dispatch = (e) => {
+    for (const capture of [true, undefined]) {
+      for (const l of listeners) if (l.type === e.type && l.capture === capture) l.fn(e);
+    }
+  };
+  return { win, posted, listeners, HTMLInputElement, dispatch };
+}
+
+const typing = (i) => ({ type: ['keydown', 'beforeinput', 'input', 'keyup'][i % 4], key: '가', data: `비밀${i}`, inputType: 'insertText',
+  target: { textContent: `문서 본문 ${i}` }, defaultPrevented: i % 3 === 0, metaKey: false, altKey: false, ctrlKey: false,
+  timeStamp: 0, preventDefault() {}, stopImmediatePropagation() {} });
+
+test('평소에는 입력 원문(key·data·입력 요소 글자)을 기록하지 않는다', () => {
+  const { win, dispatch } = hooksWindow('/studio/index.html');
+  for (let i = 0; i < 1000; i++) dispatch(typing(i));
+  assert.strictEqual(win.__hwpInputEvents, undefined);
+  assert.ok(!JSON.stringify(win.__hwpInputLatency).includes('비밀')); // 수치 지연 계측은 남는다
+});
+
+test('진단 시험(-HWPDiagText)에서도 캡처·버블 단계를 합쳐 최근 120건만 순서대로 둔다', () => {
+  const { win, dispatch } = hooksWindow('/studio/index.html', { diagText: true });
+  for (let i = 0; i < 10000; i++) dispatch(typing(i));
+  const events = win.__hwpInputEvents;
+  assert.ok(events.length <= 120, `${events.length}건`);
+  assert.strictEqual(events.slice(-2).map((e) => e[0]).join(), 'keyup,keyup:prevented'); // 마지막 9999번(막힌 keyup)
+  assert.strictEqual(events.at(-2)[3], '비밀9999');
+  const kept = [...events].filter((e) => !e[0].endsWith(':prevented')).map((e) => Number(e[3].slice(2)));
+  assert.deepStrictEqual(kept, [...kept].sort((a, b) => a - b)); // 최근 순서 유지
+});
+
+test('Studio 프레임: 파일 입력·단축키(물리 키 기준)·인쇄를 네이티브로 보낸다', () => {
+  const { win, posted, listeners, HTMLInputElement } = hooksWindow('/studio/index.html');
+  const file = new HTMLInputElement('file');
+  file.id = 'file-input'; // Studio의 문서 열기 입력만 네이티브 선택기로 간다
+  const otherFile = new HTMLInputElement('file'); // 상용구 가져오기 등은 기본 선택기
+  const text = new HTMLInputElement('text');
+  file.click();
+  otherFile.click();
+  text.click();
+  assert.strictEqual(file.clicked, 0);
+  assert.strictEqual(otherFile.clicked, 1);
+  assert.strictEqual(text.clicked, 1);
+  win.print();
+
+  const keydown = listeners.find((l) => l.type === 'keydown');
+  assert.ok(keydown && keydown.capture === true);
+  const press = (code, extra = {}) => {
+    const e = { code, metaKey: true, altKey: false, ctrlKey: false, shiftKey: false, prevented: 0, ...extra,
+      preventDefault() { this.prevented++; }, stopImmediatePropagation() {} };
+    keydown.fn(e);
+    return e;
+  };
+  assert.strictEqual(press('KeyS', { key: 'ㄴ' }).prevented, 1); // 한글 자판에서도 물리 키로 판별
+  assert.strictEqual(press('KeyS', { shiftKey: true }).prevented, 0); // ⌘⇧S는 셀 블록 합계
+  assert.strictEqual(press('KeyO').prevented, 0); // ⌘O는 문서 끼워 넣기
+  press('KeyV', { metaKey: false, altKey: true });
+  press('KeyO', { metaKey: false, altKey: true });
+  assert.strictEqual(press('KeyZ').prevented, 0); // 실행 취소는 Studio에 맡긴다
+  assert.strictEqual(press('KeyS', { metaKey: false }).prevented, 0);
+  assert.deepStrictEqual(posted.map((m) => m.action ?? m.type),
+    ['request-open', 'request-print', 'save', 'save-as', 'open']);
+});
+
+test('호스트 페이지에는 아무것도 바꾸지 않고, print.html은 인쇄만 바꾼다', () => {
+  const host = hooksWindow('/index.html');
+  assert.strictEqual(host.win.print(), 'native-print');
+  assert.strictEqual(host.listeners.length, 0);
+  const print = hooksWindow('/studio/print.html');
+  print.win.print();
+  // 인쇄 화면은 네이티브 PDF용으로 문서 HTML과 제목을 함께 보낸다(2026-11-10).
+  assert.strictEqual(JSON.stringify(print.posted),
+    JSON.stringify([{ type: 'request-print', html: '<html><body><div class="page"><svg></svg></div></body></html>', title: '보고서' }]));
+  assert.deepStrictEqual(print.listeners.map((l) => l.type), ['securitypolicyviolation']); // CSP 위반 기록만
+});
+
+test('Studio·인쇄 화면의 CSP 위반은 문서마다 20건까지 네이티브 오류로 보낸다', () => {
+  const { posted, dispatch } = hooksWindow('/studio/print.html');
+  for (let i = 0; i < 50; i++) dispatch({ type: 'securitypolicyviolation', effectiveDirective: 'script-src', blockedURI: 'inline' });
+  const logs = posted.filter((m) => m.type === 'log');
+  assert.strictEqual(logs.length, 20);
+  assert.strictEqual(logs[0].message, 'CSP script-src inline');
+});
+
+
+test('TEST-IPAD-RECENT: 기억한 파일만 네이티브 재열기로 넘기고 이름 목록 갱신을 반영한다', () => {
+  const win = adapterWindow();
+  assert.strictEqual(win.hwpHost.reopenRecent('missing.hwpx'), false);
+  assert.deepStrictEqual(win.posted, []);
+  win.hwpHost.__setRecentNames(['가상.hwpx', 'other.hwp']);
+  assert.strictEqual(win.hwpHost.reopenRecent('가상.hwpx'), true);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(win.posted)), [{ type: 'reopen-recent', name: '가상.hwpx' }]);
+  win.hwpHost.__setRecentNames(['other.hwp']);
+  assert.strictEqual(win.hwpHost.reopenRecent('가상.hwpx'), false);
+  assert.strictEqual(win.hwpHost.reopenRecent('other.hwp'), true);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(win.posted.at(-1))), { type: 'reopen-recent', name: 'other.hwp' });
+  win.hwpHost.__setRecentNames([]);
+  const count = win.posted.length;
+  assert.strictEqual(win.hwpHost.reopenRecent('other.hwp'), false);
+  assert.strictEqual(win.posted.length, count);
+});
+
+// ── 공유 host.js와 두 앱·Studio 패치 사이의 계약(docs/editor-refactor-design.md R4) ──
+// host.js는 DOM 없이 실행할 수 없어 소스 글자로 확인한다. 한쪽만 바뀌면 여기서 걸린다.
+const repoFile = (path) => fs.readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8');
+const hostJs = repoFile('packages/native-host/host.js');
+
+test('host.js가 쓰는 window.hwpHost 멤버를 macOS preload와 iPad 어댑터가 제공한다', () => {
+  const used = new Set([...hostJs.matchAll(/\bhost\.(\w+)/g)].map((m) => m[1]));
+  // typeof 확인이나 ?. 뒤에서만 부르는 멤버는 한쪽 앱에만 있어도 된다.
+  const optional = new Set([...hostJs.matchAll(/typeof host\.(\w+) === 'function'|\bhost\.(\w+)\?\./g)].map((m) => m[1] || m[2]));
+  const preload = repoFile('apps/macos/preload.cjs');
+  const mac = new Set([...preload.slice(preload.indexOf("exposeInMainWorld('hwpHost'"), preload.indexOf('// 인쇄·PDF 화면')).matchAll(/^ {4}(\w+): /gm)].map((m) => m[1]));
+  const ipad = new Set(Object.keys(adapterWindow().hwpHost));
+  assert.deepStrictEqual([...used].filter((n) => !optional.has(n)).sort(), ['onCommand', 'onLoadFile', 'setTitle']);
+  for (const name of used) {
+    if (optional.has(name)) assert.ok(mac.has(name) || ipad.has(name), `어느 앱도 제공하지 않음: ${name}. apps/macos/preload.cjs나 apps/ipad/HwpEditor/host-adapter.js에 넣는다`);
+    else assert.ok(mac.has(name) && ipad.has(name), `두 앱이 모두 제공해야 함: ${name}. apps/macos/preload.cjs와 apps/ipad/HwpEditor/host-adapter.js를 함께 맞춘다`);
+  }
+  // 앱이 내놓았는데 host.js가 쓰지 않는 멤버는 네이티브 전용(__ 접두사)이어야 한다.
+  for (const name of [...mac, ...ipad]) assert.ok(used.has(name) || name.startsWith('__'), `host.js가 쓰지 않음: ${name}`);
+});
+
+test('열기 취소 문구가 host.js와 iPad 어댑터에서 같고, 새 문서 취소 문구는 SDK 패치에 있다', () => {
+  const literal = (source, name) => source.match(new RegExp(`const ${name} = '([^']+)'`))[1];
+  assert.strictEqual(literal(read('host-adapter.js'), 'OPEN_CANCELLED'), literal(hostJs, 'OPEN_CANCELLED'));
+  assert.ok(repoFile('editor/patches/sdk/rhwp-docwork-sdk.patch').includes(literal(hostJs, 'NEW_CANCELLED')));
+});
+
+test('host.js가 부르는 docwork 전용 Studio API는 Studio 패치가 추가한 것이다', () => {
+  const lock = JSON.parse(repoFile('editor/upstream.lock.json'));
+  const added = lock.studioPatches.map((name) => repoFile(`editor/patches/${name}`)).join('\n').split('\n').filter((line) => line.startsWith('+')).join('\n');
+  const calls = [...hostJs.matchAll(/rhwpStudio\??\.(?:\w+\??\.)?(\w+)\(|\bapi\.(\w+)\(/g)].map((m) => m[1] || m[2]);
+  // setProvider(글꼴 공급자)는 rhwp 원본 API라 패치에 없다.
+  assert.deepStrictEqual([...new Set(calls)].sort(), ['notifySaved', 'setDiagnostics', 'setDropHandler', 'setHandler', 'setProvider', 'setReopener', 'setWriter']);
+  for (const name of calls) if (name !== 'setProvider') assert.match(added, new RegExp(`\\b${name}\\b`), name);
+});

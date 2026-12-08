@@ -1,0 +1,1312 @@
+diff --git a/src/document_core/commands/font_replace.rs b/src/document_core/commands/font_replace.rs
+index 90047eb7..65c66b84 100644
+--- a/src/document_core/commands/font_replace.rs
++++ b/src/document_core/commands/font_replace.rs
+@@ -26,7 +26,7 @@ impl DocumentCore {
+         for &(lang, idx) in &targets {
+             let font = &mut doc_info.font_faces[lang][idx];
+             font.name = to.to_string();
+-            font.alt_type = crate::model::style::Font::new_face_alt_type(to, 0);
++            font.alt_type = crate::model::style::Font::new_face_alt_type(to, lang, 0);
+             // 옛 글꼴의 레코드 원본·대체 이름·PANOSE·내장 글꼴은 새 이름과 맞지 않는다.
+             font.raw_data = None;
+             font.alt_name = None;
+@@ -70,4 +70,45 @@ mod tests {
+             assert_eq!(used(&back, "옛글꼴"), 0);
+         }
+     }
++
++    #[test]
++    fn new_hft_faces_take_hancom_slot_types_and_survive_save() {
++        use crate::model::style::CharShape;
++        use crate::renderer::{layout::{compute_char_positions, resolved_to_text_style}, style_resolver::resolve_styles};
++        let expected = [
++            ("휴먼명조", [2u8, 1, 1, 1, 1, 1, 1]),
++            ("가는한", [2, 2, 1, 1, 1, 1, 1]),
++            ("한양신명조", [2, 2, 2, 2, 2, 2, 1]),
++        ];
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        let before: Vec<Vec<u8>> =
++            core.document.doc_info.font_faces.iter().map(|l| l.iter().map(|f| f.alt_type).collect()).collect();
++        let ids: Vec<[u16; 7]> = expected.iter().map(|(name, _)| core.find_or_create_font_ids_native(name)).collect();
++        let types = |c: &DocumentCore, ids: &[u16; 7]| -> [u8; 7] {
++            std::array::from_fn(|lang| c.document.doc_info.font_faces[lang][ids[lang] as usize].alt_type)
++        };
++        for ((name, want), ids) in expected.iter().zip(&ids) {
++            assert_eq!(types(&core, ids), *want, "{name}");
++        }
++        for (lang, list) in before.iter().enumerate() {
++            for (i, t) in list.iter().enumerate() {
++                assert_eq!(core.document.doc_info.font_faces[lang][i].alt_type, *t, "기존 글꼴 {lang}/{i}");
++            }
++        }
++        for bytes in [core.export_hwp_native().unwrap(), core.export_hwpx_native().unwrap()] {
++            let back = DocumentCore::from_bytes(&bytes).unwrap();
++            for ((name, want), ids) in expected.iter().zip(&ids) {
++                assert_eq!(types(&back, ids), *want, "다시 연 {name}");
++            }
++        }
++        let mut di = core.document.doc_info.clone();
++        di.char_shapes = vec![CharShape { font_ids: ids[0], base_size: 1000, bold: true, ..Default::default() }];
++        let styles = resolve_styles(&di, 96.0);
++        let hu = |c: char, lang: usize| {
++            (compute_char_positions(&c.to_string(), &resolved_to_text_style(&styles, 0, lang))[1] * 75.0).round() as i32
++        };
++        assert_eq!(hu('f', 1), 376);
++        assert_eq!(hu('漢', 2), 1000);
++    }
+ }
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+index 841d3cf5..084e4e60 100644
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -1065,7 +1065,7 @@ impl DocumentCore {
+         let new_font = crate::model::style::Font {
+             raw_data: None,
+             name: name.to_string(),
+-            alt_type: crate::model::style::Font::new_face_alt_type(name, 0),
++            alt_type: crate::model::style::Font::new_face_alt_type(name, 0, 0),
+             is_embedded: false,
+             bin_item_id_ref: String::new(),
+             resolved_bin_data_id: None,
+@@ -1083,12 +1083,17 @@ impl DocumentCore {
+         }
+ 
+         let new_id = font_faces[0].len();
++        let mut same_type = true;
+         for lang in 0..7 {
+-            font_faces[lang].push(new_font.clone());
++            let alt_type = crate::model::style::Font::new_face_alt_type(name, lang, 0);
++            same_type &= alt_type == new_font.alt_type;
++            font_faces[lang].push(crate::model::style::Font { alt_type, ..new_font.clone() });
+         }
+ 
+         // raw_stream 보존: 7개 언어 카테고리에 FACE_NAME surgical insert
+-        if let Some(ref mut raw) = self.document.doc_info.raw_stream {
++        if !same_type {
++            self.document.doc_info.raw_stream_dirty = true;
++        } else if let Some(ref mut raw) = self.document.doc_info.raw_stream {
+             let face_data = crate::serializer::doc_info::serialize_face_name(&new_font);
+             let _ = crate::serializer::doc_info::surgical_insert_font_all_langs(raw, &face_data);
+         }
+@@ -1113,7 +1118,7 @@ impl DocumentCore {
+                     list.push(crate::model::style::Font {
+                         raw_data: None,
+                         name: name.to_string(),
+-                        alt_type: crate::model::style::Font::new_face_alt_type(name, 0),
++                        alt_type: crate::model::style::Font::new_face_alt_type(name, lang, 0),
+                         is_embedded: false,
+                         bin_item_id_ref: String::new(),
+                         resolved_bin_data_id: None,
+@@ -1156,7 +1161,7 @@ impl DocumentCore {
+         let new_font = crate::model::style::Font {
+             raw_data: None,
+             name: name.to_string(),
+-            alt_type: crate::model::style::Font::new_face_alt_type(name, 0),
++            alt_type: crate::model::style::Font::new_face_alt_type(name, lang, 0),
+             is_embedded: false,
+             bin_item_id_ref: String::new(),
+             resolved_bin_data_id: None,
+diff --git a/src/document_core/commands/html_import/inline_content.rs b/src/document_core/commands/html_import/inline_content.rs
+index 7156a2b8..0ffa876b 100644
+--- a/src/document_core/commands/html_import/inline_content.rs
++++ b/src/document_core/commands/html_import/inline_content.rs
+@@ -568,7 +568,7 @@ impl DocumentCore {
+                     }
+                     slot.push(crate::model::style::Font {
+                         name: trimmed.to_string(),
+-                        alt_type: crate::model::style::Font::new_face_alt_type(trimmed, 1),
++                        alt_type: crate::model::style::Font::new_face_alt_type(trimmed, lang_idx, 1),
+                         ..Default::default()
+                     });
+                     slot.len() - 1
+diff --git a/src/document_core/queries/font_decision.rs b/src/document_core/queries/font_decision.rs
+index 416564e2..1aa81b84 100644
+--- a/src/document_core/queries/font_decision.rs
++++ b/src/document_core/queries/font_decision.rs
+@@ -1105,6 +1105,7 @@ impl DocumentCore {
+                     base_advance_hwpunit: Some(px_to_hwpunit(width.base_width_px, self.dpi)),
+                     transforms: transform_steps(run, ch, width),
+                     final_advance_hwpunit: Some(px_to_hwpunit(width.final_width_px, self.dpi)),
++                    hancom_batang_paint: width.hancom_batang_paint(),
+                 };
+                 let source_offset = source_character.map(|(offset, _)| offset);
+                 let requested_document_face = font_decision
+diff --git a/src/model/style.rs b/src/model/style.rs
+index d61e5965..272eb8c5 100644
+--- a/src/model/style.rs
++++ b/src/model/style.rs
+@@ -124,13 +124,29 @@ const HFT_FACE_NAMES: &[&str] = &[
+     "휴먼가는샘체", "휴먼가는팸체", "휴먼고딕", "휴먼굵은샘체", "휴먼굵은팸체", "휴먼명조", "휴먼중간샘체", "휴먼중간팸체",
+ ];
+ 
++const HFT_FACE_SLOTS: &[(&str, u8)] = &[
++    ("#세명조", 0b0101011), ("#신명조", 0b0100111), ("#태고딕", 0b0101111), ("HCI Hollyhock", 0b0000010),
++    ("HCI Poppy", 0b0000010), ("HCI Tulip", 0b0000010), ("가는공한", 0b0000011), ("가는안상수체", 0b0000000),
++    ("가는한", 0b0000011), ("굵은공한", 0b0000011), ("굵은안상수체", 0b0000000), ("굵은한", 0b0000011),
++    ("명조", 0b0000000), ("문화쓰기", 0b0000001), ("산세리프", 0b0000010), ("샘물", 0b0000001),
++    ("시스템", 0b0100111), ("신명 견고딕", 0b0100111), ("신명 견명조", 0b0101111), ("신명 디나루", 0b0000011),
++    ("신명 세명조", 0b0000111), ("신명 신명조", 0b0001011), ("신명 중고딕", 0b0001111), ("신명 중명조", 0b0000111),
++    ("신명 태고딕", 0b0001111), ("신명 태그래픽", 0b0100011), ("신명 태명조", 0b0001111), ("옛한글", 0b0000001),
++    ("중간공한", 0b0000011), ("중간안상수체", 0b0000000), ("중간한", 0b0000011), ("타이프", 0b0000011),
++    ("필기", 0b0000011), ("한양견고딕", 0b0000011), ("한양견명조", 0b0000011), ("한양궁서", 0b0000000),
++    ("한양그래픽", 0b0000000), ("한양신명조", 0b0111111), ("한양중고딕", 0b0101011), ("휴먼가는샘체", 0b0000001),
++    ("휴먼가는팸체", 0b0000001), ("휴먼고딕", 0b0000001), ("휴먼굵은샘체", 0b0000001), ("휴먼굵은팸체", 0b0000001),
++    ("휴먼명조", 0b0000001), ("휴먼중간샘체", 0b0000001), ("휴먼중간팸체", 0b0000001),
++];
++
+ impl Font {
+-    /// 문서에 새로 등록하는 글꼴의 종류. 한/글 HFT 이름이면 HFT(2)로 저장해야 한/글이 HFT로 연다.
+-    pub fn new_face_alt_type(name: &str, other: u8) -> u8 {
+-        if HFT_FACE_NAMES.binary_search(&name).is_ok() {
+-            2
+-        } else {
+-            other
++    pub fn new_face_alt_type(name: &str, lang: usize, other: u8) -> u8 {
++        if HFT_FACE_NAMES.binary_search(&name).is_err() {
++            return other;
++        }
++        match HFT_FACE_SLOTS.binary_search_by(|(n, _)| n.cmp(&name)) {
++            Ok(i) if lang < 7 && HFT_FACE_SLOTS[i].1 & (1 << lang) == 0 => 1,
++            _ => 2,
+         }
+     }
+ }
+@@ -1388,10 +1404,17 @@ mod tests {
+     #[test]
+     fn new_hft_face_names_are_saved_as_hft() {
+         assert!(HFT_FACE_NAMES.windows(2).all(|w| w[0] < w[1]), "binary_search needs sorted unique names");
+-        assert_eq!(Font::new_face_alt_type("휴먼명조", 0), 2);
+-        assert_eq!(Font::new_face_alt_type("HCI Poppy", 1), 2);
+-        assert_eq!(Font::new_face_alt_type("휴먼옛체", 1), 1, "한컴 TTF로도 설치되는 이름");
+-        assert_eq!(Font::new_face_alt_type("함초롬바탕", 0), 0);
++        assert!(HFT_FACE_SLOTS.windows(2).all(|w| w[0].0 < w[1].0));
++        assert!(HFT_FACE_SLOTS.iter().all(|(n, _)| HFT_FACE_NAMES.binary_search(n).is_ok()));
++        let types = |name: &str| (0..7).map(|lang| Font::new_face_alt_type(name, lang, 0)).collect::<Vec<_>>();
++        assert_eq!(types("휴먼명조"), [2, 1, 1, 1, 1, 1, 1]);
++        assert_eq!(types("가는한"), [2, 2, 1, 1, 1, 1, 1]);
++        assert_eq!(types("한양신명조"), [2, 2, 2, 2, 2, 2, 1]);
++        assert_eq!(types("HCI Poppy"), [1, 2, 1, 1, 1, 1, 1]);
++        assert_eq!(types("가는안상수체"), [1; 7]);
++        assert_eq!(types("HCI Acacia"), [2; 7]);
++        assert_eq!(Font::new_face_alt_type("휴먼옛체", 1, 1), 1, "한컴 TTF로도 설치되는 이름");
++        assert_eq!(Font::new_face_alt_type("함초롬바탕", 0, 0), 0);
+     }
+ 
+     #[test]
+diff --git a/src/paint/json.rs b/src/paint/json.rs
+index b53c9a21..48f2f53f 100644
+--- a/src/paint/json.rs
++++ b/src/paint/json.rs
+@@ -768,6 +768,13 @@ impl PaintOp {
+                 }
+                 buf.push_str(",\"positions\":");
+                 write_text_positions(buf, run);
++                if display_text.is_none() {
++                    let chars = crate::renderer::layout::hancom_batang_paint_chars(&run.text, &run.style);
++                    if !chars.is_empty() {
++                        let list: Vec<String> = chars.iter().map(usize::to_string).collect();
++                        let _ = write!(buf, ",\"hancomBatangChars\":[{}]", list.join(","));
++                    }
++                }
+                 if let Some(display_text) = &display_text {
+                     buf.push_str(",\"displayPositions\":");
+                     if display_text.is_empty() {
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+index bc5d84f7..7b145c63 100755
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -821,6 +821,7 @@ fn try_tokenize_paragraph_with_regenerated_space_metric<
+                 // 저장된 사다리가 있는 문서는 그 값을 쓰므로 영향이 없고, 편집·붙여넣기처럼
+                 // 다시 조판하는 경우에만 달라진다.
+                 let start = i;
++                let mut absorbed_widths = vec![w];
+                 i = cluster_end;
+                 while i < text_len
+                     && is_line_start_forbidden(text_chars[i])
+@@ -842,10 +843,17 @@ fn try_tokenize_paragraph_with_regenerated_space_metric<
+                     };
+                     let follow_ts =
+                         metric_scope.try_style(styles, follow_style, follow_lang, i, storage)?;
+-                    w += reflow_scalar_width(text_chars[i], &follow_ts)
++                    let follow_w = reflow_scalar_width(text_chars[i], &follow_ts)
+                         + inline_width_px_at(inline_controls, i, styles);
++                    w += follow_w;
++                    absorbed_widths.push(follow_w);
+                     i += 1;
+                 }
++                let absorbed_widths = if absorbed_widths.len() > 1 {
++                    absorbed_widths
++                } else {
++                    vec![]
++                };
+                 storage.push(
+                     &mut tokens,
+                     BreakToken::Text {
+@@ -854,8 +862,8 @@ fn try_tokenize_paragraph_with_regenerated_space_metric<
+                         base_width: w,
+                         width: w,
+                         max_font_size: fs,
+-                        base_char_widths: vec![],
+-                        char_widths: vec![],
++                        base_char_widths: absorbed_widths.clone(),
++                        char_widths: absorbed_widths,
+                     },
+                 )?;
+                 continue;
+@@ -1557,6 +1565,11 @@ fn apply_paragraph_kerning_to_tokens(
+     Some(())
+ }
+ 
++#[inline]
++fn box_to_hwp(px: f64) -> i32 {
++    (px * 75.0 + 1e-6) as i32
++}
++
+ /// px를 HWPUNIT(i32)로 변환 (내림, DPI=96 기준: px * 75)
+ ///
+ /// [#7702] 정수 HWPUNIT 인 폭(예: 880 HU = 11.7333…px)이 부동소수 오차로 그 아래에
+@@ -1776,7 +1789,7 @@ fn fit_test_letter_spacing_trim_hwp(letter_spacing_px: &[f64], token_end_idx: us
+     }
+     letter_spacing_px
+         .get(token_end_idx - 1)
+-        .map(|spacing| to_hwp(*spacing))
++        .map(|spacing| (*spacing * 75.0).round() as i32)
+         .unwrap_or(0)
+ }
+ 
+@@ -1895,6 +1908,49 @@ impl FitWidthHwp {
+         Self(token_width_hwp - fit_test_letter_spacing_trim_hwp(letter_spacing_px, token_end_idx))
+     }
+ 
++    fn max_end(
++        token_width_hwp: i32,
++        char_widths_px: &[f64],
++        letter_spacing_px: &[f64],
++        start_idx: usize,
++        end_idx: usize,
++    ) -> Self {
++        if char_widths_px.len() != end_idx.saturating_sub(start_idx) || char_widths_px.is_empty() {
++            return Self::trimmed(token_width_hwp, letter_spacing_px, end_idx);
++        }
++        let mut pen = 0.0;
++        let mut right = f64::NEG_INFINITY;
++        for (offset, width) in char_widths_px.iter().enumerate() {
++            let spacing = letter_spacing_px.get(start_idx + offset).copied().unwrap_or(0.0);
++            right = right.max(pen + width - spacing);
++            pen += width;
++        }
++        Self(token_width_hwp - ((pen - right) * 75.0).round() as i32)
++    }
++
++    fn max_end_after_first(
++        token_width_hwp: i32,
++        char_widths_px: &[f64],
++        letter_spacing_px: &[f64],
++        start_idx: usize,
++        end_idx: usize,
++    ) -> Self {
++        if end_idx.saturating_sub(start_idx) <= 1 {
++            return Self(0);
++        }
++        if char_widths_px.len() != end_idx - start_idx {
++            return Self::max_end(token_width_hwp, char_widths_px, letter_spacing_px, start_idx, end_idx);
++        }
++        let mut pen = char_widths_px[0];
++        let mut right = f64::NEG_INFINITY;
++        for (offset, width) in char_widths_px.iter().enumerate().skip(1) {
++            let spacing = letter_spacing_px.get(start_idx + offset).copied().unwrap_or(0.0);
++            right = right.max(pen + width - spacing);
++            pen += width;
++        }
++        Self(token_width_hwp - ((pen - right) * 75.0).round() as i32)
++    }
++
+     /// 커닝 경계쌍 보정을 fit 판정 폭에 더한다 (#4439 커닝 세션과의 병합점).
+     /// 펜 전진 폭에는 더하지 않는다 — fit 판정 전용 축이다.
+     fn with_pair_adjustment(self, adjustment_hwp: i32) -> Self {
+@@ -2283,18 +2339,18 @@ fn fill_one_interval(
+     let eff_w = |first: bool| -> i32 {
+         if indent_px > 0.0 {
+             if first {
+-                to_hwp((available_width_px - indent_px).max(1.0))
++                box_to_hwp((available_width_px - indent_px).max(1.0))
+             } else {
+-                to_hwp(available_width_px)
++                box_to_hwp(available_width_px)
+             }
+         } else if indent_px < 0.0 {
+             if first {
+-                to_hwp(available_width_px)
++                box_to_hwp(available_width_px)
+             } else {
+-                to_hwp((available_width_px + indent_px).max(1.0))
++                box_to_hwp((available_width_px + indent_px).max(1.0))
+             }
+         } else {
+-            to_hwp(available_width_px)
++            box_to_hwp(available_width_px)
+         }
+     };
+ 
+@@ -2662,7 +2718,8 @@ fn fill_one_interval(
+                                 to_hwp(char_w_px)
+                             });
+                         let current_width = eff_w(cursor.is_first_line);
+-                        let candidate_base = cursor.lw + char_w;
++                        let candidate_base =
++                            cursor.lw + char_w - fit_test_letter_spacing_trim_hwp(letter_spacing_px, ci + 1);
+                         let candidate_width = if let Some(session) = kerning.as_deref_mut() {
+                             candidate_base
+                                 + to_hwp(
+@@ -2715,28 +2772,22 @@ fn fill_one_interval(
+ 
+                 let w_hwp = to_hwp(*base_width);
+                 let effective_width = eff_w(cursor.is_first_line);
+-                // 전진폭은 유지하며 일반 자동 줄 경계 비교에서만 후보의 끝 자간을 뺀다.
+-                // 작성된 줄바꿈 또는 문단 끝의 압축 자간은 전진폭으로 판정한다.
+-                // 음수 자간을 되돌리면 이미 상자 안에 담긴 마지막 글자만 다음 줄로
+-                // 밀리고 작성된 줄바꿈 앞에 빈약한 추가 줄이 생긴다. 실제 전진폭
+-                // 초과와 일반 자동 줄바꿈의 마지막 자간 판정은 그대로 검사한다.
+-                // 문단 끝 공백은 마지막 가시 글자의 압축 자간 계약을 바꾸지 않는다.
+-                // 공백의 실제 이월·보존은 Space 분기가 결정한다. 개체가 차지한 공백과
+-                // 탭은 건너뛰지 않아 뒤의 실제 배치 소유를 잃지 않는다.
+-                let at_written_line_end = tokens[ti + 1..]
+-                    .iter()
+-                    .find(|token| {
+-                        !matches!(token, BreakToken::Space { inline_width, .. } if *inline_width == 0.0)
+-                    })
+-                    .is_none_or(|token| matches!(token, BreakToken::LineBreak { .. }));
+-                let w_hwp_fit = if at_written_line_end
+-                    && fit_test_letter_spacing_trim_hwp(letter_spacing_px, *end_idx) < 0
+-                    && cursor.lw + w_hwp
+-                        <= effective_width + line_break_tolerance_hwp(effective_width)
+-                {
+-                    FitWidthHwp(w_hwp)
++                let w_hwp_fit = if *start_idx == cursor.line_start_idx {
++                    FitWidthHwp::max_end_after_first(
++                        w_hwp,
++                        base_char_widths,
++                        letter_spacing_px,
++                        *start_idx,
++                        *end_idx,
++                    )
+                 } else {
+-                    FitWidthHwp::trimmed(w_hwp, letter_spacing_px, *end_idx)
++                    FitWidthHwp::max_end(
++                        w_hwp,
++                        base_char_widths,
++                        letter_spacing_px,
++                        *start_idx,
++                        *end_idx,
++                    )
+                 };
+                 let pair_adjustment_hwp = if let Some(session) = kerning.as_deref_mut() {
+                     to_hwp(session.boundary_pair_adjustment(cursor.line_start_idx, *end_idx)?)
+@@ -2863,9 +2914,20 @@ fn fill_one_interval(
+                             // 이 자리만 `w_hwp` 를 넘겨, 같은 토큰이 한 반복 안에서 두 방식으로
+                             // 측정됐다 — 자간이 0 이 아닌 문단에서만 갈리므로 어떤 테스트도
+                             // 이 차이를 잡지 못했다. 펜은 여기서도 전체 폭을 그대로 전진한다.
++                            let recheck_fit = if *start_idx == cursor.line_start_idx {
++                                FitWidthHwp::max_end_after_first(
++                                    w_hwp,
++                                    base_char_widths,
++                                    letter_spacing_px,
++                                    *start_idx,
++                                    *end_idx,
++                                )
++                            } else {
++                                w_hwp_fit
++                            };
+                             if fits_physical_line(
+                                 cursor.lw,
+-                                w_hwp_fit.with_pair_adjustment(
++                                recheck_fit.with_pair_adjustment(
+                                     if let Some(session) = kerning.as_deref_mut() {
+                                         to_hwp(session.boundary_pair_adjustment(
+                                             cursor.line_start_idx,
+@@ -2961,18 +3023,18 @@ fn fill_lines_before_cursor(
+     let eff_w = |first: bool| -> i32 {
+         if indent_px > 0.0 {
+             if first {
+-                to_hwp((available_width_px - indent_px).max(1.0))
++                box_to_hwp((available_width_px - indent_px).max(1.0))
+             } else {
+-                to_hwp(available_width_px)
++                box_to_hwp(available_width_px)
+             }
+         } else if indent_px < 0.0 {
+             if first {
+-                to_hwp(available_width_px)
++                box_to_hwp(available_width_px)
+             } else {
+-                to_hwp((available_width_px + indent_px).max(1.0))
++                box_to_hwp((available_width_px + indent_px).max(1.0))
+             }
+         } else {
+-            to_hwp(available_width_px)
++            box_to_hwp(available_width_px)
+         }
+     };
+ 
+@@ -6558,7 +6620,9 @@ fn try_reflow_line_segs_impl<S: Storage>(
+     let frame_eligible = !split_stale_cell_reflow
+         && preserve_prefix_for_edit.is_none()
+         && !para.text.is_empty()
+-        && para.controls.is_empty();
++        && para.controls.iter().all(|control| {
++            matches!(control, Control::SectionDef(_) | Control::ColumnDef(_))
++        });
+     if frame_eligible {
+         // 편집 프레임과 렌더 프레임이 이제 같은 상자에서 나온다 — 종전엔 이쪽만
+         // `0..seg_width_hwp`(문단 기준, 미스냅)라 열 기준 렌더 프레임과 어긋났다.
+@@ -8512,6 +8576,35 @@ mod frame_reflow_tests {
+ 
+ #[cfg(test)]
+ mod utf16_offset_tests {
++
++    #[test]
++    fn fit_width_uses_rightmost_glyph_end_with_negative_spacing() {
++        let advances = [5.0, 2.0]; // b+s
++        let spacing = [-5.0, -1.0]; // s
++        let fit = FitWidthHwp::max_end(to_hwp(7.0), &advances, &spacing, 0, 2);
++        assert_eq!(fit, FitWidthHwp(750));
++        let fit = FitWidthHwp::max_end(to_hwp(14.0), &[7.0, 7.0], &[1.0, 1.0], 0, 2);
++        assert_eq!(fit, FitWidthHwp::trimmed(to_hwp(14.0), &[1.0, 1.0], 2));
++    }
++
++    #[test]
++    fn docwork_line_start_token_excludes_first_glyph_end() {
++        let widths = [968.0 / 75.0, 320.0 / 75.0];
++        let spacing = [-972.0 / 75.0, -320.0 / 75.0];
++        let fit = FitWidthHwp::max_end_after_first(1288, &widths, &spacing, 0, 2);
++        assert_eq!(fit.0, 1608);
++        assert_eq!(FitWidthHwp::max_end(1288, &widths, &spacing, 0, 2).0, 1940);
++        assert_eq!(FitWidthHwp::max_end_after_first(968, &[], &spacing, 0, 1).0, 0);
++    }
++
++    #[test]
++    fn grid_spacing_trim_keeps_whole_hwpunits() {
++        for k in 1..=200 {
++            let px = -(k as f64) * 4.0 / 75.0;
++            assert_eq!(fit_test_letter_spacing_trim_hwp(&[px], 1), -4 * k);
++        }
++    }
++
+     use super::*;
+ 
+     #[test]
+diff --git a/src/renderer/composer/tests.rs b/src/renderer/composer/tests.rs
+index 6f685ed4..455173d0 100644
+--- a/src/renderer/composer/tests.rs
++++ b/src/renderer/composer/tests.rs
+@@ -2558,3 +2558,356 @@ fn recalculating_vpos_keeps_the_room_of_a_paragraph_without_stored_lines() {
+     assert_eq!(paragraphs[2].line_segs[0].vertical_pos, 5200);
+     assert_eq!(paragraphs[3].line_segs[0].vertical_pos, 6800);
+ }
++
++#[test]
++fn hancom_measured_line_fit_thresholds() {
++    use crate::renderer::style_resolver::ResolvedCharStyle;
++    let cases = [
++        ("N000", "漢漢", 100.0, 100.0, 0.0, 20000),
++        ("N001", "字字", 100.0, 100.0, 0.0, 20000),
++        ("N002", "ああ", 100.0, 100.0, 0.0, 19400),
++        ("N003", "アア", 100.0, 100.0, 0.0, 19400),
++        ("N004", "※※", 100.0, 100.0, 0.0, 15400),
++        ("N005", "○○", 100.0, 100.0, 0.0, 19400),
++        ("N006", "●●", 100.0, 100.0, 0.0, 19400),
++        ("N007", "■■", 100.0, 100.0, 0.0, 19400),
++        ("N008", "→→", 100.0, 100.0, 0.0, 19400),
++        ("N009", "··", 100.0, 100.0, 0.0, 6400),
++        ("N010", "——", 100.0, 100.0, 0.0, 17504),
++        ("N011", "①①", 100.0, 100.0, 0.0, 19400),
++        ("N012", "㉠㉠", 100.0, 100.0, 0.0, 19400),
++        ("N013", "㎏㎏", 100.0, 100.0, 0.0, 19400),
++        ("N014", "ＡＡ", 100.0, 100.0, 0.0, 19400),
++        ("N015", "１１", 100.0, 100.0, 0.0, 19400),
++        ("N016", "éé", 100.0, 100.0, 0.0, 10720),
++        ("N017", "ßß", 100.0, 100.0, 0.0, 10880),
++        ("N018", "““", 100.0, 100.0, 0.0, 9600),
++        ("N019", "’’", 100.0, 100.0, 0.0, 6400),
++        ("N020", "((", 100.0, 100.0, 0.0, 6400),
++        ("N021", "))", 100.0, 100.0, 0.0, 6400),
++        ("N022", "ㄱㄱ", 100.0, 100.0, 0.0, 19400),
++        ("N281", "A0힣,가AA", 15.9, 80.0, 50.0, 8932),
++        ("N288", "가0n가i가가힣가힣iA", 12.0, 80.0, 16.0, 10156),
++        ("N295", "Ai힣nn가,", 9.0, 150.0, -8.0, 5644),
++        ("N302", "i.가가,가 가An0", 6.0, 130.0, 16.0, 6428),
++        ("N309", "가가.i힣WW가A", 6.0, 200.0, -8.0, 7808),
++        ("N316", "가,.AnWnn가가", 7.5, 97.0, -8.0, 4764),
++        ("N323", "W힣.ii.A", 31.7, 200.0, 0.0, 24060),
++        ("N330", ",AAi힣.AAi.ii", 20.0, 60.0, -30.0, 5052),
++        ("N337", "AiW A  .", 24.0, 150.0, 16.0, 18308),
++        ("N344", ".가A,가", 31.7, 90.0, 16.0, 10416),
++        ("N351", "힣 힣,W W  n,", 48.0, 180.0, 9.0, 65992),
++        ("N358", ",힣.W가.iiWW힣", 8.3, 150.0, -2.0, 8736),
++        ("N365", "A.,i가A힣in", 10.7, 60.0, -50.0, 1844),
++        ("N372", "가힣i힣WnW", 12.0, 100.0, 2.0, 6900),
++        ("N379", "0.Ani힣nii.", 8.3, 150.0, -8.0, 5728),
++        ("N386", "0W W", 10.7, 103.0, -30.0, 2508),
++        ("N393", "가i.i,A.A0 ,힣", 17.0, 200.0, 50.0, 30236),
++        ("N400", "n00W  nWn.힣n", 9.0, 200.0, 33.0, 18144),
++        ("N407", ".,가00가AW W..", 24.0, 180.0, 50.0, 46888),
++        ("N414", "A i.i", 7.5, 150.0, 50.0, 3364),
++        ("N421", "A,  0가", 9.0, 90.0, 2.0, 2900),
++        ("N428", "힣AA,힣W가A.힣 n", 7.5, 60.0, -30.0, 2792),
++        ("N435", "A,i0W,n", 9.0, 80.0, 2.0, 2716),
++        ("N442", "가iin힣.A가W가0A", 24.0, 150.0, -30.0, 21624),
++        ("NX6000", "※i※0→0 ●→", 7.0, 90.0, 0.0, 3972),
++        ("NX6007", "i○字가月“月日’", 8.5, 100.0, -30.0, 4248),
++        ("NX6014", "※※○→字㎏가—ß", 10.0, 110.0, 25.0, 10612),
++        ("NX6021", "※가가W)", 10.0, 100.0, 0.0, 3948),
++        ("NX6028", ",漢○→0 0A字", 10.0, 110.0, 0.0, 7216),
++        ("NX6035", "月字ßW가ßㄱ※", 8.5, 110.0, -10.0, 5688),
++        ("NX6042", "●가(○)", 14.5, 60.0, -3.0, 2992),
++        ("NX6049", "é●가㉠", 12.0, 90.0, 12.0, 4024),
++        ("NXC000", "가가가가가 가가가가가", 9.0, 100.0, -50.0, 5020),
++        ("NXC001", "가가가가가 가가가가가", 9.0, 100.0, -45.0, 5440),
++        ("NXC002", "가가가가가 가가가가가", 9.0, 100.0, -40.0, 5856),
++        ("NXC003", "가가가가가 가가가가가", 9.0, 100.0, -35.0, 6276),
++        ("NXC004", "가가가가가 가가가가가", 9.0, 100.0, -30.0, 6692),
++        ("NXC005", "가가가가가 가가가가가", 9.0, 100.0, -25.0, 7076),
++        ("NXC006", "가가가가가 가가가가가", 9.0, 100.0, -20.0, 7496),
++        ("NXC007", "iiiii iiiii", 9.0, 100.0, -50.0, 1636),
++        ("NXC008", "iiiii iiiii", 9.0, 100.0, -45.0, 1804),
++        ("NXC009", "iiiii iiiii", 9.0, 100.0, -40.0, 1932),
++        ("NXC010", "iiiii iiiii", 9.0, 100.0, -35.0, 2064),
++        ("NXC011", "iiiii iiiii", 9.0, 100.0, -30.0, 2192),
++        ("NXC012", "iiiii iiiii", 9.0, 100.0, -25.0, 2360),
++        ("NXC013", "iiiii iiiii", 9.0, 100.0, -20.0, 2492),
++        ("NXC014", "..... .....", 9.0, 100.0, -50.0, 1808),
++        ("NXC015", "..... .....", 9.0, 100.0, -45.0, 1976),
++        ("NXC016", "..... .....", 9.0, 100.0, -40.0, 2104),
++        ("NXC017", "..... .....", 9.0, 100.0, -35.0, 2272),
++        ("NXC018", "..... .....", 9.0, 100.0, -30.0, 2400),
++        ("NXC019", "..... .....", 9.0, 100.0, -25.0, 2568),
++        ("NXC020", "..... .....", 9.0, 100.0, -20.0, 2736),
++        ("NXC021", "nnnnn nnnnn", 9.0, 100.0, -50.0, 3352),
++        ("NXC022", "nnnnn nnnnn", 9.0, 100.0, -45.0, 3664),
++        ("NXC023", "nnnnn nnnnn", 9.0, 100.0, -40.0, 3936),
++        ("NXC024", "nnnnn nnnnn", 9.0, 100.0, -35.0, 4212),
++        ("NXC025", "nnnnn nnnnn", 9.0, 100.0, -30.0, 4484),
++        ("NXC026", "nnnnn nnnnn", 9.0, 100.0, -25.0, 4760),
++        ("NXC027", "nnnnn nnnnn", 9.0, 100.0, -20.0, 5036),
++        ("NXC028", "WWWWW WWWWW", 9.0, 100.0, -50.0, 4716),
++        ("NXC029", "WWWWW WWWWW", 9.0, 100.0, -45.0, 5136),
++        ("NXC030", "WWWWW WWWWW", 9.0, 100.0, -40.0, 5516),
++        ("NXC031", "WWWWW WWWWW", 9.0, 100.0, -35.0, 5900),
++        ("NXC032", "WWWWW WWWWW", 9.0, 100.0, -30.0, 6280),
++        ("NXC033", "WWWWW WWWWW", 9.0, 100.0, -25.0, 6700),
++        ("NXC034", "WWWWW WWWWW", 9.0, 100.0, -20.0, 7084),
++        ("NXC035", "가가가가가 가가가가가", 20.0, 100.0, -50.0, 11152),
++        ("NXC036", "가가가가가 가가가가가", 20.0, 100.0, -45.0, 12100),
++        ("NXC037", "가가가가가 가가가가가", 20.0, 100.0, -40.0, 13016),
++        ("NXC038", "가가가가가 가가가가가", 20.0, 100.0, -35.0, 13928),
++        ("NXC039", "가가가가가 가가가가가", 20.0, 100.0, -30.0, 14844),
++        ("NXC040", "가가가가가 가가가가가", 20.0, 100.0, -25.0, 15792),
++        ("NXC041", "가가가가가 가가가가가", 20.0, 100.0, -20.0, 16708),
++        ("NXC042", "iiiii iiiii", 20.0, 100.0, -50.0, 3668),
++        ("NXC043", "iiiii iiiii", 20.0, 100.0, -45.0, 3968),
++        ("NXC044", "iiiii iiiii", 20.0, 100.0, -40.0, 4272),
++        ("NXC045", "iiiii iiiii", 20.0, 100.0, -35.0, 4608),
++        ("NXC046", "iiiii iiiii", 20.0, 100.0, -30.0, 4912),
++        ("NXC047", "iiiii iiiii", 20.0, 100.0, -25.0, 5212),
++        ("NXC048", "iiiii iiiii", 20.0, 100.0, -20.0, 5516),
++        ("NXC049", "..... .....", 20.0, 100.0, -50.0, 4020),
++        ("NXC050", "..... .....", 20.0, 100.0, -45.0, 4356),
++        ("NXC051", "..... .....", 20.0, 100.0, -40.0, 4696),
++        ("NXC052", "..... .....", 20.0, 100.0, -35.0, 5032),
++        ("NXC053", "..... .....", 20.0, 100.0, -30.0, 5372),
++        ("NXC054", "..... .....", 20.0, 100.0, -25.0, 5708),
++        ("NXC055", "..... .....", 20.0, 100.0, -20.0, 6048),
++        ("NXC056", "nnnnn nnnnn", 20.0, 100.0, -50.0, 7496),
++        ("NXC057", "nnnnn nnnnn", 20.0, 100.0, -45.0, 8120),
++        ("NXC058", "nnnnn nnnnn", 20.0, 100.0, -40.0, 8748),
++        ("NXC059", "nnnnn nnnnn", 20.0, 100.0, -35.0, 9372),
++        ("NXC060", "nnnnn nnnnn", 20.0, 100.0, -30.0, 10000),
++        ("NXC061", "nnnnn nnnnn", 20.0, 100.0, -25.0, 10588),
++        ("NXC062", "nnnnn nnnnn", 20.0, 100.0, -20.0, 11216),
++        ("NXC063", "WWWWW WWWWW", 20.0, 100.0, -50.0, 10492),
++        ("NXC064", "WWWWW WWWWW", 20.0, 100.0, -45.0, 11368),
++        ("NXC065", "WWWWW WWWWW", 20.0, 100.0, -40.0, 12248),
++        ("NXC066", "WWWWW WWWWW", 20.0, 100.0, -35.0, 13124),
++        ("NXC067", "WWWWW WWWWW", 20.0, 100.0, -30.0, 13968),
++        ("NXC068", "WWWWW WWWWW", 20.0, 100.0, -25.0, 14844),
++        ("NXC069", "WWWWW WWWWW", 20.0, 100.0, -20.0, 15724),
++        ("NXL003", "가가", 10.0, 200.0, 0.0, 3880),
++        ("NXL004", "가가", 10.0, 201.0, 0.0, 3896),
++        ("NXL005", "가가", 10.0, 250.0, 0.0, 4848),
++        ("NXL006", "가가", 10.0, 100.0, -51.0, 1448),
++        ("NXL009", "가가", 10.0, 100.0, 50.0, 2432),
++        ("NXL010", "가가", 10.0, 100.0, 51.0, 2440),
++        ("NXL011", "가가", 10.0, 100.0, 60.0, 2528),
++        ("NXL012", "가가", 10.0, 100.0, 100.0, 2916),
++        ("NXP008", ",A0힣n가,W.,A,", 9.0, 100.0, 0.0, 6344),
++        ("NXP009", ",A0힣n가,W.,A,", 9.0, 150.0, 0.0, 9504),
++        ("NXP010", ",A0힣n가,W.,A,", 9.0, 100.0, -50.0, 3340),
++        ("NXP011", ",A0힣n가,W.,A,", 9.0, 150.0, -50.0, 5004),
++        ("NXP012", ",A0힣n가,W.,A,", 9.0, 150.0, -25.0, 7228),
++        ("NXP013", ",A0힣n가,W.,A,", 9.0, 120.0, -50.0, 3992),
++        ("NXP014", ",A0힣n가,W.,A,", 9.0, 150.0, -40.0, 5876),
++        ("NXP015", ",A0힣n가,W.,A,", 9.0, 200.0, -50.0, 6672),
++        ("NXQ001", ",A ,A", 9.0, 100.0, -50.0, 1464),
++        ("NXQ003", ",힣 ,힣", 9.0, 100.0, -50.0, 1820),
++        ("NXQ005", ",W ,W", 9.0, 100.0, -50.0, 1740),
++        ("NXQ008", "AA AA", 9.0, 100.0, -50.0, 1808),
++        ("NXQ009", "A0 A0", 9.0, 100.0, -50.0, 1600),
++        ("NXQ010", "A힣 A힣", 9.0, 100.0, -50.0, 2164),
++        ("NXQ011", "An An", 9.0, 100.0, -50.0, 1712),
++        ("NXQ012", "AW AW", 9.0, 100.0, -50.0, 2084),
++        ("NXQ015", "0A 0A", 9.0, 100.0, -50.0, 1672),
++        ("NXQ016", "00 00", 9.0, 100.0, -50.0, 1464),
++        ("NXQ017", "0힣 0힣", 9.0, 100.0, -50.0, 2028),
++        ("NXQ018", "0n 0n", 9.0, 100.0, -50.0, 1576),
++        ("NXQ019", "0W 0W", 9.0, 100.0, -50.0, 1948),
++        ("NXQ021", "힣, 힣,", 9.0, 100.0, -50.0, 1676),
++        ("NXQ022", "힣A 힣A", 9.0, 100.0, -50.0, 2048),
++        ("NXQ023", "힣0 힣0", 9.0, 100.0, -50.0, 1840),
++        ("NXQ024", "힣힣 힣힣", 9.0, 100.0, -50.0, 2404),
++        ("NXQ025", "힣n 힣n", 9.0, 100.0, -50.0, 1952),
++        ("NXQ026", "힣W 힣W", 9.0, 100.0, -50.0, 2324),
++        ("NXQ027", "힣. 힣.", 9.0, 100.0, -50.0, 1676),
++        ("NXQ029", "nA nA", 9.0, 100.0, -50.0, 1744),
++        ("NXQ030", "n0 n0", 9.0, 100.0, -50.0, 1536),
++        ("NXQ031", "n힣 n힣", 9.0, 100.0, -50.0, 2100),
++        ("NXQ032", "nn nn", 9.0, 100.0, -50.0, 1648),
++        ("NXQ033", "nW nW", 9.0, 100.0, -50.0, 2020),
++        ("NXQ035", "W, W,", 9.0, 100.0, -50.0, 1596),
++        ("NXQ036", "WA WA", 9.0, 100.0, -50.0, 1992),
++        ("NXQ037", "W0 W0", 9.0, 100.0, -50.0, 1784),
++        ("NXQ038", "W힣 W힣", 9.0, 100.0, -50.0, 2348),
++        ("NXQ039", "Wn Wn", 9.0, 100.0, -50.0, 1896),
++        ("NXQ040", "WW WW", 9.0, 100.0, -50.0, 2268),
++        ("NXQ041", "W. W.", 9.0, 100.0, -50.0, 1596),
++        ("NXQ043", ".A .A", 9.0, 100.0, -50.0, 1464),
++        ("NXQ045", ".힣 .힣", 9.0, 100.0, -50.0, 1820),
++        ("NXQ047", ".W .W", 9.0, 100.0, -50.0, 1740),
++    ];
++    let mut misses = Vec::new();
++    for (id, text, pt, ratio, spacing, fit) in cases {
++        let fs = pt * 4.0 / 3.0;
++        let mut styles = make_styles_with_font_size(fs);
++        styles.char_styles[0] = ResolvedCharStyle {
++            font_family: "함초롬바탕".to_string(),
++            font_size: fs,
++            ratio: ratio / 100.0,
++            letter_spacing: fs * spacing / 100.0,
++            ..Default::default()
++        };
++        styles.para_styles[0].korean_break_unit = 1;
++        let n = text.chars().count();
++        let lines_at = |width: i32| {
++            let mut para = Paragraph {
++                text: text.to_string(),
++                char_offsets: (0..n as u32).collect(),
++                char_count: n as u32 + 1,
++                char_shapes: vec![CharShapeRef { start_pos: 0, char_shape_id: 0 }],
++                line_segs: vec![LineSeg { text_start: 0, ..Default::default() }],
++                ..Default::default()
++            };
++            reflow_line_segs(
++                &mut para,
++                ParagraphBox::content_width_px((width as f64 + 0.9) / 75.0, 96.0),
++                &styles,
++                96.0,
++            );
++            para.line_segs.len()
++        };
++        if lines_at(fit) != 1 || lines_at(fit - 1) != 2 {
++            let editor = (fit - 400..fit + 400).find(|&w| lines_at(w) == 1);
++            misses.push(format!("{id} {text} 실측 {fit} 편집기 {editor:?}"));
++        }
++    }
++    let known_width_table: Vec<&str> =
++        vec!["N002", "N003"];
++    let ids: Vec<&str> = misses.iter().map(|m| m.split(' ').next().unwrap()).collect();
++    assert_eq!(ids, known_width_table, "불일치:\n{}", misses.join("\n"));
++}
++
++
++
++#[test]
++fn docwork_q_line_fit_thresholds() {
++    use crate::renderer::style_resolver::ResolvedCharStyle;
++    let cases = [
++        ("QY01", "가가", 20.0, 100.0, -50.0, 2908),  // wrap 2 fit 1
++        ("QY02", "가.", 20.0, 100.0, -50.0, 1608),  // wrap 2 fit 1
++        ("QY03", "가l", 20.0, 100.0, -50.0, 1544),  // wrap 2 fit 1
++        ("QY04", "가 i", 20.0, 100.0, -50.0, 2044),  // wrap 2 fit 1
++        ("QY05", "i가", 20.0, 100.0, -50.0, 2228),  // wrap 2 fit 1
++        ("QY06", "漢i", 20.0, 100.0, -50.0, 1576),  // wrap 2 fit 1
++        ("QY07", "가ii", 20.0, 100.0, -50.0, 1832),  // wrap 2 fit 1
++        ("QY08", "가가i", 20.0, 100.0, -50.0, 2908),  // wrap 2 fit 1
++        ("QY09", "가i", 20.0, 100.0, -50.0, 1544),  // wrap 2 fit 1
++        ("QZ24_gg", "가가", 24.0, 100.0, -50.0, 3492),  // wrap 2 fit 1
++        ("QZ24_gdot", "가.", 24.0, 100.0, -50.0, 1932),  // wrap 2 fit 1
++        ("QZ24_gl", "가l", 24.0, 100.0, -50.0, 1852),  // wrap 2 fit 1
++        ("QZ24_gi", "가i", 24.0, 100.0, -50.0, 1852),  // wrap 2 fit 1
++        ("QZ30_gg", "가가", 30.0, 100.0, -50.0, 4368),  // wrap 2 fit 1
++        ("QZ30_gdot", "가.", 30.0, 100.0, -50.0, 2416),  // wrap 2 fit 1
++        ("QZ30_gl", "가l", 30.0, 100.0, -50.0, 2316),  // wrap 2 fit 1
++        ("QZ30_gi", "가i", 30.0, 100.0, -50.0, 2316),  // wrap 2 fit 1
++        ("QT01x3", "가가가가i", 10.0, 100.0, -50.0, 2424),  // wrap 2 fit 1
++        ("QT02x3", "가가가가i", 10.0, 100.0, -30.0, 3012),  // wrap 2 fit 1
++        ("QT03x3", "가가가가i", 10.0, 100.0, 0.0, 4176),  // wrap 2 fit 1
++        ("QT04x3", "가가가가ii", 10.0, 100.0, -50.0, 2424),  // wrap 2 fit 1
++        ("QT05x3", "가가가가l", 10.0, 100.0, -50.0, 2424),  // wrap 2 fit 1
++        ("QT06x3", "가가가가.", 10.0, 100.0, -50.0, 2424),  // wrap 2 fit 1
++        ("QT07x3", "가가가가 i", 10.0, 100.0, -50.0, 2472),  // wrap 2 fit 1
++        ("QT08x3", "가가가i가", 10.0, 100.0, -50.0, 2568),  // wrap 2 fit 1
++        ("QT09x3", "가가가가가i", 10.0, 100.0, -50.0, 2908),  // wrap 2 fit 1
++        ("QT10x3", "가가가漢i", 10.0, 100.0, -50.0, 2452),  // wrap 2 fit 1
++        ("QT11x3", "가가가가i", 9.0, 100.0, -50.0, 2180),  // wrap 2 fit 1
++        ("QT12x3", "가가가가i", 20.0, 100.0, -50.0, 4844),  // wrap 2 fit 1
++        ("QB3_10_m50", "가가가", 10.0, 100.0, -50.0, 1940),  // wrap 2 fit 1
++        ("QB4_10_m50", "가가가가", 10.0, 100.0, -50.0, 2424),  // wrap 2 fit 1
++        ("QB3_10_m30", "가가가", 10.0, 100.0, -30.0, 2332),  // wrap 2 fit 1
++        ("QB4_10_m30", "가가가가", 10.0, 100.0, -30.0, 3012),  // wrap 2 fit 1
++        ("QB3_10_0", "가가가", 10.0, 100.0, 0.0, 2916),  // wrap 2 fit 1
++        ("QB4_10_0", "가가가가", 10.0, 100.0, 0.0, 3888),  // wrap 2 fit 1
++        ("QB3_9_m50", "가가가", 9.0, 100.0, -50.0, 1744),  // wrap 2 fit 1
++        ("QB4_9_m50", "가가가가", 9.0, 100.0, -50.0, 2180),  // wrap 2 fit 1
++        ("QB3_20_m50", "가가가", 20.0, 100.0, -50.0, 3876),  // wrap 2 fit 1
++        ("QB4_20_m50", "가가가가", 20.0, 100.0, -50.0, 4844),  // wrap 2 fit 1
++        ("T2_QT01-P2", "가가가i", 10.0, 100.0, -50.0, 1940),  // wrap 1939
++        ("T2_QT01-P3", "가가가가i", 10.0, 100.0, -50.0, 2424),  // wrap 2423
++        ("T2_QT02-P2", "가가가i", 10.0, 100.0, -30.0, 2332),  // wrap 2331
++        ("T2_QT02-P3", "가가가가i", 10.0, 100.0, -30.0, 3012),  // wrap 3011
++        ("T2_QT03-P2", "가가가i", 10.0, 100.0, 0.0, 3204),  // wrap 3203
++        ("T2_QT03-P3", "가가가가i", 10.0, 100.0, 0.0, 4176),  // wrap 4175
++        ("T2_QT04-P2", "가가가ii", 10.0, 100.0, -50.0, 1940),  // wrap 1939
++        ("T2_QT04-P3", "가가가가ii", 10.0, 100.0, -50.0, 2424),  // wrap 2423
++        ("T2_QT05-P2", "가가가l", 10.0, 100.0, -50.0, 1940),  // wrap 1939
++        ("T2_QT05-P3", "가가가가l", 10.0, 100.0, -50.0, 2424),  // wrap 2423
++        ("T2_QT06-P2", "가가가.", 10.0, 100.0, -50.0, 1940),  // wrap 1939
++        ("T2_QT06-P3", "가가가가.", 10.0, 100.0, -50.0, 2424),  // wrap 2423
++        ("T2_QT07-P2", "가가가 i", 10.0, 100.0, -50.0, 1988),  // wrap 1987
++        ("T2_QT07-P3", "가가가가 i", 10.0, 100.0, -50.0, 2472),  // wrap 2471
++        ("T2_QT08-P2", "가가i가", 10.0, 100.0, -50.0, 2084),  // wrap 2083
++        ("T2_QT08-P3", "가가가i가", 10.0, 100.0, -50.0, 2568),  // wrap 2567
++        ("T2_QT09-P2", "가가가가i", 10.0, 100.0, -50.0, 2424),  // wrap 2423
++        ("T2_QT09-P3", "가가가가가i", 10.0, 100.0, -50.0, 2908),  // wrap 2907
++        ("T2_QT10-P2", "가가漢i", 10.0, 100.0, -50.0, 1968),  // wrap 1967
++        ("T2_QT10-P3", "가가가漢i", 10.0, 100.0, -50.0, 2452),  // wrap 2451
++        ("T2_control-P2-S-50", "가가", 10.0, 100.0, -50.0, 1456),  // wrap 1455
++        ("T2_control-P2-S-30", "가가", 10.0, 100.0, -30.0, 1652),  // wrap 1651
++        ("T2_control-P2-S0", "가가", 10.0, 100.0, 0.0, 1944),  // wrap 1943
++        ("T2_control-P3-S-50", "가가가", 10.0, 100.0, -50.0, 1940),  // wrap 1939
++        ("T2_control-P3-S-30", "가가가", 10.0, 100.0, -30.0, 2332),  // wrap 2331
++        ("T2_control-P3-S0", "가가가", 10.0, 100.0, 0.0, 2916),  // wrap 2915
++    ];
++    let mut misses = Vec::new();
++    for (id, text, pt, ratio, spacing, fit) in cases {
++        let fs = pt * 4.0 / 3.0;
++        let mut styles = make_styles_with_font_size(fs);
++        styles.char_styles[0] = ResolvedCharStyle {
++            font_family: "함초롬바탕".to_string(),
++            font_size: fs,
++            ratio: ratio / 100.0,
++            letter_spacing: fs * spacing / 100.0,
++            ..Default::default()
++        };
++        styles.para_styles[0].korean_break_unit = 1;
++        let n = text.chars().count();
++        let lines_at = |width: i32| {
++            let mut para = Paragraph {
++                text: text.to_string(),
++                char_offsets: (0..n as u32).collect(),
++                char_count: n as u32 + 1,
++                char_shapes: vec![CharShapeRef { start_pos: 0, char_shape_id: 0 }],
++                line_segs: vec![LineSeg { text_start: 0, ..Default::default() }],
++                ..Default::default()
++            };
++            reflow_line_segs(
++                &mut para,
++                ParagraphBox::content_width_px((width as f64 + 0.9) / 75.0, 96.0),
++                &styles,
++                96.0,
++            );
++            para.line_segs.len()
++        };
++        if lines_at(fit) != 1 || lines_at(fit - 1) != 2 {
++            let editor = (fit - 600..fit + 600).find(|&w| lines_at(w) == 1);
++            misses.push(format!("{id} {text} {pt}pt 실측 {fit} 편집기 {editor:?}"));
++        }
++    }
++    assert!(misses.is_empty(), "불일치:\n{}", misses.join("\n"));
++}
++
++#[test]
++fn docwork_q_line_fit_section_head_paragraph() {
++    use crate::document_core::DocumentCore;
++    let lines_at = |width: i64| {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        let pd: serde_json::Value = serde_json::from_str(&core.get_page_def_native(0).unwrap()).unwrap();
++        let mut next = pd.clone();
++        next["marginLeft"] = serde_json::json!(pd["width"].as_i64().unwrap() - pd["marginRight"].as_i64().unwrap() - width);
++        core.set_page_def_native(0, &next.to_string()).unwrap();
++        core.insert_text_native(0, 0, 0, "가가").unwrap();
++        core.apply_para_format_native(0, 0, r#"{"koreanBreakUnit":1}"#).unwrap();
++        core.apply_char_format_native(0, 0, 0, 2, r#"{"fontSize":2000,"spacings":[-50,-50,-50,-50,-50,-50,-50]}"#).unwrap();
++        let para = &core.document.sections[0].paragraphs[0];
++        assert!(para.controls.iter().any(|c| matches!(c, crate::model::control::Control::SectionDef(_))));
++        para.line_segs.len()
++    };
++    assert_eq!(lines_at(2908), 1);
++    assert_eq!(lines_at(2907), 2);
++}
+diff --git a/src/renderer/docwork_glyph_widths.rs b/src/renderer/docwork_glyph_widths.rs
+index c7f28823..85577025 100644
+--- a/src/renderer/docwork_glyph_widths.rs
++++ b/src/renderer/docwork_glyph_widths.rs
+@@ -69,6 +69,11 @@ fn run_width(runs: &[(u32, u16, u16)], cp: u32) -> Option<u16> {
+     (cp < start + count as u32).then_some(width)
+ }
+ 
++pub(crate) fn in_blocks(c: char) -> bool {
++    let cp = c as u32;
++    DOCWORK_GLYPH_BLOCKS.iter().any(|(a, b)| (*a..=*b).contains(&cp))
++}
++
+ /// 이 블록 글자의 폭(em 비율)과 출처. 블록 밖이거나 자료에 없는 face 면 `None`.
+ pub(crate) fn block_width_em(
+     metric_name: &str,
+@@ -79,7 +84,7 @@ pub(crate) fn block_width_em(
+     c: char,
+ ) -> Option<(f64, &'static str)> {
+     let cp = c as u32;
+-    if !DOCWORK_GLYPH_BLOCKS.iter().any(|(a, b)| (*a..=*b).contains(&cp)) {
++    if !in_blocks(c) {
+         return None;
+     }
+     if !rule_substituted {
+diff --git a/src/renderer/font_decision.rs b/src/renderer/font_decision.rs
+index f0e661f8..30768944 100644
+--- a/src/renderer/font_decision.rs
++++ b/src/renderer/font_decision.rs
+@@ -136,6 +136,8 @@ pub(crate) struct LayoutMetricDecision {
+     pub(crate) base_advance_hwpunit: Option<i32>,
+     pub(crate) transforms: Vec<DecisionStep>,
+     pub(crate) final_advance_hwpunit: Option<i32>,
++    #[serde(skip_serializing_if = "std::ops::Not::not")]
++    pub(crate) hancom_batang_paint: bool,
+ }
+ 
+ #[derive(Debug, Serialize)]
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index 8e2228e9..b5d85da3 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -4115,7 +4115,7 @@ pub(crate) use text_measurement::{
+     char_width_decision, compute_char_positions, compute_glyph_fit_positions, estimate_text_width,
+     estimate_text_width_exact, estimate_text_width_unrounded,
+     estimate_text_width_unrounded_with_storage, extract_tab_leaders_with_extended,
+-    find_next_tab_stop, hancom_regenerated_space_width, has_hft_bold_tracking, is_cjk_char,
++    find_next_tab_stop, hancom_batang_paint_chars, hancom_regenerated_space_width, has_hft_bold_tracking, is_cjk_char,
+     is_halfwidth_cjk_quote, kopub_declared_space_em, kopub_space_advance_em,
+     resolved_letter_spacing, resolved_to_text_style, split_into_clusters,
+     trace_char_width_decisions, try_resolved_to_text_style, verified_source_projection_face,
+diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
+index 39f1e9eb..db88adde 100644
+--- a/src/renderer/layout/text_measurement.rs
++++ b/src/renderer/layout/text_measurement.rs
+@@ -1073,6 +1073,9 @@ fn try_char_style_to_text_style<S: crate::renderer::style_resolver::storage::Sto
+             hft_fullwidth_dot: cs.hft_fullwidth_dot_for_lang(lang_index),
+             font_rule_substituted: cs.rule_substituted_for_lang(lang_index),
+             hft_drawn_face: cs.hft_drawn_face_for_lang(lang_index).map(str::to_string),
++            latin_slot_human_myeongjo: is_human_myeongjo(
++                cs.metric_face_for_lang(1).unwrap_or(cs.font_family_for_lang(1)),
++            ),
+             font_size: cs.font_size_for_lang(lang_index),
+             resolved_font_size: true,
+             font_position: (cs.font_position_for_lang(lang_index) != 0)
+@@ -1258,10 +1261,6 @@ pub(crate) fn font_family_has_metrics(font_family: &str, bold: bool, italic: boo
+     font_metrics_data::find_metric(primary_name, bold, italic).is_some()
+ }
+ 
+-/// 내장 폰트 메트릭으로 문자 폭 측정 (em 단위 → px 변환)
+-///
+-/// 내장 메트릭이 있으면 JS 브릿지 호출 없이 즉시 반환.
+-/// 없으면 None을 반환하여 폴백 경로를 사용하게 한다.
+ fn quantize_hwp_px(px: f64) -> f64 {
+     let hwp = (px * 75.0) as i32;
+     hwp as f64 / 75.0
+@@ -1769,6 +1768,33 @@ pub(crate) struct CharWidthDecision<'a> {
+     pub(crate) negative_spacing_clamped: bool,
+ }
+ 
++impl CharWidthDecision<'_> {
++    pub(crate) fn hancom_batang_paint(&self) -> bool {
++        self.width_source == "docworkHancomBatangFallback"
++            || self.metric.as_ref().is_some_and(|m| m.requested_name == "Haansoft Batang")
++    }
++}
++
++/// [docwork] CSS 글꼴 체인의 첫 이름이 휴먼명조인가.
++fn is_human_myeongjo(f: &str) -> bool {
++    matches!(f.split(',').next().map(|f| f.trim().trim_matches(['\'', '"'])), Some("휴먼명조" | "HumanMyeongJo"))
++}
++
++pub(crate) fn hancom_batang_paint_chars(text: &str, style: &TextStyle) -> Vec<usize> {
++    let human = [&style.font_family, style.metric_font_family.as_ref().unwrap_or(&style.font_family)]
++        .iter()
++        .any(|f| f.contains("휴먼명조") || f.contains("HumanMyeongJo"));
++    if !text.chars().any(|c| c == '`' || (human && (c as u32) < 0x250) || crate::renderer::docwork_glyph_widths::in_blocks(c)) {
++        return Vec::new();
++    }
++    trace_char_width_decisions(text, style)
++        .iter()
++        .enumerate()
++        .filter(|(_, d)| d.hancom_batang_paint())
++        .map(|(i, _)| i)
++        .collect()
++}
++
+ /// 측정이 전각 글리프를 반각 advance 로 눌렀을 때의 `width_source`.
+ ///
+ /// 페인트(`forces_halfwidth_cjk_quote`)가 같은 판정을 되묻는 데 쓰므로 문자열
+@@ -1876,6 +1902,18 @@ fn measure_char_width_embedded_decision_for_font<'a>(
+             character_match: "notApplicable",
+         };
+     };
++    let mm = if c == '`'
++        && matches!(
++            mm.metric.name,
++            "HYGraphic-Medium" | "HYGungSo-Bold" | "HYGothic-Extra" | "HYGothic-Medium"
++                | "HYHeadLine-Medium" | "HYMyeongJo-Extra" | "HYSinMyeongJo-Medium"
++                | "HYPMokGak-Bold" | "HYPost-Light" | "HYPost-Medium" | "HYShortSamul-Medium"
++                | "HYwulB" | "HYwulM"
++        ) {
++        font_metrics_data::find_chain_metric_decision("Haansoft Batang", bold, italic).unwrap_or(mm)
++    } else {
++        mm
++    };
+     // HWP 반각 처리: space 및 한컴이 반각으로 처리하는 구두점/기호.
+     //
+     // [#6646] 묶음 빈칸(U+00A0)은 **줄바꿈만 막는 공백**이라 전진폭이 일반 공백과
+@@ -2241,6 +2279,18 @@ fn char_width_decision_with_hft_tracking<'a>(
+                 .as_deref()
+                 .unwrap_or(&style.font_family),
+         };
++        let metric_family = if latin.is_none()
++            && style.hft_drawn_face.is_none()
++            && !style.font_metric_trusted
++            && (c as u32) < 0x250
++            && !c.is_whitespace()
++            && is_human_myeongjo(metric_family)
++            && style.latin_slot_human_myeongjo
++        {
++            "Haansoft Batang"
++        } else {
++            metric_family
++        };
+         let display_family = latin.map_or(&style.font_family, |l| &l.font_family);
+         let measured_family =
+             crate::renderer::legacy_font_advances::measurement_face(metric_family);
+@@ -2823,6 +2873,9 @@ fn char_width_decision_with_hft_tracking<'a>(
+         && !c.is_control()
+         && !hft_bold_table
+         && !compat_jamo
++        // [docwork] HFT에 없는 보충 블록 글자를 한컴바탕 TrueType으로 대체해 잰 폭에도 추가분이 없다
++        // (요청 N1b 가는한 굵게 U+3200 등: 한/글 2022 2500u, 추가분을 더하면 2625u).
++        && width_source != "docworkHancomBatangFallback"
+     {
+             if otf_advance.is_some() {
+                 // 합성 굵기는 실제 글꼴 폭을 바꾸지 않는다. 원본에 독립적으로
+@@ -2942,8 +2995,11 @@ fn char_width_decision_with_hft_tracking<'a>(
+         final_width_px += style.extra_dash_advance;
+     }
+     let mut without_bold_tracking_px = final_width_px - bold_tracking_px;
++    // [docwork] 음수 자간 하한(종전 0.5×폭)은 두지 않는다. 한/글 2022는 자간 −51%에서도 격자 폭 그대로
++    // 줄을 맞춘다(요청 N NXL006 문턱 1448, 하한을 두면 1456). −60% 이하는 한/글이 두 글자 줄을 나누지 않아
++    // 문턱을 잴 수 없었다(NXL007·008). 양쪽 정렬이 줄이는 몫(`extra_char_spacing` < 0)에는 종전 하한을 둔다.
+     let mut negative_spacing_clamped = false;
+-    if letter_spacing + extra_char_spacing < 0.0 {
++    if extra_char_spacing < 0.0 && letter_spacing + extra_char_spacing < 0.0 {
+         let min_width = base_width_px * ratio * 0.5;
+         without_bold_tracking_px = without_bold_tracking_px.max(min_width);
+         if final_width_px < min_width {
+@@ -3088,12 +3144,18 @@ pub(crate) fn hancom_regenerated_space_width(style: &TextStyle) -> Option<f64> {
+     // [#7387] `use_font_space` run 은 반각이 아니라 영문 슬롯 글꼴의 공백폭이 기준이다.
+     // 이 값을 그대로 두면 아래 `stored_width` 비교가 늘 참이 되어, 고친 공백폭을
+     // 다시 반각으로 되돌린다.
+-    let base_w = font_size * style.font_space_em.unwrap_or(0.5);
+-    let mut width = base_w * ratio
+-        + glyph_letter_spacing(style.letter_spacing, base_w * ratio, font_size)
++    let space_em = style.font_space_em.unwrap_or(0.5);
++    let base_w = font_size * space_em;
++    let spacing_fraction = if font_size > 0.0 {
++        style.letter_spacing / font_size
++    } else {
++        0.0
++    };
++    let mut width = hancom_device_advance_px(space_em, font_size, ratio, spacing_fraction, true)
+         + style.extra_char_spacing
+         + style.extra_word_spacing;
+-    if style.letter_spacing + style.extra_char_spacing < 0.0 {
++    // [docwork] 음수 자간 하한은 양쪽 정렬이 줄이는 몫이 있을 때만 둔다(`char_width_decision`과 같음).
++    if style.extra_char_spacing < 0.0 && style.letter_spacing + style.extra_char_spacing < 0.0 {
+         width = width.max(base_w * ratio * 0.5);
+     }
+     let stored_width = estimate_text_width_unrounded(" ", style);
+@@ -3553,6 +3615,97 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn hancom_grid_advance_matches_model_table() {
++        let units = |pt: f64, w: f64, ratio: f64, ls_pct: f64, space: bool| {
++            let fs = pt * 4.0 / 3.0;
++            let em = if space { 0.5 } else { w / 1000.0 };
++            let px = hancom_device_advance_px(em, fs, ratio, ls_pct / 100.0, space);
++            (px * 75.0 / 4.0).round() as i64
++        };
++        assert_eq!(units(10.0, 970.0, 1.0, 0.0, false), 243); // 242.5 사사오입
++        assert_eq!(units(10.0, 970.0, 0.95, 0.0, false), 230); // 230.375 내림
++        assert_eq!(units(10.0, 970.0, 1.0, -3.0, false), 236); // 243-7 (자간은 정수 b에 곱함)
++        assert_eq!(units(10.0, 970.0, 0.9, 5.0, false), 229); // ⌊218.25⌋=218, 218×5%=10.9→11
++        assert_eq!(units(10.0, 300.0, 1.0, 0.0, true), 125);
++        assert_eq!(units(10.0, 300.0, 0.95, 0.0, true), 119);
++        assert_eq!(units(9.0, 300.0, 1.0, 0.0, true), 112); // u=225 → ⌊112.5⌋
++    }
++
++    #[test]
++    fn hancom_grid_advance_survives_hwpunit_truncation() {
++        let fs = 10.0 * 4.0 / 3.0; // u=250
++        for k in 1..=1000 {
++            let px = hancom_device_advance_px(k as f64 / 250.0, fs, 1.0, 0.0, false);
++            assert_eq!((px * 75.0).round() as i32, 4 * k, "b={k}");
++        }
++    }
++
++    #[test]
++    fn hancom_grid_zero_advance_is_exact() {
++        let fs = 10.0 * 4.0 / 3.0; // u=250
++        assert_eq!(hancom_device_advance_px(0.0, fs, 1.0, 0.0, false), 0.0);
++        assert_eq!(hancom_device_advance_px(0.0, fs, 1.0, -0.5, false), 0.0);
++        assert_eq!(hancom_device_advance_px(1.0, fs, 1.0, -1.0, false), 0.0); // b=250, s=−250
++        let pos = hancom_device_advance_px(1.0, fs, 1.0, -0.5, false); // 250−125
++        assert_eq!((pos * 75.0).round() as i32, 500);
++        let neg = hancom_device_advance_px(1.0, fs, 1.0, -1.5, false); // 250−375
++        assert_eq!((neg * 75.0).round() as i32, -500);
++    }
++
++    #[test]
++    fn nbsp_uses_space_grid_width() {
++        for (pt, ratio, hu) in [(9.0, 1.0, 448), (11.0, 1.0, 548), (10.0, 0.95, 476)] {
++            for face in ["함초롬바탕", "Times New Roman", "HY신명조"] {
++                let s = TextStyle { font_family: face.into(), font_size: pt * 4.0 / 3.0, ratio, ..Default::default() };
++                let w = |t: &str| compute_char_positions(t, &s)[1];
++                assert_eq!(w("\u{00A0}"), w(" "), "{face} {pt}pt {ratio}");
++                assert_eq!((w("\u{00A0}") * 75.0) as i32, hu, "{face} {pt}pt {ratio}");
++            }
++        }
++        let s = TextStyle { font_family: "Times New Roman".into(), font_size: 12.0, font_space_em: Some(0.25), ..Default::default() };
++        let plain = TextStyle { font_space_em: None, ..s.clone() };
++        assert_eq!(compute_char_positions("\u{00A0}", &s)[1], compute_char_positions("\u{00A0}", &plain)[1]);
++    }
++
++    /// 요청 N1b(한/글 2022 PDF): 한글 슬롯이 HFT인 가는한 굵게에서 HFT에 없는 보충 블록 글자는 한컴바탕
++    /// TrueType 폭(100pt 2500u)이고 굵게 추가분이 없다. 같은 run 의 HFT 한글 `가`는 추가분이 그대로다.
++    #[test]
++    fn hft_bold_extra_skips_hancom_batang_substitute() {
++        use crate::model::{document::DocInfo, style::{CharShape, Font}};
++        use crate::renderer::style_resolver::resolve_styles;
++        let mut di = DocInfo::default();
++        di.font_faces = (0..7)
++            .map(|slot| vec![Font { name: "가는한".into(), alt_type: if slot < 2 { 2 } else { 1 }, ..Default::default() }])
++            .collect();
++        di.char_shapes = vec![CharShape { base_size: 10000, bold: true, ..Default::default() }];
++        let style = resolved_to_text_style(&resolve_styles(&di, 96.0), 0, 0);
++        let units = |t: &str| {
++            let d = &trace_char_width_decisions(t, &style)[0];
++            ((d.final_width_px * 75.0 / 4.0).round() as i64, d.width_source)
++        };
++        for c in ['\u{3200}', '\u{3260}'] {
++            assert_eq!(units(&c.to_string()), (2500, "docworkHancomBatangFallback"), "{c:?}");
++        }
++        assert_eq!(hancom_batang_paint_chars("가\u{3200}가", &style), [1]);
++    }
++
++    /// 폭을 한컴바탕으로 잰 글자만 그리기 표시를 받는다(휴먼명조 영문·HY 빈 `` ` ``·보충 블록 대체).
++    #[test]
++    fn hancom_batang_paint_marks_only_batang_measured_chars() {
++        let s = |face: &str, latin: bool| TextStyle {
++            font_family: face.into(),
++            latin_slot_human_myeongjo: latin,
++            font_size: 20.0,
++            ..Default::default()
++        };
++        assert_eq!(hancom_batang_paint_chars("a`b", &s("HY중고딕", false)), [1]);
++        assert_eq!(hancom_batang_paint_chars("f가 J", &s("휴먼명조", true)), [0, 3]);
++        assert!(hancom_batang_paint_chars("f.", &s("휴먼명조", false)).is_empty());
++        assert!(hancom_batang_paint_chars("a`b", &s("함초롬바탕", false)).is_empty());
++        assert!(hancom_batang_paint_chars("가나다", &s("HY중고딕", false)).is_empty());
++    }
++
+     /// 요청 H(한/글 2022): 폭 표에 없는 face 는 문서 대체 글꼴(체인 다음 이름)의 폭으로 잰다.
+     #[test]
+     fn missing_face_measures_with_document_substitute() {
+@@ -4014,6 +4167,53 @@ mod tests {
+ 
+     // ── MockTextMeasurer 테스트 ──
+ 
++    #[test]
++    fn hft_human_myeongjo_latin_uses_hancom_batang_widths() {
++        let width = |s: &TextStyle, t: &str| compute_char_positions(t, s).windows(2).map(|w| w[1] - w[0]).collect::<Vec<_>>();
++        let text = "fJo\"Ij가";
++        for (bold, italic, ratio, spacing) in
++            [(false, false, 1.0, 0.0), (true, false, 1.0, 0.0), (false, true, 1.0, 0.0), (false, false, 0.9, 0.0), (false, false, 1.0, -0.05)]
++        {
++            let human = TextStyle {
++                font_family: "휴먼명조".into(),
++                latin_slot_human_myeongjo: true,
++                font_size: 40.0 / 3.0,
++                bold,
++                italic,
++                ratio,
++                letter_spacing: 40.0 / 3.0 * spacing,
++                ..Default::default()
++            };
++            let batang = TextStyle { font_family: "Haansoft Batang".into(), ..human.clone() };
++            let (h, b) = (width(&human, text), width(&batang, text));
++            assert_eq!(h[..6], b[..6], "{bold} {italic} {ratio} {spacing}");
++            let true_type = TextStyle { font_metric_trusted: true, ..human.clone() };
++            let hft = TextStyle { hft_drawn_face: Some("휴먼명조".into()), ..human.clone() };
++            assert_ne!(width(&true_type, "f")[0], h[0]);
++            assert_ne!(width(&hft, "f")[0], h[0]);
++            assert!((h[6] - width(&true_type, text)[6]).abs() < 1e-9, "{} {}", h[6], width(&true_type, text)[6]);
++            let tnr_latin = TextStyle { latin_slot_human_myeongjo: false, ..human.clone() };
++            for p in [".", ",", ":", "("] {
++                assert_ne!(width(&tnr_latin, p), width(&human, p), "{p} {bold} {italic} {ratio} {spacing}");
++            }
++        }
++    }
++
++    #[test]
++    fn hy_empty_grave_uses_hancom_batang_width() {
++        let width = |face: &str, t: &str, bold: bool| {
++            let s = TextStyle { font_family: face.into(), font_size: 20.0, bold, ..Default::default() };
++            compute_char_positions(t, &s)[1]
++        };
++        for bold in [false, true] {
++            for face in ["HY중고딕", "HY헤드라인M", "HY견고딕", "HY신명조", "HY견명조", "HY울릉도M"] {
++                assert_eq!(width(face, "`", bold), width("Haansoft Batang", "`", bold), "{face} {bold}");
++                assert_ne!(width(face, "a", bold), width("Haansoft Batang", "a", bold), "{face} {bold}");
++            }
++            assert_ne!(width("Arial", "`", bold), width("Haansoft Batang", "`", bold));
++        }
++    }
++
+     #[test]
+     fn test_mock_measurer_fixed_width() {
+         let m = MockTextMeasurer { char_width: 10.0 };
+diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
+index 0c947c81..c3ebf086 100644
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -627,6 +627,8 @@ pub struct TextStyle {
+     /// [docwork] 한글 2022가 HFT로 그리는 run 이면 선언 글꼴 이름(HFT 폭 표 조회, 측정 전용).
+     #[serde(skip_serializing)]
+     pub hft_drawn_face: Option<String>,
++    #[serde(skip_serializing)]
++    pub latin_slot_human_myeongjo: bool,
+     /// [#7418] 이 run 이 한글 슬롯이고 글자 모양이 `ascii_punct_latin_slot` 이면, ASCII
+     /// 구두점을 잴 때 쓸 **영문 슬롯**의 기본 메트릭. run 을 쪼개지 않고 글자 단위로 폭만
+     /// 영문 슬롯으로 잰다(#7051 HFT 반각 ASCII 와 같은 자리). 양쪽 정렬 여분 등 배치가 얹는
+@@ -636,7 +638,7 @@ pub struct TextStyle {
+     #[serde(skip_serializing)]
+     pub ascii_punct_latin: Option<Box<LatinSlotMetrics>>,
+ }
+-crate::storage::clone_fields!(TextStyle, {font_rule_substituted, hft_drawn_face, literal_soft_hyphen, text_paint, continuous_shadow, inherited_half_space_em, script_metrics, shadow_offset_percent, space_compression, literal_figure_space, literal_figure_space_em, native_pua_metrics, native_otf_metrics, bidi_layout, emphasis_skip_first_cluster, top_underline_font_size, top_underline_phase, supplemental_metrics, isolated_jamo_font, font_family, font_size, fixed_glyph_advances, source_font_is_hft, source_font_is_ttf, selected_primary_font_program, source_verified_hft_bold_tracking, source_hwp3_hft_bold, resolved_font_size, print_ink_font_size, font_position, hft_print_frame, print_text_device_frame, preserve_glyph_ink, natural_program_metrics, color, bold, italic, underline, strikethrough, kerning, letter_spacing, ratio, default_tab_width, tab_stops, auto_tab_right, auto_left_tab_position, available_width, line_x_offset, text_start_offset, right_tab_block_width_override, tab_leaders, inline_tabs, extra_word_spacing, unjustified_leading_spaces, extra_char_spacing, extra_dash_advance, outline_type, shadow_type, shadow_color, shadow_offset_x, shadow_offset_y, emboss, engrave, superscript, subscript, emphasis_dot, underline_shape, strike_shape, underline_color, strike_color, shade_color, font_metric_trusted, glyph_fallback_advance_explicit, metric_font_family, original_glyph_metric_family, font_space_em, layout_half_space, layout_half_space_em, regenerated_font_metrics, hft_hangul_face, hft_font_face, hft_fullwidth_dot, ascii_punct_latin});
++crate::storage::clone_fields!(TextStyle, {font_rule_substituted, hft_drawn_face, latin_slot_human_myeongjo, literal_soft_hyphen, text_paint, continuous_shadow, inherited_half_space_em, script_metrics, shadow_offset_percent, space_compression, literal_figure_space, literal_figure_space_em, native_pua_metrics, native_otf_metrics, bidi_layout, emphasis_skip_first_cluster, top_underline_font_size, top_underline_phase, supplemental_metrics, isolated_jamo_font, font_family, font_size, fixed_glyph_advances, source_font_is_hft, source_font_is_ttf, selected_primary_font_program, source_verified_hft_bold_tracking, source_hwp3_hft_bold, resolved_font_size, print_ink_font_size, font_position, hft_print_frame, print_text_device_frame, preserve_glyph_ink, natural_program_metrics, color, bold, italic, underline, strikethrough, kerning, letter_spacing, ratio, default_tab_width, tab_stops, auto_tab_right, auto_left_tab_position, available_width, line_x_offset, text_start_offset, right_tab_block_width_override, tab_leaders, inline_tabs, extra_word_spacing, unjustified_leading_spaces, extra_char_spacing, extra_dash_advance, outline_type, shadow_type, shadow_color, shadow_offset_x, shadow_offset_y, emboss, engrave, superscript, subscript, emphasis_dot, underline_shape, strike_shape, underline_color, strike_color, shade_color, font_metric_trusted, glyph_fallback_advance_explicit, metric_font_family, original_glyph_metric_family, font_space_em, layout_half_space, layout_half_space_em, regenerated_font_metrics, hft_hangul_face, hft_font_face, hft_fullwidth_dot, ascii_punct_latin});
+ 
+ /// [#7418] 영문 슬롯의 기본 메트릭 — [`TextStyle::ascii_punct_latin`] 참조.
+ #[derive(Debug, Clone, PartialEq)]
+@@ -920,6 +922,7 @@ impl Default for TextStyle {
+             hft_fullwidth_dot: false,
+             font_rule_substituted: false,
+             hft_drawn_face: None,
++            latin_slot_human_myeongjo: false,
+             ascii_punct_latin: None,
+         }
+     }
+diff --git a/src/wasm_api/tests.rs b/src/wasm_api/tests.rs
+index 0e53f94e..a01ed6b9 100644
+--- a/src/wasm_api/tests.rs
++++ b/src/wasm_api/tests.rs
+@@ -26878,3 +26878,71 @@ fn issue_4576_rebuild_derived_state_recomputes_composition_and_pagination() {
+         "페이지 트리가 기준선과 같아야 한다 (옛 코드 잔재 없음)"
+     );
+ }
++
++#[test]
++fn cell_multi_paragraph_paste_keeps_inline_equation_in_place() {
++    let cases: [(usize, [(&str, &[usize]); 2], (usize, usize)); 3] = [
++        (1, [("aX", &[]), ("Yb", &[1])], (1, 1)),
++        (2, [("aX", &[1]), ("Yb", &[])], (1, 1)),
++        (3, [("abX", &[1]), ("Y", &[])], (1, 1)),
++    ];
++    for mode in ["html", "internal"] {
++        for (pos, want, caret) in cases {
++            let mut doc = HwpDocument::create_empty();
++            doc.create_blank_document_native().unwrap();
++            doc.insert_text_native(0, 0, 0, "ab").unwrap();
++            doc.insert_equation_native(0, 0, 1, "x", 1000, 0).unwrap();
++            doc.copy_selection_logical_native(0, 0, 0, 0, 3).unwrap();
++            doc.split_paragraph_native(0, 0, 3, None).unwrap();
++            doc.insert_text_native(0, 1, 0, "X").unwrap();
++            doc.split_paragraph_native(0, 1, 1, None).unwrap();
++            doc.insert_text_native(0, 2, 0, "Y").unwrap();
++            doc.split_paragraph_native(0, 2, 1, None).unwrap();
++            let t: Value = serde_json::from_str(&doc.create_table_native(0, 3, 0, 1, 1).unwrap()).unwrap();
++            let (p, c) = (t["paraIdx"].as_u64().unwrap() as usize, t["controlIdx"].as_u64().unwrap() as usize);
++            doc.paste_internal_in_cell_native(0, p, c, 0, 0, 0).unwrap();
++            let result = if mode == "html" {
++                doc.paste_html_in_cell_native(0, p, c, 0, 0, pos, "<p>X</p><p>Y</p>").unwrap()
++            } else {
++                doc.copy_selection_logical_native(0, 1, 0, 2, 1).unwrap();
++                doc.paste_internal_in_cell_native(0, p, c, 0, 0, pos).unwrap()
++            };
++            let r: Value = serde_json::from_str(&result).unwrap();
++            let label = format!("{mode} pos={pos}");
++            assert_eq!(
++                (r["cellParaIdx"].as_u64().unwrap() as usize, r["charOffset"].as_u64().unwrap() as usize),
++                caret,
++                "{label} 캐럿"
++            );
++            let check = |d: &DocumentCore, when: &str| {
++                assert_eq!(d.get_cell_paragraph_count_native(0, p, c, 0).unwrap(), 2, "{label} {when}");
++                for (i, (text, eqs)) in want.iter().enumerate() {
++                    assert_eq!(&d.get_text_in_cell_native(0, p, c, 0, i, 0, 100).unwrap(), text, "{label} {when} 문단 {i}");
++                    let path = format!(r#"[{{"controlIndex":{c},"cellIndex":0,"cellParaIndex":{i}}}]"#);
++                    let objs: Value = serde_json::from_str(&d.get_inline_objects_in_range_native(0, p, &path, 0, 20).unwrap()).unwrap();
++                    let at: Vec<usize> = objs.as_array().unwrap().iter().map(|o| o["charOffset"].as_u64().unwrap() as usize).collect();
++                    assert_eq!(&at, eqs, "{label} {when} 문단 {i} 수식");
++                }
++            };
++            check(&doc, "붙인 뒤");
++            let back = HwpDocument::from_bytes(&doc.export_hwpx_native().unwrap()).unwrap();
++            check(&back, "HWPX 다시 연 뒤");
++        }
++    }
++    let mut doc = HwpDocument::create_empty();
++    doc.create_blank_document_native().unwrap();
++    doc.insert_text_native(0, 0, 0, "ab").unwrap();
++    doc.insert_equation_native(0, 0, 1, "x", 1000, 0).unwrap();
++    doc.copy_selection_logical_native(0, 0, 0, 0, 3).unwrap();
++    doc.split_paragraph_native(0, 0, 3, None).unwrap();
++    let t: Value = serde_json::from_str(&doc.create_table_native(0, 1, 0, 1, 1).unwrap()).unwrap();
++    let (p, c) = (t["paraIdx"].as_u64().unwrap() as usize, t["controlIdx"].as_u64().unwrap() as usize);
++    doc.paste_internal_in_cell_native(0, p, c, 0, 0, 0).unwrap();
++    let r: Value = serde_json::from_str(&doc.paste_internal_in_cell_native(0, p, c, 0, 0, 2).unwrap()).unwrap();
++    assert_eq!((r["cellParaIdx"].as_u64(), r["charOffset"].as_u64()), (Some(0), Some(5)));
++    assert_eq!(doc.get_text_in_cell_native(0, p, c, 0, 0, 0, 100).unwrap(), "aabb");
++    let path = format!(r#"[{{"controlIndex":{c},"cellIndex":0,"cellParaIndex":0}}]"#);
++    let objs: Value = serde_json::from_str(&doc.get_inline_objects_in_range_native(0, p, &path, 0, 20).unwrap()).unwrap();
++    let at: Vec<u64> = objs.as_array().unwrap().iter().map(|o| o["charOffset"].as_u64().unwrap()).collect();
++    assert_eq!(at, [1, 3]);
++}

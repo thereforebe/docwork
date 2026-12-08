@@ -1,0 +1,168 @@
+diff --git a/rhwp-studio/src/core/document-dirty-state.ts b/rhwp-studio/src/core/document-dirty-state.ts
+index 0541a97a..456e7782 100644
+--- a/rhwp-studio/src/core/document-dirty-state.ts
++++ b/rhwp-studio/src/core/document-dirty-state.ts
+@@ -52,6 +52,14 @@ export class DocumentDirtyState {
+     return { epoch: this.epoch, generation: this.generation };
+   }
+ 
++  isSameDocument(saved: DocumentSaveSnapshot): boolean {
++    return saved.epoch === this.epoch;
++  }
++
++  editedSince(saved: DocumentSaveSnapshot): boolean {
++    return this.dirty && (saved.epoch !== this.epoch || saved.generation !== this.generation);
++  }
++
+   /** 저장한 문서가 지금 문서이고 저장 뒤 변경이 없을 때만 지운다. 지웠으면 true. */
+   markCleanIf(saved: DocumentSaveSnapshot, reason?: string): boolean {
+     if (saved.epoch !== this.epoch || saved.generation !== this.generation) return false;
+diff --git a/rhwp-studio/tests/char-shape-pattern-none.test.ts b/rhwp-studio/tests/char-shape-pattern-none.test.ts
+new file mode 100644
+index 00000000..d35388ad
+--- /dev/null
++++ b/rhwp-studio/tests/char-shape-pattern-none.test.ts
+@@ -0,0 +1,117 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { existsSync, readFileSync } from 'node:fs';
++import { stripTypeScriptTypes } from 'node:module';
++import vm from 'node:vm';
++import { fileURLToPath } from 'node:url';
++import { tabUnitsToPt } from '../src/core/tab-units.ts';
++
++const ui = fileURLToPath(new URL('../src/ui/', import.meta.url));
++class Option { value = ''; textContent = ''; dataset: Record<string, string> = {}; parent: Select | null = null;
++  remove() { if (this.parent) this.parent.options = this.parent.options.filter(x => x !== this); } }
++class Select {
++  options: Option[] = []; disabled = false; private selected = '';
++  constructor(values: string[]) { for (const value of values) { const o = new Option(); o.value = value; this.appendChild(o); } }
++  get value() { return this.selected; }
++  set value(value: string) { this.selected = this.options.some(o => o.value === value) ? value : ''; }
++  appendChild(o: Option) { o.parent = this; this.options.push(o); return o; }
++}
++const noop = () => {};
++function control() { return { value: '', checked: false, disabled: false, textContent: '', classList: { contains: () => false, add: noop, remove: noop, toggle: noop } }; }
++function controls(): any { return new Proxy({}, { get(o: any, k) { return o[k] ??= control(); } }); }
++const context = vm.createContext({ tabUnitsToPt, i18nText: (s: string) => s, REGISTERED_FONTS: new Set(), console,
++  document: { createElement: () => new Option() } });
++function loadSource(file: string) {
++  const source = readFileSync(ui + file + '.ts', 'utf8').replace(/^import\s[\s\S]*?\sfrom\s+['"][^'"]+['"];\s*$/gm, '');
++  return stripTypeScriptTypes(source, { mode: 'transform' }).replace(/\bexport\s+/g, '');
++}
++if (existsSync(ui + 'fill-selection.ts')) vm.runInContext(loadSource('fill-selection'), context);
++const C = vm.runInContext(`{${loadSource('char-shape-dialog')};CharShapeDialog}`, context);
++function productOptions(file: string, start: string, end: string) {
++  const source = readFileSync(ui + file + '.ts', 'utf8');
++  const from = source.indexOf(start);
++  const to = source.indexOf(end, from);
++  assert.ok(from >= 0 && to > from, `${file}: 선택지 배열을 찾지 못함`);
++  return [...source.slice(from, to).matchAll(/\[\s*'(-?\d+)'/g)].map(m => m[1]);
++}
++const PATTERN_OPTIONS = productOptions('char-shape-dialog', "this.patShapeSelect = document.createElement('select')",
++  'patRow.appendChild(this.patShapeSelect)');
++function dialog(patternType: number | undefined) {
++  const target = Object.create(C.prototype);
++  const instance = new Proxy(target, { get(o, k) { if (k in o) return o[k]; return o[k] = control(); } });
++  const p = { fontSize: 1000, shadowOffsetX: 10, shadowOffsetY: 10, fillType: 'solid', fillColor: '#ffffff',
++    patternColor: '#000000', patternType, borderFillId: 42 };
++  Object.assign(target, { props: structuredClone(p), initialProps: structuredClone(p), attrBtns: {}, alignBtns: { justify: control() },
++    currentLang: 0, shadowRadios: [control()], firstLineRadios: [control(), control(), control()],
++    headTypeRadios: [Object.assign(control(), { value: 'None' })], borderStates: {}, bdSideToggles: {},
++    tabState: { currentTabStops: [], deletedTabStops: [] }, tabResult: controls(), borderResult: controls(),
++    saveLangFields: noop, updateLangFields: noop, updateBorderPreview: noop, updatePreview: noop, hide: noop });
++  target.tabResult.renderTabList = noop; target.tabResult.renderDeletedTabList = noop;
++  target.borderResult.bdSpacingInputs = Array.from({ length: 4 }, control); target.borderResult.updateBdPreview = noop;
++  target.faceColorSelect = new Select(['none', 'solid']);
++  target.patShapeSelect = new Select(PATTERN_OPTIONS);
++  const calls: any[] = []; target.onApply = (mods: unknown) => calls.push(structuredClone(mods));
++  C.prototype.populateFromProps.call(instance);
++  return { instance, target, calls };
++}
++
++test("글자 모양 무늬 선택지는 '없음' -1과 무늬 0~5다", () => {
++  assert.deepEqual(PATTERN_OPTIONS, ['-1', '0', '1', '2', '3', '4', '5']);
++});
++
++test("무늬 없음(-1·없음)은 '없음'(-1)으로 보이고 그대로 확인하면 아무것도 보내지 않는다", () => {
++  for (const stored of [-1, undefined]) {
++    const { instance, target, calls } = dialog(stored);
++    assert.equal(target.patShapeSelect.value, '-1', String(stored));
++    C.prototype.handleOk.call(instance);
++    assert.deepEqual(calls, [], String(stored));
++  }
++});
++
++test("단색 면색만 바꾸면 무늬는 '없음' -1로 보낸다(0을 보내지 않는다)", () => {
++  const { instance, calls } = dialog(-1);
++  instance.faceColorPicker.value = '#123456';
++  C.prototype.handleOk.call(instance);
++  assert.equal(calls.length, 1);
++  assert.equal(calls[0].fillColor, '#123456');
++  assert.equal(calls[0].patternType, -1);
++});
++
++test('0~5 무늬는 그대로 보이고 고른 무늬를 보낸다(0=가로줄은 없음이 아니다)', () => {
++  assert.equal(dialog(0).target.patShapeSelect.value, '0');
++  const { instance, target, calls } = dialog(3);
++  assert.equal(target.patShapeSelect.value, '3');
++  target.patShapeSelect.value = '5';
++  C.prototype.handleOk.call(instance);
++  assert.equal(calls[0].patternType, 5);
++});
++
++class ModalDialog {}
++const pageContext = vm.createContext({ ModalDialog, t: (s: string) => s, console, document: { createElement: () => new Option() } });
++const PageBorderDialog = vm.runInContext(`{${loadSource('page-border-dialog')};PageBorderDialog}`, pageContext);
++const PAGE_PATTERN_OPTIONS = productOptions('page-border-dialog', "this.bgPatternSelect = document.createElement('select')", '.forEach(');
++function pagePopulate(patternType: number | undefined) {
++  const target = Object.create(PageBorderDialog.prototype);
++  const instance = new Proxy(target, { get(o, k) { if (k in o) return o[k]; return o[k] = control(); } });
++  const line = { type: 1, width: 0, color: '#000000' };
++  Object.assign(target, {
++    dialog: { querySelectorAll: () => [], querySelector: () => null },
++    settings: { basis: 'paper', spacingLeft: 0, spacingRight: 0, spacingTop: 0, spacingBottom: 0, borderTop: line,
++      hideBorder: false, hideFill: false, fillType: 'solid', fillColor: '#ffffff', patternColor: '#000000', patternType },
++    spacingInputs: { Left: control(), Right: control(), Top: control(), Bottom: control() },
++    borderEdits: { Left: line, Right: line, Top: line, Bottom: line }, updateBorderPreview: noop,
++  });
++  target.bgPatternSelect = new Select(PAGE_PATTERN_OPTIONS);
++  PageBorderDialog.prototype.populate.call(instance);
++  return target.bgPatternSelect.value;
++}
++
++test("쪽 테두리 무늬 선택지는 '무늬 없음' -1과 무늬 0~5다", () => {
++  assert.deepEqual(PAGE_PATTERN_OPTIONS, ['-1', '0', '1', '2', '3', '4', '5']);
++});
++
++test("쪽 테두리는 무늬 없음을 '무늬 없음'(-1)으로 보여 확인 때 -1을 보낸다", () => {
++  for (const stored of [-1, undefined]) assert.equal(pagePopulate(stored), '-1', String(stored));
++  assert.equal(pagePopulate(0), '0');
++  assert.equal(pagePopulate(3), '3');
++});
+diff --git a/rhwp-studio/tests/host-save.test.ts b/rhwp-studio/tests/host-save.test.ts
+index 22ed5024..8544fe49 100644
+--- a/rhwp-studio/tests/host-save.test.ts
++++ b/rhwp-studio/tests/host-save.test.ts
+@@ -30,6 +30,21 @@ test('다른 문서를 연 뒤 도착한 옛 저장 완료는 현재 문서를 
+   state.markDirty('type');
+   assert.equal(state.markCleanIf(exported, 'host-save'), false);
+   assert.equal(state.isDirty(), true);
++  assert.equal(state.isSameDocument(exported), false);
++  assert.equal(state.isSameDocument(state.snapshot()), true);
++});
++
++test('저장하는 동안 고친 내용이 남으면 문서 교체를 막는다(저장 확인 대기로 미저장인 것은 막지 않음)', () => {
++  const state = new DocumentDirtyState(bus);
++  state.markClean('document-initialized');
++  state.markDirty('type');
++  const before = state.snapshot();
++  assert.equal(state.editedSince(before), false); // 호스트 저장 확인 전: 세대가 같다
++  state.markDirty('type'); // 쓰는 동안 입력
++  assert.equal(state.markCleanIf(before, 'save'), false);
++  assert.equal(state.editedSince(before), true);
++  state.markClean('save');
++  assert.equal(state.editedSince(before), false);
+ });
+ 
+ test('저장 바이트의 크기·SHA-256이 맞는 등록만 한 번 꺼낸다', async () => {

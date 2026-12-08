@@ -1,0 +1,223 @@
+diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
+index d1a8f7b7..5dcda920 100644
+--- a/src/renderer/float_placement.rs
++++ b/src/renderer/float_placement.rs
+@@ -10280,6 +10280,15 @@ pub(crate) fn stored_empty_offset_rowbreak_fragment_repeats_outer_margin(
+ 
+ /// [docwork] 새 재조판(합성 lineseg) 빈 문단의 단독 문단 기준 자리차지 표. 한글 2022는 위·아래
+ /// 바깥 여백까지 흐름에 쓴다(요청 T3e). 조판·배치·쪽 끝 여유 판정이 이 조건을 함께 쓴다.
++pub(crate) fn hancom_page_end_lone_table(para: &Paragraph, table: &Table) -> bool {
++    para.controls.len() == 1
++        && !para_has_non_whitespace_text(para)
++        && is_para_topbottom_float(&table.common)
++        && table.common.vertical_offset == 0
++        && matches!(table.page_break, crate::model::table::TablePageBreak::None)
++        && table.caption.is_none()
++}
++
+ pub(crate) fn fresh_lone_float_table_host(para: &Paragraph) -> Option<&Table> {
+     if !super::para_has_no_stored_line_segs(para) || para_has_non_whitespace_text(para) {
+         return None;
+diff --git a/src/renderer/layout/integration_tests.rs b/src/renderer/layout/integration_tests.rs
+index 9cf195d3..e3652f44 100644
+--- a/src/renderer/layout/integration_tests.rs
++++ b/src/renderer/layout/integration_tests.rs
+@@ -1157,6 +1157,84 @@ mod tests {
+         }
+     }
+ 
++    /// [docwork] 한글 2022 쪽 끝 단독 자리차지 표(요청 U1, 검증 문서 5.60): 쪽나눔 없음·문단 기준 세로 0 표.
++    /// flowWithText=0이면 표는 앵커 쪽에 남아 본문 아래로 넘치고, =1이면 앵커 + 바깥 여백 포함 높이 4,412가
++    /// 본문 안(같으면 들어감)일 때만 그 쪽이며 아니면 표만 다음 쪽으로 가고 뒤 문단이 이 쪽을 채운다.
++    /// 문서는 요청 U1 입력과 같은 절차(160% 10pt 45줄, 35번째 문단 끝에 3행 1열 표)로 만든다.
++    #[test]
++    fn docwork_page_end_lone_table_flow_with_text() {
++        use crate::document_core::DocumentCore;
++        use crate::model::control::Control;
++        fn build(flow_with_text: bool, body: i64) -> DocumentCore {
++            let mut core = DocumentCore::new_empty();
++            core.create_blank_document_native().unwrap();
++            let line = |i: usize| format!("T3 줄 {:02} 가나다라마바사아자차카타파하", i + 1);
++            for i in 0..45 {
++                if i > 0 {
++                    core.split_paragraph_native(0, i - 1, line(i - 1).chars().count(), None).unwrap();
++                }
++                core.insert_text_native(0, i, 0, &line(i)).unwrap();
++            }
++            core.create_table_native(0, 34, line(34).chars().count(), 3, 1).unwrap();
++            let Some(Control::Table(table)) = core.document.sections[0].paragraphs[35].controls.first_mut() else {
++                panic!("35번 문단에 표가 없음");
++            };
++            assert_eq!(
++                (table.outer_margin_top, table.common.height, table.outer_margin_bottom, table.common.vertical_offset),
++                (283, 3846, 283, 0),
++                "요청 U1 입력과 같은 표"
++            );
++            table.common.flow_with_text = flow_with_text;
++            let mut pd: serde_json::Value = serde_json::from_str(&core.get_page_def_native(0).unwrap()).unwrap();
++            let g = |k: &str| pd[k].as_i64().unwrap();
++            let bottom = g("height") - g("marginTop") - g("marginHeader") - g("marginFooter") - body;
++            pd["marginBottom"] = serde_json::json!(bottom);
++            core.set_page_def_native(0, &pd.to_string()).unwrap();
++            for p in core.document.sections[0].paragraphs.iter_mut() {
++                p.line_segs.clear();
++            }
++            DocumentCore::from_bytes(&core.export_hwpx_native().unwrap()).unwrap()
++        }
++        fn pages(core: &DocumentCore) -> (usize, usize, usize) {
++            let (mut table, mut first) = (0, [0usize; 2]);
++            for (pg, page) in core.pagination[0].pages.iter().enumerate() {
++                for it in page.column_contents.iter().flat_map(|c| c.items.iter()) {
++                    match it {
++                        PageItem::Table { para_index: 35, .. } if table == 0 => table = pg + 1,
++                        PageItem::FullParagraph { para_index } | PageItem::PartialParagraph { para_index, .. }
++                            if (36..=37).contains(para_index) && first[*para_index - 36] == 0 =>
++                        {
++                            first[*para_index - 36] = pg + 1
++                        }
++                        _ => {}
++                    }
++                }
++            }
++            (table, first[0], first[1])
++        }
++        let cases: &[(bool, i64, (usize, usize, usize))] = &[
++            (false, 55400, (2, 2, 2)),
++            (false, 55401, (1, 2, 2)),
++            (false, 57001, (1, 2, 2)),
++            (false, 60413, (1, 2, 2)),
++            (true, 58000, (2, 2, 2)),
++            (true, 60128, (2, 1, 2)),
++            (true, 60411, (2, 1, 1)),
++            (true, 60412, (1, 2, 2)),
++        ];
++        for &(fwt, body, want) in cases {
++            let core = build(fwt, body);
++            assert_eq!(pages(&core), want, "flowWithText={fwt} 본문 {body}");
++        }
++        let core = build(false, 56000);
++        let c: serde_json::Value = serde_json::from_str(&core.get_page_control_layout_native(0).unwrap()).unwrap();
++        let table_y = c["controls"].as_array().unwrap().iter().find(|x| x["type"] == "table").unwrap()["y"].as_f64().unwrap();
++        let pd: serde_json::Value = serde_json::from_str(&core.get_page_def_native(0).unwrap()).unwrap();
++        let body_top = crate::renderer::hwpunit_to_px((pd["marginTop"].as_i64().unwrap() + pd["marginHeader"].as_i64().unwrap()) as i32, 96.0);
++        let got_hu = (table_y - body_top) * 75.0;
++        assert!((got_hu - 56283.0).abs() <= 12.0, "flowWithText=0 표 위끝 {got_hu:.0} HU(본문 상단 기준)");
++    }
++
+     /// [docwork] 한글 2022 쪽 끝 판정(요청 S3·T3): 줄 하단(마지막 줄 간격·마지막 문단 아래 간격 제외)이
+     /// 본문 하단보다 HU로 작아야 그 쪽에 들어가고, 같으면 다음 쪽으로 간다(`bodyHeight > vertpos + textheight`).
+     /// 기대값은 한/글 2022가 같은 조건 문서에서 1 HU 단위로 찾은 수용/이동 본문 높이다.
+diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
+index a07c2017..c7f1d2e8 100644
+--- a/src/renderer/layout/table_layout.rs
++++ b/src/renderer/layout/table_layout.rs
+@@ -7679,7 +7679,18 @@ impl LayoutEngine {
+                 // 156726353 1쪽 문단 8 실측: offset 9507HU 표가 raw 954.0 → 클램프 937.0 로
+                 // 끌려와 직전 줄(926.4..945.1)을 8.1px 침범(한글 952.9).
+                 let host_has_painted_text = self.para_float_host_has_text.get();
+-                if allow_rowbreak_object_bottom_bleed || overlay_multirow_rowbreak {
++                let hancom_unrestricted_page_end_table = depth == 0
++                    && caption_height == 0.0
++                    && !self.para_float_host_has_text.get()
++                    && !table.common.flow_with_text
++                    && matches!(table_text_wrap, crate::model::shape::TextWrap::TopAndBottom)
++                    && table.common.vertical_offset == 0
++                    && matches!(table.page_break, TablePageBreak::None)
++                    && matches!(vert_align, crate::model::shape::VertAlign::Top);
++                if allow_rowbreak_object_bottom_bleed
++                    || overlay_multirow_rowbreak
++                    || hancom_unrestricted_page_end_table
++                {
+                     pushed.max(min_y)
+                 } else {
+                     let clamped = pushed.clamp(min_y, body_bottom.max(min_y));
+diff --git a/src/renderer/typeset/state/transition.rs b/src/renderer/typeset/state/transition.rs
+index 91db43b7..4a1d8e09 100644
+--- a/src/renderer/typeset/state/transition.rs
++++ b/src/renderer/typeset/state/transition.rs
+@@ -932,7 +932,17 @@ impl TypesetState {
+             let common = match ctrl {
+                 Control::Picture(picture) => &picture.common,
+                 Control::Shape(shape) => shape.common(),
+-                // 표는 자기 배치 경로(place_table_with_text)가 있으므로 제외한다.
++                Control::Table(table)
++                    if !table.common.flow_with_text
++                        && crate::renderer::float_placement::hancom_page_end_lone_table(para, table) =>
++                {
++                    self.data.current_items.push(PageItem::Table {
++                        para_index: para_idx,
++                        control_index: ctrl_idx,
++                    });
++                    self.data.page_tail_spilled_floats.insert((para_idx, ctrl_idx));
++                    continue;
++                }
+                 _ => continue,
+             };
+             if common.treat_as_char || !matches!(common.text_wrap, TextWrap::TopAndBottom) {
+diff --git a/src/renderer/typeset/table/block/entry.rs b/src/renderer/typeset/table/block/entry.rs
+index 8095ec5a..645337f1 100644
+--- a/src/renderer/typeset/table/block/entry.rs
++++ b/src/renderer/typeset/table/block/entry.rs
+@@ -218,7 +218,34 @@ impl TypesetEngine {
+             composed_all,
+             ..
+         } = input;
+-        if super::deferred_float::try_defer(st, input, self.dpi) {
++        let hancom_lone_fit = self.hancom_page_end_lone_table_fits(st, para, table, ft);
++        if hancom_lone_fit != Some(true) && super::deferred_float::try_defer(st, input, self.dpi) {
++            return None;
++        }
++        if st.page_tail_spilled_floats.contains(&(para_idx, ctrl_idx)) {
++            st.advance_flow_by(
++                fmt.line_heights.first().copied().unwrap_or(0.0)
++                    + fmt.line_spacings.first().copied().unwrap_or(0.0),
++            );
++            return None;
++        }
++        if hancom_lone_fit.is_some_and(|fits| fits || !table.common.flow_with_text) {
++            let table_total =
++                ft.effective_height + ft.host_spacing.before + ft.host_spacing.after_for_fit;
++            self.place_table_with_text(
++                st,
++                para_idx,
++                ctrl_idx,
++                para,
++                table,
++                fmt,
++                para_start_height,
++                table_total,
++                is_first_placed,
++                is_last_placed,
++                ft.strict_following_plain_text_fit,
++                styles,
++            );
+             return None;
+         }
+         // 원본 개체의 다음 쪽 상자와 본문 재시작은 같은 계획을 소비한다.
+@@ -3123,6 +3150,26 @@ impl TypesetEngine {
+             declared_table_height,
+         })
+     }
++
++    fn hancom_page_end_lone_table_fits(
++        &self,
++        st: &TypesetState,
++        para: &crate::model::paragraph::Paragraph,
++        table: &crate::model::table::Table,
++        ft: &crate::renderer::typeset::FormattedTable,
++    ) -> Option<bool> {
++        let hu = |px: f64| crate::renderer::px_to_hwpunit(px, self.dpi) as i64;
++        let need = i64::from(table.outer_margin_top)
++            + i64::from(table.common.height)
++            + i64::from(table.outer_margin_bottom);
++        let shape = st.col_count == 1
++            && !st.current_items.is_empty()
++            && st.current_footnote_height == 0.0
++            && ft.table_footnotes.is_empty()
++            && crate::renderer::float_placement::hancom_page_end_lone_table(para, table)
++            && need <= hu(st.base_available_height());
++        shape.then(|| hu(st.current_height) + need <= hu(st.available_height()))
++    }
+ }
+ 
+ /// 앞 글자처럼 취급 표의 host 글줄은 저장 사다리에서 표 높이만큼 흐름을 차지한다.

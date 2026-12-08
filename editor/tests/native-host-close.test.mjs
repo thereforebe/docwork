@@ -1,0 +1,128 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync, writeFileSync, mkdtempSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+
+async function loadHost(newDocument, {closeWindow, saveOpenedFile, openDroppedFile} = {}) {
+  const source = readFileSync(new URL('../../packages/native-host/host.js', import.meta.url), 'utf8')
+    .replace("import { createStudio } from './sdk/index.js';", 'const createStudio = globalThis.__createStudio;');
+  const file = join(mkdtempSync(join(tmpdir(), 'native-host-')), 'host.mjs');
+  writeFileSync(file, source);
+  const calls = {closed: 0, windowClosed: 0, loaded: [], errors: []};
+  let studioCloseHandler, studioWriter, studioDrop, loadFile;
+  let command;
+  const element = () => ({style: {}, textContent: '', addEventListener() {}});
+  const nodes = {error: element(), 'error-text': element(), 'error-close': element(),
+    empty: element(), 'empty-new': {...element(), focus() {}}, 'empty-open': element()};
+  const studio = {
+    element: {contentDocument: {title: 'rhwp-studio', head: {}},
+      contentWindow: {rhwpStudio: {close: {setHandler: (fn) => { studioCloseHandler = fn; }}, files: {setWriter: (fn) => { studioWriter = fn; }, setDropHandler: (fn) => { studioDrop = fn; }}}}},
+    loadFile: async (bytes, name) => { calls.loaded.push(name); },
+    newDocument,
+    commands: {execute: async () => ({ok: true})},
+  };
+  Object.assign(globalThis, {
+    window: {hwpHost: {onLoadFile: (fn) => { loadFile = fn; }, onCommand: (fn) => { command = fn; }, setTitle() {}, documentClosed: () => calls.closed++,
+      ...(closeWindow ? {closeWindow: () => calls.windowClosed++} : {}),
+      ...(saveOpenedFile ? {saveOpenedFile} : {}),
+      ...(openDroppedFile ? {openDroppedFile} : {})}},
+    document: {getElementById: (id) => nodes[id]},
+    location: {href: 'http://localhost/'},
+    MutationObserver: class { observe() {} },
+    fetch: async () => ({ok: false}),
+    __createStudio: async () => studio,
+  });
+  const origError = console.error;
+  console.error = (e) => calls.errors.push(e);
+  try {
+    await import(pathToFileURL(file).href);
+    await Promise.resolve();
+  } finally { console.error = origError; }
+  const run = async () => {
+    console.error = (e) => calls.errors.push(e);
+    try { await command('file:close').catch(() => {}); } finally { console.error = origError; }
+  };
+  return {calls, run, nodes, studioClose: () => studioCloseHandler(), writer: () => studioWriter, load: (name) => loadFile(name, new Uint8Array()), drop: (file) => studioDrop(file)};
+}
+
+test('닫기는 새 문서 교체가 끝나기 전에는 복구 기준을 지우지 않고, 끝나면 한 번 지운다', async () => {
+  let finish;
+  const h = await loadHost(() => new Promise((resolve) => { finish = resolve; }));
+  const pending = h.run();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(h.calls.closed, 0, '미저장 확인 대기 중');
+  finish({pageCount: 1});
+  await pending;
+  assert.equal(h.calls.closed, 1);
+  assert.equal(h.calls.errors.length, 0);
+});
+
+test('미저장 확인에서 취소하면 복구 기준과 화면 오류가 그대로다', async () => {
+  const h = await loadHost(async () => { throw new Error('문서 생성이 취소되었습니다.'); });
+  await h.run();
+  assert.equal(h.calls.closed, 0);
+  assert.equal(h.calls.errors.length, 0);
+  assert.notEqual(h.nodes.error.style.display, 'block');
+});
+
+test('새 문서 생성이 실패하면 오류를 알리고 복구 기준은 지우지 않는다', async () => {
+  const h = await loadHost(async () => { throw new Error('Editor initialization failed'); });
+  await h.run();
+  assert.equal(h.calls.closed, 0);
+  assert.equal(h.nodes.error.style.display, 'block');
+  assert.match(h.nodes['error-text'].textContent, /Editor initialization failed/);
+});
+
+test('iPad(창 닫기 없음)는 닫은 뒤 열린 문서 없음 화면을 띄운다', async () => {
+  const h = await loadHost(async () => ({pageCount: 1}));
+  await h.run();
+  assert.equal(h.calls.closed, 1);
+  assert.equal(h.nodes.empty.style.display, 'flex');
+});
+
+test('macOS는 닫은 뒤 창을 닫고 빈 화면은 띄우지 않는다', async () => {
+  const h = await loadHost(async () => ({pageCount: 1}), {closeWindow: true});
+  await h.run();
+  assert.equal(h.calls.windowClosed, 1);
+  assert.notEqual(h.nodes.empty.style.display, 'flex');
+});
+
+test('Studio 메뉴의 문서 닫기도 앱 닫기와 같이 마무리한다', async () => {
+  const h = await loadHost(async () => ({pageCount: 1}), {closeWindow: true});
+  await new Promise((r) => setTimeout(r, 10));
+  h.studioClose();
+  assert.equal(h.calls.closed, 1);
+  assert.equal(h.calls.windowClosed, 1);
+});
+
+test('macOS 저장은 앱이 연 파일 이름일 때만 앱이 그 파일에 쓴다', async () => {
+  const written = [];
+  const h = await loadHost(async () => ({pageCount: 1}), {saveOpenedFile: async (bytes) => { written.push(bytes.length); return true; }});
+  await new Promise((r) => setTimeout(r, 10));
+  const blob = new Blob([new Uint8Array([1, 2])]);
+  assert.equal(await h.writer()(blob, 'a.hwpx'), false, '연 파일 없음');
+  await h.load('a.hwpx');
+  assert.equal(await h.writer()(blob, 'b.hwpx'), false, '다른 이름');
+  assert.equal(await h.writer()(blob, 'a.hwpx'), true);
+  assert.deepEqual(written, [2]);
+});
+
+test('끌어다 놓은 문서: macOS는 경로로 새 창에 열고, 경로가 없으면 이 화면에 열며 바로 저장 대상에서 뺀다', async () => {
+  const file = {name: 'a.hwpx', arrayBuffer: async () => new ArrayBuffer(1)};
+  const mac = await loadHost(async () => ({pageCount: 1}), {openDroppedFile: () => true});
+  await new Promise((r) => setTimeout(r, 10));
+  await mac.drop(file);
+  assert.deepEqual(mac.calls.loaded, [], '새 창에서 연다');
+
+  const written = [];
+  const h = await loadHost(async () => ({pageCount: 1}), {openDroppedFile: () => false, saveOpenedFile: async () => { written.push(1); return true; }});
+  await new Promise((r) => setTimeout(r, 10));
+  await h.load('a.hwpx');
+  await h.drop(file);
+  assert.deepEqual(h.calls.loaded, ['a.hwpx', 'a.hwpx'], 'Finder로 연 것과 끌어다 놓아 연 것');
+  assert.equal(h.calls.closed, 1, '재시작 복구 기준을 지운다');
+  assert.equal(await h.writer()(new Blob([new Uint8Array([1])]), 'a.hwpx'), false, '같은 이름이어도 Finder 파일에 쓰지 않는다');
+  assert.deepEqual(written, []);
+});

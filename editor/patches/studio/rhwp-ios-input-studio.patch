@@ -1,0 +1,112 @@
+diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
+index 6f471e68..5da5bdae 100755
+--- a/rhwp-studio/src/engine/input-handler-keyboard.ts
++++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
+@@ -77,6 +77,10 @@ function dispatchCellBlockGlobalShortcut(this: any, e: KeyboardEvent): boolean {
+   return true;
+ }
+ 
++const IOS_SESSION_KEEP_KEYS = new Set([
++  'Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Process', 'Unidentified', 'Dead',
++]);
++
+ const SUBMODE_GLOBAL_COMMANDS = new Set([
+   'edit:undo',
+   'edit:redo',
+@@ -722,6 +726,21 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+     return;
+   }
+ 
++  // [iOS] Return과 입력 묶음 안의 Backspace는 iOS 키보드가 처리하게 둔다. 여기서 막으면 키보드가 자기 조합 상태를
++  // 갱신하지 못해 다음 자모가 앞 음절에 붙는다(Return 뒤 ㄱ → '욕'→'요가', 시뮬레이터 한글 키보드 재현).
++  // Return은 beforeinput(insertParagraph)이 다시 부르고(iosReturn), Backspace는 input의 묶음 다시 쓰기가 반영한다.
++  if (this._isIOS && !(e as any).iosReturn && !e.metaKey && !e.ctrlKey && !e.altKey
++    && (e.key === 'Enter' || (e.key === 'Backspace' && this.textarea.value))) {
++    return;
++  }
++
++  // [iOS] 이름 있는 편집·이동 키는 아래에서 문서·캐럿을 직접 바꾼다. 글자 키(조합 중 229·Unidentified)와
++  // 수식 키는 iOS 입력 묶음을 이어 간다.
++  if (this._isIOS && e.key.length > 1 && !(e.isComposing || e.keyCode === 229)
++    && !IOS_SESSION_KEEP_KEYS.has(e.key)) {
++    this.endIosInputSession();
++  }
++
+   // 이전 셀 문자 단축키의 compositionend가 브라우저 focus 이동으로 누락됐더라도 다음
+   // 물리 입력까지 억제 상태가 새지 않게 한다. 현재 S/M이면 아래 resolver가 다시 arm한다.
+   this._cellBlockLetterImeGuard?.reset();
+diff --git a/rhwp-studio/src/engine/input-handler-mouse.ts b/rhwp-studio/src/engine/input-handler-mouse.ts
+index 0c508239..e810577e 100644
+--- a/rhwp-studio/src/engine/input-handler-mouse.ts
++++ b/rhwp-studio/src/engine/input-handler-mouse.ts
+@@ -297,6 +297,7 @@ function promoteCellSelectionDragCandidate(this: any, e: MouseEvent): boolean {
+ }
+ 
+ export function onClick(this: any, e: MouseEvent): void {
++  this.endIosInputSession();
+   rememberHyperlinkClick(this, e);
+   if ((this.wasm?.pageCount ?? 0) <= 0) {
+     return;
+diff --git a/rhwp-studio/src/engine/input-handler-text.ts b/rhwp-studio/src/engine/input-handler-text.ts
+index 910c009e..92df6eea 100644
+--- a/rhwp-studio/src/engine/input-handler-text.ts
++++ b/rhwp-studio/src/engine/input-handler-text.ts
+@@ -572,7 +572,8 @@ export function onInput(this: any, e?: InputEvent): void {
+     return;
+   }
+ 
+-  const text = normalizeTextNewlines(this.textarea.value);
++  // [iOS] 입력 요소가 contentEditable이라 끝에 친 공백이 U+00A0으로 들어온다. 그대로 넣으면 한/글에서 묶음 빈칸이 된다.
++  const text = normalizeTextNewlines(this._isIOS ? this.textarea.value.replace(/\u00a0/g, ' ') : this.textarea.value);
+   // const inputType = e?.inputType ?? 'unknown';
+   // const inputData = e?.data ?? '';
+   // const isComp = e?.isComposing ?? false;
+@@ -732,6 +733,8 @@ export function onInput(this: any, e?: InputEvent): void {
+       beforePageIndex,
+       afterPageIndex,
+     }, requiresFullRefresh);
++    // 공백 뒤에는 한글 조합이 이어지지 않는다. 묶음을 끝내 글자마다 다시 쓰는 범위를 한 단어로 묶는다.
++    if (/\s$/.test(text)) this.endIosInputSession();
+     this.textarea.focus();
+     return;
+   }
+diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
+index 7d251116..1b9adc75 100644
+--- a/rhwp-studio/src/engine/input-handler.ts
++++ b/rhwp-studio/src/engine/input-handler.ts
+@@ -638,6 +638,15 @@ export class InputHandler {
+         get() { return div.textContent || ''; },
+         set(v: string) { div.textContent = v; },
+       });
++      // Return은 keydown에서 막지 않고(onKeyDown 참고) iOS 키보드가 조합을 확정한 뒤 오는 insertParagraph에서 나눈다.
++      div.addEventListener('beforeinput', (e: InputEvent) => {
++        if (e.inputType !== 'insertParagraph' && e.inputType !== 'insertLineBreak') return;
++        e.preventDefault();
++        this.onKeyDown(Object.assign(
++          new KeyboardEvent('keydown', { key: 'Enter', shiftKey: e.inputType === 'insertLineBreak' }),
++          { iosReturn: true },
++        ));
++      });
+       this.textarea = div as unknown as HTMLTextAreaElement;
+     } else {
+       this.textarea = document.createElement('textarea');
+@@ -3523,6 +3532,19 @@ export class InputHandler {
+     _text.onInput.call(this, e as InputEvent);
+   }
+ 
++  /**
++   * iOS 입력 묶음을 끝낸다. iOS 폴백은 묶음 기준점부터 textarea 값 전체를 다시 쓰므로, Studio가
++   * 문서·캐럿을 직접 바꾼 뒤(Enter·Backspace·방향키·탭)에도 묶음이 이어지면 다음 글자가 옛 기준점에
++   * 이전 묶음+새 글자를 다시 써 앞 줄로 돌아가거나 지운 글자가 되살아난다. textarea도 비워 iOS
++   * 키보드의 조합 문맥을 새 캐럿 위치에 맞춘다.
++   */
++  private endIosInputSession(): void {
++    if (!this._iosAnchor) return;
++    this._iosAnchor = null;
++    this._iosLength = 0;
++    this.textarea.value = '';
++  }
++
+   /** 위치에 텍스트를 삽입한다 (WASM 직접 호출, IME 조합용) */
+   private insertTextAtRaw(pos: DocumentPosition, text: string): void {
+     this.rawTextMutationEffects.add(_text.insertTextAtRaw.call(this, pos, text));

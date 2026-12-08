@@ -1,0 +1,431 @@
+diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
+index 367e3451..9b25054a 100644
+--- a/rhwp-studio/src/command/commands/file.ts
++++ b/rhwp-studio/src/command/commands/file.ts
+@@ -8,6 +8,8 @@ import {
+ import { PageSetupDialog } from '@/ui/page-setup-dialog';
+ import { AboutDialog } from '@/ui/about-dialog';
+ import { showSaveAs } from '@/ui/save-as-dialog';
++import type { DocumentSaveSnapshot } from '@/core/document-dirty-state';
++import { registerHostSave } from '@/core/host-save';
+ import { showConfirm } from '@/ui/confirm-dialog';
+ import { showHwpSavePasswordDialog } from '@/ui/hwp-password-dialog';
+ import { showUnsavedChangesDialog } from '@/ui/unsaved-changes-dialog';
+@@ -143,6 +145,7 @@ async function chooseSaveAsFormat(services: CommandServices): Promise<SaveFormat
+ interface SavePayload {
+   blob: Blob;
+   contentLoss: ContentLossReport | null;
++  snapshot: DocumentSaveSnapshot;
+ }
+ 
+ function createSavePayload(
+@@ -162,6 +165,7 @@ function createSavePayload(
+       type: SAVE_FORMAT_DETAILS[format].mimeType,
+     }),
+     contentLoss: artifact.contentLoss,
++    snapshot: services.documentState.snapshot(),
+   };
+ }
+ 
+@@ -233,6 +237,7 @@ function completeHandleSave(
+   passwordProtected = false,
+   cipher: RecoveryCipher | null = null,
+   generation = services.wasm.documentGeneration,
++  snapshot?: DocumentSaveSnapshot,
+ ): void {
+   publishSaveProtection(services, passwordProtected, cipher, generation);
+   if (sourceFormat === 'hml') markConvertedHmlSaveHandle(result.handle);
+@@ -246,7 +251,9 @@ function completeHandleSave(
+   }).catch(() => undefined);
+   services.refreshDocumentStatus();
+   services.wasm.requiresPasswordForSave = passwordProtected;
+-  services.documentState.markClean(reason);
++  // 쓰는 동안 바뀐 내용은 파일에 없으므로 같은 세대일 때만 지운다.
++  if (snapshot) services.documentState.markCleanIf(snapshot, reason);
++  else services.documentState.markClean(reason);
+ }
+ 
+ function exportHtmlBasedFile(services: CommandServices, format: HtmlExportFormat): void {
+@@ -356,6 +363,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
+         saveResult as SaveDocumentResult,
+         'save-as',
+         password !== null, recoveryCipher, generation,
++        payload.snapshot,
+       ),
+       showExportContentLoss,
+     );
+@@ -367,7 +375,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
+     if (!downloadName) return;
+     persistDownloadWithContentLoss(
+       payload.contentLoss,
+-      () => downloadBlob(payload.blob, downloadName),
++      () => startDownload(payload, downloadName),
+       () => {
+         publishSaveProtection(services, password !== null, recoveryCipher, generation);
+         // download 시작이 실패하면 현재 backing copy의 보호 의도를 유지한다 (#5986).
+@@ -379,7 +387,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
+         }).catch(() => undefined);
+         services.refreshDocumentStatus();
+         services.wasm.requiresPasswordForSave = password !== null;
+-        services.documentState.markClean('save-as');
++        if (!hostConfirmsDownloadSave()) services.documentState.markCleanIf(payload.snapshot, 'save-as');
+       },
+       showExportContentLoss,
+     );
+@@ -397,7 +405,21 @@ function reportSaveError(scope: string, error: unknown): void {
+   alert(t('command.file.reportSaveError.message', { p1: message }));
+ }
+ 
+-export type SaveCurrentDocumentResult = 'saved' | 'cancelled' | 'failed' | 'unsupported';
++export type SaveCurrentDocumentResult = 'saved' | 'pending' | 'cancelled' | 'failed' | 'unsupported';
++
++/**
++ * docwork(rea 앱 iPad): 다운로드로 저장하는 브라우저(WebKit 등)에서 호스트가 다운로드를 실제 파일로 저장했는지 알려 주는 경우
++ * (`?hostSave=confirm`), 저장 완료(미저장 표시 해제·자동 복구본 삭제)는 호스트의 notifySaved가 정한다. 다운로드 시작만으로
++ * 해제하면 호스트의 저장 창에서 취소해도 미저장 표시와 복구본이 사라진다.
++ */
++function hostConfirmsDownloadSave(): boolean {
++  return new URLSearchParams(globalThis.location?.search ?? '').get('hostSave') === 'confirm';
++}
++
++function startDownload(payload: SavePayload, downloadName: string): void {
++  if (hostConfirmsDownloadSave()) registerHostSave(payload.blob, payload.snapshot);
++  downloadBlob(payload.blob, downloadName);
++}
+ 
+ export async function saveCurrentDocument(services: CommandServices): Promise<SaveCurrentDocumentResult> {
+   let password: string | null = null;
+@@ -448,6 +470,7 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
+         saveResult as SaveDocumentResult,
+         'save',
+         password !== null, recoveryCipher, generation,
++        payload.snapshot,
+       ),
+       showExportContentLoss,
+     );
+@@ -457,17 +480,18 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
+     }
+     const downloadName = await fallbackNameForCurrentSave(services, target);
+     if (!downloadName) return 'cancelled';
++    const pending = hostConfirmsDownloadSave();
+     persistDownloadWithContentLoss(
+       payload.contentLoss,
+-      () => downloadBlob(payload.blob, downloadName),
++      () => startDownload(payload, downloadName),
+       () => {
+         publishSaveProtection(services, password !== null, recoveryCipher, generation);
+         services.wasm.requiresPasswordForSave = password !== null;
+-        services.documentState.markClean('save');
++        if (!pending) services.documentState.markCleanIf(payload.snapshot, 'save');
+       },
+       showExportContentLoss,
+     );
+-    return 'saved';
++    return pending ? 'pending' : 'saved';
+   } catch (error) {
+     reportSaveError('file:save', error);
+     return 'failed';
+diff --git a/rhwp-studio/src/core/document-dirty-state.ts b/rhwp-studio/src/core/document-dirty-state.ts
+index c28ff9b9..0541a97a 100644
+--- a/rhwp-studio/src/core/document-dirty-state.ts
++++ b/rhwp-studio/src/core/document-dirty-state.ts
+@@ -1,5 +1,10 @@
+ import type { EventBus } from './event-bus';
+ 
++export interface DocumentSaveSnapshot {
++  epoch: number;
++  generation: number;
++}
++
+ export interface DirtyStateChange {
+   dirty: boolean;
+   reason?: string;
+@@ -13,6 +18,8 @@ export interface DirtyStateChange {
+  */
+ export class DocumentDirtyState {
+   private dirty = false;
++  private epoch = 0; // 문서를 새로 열 때마다 올라간다(document-initialized)
++  private generation = 0; // 변경 알림마다 올라간다(이미 미저장이어도)
+   private beforeUnloadWindow: Window | null = null;
+   private readonly eventBus: EventBus;
+   private readonly beforeUnloadHandler = (event: BeforeUnloadEvent): string | void => {
+@@ -31,11 +38,24 @@ export class DocumentDirtyState {
+   }
+ 
+   markDirty(reason?: string): void {
++    this.generation++;
+     this.setDirty(true, reason);
+   }
+ 
+   markClean(reason?: string): void {
++    if (reason === 'document-initialized') this.epoch++;
++    this.setDirty(false, reason);
++  }
++
++  snapshot(): DocumentSaveSnapshot {
++    return { epoch: this.epoch, generation: this.generation };
++  }
++
++  /** 저장한 문서가 지금 문서이고 저장 뒤 변경이 없을 때만 지운다. 지웠으면 true. */
++  markCleanIf(saved: DocumentSaveSnapshot, reason?: string): boolean {
++    if (saved.epoch !== this.epoch || saved.generation !== this.generation) return false;
+     this.setDirty(false, reason);
++    return true;
+   }
+ 
+   installBeforeUnload(windowLike: Window): () => void {
+diff --git a/rhwp-studio/src/core/host-save.ts b/rhwp-studio/src/core/host-save.ts
+new file mode 100644
+index 00000000..c43b1aef
+--- /dev/null
++++ b/rhwp-studio/src/core/host-save.ts
+@@ -0,0 +1,42 @@
++import type { DocumentSaveSnapshot } from './document-dirty-state';
++
++interface PendingHostSave {
++  size: number;
++  sha256: Promise<string | null>;
++  snapshot: DocumentSaveSnapshot;
++}
++
++const LIMIT = 8; // 저장 창을 취소하면 통지가 오지 않으므로 오래된 것부터 버린다
++const pending: PendingHostSave[] = [];
++
++async function sha256Hex(blob: Blob): Promise<string | null> {
++  try {
++    const subtle = globalThis.crypto?.subtle;
++    if (!subtle) return null; // 보안 문맥이 아니면 크기로만 맞춘다
++    const digest = new Uint8Array(await subtle.digest('SHA-256', await blob.arrayBuffer()));
++    return Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
++  } catch {
++    return null;
++  }
++}
++
++export function registerHostSave(blob: Blob, snapshot: DocumentSaveSnapshot): void {
++  pending.push({ size: blob.size, sha256: sha256Hex(blob), snapshot });
++  if (pending.length > LIMIT) pending.shift();
++}
++
++export async function takeHostSave(saved: { size?: number; sha256?: string } | undefined): Promise<DocumentSaveSnapshot | null> {
++  if (!saved || typeof saved.size !== 'number' || !Number.isSafeInteger(saved.size) || saved.size < 0) return null;
++  if (typeof saved.sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(saved.sha256)) return null;
++  const wanted = saved.sha256.toLowerCase();
++  for (const entry of [...pending].reverse()) {
++    if (entry.size !== saved.size) continue;
++    const hash = await entry.sha256;
++    if (hash !== wanted) continue;
++    const at = pending.indexOf(entry);
++    if (at < 0) continue; // 기다리는 동안 다른 통지가 가져갔다
++    pending.splice(at, 1);
++    return entry.snapshot;
++  }
++  return null;
++}
+diff --git a/rhwp-studio/src/embed/rpc-router.ts b/rhwp-studio/src/embed/rpc-router.ts
+index fcca761c..5ab2b6f3 100644
+--- a/rhwp-studio/src/embed/rpc-router.ts
++++ b/rhwp-studio/src/embed/rpc-router.ts
+@@ -30,6 +30,14 @@ const SVG_PAGE_PROFILES: readonly LayerRenderProfile[] = ['fastPreview', 'screen
+ export interface EmbedNotifySavedResult {
+   ok: true;
+   wasDirty: boolean;
++  matched?: boolean;
++  clean?: boolean;
++  reason?: string;
++}
++
++export interface EmbedSavedFile {
++  size: number;
++  sha256?: string;
+ }
+ 
+ export interface EmbedRpcHandlers {
+@@ -53,7 +61,7 @@ export interface EmbedRpcHandlers {
+   exportHml(): Promise<Uint8Array>;
+   getHmlSaveState(): Promise<HmlSaveState>;
+   exportHwpVerify(): Promise<unknown>;
+-  notifySaved(fileName?: string): Promise<EmbedNotifySavedResult>;
++  notifySaved(fileName?: string, saved?: EmbedSavedFile): Promise<EmbedNotifySavedResult>;
+   getDocumentState(): Promise<RhwpDocumentStateV1>;
+   getSelectionContext(): Promise<RhwpSelectionContextV1>;
+   applyTextCommand(command: RhwpApplyTextCommandV1): Promise<RhwpTextCommandReceiptV1>;
+diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
+index a950d5ed..ec2aef32 100644
+--- a/rhwp-studio/src/main.ts
++++ b/rhwp-studio/src/main.ts
+@@ -9,6 +9,7 @@ import { hostFontLayoutEnabled, setHostFontProvider, onHostFontsChanged, hasHost
+ import { collectHostFontRequests, collectDocumentCanvasKitFontUsage, resolveDocumentCanvasKitFontUsage, type DocumentCanvasKitFontUsage } from '@/core/host-font-requests';
+ import { WasmBridge } from '@/core/wasm-bridge';
+ import { installDocumentTitle } from '@/ui/document-title';
++import { takeHostSave } from '@/core/host-save';
+ import type { CanvasKitDocumentPreflight, DocumentInfo, PageInfo } from '@/core/types';
+ import { EventBus } from '@/core/event-bus';
+ import { assertRemoteDocumentBytes } from '@/core/document-signature';
+@@ -172,19 +173,40 @@ initStyleToolbarOverflow(document.getElementById('style-bar'));
+  * 호스트가 내보내기 바이트의 영속화(업로드/핸드오프)를 마친 뒤 호출한다.
+  * draft 삭제 "완료"까지 await하므로, resolve 이후 팝업을 닫아도 IndexedDB
+  * 삭제가 잘리지 않는다. export 시점에는 호출하지 않는다(실패 시 백업 보존).
++ *
++ * `?hostSave=confirm`이면 호스트가 실제 저장한 파일 바이트의 크기·SHA-256(`saved`)을 함께 알려야 하고, 그 바이트를 만든 순간의
++ * 문서·수정 세대와 맞을 때만 미저장 표시·복구본을 지운다. 다른 문서를 연 뒤 도착한 통지는 아무것도 바꾸지 않고(`matched: false`),
++ * 저장 뒤 변경이 있으면 이름만 반영하고 미저장 표시와 복구본은 남긴다(`clean: false`).
+  */
+-async function completeHostSave(fileName?: string): Promise<{ ok: true; wasDirty: boolean }> {
++async function completeHostSave(
++  fileName?: string,
++  saved?: { size?: number; sha256?: string },
++): Promise<{ ok: true; wasDirty: boolean; matched?: boolean; clean?: boolean; reason?: string }> {
+   const wasDirty = documentState.isDirty();
++  const confirmMode = new URLSearchParams(globalThis.location?.search ?? '').get('hostSave') === 'confirm';
++  if (!confirmMode && !saved) {
++    if (fileName) wasm.fileName = fileName;
++    documentState.markClean('host-save');
++    await autosaveManager.discardCurrentDraft('host-save');
++    return { ok: true, wasDirty };
++  }
++  const snapshot = await takeHostSave(saved);
++  if (!snapshot) return { ok: true, wasDirty, matched: false, clean: false, reason: 'unknown-save' };
++  if (snapshot.epoch !== documentState.snapshot().epoch) {
++    return { ok: true, wasDirty, matched: false, clean: false, reason: 'document-changed' };
++  }
+   if (fileName) wasm.fileName = fileName;
+-  documentState.markClean('host-save');
++  if (!documentState.markCleanIf(snapshot, 'host-save')) {
++    return { ok: true, wasDirty, matched: true, clean: false, reason: 'edited-after-save' };
++  }
+   await autosaveManager.discardCurrentDraft('host-save');
+-  return { ok: true, wasDirty };
++  return { ok: true, wasDirty, matched: true, clean: true };
+ }
+ 
+ // 호스트 통합용 공개 API — 팝업/포크 등 SDK 없이 스튜디오 페이지 안에서 통합하는
+ // 호스트를 위해 프로덕션 빌드에도 항상 노출한다 (iframe 호스트는 embed RPC 사용).
+ (window as any).rhwpStudio = {
+-  notifySaved: (fileName?: string) => completeHostSave(fileName),
++  notifySaved: (fileName?: string, saved?: { size?: number; sha256?: string }) => completeHostSave(fileName, saved),
+   links: { setHandler: setLinkHostHandler },
+   forms: { setActionsEnabled: setFormActionsEnabled },
+   fonts: { setProvider: setHostFontProvider, getState: getHostFontState },
+diff --git a/rhwp-studio/tests/embed-protocol.test.ts b/rhwp-studio/tests/embed-protocol.test.ts
+index ff56fc55..d69ceb3e 100644
+--- a/rhwp-studio/tests/embed-protocol.test.ts
++++ b/rhwp-studio/tests/embed-protocol.test.ts
+@@ -29,7 +29,7 @@ test('main.ts는 호스트 저장 완료 API completeHostSave를 window.rhwpStud
+   // 코어: markClean('host-save') 후 draft 삭제 "완료"까지 await — 팝업 close 안전 계약
+   assert.match(
+     source,
+-    /async function completeHostSave\(fileName\?: string\)[\s\S]*?markClean\('host-save'\)[\s\S]*?await autosaveManager\.discardCurrentDraft\('host-save'\)[\s\S]*?wasDirty/,
++    /async function completeHostSave\(\s*fileName\?: string,[\s\S]*?markClean\('host-save'\)[\s\S]*?await autosaveManager\.discardCurrentDraft\('host-save'\)[\s\S]*?wasDirty/,
+   );
+   // window 공개 API: DEV 전용이 아닌 무조건 노출
+   assert.match(source, /\.rhwpStudio = \{\s*\n?\s*notifySaved:/);
+diff --git a/rhwp-studio/tests/host-save.test.ts b/rhwp-studio/tests/host-save.test.ts
+new file mode 100644
+index 00000000..22ed5024
+--- /dev/null
++++ b/rhwp-studio/tests/host-save.test.ts
+@@ -0,0 +1,103 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { createHash } from 'node:crypto';
++import { DocumentDirtyState } from '../src/core/document-dirty-state.ts';
++import { registerHostSave, takeHostSave } from '../src/core/host-save.ts';
++
++const bus = { emit() {} } as never;
++const sha = (text: string) => createHash('sha256').update(text).digest('hex');
++const blob = (text: string) => new Blob([text]);
++
++test('수정 세대는 이미 미저장이어도 변경마다 올라가고, 저장 완료는 같은 세대일 때만 지운다', () => {
++  const state = new DocumentDirtyState(bus);
++  state.markClean('document-initialized');
++  state.markDirty('type');
++  const exported = state.snapshot();
++  state.markDirty('type'); // 이미 미저장이지만 내보낸 뒤의 변경이다
++  assert.notDeepEqual(state.snapshot(), exported);
++  assert.equal(state.markCleanIf(exported, 'host-save'), false);
++  assert.equal(state.isDirty(), true);
++  assert.equal(state.markCleanIf(state.snapshot(), 'host-save'), true);
++  assert.equal(state.isDirty(), false);
++});
++
++test('다른 문서를 연 뒤 도착한 옛 저장 완료는 현재 문서를 지우지 않는다', () => {
++  const state = new DocumentDirtyState(bus);
++  state.markClean('document-initialized');
++  state.markDirty('type');
++  const exported = state.snapshot();
++  state.markClean('document-initialized'); // 새 문서
++  state.markDirty('type');
++  assert.equal(state.markCleanIf(exported, 'host-save'), false);
++  assert.equal(state.isDirty(), true);
++});
++
++test('저장 바이트의 크기·SHA-256이 맞는 등록만 한 번 꺼낸다', async () => {
++  const state = new DocumentDirtyState(bus);
++  state.markClean('document-initialized');
++  state.markDirty('type');
++  const snap = state.snapshot();
++  registerHostSave(blob('SAVED'), snap);
++  assert.equal(await takeHostSave({ size: 5, sha256: sha('OTHER') }), null, '내용이 다르면 안 맞는다');
++  assert.equal(await takeHostSave({ size: 6, sha256: sha('SAVED') }), null, '크기가 다르면 안 맞는다');
++  assert.equal(await takeHostSave({ size: 5 }), null, 'SHA-256 없이는 안 맞는다');
++  assert.equal(await takeHostSave(undefined), null);
++  assert.deepEqual(await takeHostSave({ size: 5, sha256: sha('SAVED') }), snap);
++  assert.equal(await takeHostSave({ size: 5, sha256: sha('SAVED') }), null, '한 번 쓴 등록은 다시 안 된다');
++});
++
++test('같은 바이트를 두 번 저장하면 가장 최근 세대부터 맞춘다', async () => {
++  const state = new DocumentDirtyState(bus);
++  state.markClean('document-initialized');
++  state.markDirty('a');
++  const first = state.snapshot();
++  registerHostSave(blob('SAME'), first);
++  state.markDirty('b');
++  const second = state.snapshot();
++  registerHostSave(blob('SAME'), second);
++  assert.deepEqual(await takeHostSave({ size: 4, sha256: sha('SAME') }), second);
++  assert.deepEqual(await takeHostSave({ size: 4, sha256: sha('SAME') }), first);
++});
++
++test('저장 창을 취소해 통지가 오지 않은 등록은 오래된 것부터 버린다', async () => {
++  const state = new DocumentDirtyState(bus);
++  state.markClean('document-initialized');
++  state.markDirty('a');
++  const snap = state.snapshot();
++  const first = 'x'.repeat(100);
++  registerHostSave(blob(first), snap);
++  for (let i = 0; i < 8; i++) registerHostSave(blob('y'.repeat(i + 1)), snap);
++  assert.equal(await takeHostSave({ size: 100, sha256: sha(first) }), null);
++  assert.deepEqual(await takeHostSave({ size: 8, sha256: sha('y'.repeat(8)) }), snap);
++});
++
++test('해시가 없거나 형식이 틀리거나 크기가 정수가 아니면 맞추지 않고, 대문자 해시는 받는다', async () => {
++  const state = new DocumentDirtyState(bus);
++  state.markClean('document-initialized');
++  state.markDirty('type');
++  const snap = state.snapshot();
++  registerHostSave(blob('STRICT'), snap);
++  assert.equal(await takeHostSave({ size: 6 }), null, '해시를 안 주면 거부');
++  assert.equal(await takeHostSave({ size: 6, sha256: 'zz' }), null, '형식이 틀리면 거부');
++  assert.equal(await takeHostSave({ size: 6.5, sha256: sha('STRICT') }), null);
++  assert.equal(await takeHostSave({ size: -6, sha256: sha('STRICT') }), null);
++  assert.equal(await takeHostSave({ size: 6, sha256: 5 as never }), null);
++  assert.deepEqual(await takeHostSave({ size: 6, sha256: sha('STRICT').toUpperCase() }), snap);
++});
++
++test('동시에 도착한 두 통지가 서로의 등록을 건너뛰지 않는다', async () => {
++  const state = new DocumentDirtyState(bus);
++  state.markClean('document-initialized');
++  state.markDirty('type');
++  const first = state.snapshot();
++  registerHostSave(blob('AAAA'), first);
++  state.markDirty('type');
++  const second = state.snapshot();
++  registerHostSave(blob('BBBB'), second);
++  const [a, b] = await Promise.all([
++    takeHostSave({ size: 4, sha256: sha('AAAA') }),
++    takeHostSave({ size: 4, sha256: sha('BBBB') }),
++  ]);
++  assert.deepEqual(a, first);
++  assert.deepEqual(b, second);
++});

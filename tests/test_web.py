@@ -1,0 +1,755 @@
+from hashlib import sha256
+from html.parser import HTMLParser
+from io import BytesIO
+from pathlib import Path
+import json
+import os
+import time
+import zipfile
+
+import pytest
+pytest.importorskip("fastapi")
+pytest.importorskip("httpx")
+from fastapi.testclient import TestClient
+
+from docanalyzer.web.app import Settings, create_app
+from docanalyzer.web.auth import password_hash
+from docanalyzer.web.index import refresh, document_id
+from docanalyzer.web.storage import Storage, StorageError
+
+
+def hwpx(text="가상 정책 연구자료", split=False):
+    stream = BytesIO()
+    runs = "<hp:run><hp:t>보건</hp:t></hp:run><hp:run><hp:t>의료</hp:t></hp:run>" if split else f"<hp:run><hp:t>{text}</hp:t></hp:run>"
+    with zipfile.ZipFile(stream, "w") as archive:
+        archive.writestr(zipfile.ZipInfo("Contents/section0.xml", date_time=(2020, 1, 1, 0, 0, 0)), '<hp:sec xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"><hp:p>' + runs + '</hp:p></hp:sec>')
+    return stream.getvalue()
+
+
+REPORT = {"schemaVersion": 1, "outputFormat": "hwpx", "count": 0, "losses": []}
+
+
+@pytest.fixture
+def storage(tmp_path):
+    root = tmp_path / "docs"
+    root.mkdir()
+    return Storage(root, tmp_path / "state")
+
+
+@pytest.fixture
+def client(storage):
+    with TestClient(create_app(Settings(storage.root, storage.data_dir, password_hash("virtual-password")))) as client:
+        yield client
+
+
+def login(client):
+    response = client.post("/api/login", json={"password": "virtual-password"})
+    assert response.status_code == 200
+    return {"X-CSRF-Token": response.json()["csrf"]}
+
+
+def test_search_and_incremental_refresh(storage):
+    for folder in ["a", "b"]:
+        (storage.root / folder).mkdir()
+        (storage.root / folder / "same.hwpx").write_bytes(hwpx('보건의료 R&amp;D 100% [가] 법 정책'))
+    (storage.root / "split.hwpx").write_bytes(hwpx(split=True))
+    (storage.root / "broken.hwpx").write_bytes(b"bad")
+    refresh(str(storage.root), str(storage.data_dir), "first")
+    assert storage.index.job("first")["errors"] == 1
+    for query, total in [("보건의료", 3), ("법", 2), ("정책 법", 2), ("100%", 2), ("[가]", 2), ("R&D", 2), ("없는단어", 0)]:
+        assert storage.index.search(query)["total"] == total
+    assert storage.index.search("법", "a")["total"] == 1
+    refresh(str(storage.root), str(storage.data_dir), "second")
+    assert storage.index.job("second")["skipped"] == 4  # the unchanged broken file is not parsed again
+    (storage.root / "a/same.hwpx").write_bytes(hwpx("새 본문"))
+    (storage.root / "b/same.hwpx").unlink()  # synthetic fixture only
+    refresh(str(storage.root), str(storage.data_dir), "third")
+    assert storage.index.search("법")["total"] == 0
+    assert storage.index.search("새")["total"] == 1
+
+
+def test_search_defaults_to_file_names_and_content_is_an_option(storage, client):
+    (storage.root / "보고").mkdir()
+    (storage.root / "보고/예산 계획.hwpx").write_bytes(hwpx("연구개발 본문"))
+    (storage.root / "회의록.hwpx").write_bytes(hwpx("예산 논의"))
+    (storage.root / "Budget Plan.hwpx").write_bytes(b"bad")  # not indexed: still found by its name
+    refresh(str(storage.root), str(storage.data_dir), "names")
+    login(client)
+    names = lambda query: sorted(r["name"] for r in client.get(f"/api/search?q={query}").json()["results"])
+    assert names("예산") == ["예산 계획.hwpx"]  # the body of 회의록 is not read by default
+    assert names("연구개발") == [] and names("보고") == []
+    assert names("보고&path=true") == ["예산 계획.hwpx"]
+    assert names("예산&content=true") == ["회의록.hwpx"]
+    assert names("예산&content=true&path=true") == ["예산 계획.hwpx", "회의록.hwpx"]
+    assert names("budget") == ["Budget Plan.hwpx"] and names("budget&case=true") == []
+    assert names("Plan&word=true") == ["Budget Plan.hwpx"] and names("Pla&word=true") == []
+    assert names("%5E회의&regex=true") == ["회의록.hwpx"]
+    assert client.get("/api/search?q=(&regex=true").status_code == 400
+
+
+def test_pages_revalidate_and_hashed_bundles_keep_default_caching(storage, tmp_path):
+    static = tmp_path / "static"
+    for name in ("index.html", "assets/index-abc.js", "rhwp/index.html", "rhwp/assets/app-abc.js", "rhwp/fonts/a.woff2"):
+        (static / name).parent.mkdir(parents=True, exist_ok=True)
+        (static / name).write_text("x")
+    with TestClient(create_app(Settings(storage.root, storage.data_dir, password_hash("virtual-password"), static))) as client:
+        login(client)
+        # A deployment must show at once: pages and unhashed files are revalidated, content-hashed bundles are not.
+        for page in ("/", "/rhwp/", "/rhwp/fonts/a.woff2"):
+            assert client.get(page).headers.get("cache-control") == "no-cache", page
+        for bundle in ("/assets/index-abc.js", "/rhwp/assets/app-abc.js"):
+            assert "cache-control" not in client.get(bundle).headers, bundle
+
+
+def test_failed_refresh_records_the_cause(storage, monkeypatch, capsys):
+    (storage.root / "a.hwpx").write_bytes(hwpx())
+    def register(*args, **kwargs):
+        raise RuntimeError("synthetic failure")
+    monkeypatch.setattr("docanalyzer.web.index.Index.register", register)
+    refresh(str(storage.root), str(storage.data_dir), "broken")
+    job = storage.index.job("broken")
+    assert job["state"] == "failed" and job["errors"] == 1 and job["message"] == "RuntimeError · a.hwpx"
+    assert "synthetic failure" in capsys.readouterr().err  # the full trace reaches the container log
+
+
+def test_upload_during_refresh_survives_cleanup(storage, monkeypatch):
+    def walk(*args, **kwargs):
+        yield str(storage.root), [], []
+        storage.save("during.hwpx", hwpx("색인 중 생성"), report=REPORT)
+    monkeypatch.setattr("docanalyzer.web.index.os.walk", walk)
+    refresh(str(storage.root), str(storage.data_dir), "concurrent")
+    assert storage.index.search("생성")["total"] == 1
+    assert storage.path_for_id(document_id("during.hwpx"))[0].is_file()
+
+
+def save_during_parse(path):  # runs in the parse worker; saves a newer version mid-refresh
+    from docanalyzer.web.storage import validated_text
+    text = validated_text(path)
+    worker = Storage(Path(path).parent, Path(os.environ["DOCWORK_TEST_STATE"]))
+    worker.checked_text = lambda staged: validated_text(str(staged))  # a pool worker cannot start its own worker
+    worker.save("race.hwpx", hwpx("새 본문"), os.environ["DOCWORK_TEST_HASH"], REPORT)
+    return text
+
+
+def test_save_during_parse_keeps_new_index(storage, monkeypatch):
+    first = storage.save("race.hwpx", hwpx("옛 본문"), report=REPORT)
+    # Force this worker to reparse while the application completes a newer save.
+    storage.index.upsert("race.hwpx", "", 0, "", "pending")
+    monkeypatch.setenv("DOCWORK_TEST_STATE", str(storage.data_dir))
+    monkeypatch.setenv("DOCWORK_TEST_HASH", first["hash"])
+    refresh(str(storage.root), str(storage.data_dir), "race", parser=save_during_parse)
+    assert storage.index.search("새 본문")["total"] == 1
+    assert storage.index.search("옛")["total"] == 0
+
+
+def test_save_backup_restore_conflict(storage):
+    first = storage.save("new.hwpx", hwpx("처음"), report=REPORT)
+    with pytest.raises(StorageError) as duplicate:
+        storage.save("new.hwpx", hwpx(), upload=True)
+    assert duplicate.value.status == 409
+    second = storage.save("new.hwpx", hwpx("수정"), first["hash"], REPORT)
+    versions = storage.versions(first["id"])
+    assert len(versions) == 1
+    original, metadata = storage.version(first["id"], versions[0]["id"])
+    assert original == hwpx("처음")
+    with pytest.raises(StorageError) as conflict:
+        storage.save("new.hwpx", hwpx("잘못"), first["hash"], REPORT)
+    assert conflict.value.status == 412
+    storage.save("new.hwpx", original, second["hash"], restoring=True)
+    assert len(storage.versions(first["id"])) == 2
+    assert storage.read_path("new.hwpx")[0] == original
+
+
+@pytest.mark.parametrize("report", [None, {}, {**REPORT, "count": 1, "losses": [{}]}, {**REPORT, "outputFormat": "hwp"}])
+def test_missing_or_lossy_report_preserves_original(storage, report):
+    first = storage.save("doc.hwpx", hwpx(), report=REPORT)
+    before = storage.read_path("doc.hwpx")[0]
+    with pytest.raises(StorageError):
+        storage.save("doc.hwpx", hwpx("변경"), first["hash"], report)
+    assert storage.read_path("doc.hwpx")[0] == before
+
+
+@pytest.mark.parametrize("method", ["_backup", "_write"])
+def test_disk_or_backup_failure_preserves_original(storage, monkeypatch, method):
+    first = storage.save("doc.hwpx", hwpx(), report=REPORT)
+    before = storage.read_path("doc.hwpx")[0]
+    def fail(*args):
+        raise OSError("synthetic disk failure")
+    monkeypatch.setattr(storage, method, fail)
+    with pytest.raises(OSError):
+        storage.save("doc.hwpx", hwpx("수정"), first["hash"], REPORT)
+    assert storage.read_path("doc.hwpx")[0] == before
+
+
+def test_external_change_after_backup_preserved(storage, monkeypatch):
+    first = storage.save("doc.hwpx", hwpx(), report=REPORT)
+    real_backup = storage._backup
+    external = hwpx("외부 수정")
+    def backup(*args):
+        result = real_backup(*args)
+        (storage.root / "doc.hwpx").write_bytes(external)
+        return result
+    monkeypatch.setattr(storage, "_backup", backup)
+    with pytest.raises(StorageError) as conflict:
+        storage.save("doc.hwpx", hwpx("앱 수정"), first["hash"], REPORT)
+    assert conflict.value.status == 412
+    assert storage.read_path("doc.hwpx")[0] == external
+
+
+def test_index_failure_is_saved(storage, monkeypatch):
+    first = storage.save("doc.hwpx", hwpx(), report=REPORT)
+    def fail(*args, **kwargs):
+        raise RuntimeError("synthetic index failure")
+    monkeypatch.setattr(storage.index, "upsert", fail)
+    second = storage.save("doc.hwpx", hwpx("수정"), first["hash"], REPORT)
+    assert second["saved"] and not second["indexed"]
+    assert storage.read_path("doc.hwpx")[0] == hwpx("수정")
+    assert storage.index.search("정책")["total"] == 0
+
+
+def test_full_text_rows_are_mapped_replaced_and_dropped_by_rowid(tmp_path):
+    import sqlite3
+    from docanalyzer.web.index import Index
+    data = tmp_path / "data"
+    data.mkdir()
+    # A database from before fts_rowid: rows keyed only by the UNINDEXED id, plus an orphan.
+    db = sqlite3.connect(data / "index.sqlite3")
+    db.executescript("""CREATE TABLE documents (id TEXT PRIMARY KEY, path TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
+        hash TEXT NOT NULL DEFAULT '', size INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'pending',
+        text TEXT NOT NULL DEFAULT '', search_text TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '',
+        indexed_at REAL NOT NULL DEFAULT 0);
+        CREATE VIRTUAL TABLE document_fts USING fts5(id UNINDEXED, body, tokenize='trigram');""")
+    db.execute("INSERT INTO document_fts(id,body) VALUES('orphan','고아 본문')")
+    db.execute("INSERT INTO documents(id,path,name,status) VALUES(?,?,?,'ready')", (document_id("a.hwpx"), "a.hwpx", "a.hwpx"))
+    db.execute("INSERT INTO document_fts(id,body) VALUES(?,?)", (document_id("a.hwpx"), "예전 정책 본문"))
+    db.commit()
+    db.close()
+    index = Index(data)
+    with index.connection() as db:
+        assert [r[0] for r in db.execute("SELECT id FROM document_fts")] == [document_id("a.hwpx")]
+        assert db.execute("SELECT fts_rowid FROM documents").fetchone()[0] is not None
+    index.upsert("a.hwpx", "h", 1, "새 정책 본문")
+    assert index.search("예전 정책")["total"] == 0 and index.search("새 정책")["total"] == 1
+    index.upsert("a.hwpx", "h", 1, "", "empty")
+    with index.connection() as db:
+        assert db.execute("SELECT count(*) FROM document_fts").fetchone()[0] == 0
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows chmod only toggles the read-only bit")
+def test_acl_mode_files_keep_the_inherited_permissions(tmp_path):
+    source, target = tmp_path / "source", tmp_path / "target"
+    source.write_bytes(b"a")
+    target.write_bytes(b"b")
+    os.chmod(source, 0o640)
+    os.chmod(target, 0o600)
+    Storage._copy_permissions(source, target, 0o100000)  # Synology ACL files report mode 000
+    assert target.stat().st_mode & 0o777 == 0o600
+    Storage._copy_permissions(source, target, source.stat().st_mode)
+    assert target.stat().st_mode & 0o777 == 0o640
+
+
+def test_slow_save_logs_its_stages(storage, monkeypatch, capsys):
+    first = storage.save("doc.hwpx", hwpx(), report=REPORT)
+    assert "slow save" not in capsys.readouterr().out
+    checked_text = storage.checked_text
+    monkeypatch.setattr(storage, "checked_text", lambda path: (time.sleep(2.1), checked_text(path))[1])
+    storage.save("doc.hwpx", hwpx("수정"), first["hash"], REPORT)
+    line = capsys.readouterr().out
+    assert "slow save" in line and "parse" in line and "backup" in line and "index" in line
+
+
+def test_invalid_save_creates_no_backup(storage):
+    first = storage.save("doc.hwpx", hwpx(), report=REPORT)
+    with pytest.raises(StorageError):
+        storage.save("doc.hwpx", b"bad", first["hash"], REPORT)
+    assert storage.versions(first["id"]) == []
+
+
+def test_empty_pdf_upload_marks_ocr(storage):
+    from pypdf import PdfWriter
+    stream = BytesIO()
+    writer = PdfWriter()
+    writer.add_blank_page(100, 100)
+    writer.write(stream)
+    saved = storage.save("blank.pdf", stream.getvalue(), upload=True)
+    record = storage.index.get(saved["id"])
+    assert record["status"] == "empty" and "OCR" in record["error"]
+
+
+def test_bad_upload_no_publication(storage):
+    with pytest.raises(StorageError):
+        storage.save("bad.hwpx", b"bad", upload=True)
+    assert not (storage.root / "bad.hwpx").exists()
+    assert not list(storage.root.glob(".docwork-*"))
+
+
+def test_pdf_upload_search_read_and_edit_block(client):
+    from pypdf import PdfWriter
+    from pypdf.generic import DictionaryObject, NameObject, DecodedStreamObject
+    writer = PdfWriter()
+    page = writer.add_blank_page(300, 300)
+    font = DictionaryObject({NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type1"), NameObject("/BaseFont"): NameObject("/Helvetica")})
+    page[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})})
+    contents = DecodedStreamObject()
+    contents.set_data(b"BT /F1 12 Tf 20 20 Td (Synthetic policy research) Tj ET")
+    page[NameObject("/Contents")] = contents
+    stream = BytesIO()
+    writer.write(stream)
+    data = stream.getvalue()
+    headers = login(client)
+    response = client.post("/api/uploads?path=virtual.pdf", content=data, headers=headers)
+    assert response.status_code == 200
+    id = response.json()["id"]
+    assert client.get("/api/search?q=policy%20research&content=true").json()["total"] == 1
+    document = client.get(f"/api/documents/{id}/content")
+    assert document.headers["content-type"] == "application/pdf"
+    assert document.content == data
+    assert client.put(f"/api/documents/{id}/content", content=data, headers={**headers, "If-Match": document.headers["etag"]}).status_code == 400
+
+
+def test_api_restore_and_restart_persistence(storage, client):
+    headers = login(client)
+    first = storage.save("version.hwpx", hwpx("이전"), report=REPORT)
+    second = storage.save("version.hwpx", hwpx("현재"), first["hash"], REPORT)
+    version = client.get(f"/api/documents/{first['id']}/versions").json()[0]
+    url = f"/api/documents/{first['id']}/versions/{version['id']}/restore"
+    assert client.post(url, headers=headers).status_code == 428
+    assert client.post(url, headers={**headers, "If-Match": '"' + first["hash"] + '"'}).status_code == 412
+    assert client.post(url, headers={**headers, "If-Match": '"' + second["hash"] + '"'}).json()["saved"]
+    reopened = Storage(storage.root, storage.data_dir)
+    assert reopened.index.search("이전")["total"] == 1
+    assert len(reopened.versions(first["id"])) == 2
+
+
+def test_upload_normalizes_decomposed_hangul_name(storage):
+    import unicodedata
+    name = "가상 의견 설명자료 전주기 양성 사업 전략기획팀 제출버전 수정본 검토용 사본 최종.hwpx"
+    decomposed = unicodedata.normalize("NFD", name)
+    assert len(decomposed.encode()) > 255 >= len(name.encode())  # the NFD spelling alone exceeds the NAS limit
+    saved = storage.save(decomposed, hwpx(), upload=True)
+    assert saved["path"] == name and (storage.root / name).is_file()
+    with pytest.raises(StorageError) as long_name:
+        storage.save("가" * 86 + ".hwpx", hwpx(), upload=True)
+    assert long_name.value.status == 400
+
+
+def test_delete_backs_up_then_removes(storage, client):
+    headers = login(client)
+    saved = storage.save("gone.hwpx", hwpx("지울 본문"), report=REPORT)
+    url = f"/api/documents/{saved['id']}"
+    assert client.delete(url, headers=headers).status_code == 428
+    assert client.delete(url, headers={**headers, "If-Match": '"' + "0" * 64 + '"'}).status_code == 412
+    assert (storage.root / "gone.hwpx").is_file()
+    result = client.delete(url, headers={**headers, "If-Match": '"' + saved["hash"] + '"'}).json()
+    assert result["deleted"] and not (storage.root / "gone.hwpx").exists()
+    assert storage.index.get(saved["id"]) is None and storage.index.search("지울")["total"] == 0
+    backup = storage.data_dir / "versions" / saved["id"] / result["backup"] / "content.hwpx"
+    assert backup.read_bytes() == hwpx("지울 본문")
+
+
+def test_request_size_limit(client, monkeypatch):
+    import docanalyzer.web.app as web_app
+    real_body = web_app.bounded_body
+    async def small_body(request, limit=1024):
+        return await real_body(request, limit)
+    monkeypatch.setattr(web_app, "bounded_body", small_body)
+    headers = login(client)
+    assert client.post("/api/uploads?path=big.hwpx", content=b"x" * 1025, headers=headers).status_code == 413
+
+
+def test_hwpx_archive_limit_is_413(storage, monkeypatch):
+    # 업로드 검증(Storage.validate)은 파서와 같은 한도를 쓴다. 자식 프로세스 검증이라 직접 부른다.
+    import docanalyzer.parsers.hwpx as hwpx_parser
+    path = storage.root / "limit.hwpx"
+    path.write_bytes(hwpx())
+    monkeypatch.setattr(hwpx_parser, "MAX_ENTRIES", 0)  # 가상 문서 hwpx()는 항목 1개
+    with pytest.raises(StorageError) as error:
+        Storage.validate(path)
+    assert error.value.status == 413 and "처리 한도" in str(error.value)
+
+
+@pytest.mark.parametrize("path", ["../outside.hwpx", "/outside.hwpx", "a\\b.hwpx"])
+def test_path_boundary(storage, path):
+    with pytest.raises(StorageError):
+        storage.save(path, hwpx(), report=REPORT)
+
+
+def test_symlink_boundary(storage, tmp_path):
+    target = tmp_path / "outside"
+    target.mkdir()
+    try:
+        (storage.root / "link").symlink_to(target, target_is_directory=True)
+    except OSError:
+        pytest.skip("Windows symlink privilege unavailable")
+    with pytest.raises(StorageError):
+        storage.save("link/escape.hwpx", hwpx(), report=REPORT)
+
+
+def test_auth_csrf_etag_and_conditional_save(client):
+    assert client.get("/api/folders").status_code == 401
+    assert client.get("/rhwp/index.html").status_code == 401
+    assert client.post("/api/login", content="password=x").status_code == 415
+    assert client.post("/api/login", json={"password": "x"}, headers={"Origin": "http://evil"}).status_code == 403
+    headers = login(client)
+    assert client.post("/api/uploads?path=new.hwpx", content=hwpx()).status_code == 403
+    response = client.post("/api/documents?path=new.hwpx", content=hwpx(), headers={**headers, "X-Export-Report": json.dumps(REPORT)})
+    assert response.status_code == 200
+    id = response.json()["id"]
+    read = client.get(f"/api/documents/{id}/content")
+    etag = read.headers["etag"]
+    assert etag == '"' + sha256(read.content).hexdigest() + '"'
+    assert client.get(f"/api/documents/{id}/content", headers={"If-None-Match": etag}).status_code == 304
+    assert client.put(f"/api/documents/{id}/content", content=hwpx(), headers=headers).status_code == 428
+    response = client.put(f"/api/documents/{id}/content", content=hwpx("변경"), headers={**headers, "If-Match": etag, "X-Export-Report": json.dumps(REPORT)})
+    assert response.json()["saved"]
+    assert client.put(f"/api/documents/{id}/content", content=hwpx(), headers={**headers, "If-Match": etag, "X-Export-Report": json.dumps(REPORT)}).status_code == 412
+    assert client.get("/api/folders?path=../outside").status_code == 403
+    assert client.post("/api/logout", headers=headers).status_code == 200
+    assert client.get(f"/api/documents/{id}/content").status_code == 401
+
+
+def test_session_reports_running_refresh(client):
+    headers = login(client)
+    job = client.post("/api/index", headers=headers).json()["id"]
+    assert client.get("/api/session").json()["job"] == job  # spawn startup keeps it alive here
+
+
+def test_refresh_does_not_write_progress_per_file(storage, monkeypatch):
+    import docanalyzer.web.index as index_module
+    for number in range(5):
+        (storage.root / f"{number}.hwpx").write_bytes(hwpx(f"본문 {number}"))
+    refresh(str(storage.root), str(storage.data_dir), "first")
+    states, set_job = [], index_module.Index.set_job
+    monkeypatch.setattr(index_module.Index, "set_job",
+                        lambda self, job, state, *rest: (states.append(state), set_job(self, job, state, *rest))[1])
+    refresh(str(storage.root), str(storage.data_dir), "second")
+    job = storage.index.job("second")
+    assert job["state"] == "completed" and job["processed"] == 5 and job["skipped"] == 5
+    assert states.count("running") <= 2  # the start and at most one timed write, not one per file
+
+
+def hang(path):  # module level so the spawned parse worker can import it
+    import time
+    time.sleep(60)
+
+
+def test_slow_and_large_files_wait_for_idle_queue(storage, monkeypatch):
+    import docanalyzer.web.index as index_module
+    (storage.root / "a.hwpx").write_bytes(hwpx("첫째"))
+    (storage.root / "b.hwpx").write_bytes(hwpx("둘째"))
+    refresh(str(storage.root), str(storage.data_dir), "job", timeout=1, parser=hang)
+    job = storage.index.job("job")
+    assert job["state"] == "completed" and job["deferred"] == 2 and job["processed"] == 2
+    assert storage.index.get(document_id("a.hwpx"))["status"] == "deferred"
+    refresh(str(storage.root), str(storage.data_dir), "again", timeout=1, parser=hang)
+    assert storage.index.job("again")["skipped"] == 2  # unchanged queued files are not retried by the full pass
+    (storage.root / "big.hwpx").write_bytes(hwpx("대용량"))
+    monkeypatch.setattr(index_module, "LARGE_BYTES", 10)
+    refresh(str(storage.root), str(storage.data_dir), "large")
+    assert storage.index.job("large")["deferred"] == 1 and storage.index.get(document_id("big.hwpx"))["hash"] == ""
+    refresh(str(storage.root), str(storage.data_dir), "idle", timeout=30, deferred=True)
+    assert storage.index.job("idle")["updated"] == 3
+    assert storage.index.search("대용량")["total"] == 1 and storage.index.search("첫째")["total"] == 1
+    refresh(str(storage.root), str(storage.data_dir), "after")
+    assert storage.index.job("after")["skipped"] == 3  # size and time match, so the large file is not queued again
+    (storage.root / "big.hwpx").write_bytes(hwpx("대용량 바뀜"))
+    storage.folder()  # listing must not overwrite the index basis (size·time) of the changed large file
+    refresh(str(storage.root), str(storage.data_dir), "changed")
+    assert storage.index.job("changed")["deferred"] == 1
+
+
+def test_idle_queue_starts_only_when_idle(client, storage):
+    import time
+    storage.index.upsert("slow.hwpx", "", 0, "", "deferred", "대기")
+    (storage.root / "slow.hwpx").write_bytes(hwpx("유휴 색인"))
+    app = client.app
+    assert app.state.idle_tick() == ""  # recent startup counts as activity
+    app.state.idle["last"] = 0
+    job = app.state.idle_tick()
+    assert job and storage.index.job(job)["kind"] == "deferred"
+    for _ in range(120):
+        if storage.index.job(job)["state"] != "running":
+            break
+        time.sleep(0.5)
+    assert storage.index.job(job)["state"] == "completed"
+    assert storage.index.get(document_id("slow.hwpx"))["status"] == "ready"
+
+
+def test_signature_decides_format_and_errors_name_reason(storage):
+    from pypdf import PdfWriter
+    from docanalyzer.web.storage import validated_text
+    cases = {
+        "zip.hwp": hwpx("확장자만 다른 문서"),
+        "xml.hwp": '<?xml version="1.0"?><HWPML><BODY><SECTION><P><TEXT><CHAR>가상 HWPML 본문</CHAR></TEXT></P></SECTION></BODY></HWPML>'.encode(),
+    }
+    for name, data in cases.items():
+        (storage.root / name).write_bytes(data)
+    assert "확장자만 다른 문서" in validated_text(storage.root / "zip.hwp")
+    assert "가상 HWPML 본문" in validated_text(storage.root / "xml.hwp")
+    writer = PdfWriter()
+    writer.add_blank_page(100, 100)
+    writer.encrypt("virtual-secret")
+    stream = BytesIO()
+    writer.write(stream)
+    reasons = {"empty.pdf": (b"", "빈 파일"), "zero.hwp": (bytes(4096), "0으로 채워짐"),
+               "old.hwp": (b"HWP Document File V3.00", "구버전"), "lock.pdf": (stream.getvalue(), "암호"),
+               "odd.pdf": (b"GIF89a....", "47 49 46 38"), "bad.hwpx": (b"PK\x03\x04broken", "본문 해석 실패")}
+    for name, (data, reason) in reasons.items():
+        (storage.root / name).write_bytes(data)
+        with pytest.raises(StorageError, match=reason):
+            validated_text(storage.root / name)
+    refresh(str(storage.root), str(storage.data_dir), "job")
+    assert "0으로 채워짐" in storage.index.get(document_id("zero.hwp"))["error"]
+    refresh(str(storage.root), str(storage.data_dir), "again")
+    assert storage.index.job("again")["skipped"] == 8  # unchanged broken files are not parsed again
+
+
+def test_synology_system_folders_hidden(storage):
+    for name in ("#recycle", "@eaDir", "#snapshot"):
+        (storage.root / name).mkdir()
+        (storage.root / name / "old.hwpx").write_bytes(hwpx("삭제된 가상 자료"))
+    storage.index.upsert("#recycle/old.hwpx", "x", 1, "삭제된 가상 자료")
+    assert storage.folder()["folders"] == []
+    with pytest.raises(StorageError):
+        storage.folder("#recycle")
+    refresh(str(storage.root), str(storage.data_dir), "job")
+    assert storage.index.job("job")["processed"] == 0
+    assert storage.index.search("삭제된")["total"] == 0
+
+
+def test_advanced_search_options(storage):
+    (storage.root / "기획").mkdir()
+    storage.index.upsert("기획/a.hwpx", "a", 30, "Plan 계획서 사업계획")
+    storage.index.upsert("b.hwpx", "b", 20, "plan 계획 수립")
+    storage.index.upsert("c.hwpx", "c", 10, "planning 자료")
+    names = lambda result: sorted(r["name"] for r in result["results"])
+    assert names(storage.index.search("Plan", case=True)) == ["a.hwpx"]
+    assert names(storage.index.search("계획", word=True)) == ["b.hwpx"]
+    assert names(storage.index.search("계획")) == ["a.hwpx", "b.hwpx"]
+    assert names(storage.index.search(r"plan(ning)?\b", regex=True)) == ["a.hwpx", "b.hwpx", "c.hwpx"]
+    assert names(storage.index.search(r"^plan\b", regex=True, case=True)) == ["b.hwpx"]
+    with pytest.raises(ValueError):
+        storage.index.search("(", regex=True)
+    assert storage.index.search("기획")["total"] == 0
+    assert names(storage.index.search("기획 계획", path=True)) == ["a.hwpx"]
+    assert names(storage.index.search("기획", path=True, word=True)) == ["a.hwpx"]
+    sized = storage.index.search("자료 계획 plan", path=False)
+    assert sized["total"] == 0
+    by_size = storage.index.search("pla", sort="size", desc=True)
+    assert [r["name"] for r in by_size["results"]] == ["a.hwpx", "b.hwpx", "c.hwpx"]
+    assert by_size["results"][0]["contexts"]
+
+
+def test_folder_sort_and_api_errors(storage, client):
+    headers = login(client)
+    (storage.root / "small.hwpx").write_bytes(hwpx("가"))
+    (storage.root / "large.hwpx").write_bytes(hwpx("가" * 500))
+    os.utime(storage.root / "small.hwpx", (1, 1))
+    listing = client.get("/api/folders?sort=mtime").json()["documents"]
+    assert [d["name"] for d in listing] == ["small.hwpx", "large.hwpx"] and listing[0]["mtime"] == 1
+    assert [d["name"] for d in client.get("/api/folders?sort=name&desc=true").json()["documents"]] == ["small.hwpx", "large.hwpx"]
+    assert client.get("/api/folders?sort=bad").status_code == 400
+    assert client.get("/api/search?q=(&regex=true").status_code == 400
+    assert client.get("/api/search?q=x&sort=bad").status_code == 400
+
+
+def test_whole_word_uses_body_and_keeps_raw_paths(storage, monkeypatch):
+    storage.index.upsert("a.hwpx", "a", 1, "ŞUBAT Plan 계획")
+    storage.index.upsert("b.hwpx", "b", 1, "사업계획 PLANNING")
+    names = lambda result: sorted(r["name"] for r in result["results"])
+    assert names(storage.index.search("PLAN 계획", word=True)) == ["a.hwpx"]
+    assert names(storage.index.search("şubat", word=True)) == ["a.hwpx"]
+    assert names(storage.index.search("planning", word=True, path=True)) == ["b.hwpx"]
+    assert names(storage.index.search("a", word=True, path=True)) == ["a.hwpx"]  # 'a.hwpx' path token
+    # The original text column is not needed for case-insensitive whole-word search.
+    with storage.index.connection() as db:
+        db.execute("UPDATE documents SET text=''")
+    assert names(storage.index.search("plan", word=True)) == ["a.hwpx"]
+
+
+def test_backtracking_regex_stops_at_the_time_limit(storage, monkeypatch):
+    import docanalyzer.web.index as index_module
+    monkeypatch.setattr(index_module, "ADVANCED_TIMEOUT", 1)
+    storage.index.upsert("slow.hwpx", "s", 10, "a" * 34 + "!")
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        storage.index.search("(a|aa)+$", regex=True)
+    assert time.monotonic() - started < 5
+
+
+def test_mobile_static_rules():
+    web = Path(__file__).parents[1] / "web"
+    html = (web / "index.html").read_text(encoding="utf-8")
+    css = (web / "src" / "style.css").read_text(encoding="utf-8")
+    tags = []
+    parser = HTMLParser()
+    parser.handle_starttag = lambda tag, attrs: tags.append((tag, dict(attrs)))
+    parser.feed(html)
+    upload = next(attrs for tag, attrs in tags if tag == "input" and attrs.get("id") == "upload")
+    assert "accept" not in upload  # iOS greys out .hwp/.hwpx when the picker filters by extension
+    viewport = next(attrs for tag, attrs in tags if tag == "meta" and attrs.get("name") == "viewport")["content"]
+    assert "user-scalable=no" not in viewport and "maximum-scale" not in viewport
+    assert "@media(pointer:coarse){input,select,textarea{font-size:16px}" in css and "dvh" in css
+
+
+def test_empty_hwpx_and_dot_entries(storage):
+    saved = storage.save("empty.hwpx", hwpx(""), upload=True)
+    assert storage.index.get(saved["id"])["status"] == "empty" and "OCR" not in storage.index.get(saved["id"])["error"]
+    (storage.root / ".hidden").mkdir()
+    (storage.root / ".hidden" / "inner.hwpx").write_bytes(hwpx("숨김 본문"))
+    (storage.root / ".dot.hwpx").write_bytes(hwpx("숨김 본문"))
+    (storage.root / "blank.hwpx").write_bytes(hwpx(""))
+    listing = storage.folder()
+    assert listing["folders"] == [] and [d["name"] for d in listing["documents"]] == ["blank.hwpx", "empty.hwpx"]
+    for path in (".hidden/inner.hwpx", ".dot.hwpx"):
+        storage.index.upsert(path, "old", 1, "숨김 본문", "deferred")
+    with pytest.raises(StorageError):
+        storage.folder(".hidden")
+    refresh(str(storage.root), str(storage.data_dir), "dots-queued", deferred=True)
+    assert storage.index.search("숨김")["total"] == 0
+    assert storage.index.job("dots-queued")["processed"] == 0
+    for path in (".hidden/inner.hwpx", ".dot.hwpx"):
+        storage.index.upsert(path, "old", 1, "숨김 본문", "ready")
+    refresh(str(storage.root), str(storage.data_dir), "dots")
+    assert storage.index.search("숨김")["total"] == 0
+    assert storage.index.get(document_id("blank.hwpx"))["error"] == ""
+
+
+def test_personal_fonts_require_login_and_stay_inside_font_directory(storage, tmp_path):
+    fonts = storage.data_dir / "hancom-fonts"
+    fonts.mkdir(parents=True, exist_ok=True)
+    (fonts / "manifest.json").write_text('{"revision":"test","faces":[]}')
+    (fonts / "virtual.ttf").write_bytes(b"synthetic-font")
+    private = storage.data_dir / "outside-test.txt"
+    private.write_text("not-a-font")
+    (fonts / "outside.ttf").symlink_to(private)
+    with TestClient(create_app(Settings(storage.root, storage.data_dir, password_hash("virtual-password")))) as client:
+        assert client.get("/hancom-fonts/manifest.json").status_code == 401
+        assert client.get("/hancom-fonts/virtual.ttf").status_code == 401
+        login(client)
+        assert client.get("/hancom-fonts/manifest.json").json()["revision"] == "test"
+        assert client.get("/hancom-fonts/virtual.ttf").content == b"synthetic-font"
+        assert client.get("/hancom-fonts/outside.ttf").status_code == 404
+        assert client.get("/hancom-fonts/%2e%2e/outside-test.txt").status_code == 404
+
+
+def test_stale_index_failure_keeps_newer_save(tmp_path, monkeypatch):
+    # A parse of the old version that fails after a newer save was indexed must not roll the index back.
+    from docanalyzer.web import index as ix
+
+    def hwpx(text):
+        out = BytesIO()
+        with zipfile.ZipFile(out, "w") as archive:
+            archive.writestr("Contents/section0.xml", f"<root><p><t>{text}</t></p></root>")
+        return out.getvalue()
+
+    root = tmp_path / "documents"
+    root.mkdir()
+    storage = Storage(root, tmp_path / "storage")
+    old, newer = hwpx("OLD_BODY"), hwpx("NEW_BODY")
+    (root / "a.hwpx").write_bytes(old)
+
+    class SaveWhileParsing:
+        def __init__(self, *args):
+            pass
+
+        def text(self, path):
+            assert storage.save("a.hwpx", newer, sha256(old).hexdigest(),
+                                {"schemaVersion": 1, "outputFormat": "hwpx", "count": 0, "losses": []})["saved"]
+            raise ix.ParseTimeout()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(ix, "TimedParser", SaveWhileParsing)
+    refresh(str(root), str(tmp_path / "storage"), "job")
+    row = storage.index.get(document_id("a.hwpx"))
+    assert (row["status"], row["hash"]) == ("ready", sha256(newer).hexdigest())
+    assert storage.index.search("NEW_BODY")["total"] == 1
+
+
+def test_path_alias_saves_the_same_document(storage):
+    first = storage.save("a.hwpx", hwpx("옛본문"), report=REPORT)
+    second = storage.save("./a.hwpx", hwpx("새본문"), first["hash"], REPORT)
+    assert second["id"] == first["id"] and second["path"] == "a.hwpx"
+    assert storage.index.search("옛본문")["total"] == 0 and storage.index.search("새본문")["total"] == 1
+    assert len(storage.versions(first["id"])) == 1
+
+
+def test_save_parse_timeout_is_an_error_without_lock(storage, monkeypatch):
+    import docanalyzer.web.storage as storage_module
+    monkeypatch.setattr(storage_module, "validated_text", hang)
+    monkeypatch.setattr(storage_module, "PARSE_TIMEOUT", 1)
+    with pytest.raises(StorageError) as error:
+        storage.save("slow.hwpx", hwpx(), report=REPORT)
+    assert error.value.status == 422 and not (storage.root / "slow.hwpx").exists()
+    assert not list(storage.root.glob(".docwork-*"))
+
+
+def test_worker_storage_error_keeps_status():
+    import pickle
+    assert pickle.loads(pickle.dumps(StorageError("x", 413))).status == 413
+
+
+def test_encrypted_hwpx_upload_names_the_cause(storage):
+    # 본문 해석 실패가 아니라 암호·배포용으로 알린다(배포용 HWP는 기존 FileHeader 검사가 같은 안내를 한다).
+    import zipfile
+    path = storage.root / "dist.hwpx"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("Contents/section0.xml", b"\x8f\x02encrypted")
+        zf.writestr("META-INF/manifest.xml", "<m><encryption-data/></m>")
+    with pytest.raises(StorageError) as error:
+        Storage.validate(path)
+    assert "암호·배포용 HWPX" in str(error.value)
+
+
+def test_unchanged_files_are_skipped_without_reading(storage, monkeypatch):
+    (storage.root / "a.hwpx").write_bytes(hwpx())
+    refresh(str(storage.root), str(storage.data_dir), "first")
+    reads = []
+    original = Storage.hash_path
+    monkeypatch.setattr(Storage, "hash_path", lambda self, *args, **kwargs: reads.append(args) or original(self, *args, **kwargs))
+    refresh(str(storage.root), str(storage.data_dir), "second")
+    assert storage.index.job("second")["skipped"] == 1 and not reads
+    # A row that was never read (no hash) is retried even when size and time match.
+    with storage.index.connection() as db:
+        db.execute("UPDATE documents SET hash='', status='error'")
+    refresh(str(storage.root), str(storage.data_dir), "third")
+    assert storage.index.job("third")["updated"] == 1 and reads
+
+
+def test_hash_path_matches_read_path_and_keeps_the_limit(storage):
+    (storage.root / "a.hwpx").write_bytes(hwpx())
+    data, digest = storage.read_path("a.hwpx")
+    assert storage.hash_path("a.hwpx") == (len(data), digest)
+    with pytest.raises(StorageError) as error:
+        storage.hash_path("a.hwpx", limit=10)
+    assert error.value.status == 413
+
+
+def test_folder_listing_uses_one_connection_and_fills_only_new_rows(storage, monkeypatch):
+    for name in ["a.hwpx", "b.hwpx", "c.hwpx"]:
+        (storage.root / name).write_bytes(hwpx())
+    opened = []
+    original = type(storage.index).connection
+    monkeypatch.setattr(type(storage.index), "connection", lambda self: opened.append(1) or original(self))
+    assert len(storage.folder(".")["documents"]) == 3 and len(opened) == 1
+    with storage.index.connection() as db:
+        before = db.execute("SELECT total_changes()").fetchone()[0]
+        for name in ["a.hwpx", "b.hwpx", "c.hwpx"]:
+            assert storage.index.register(name, 1, 1.0, db=db)["size"] != 1  # a filled row keeps its values
+        assert db.execute("SELECT total_changes()").fetchone()[0] == before
+
+
+def test_startup_drops_finished_jobs_and_old_law_searches(storage):
+    storage.index.set_job("done", "completed", {})
+    storage.index.set_job("live", "running", {})
+    with storage.index.connection() as db:
+        db.executemany("INSERT INTO law_cache VALUES(?,?,?)", [
+            ("lawSearch.do?old", time.time() - 31 * 86400, "{}"), ("lawSearch.do?new", time.time(), "{}"),
+            ("lawService.do?text", time.time() - 400 * 86400, "{}")])
+    with TestClient(create_app(Settings(storage.root, storage.data_dir, password_hash("x")))):
+        pass
+    assert storage.index.job("done") is None and storage.index.job("live")["state"] == "interrupted"
+    with storage.index.connection() as db:
+        assert [row[0] for row in db.execute("SELECT key FROM law_cache ORDER BY key")] == ["lawSearch.do?new", "lawService.do?text"]

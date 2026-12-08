@@ -1,0 +1,277 @@
+diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
+index bfb30587..f8ae296b 100644
+--- a/rhwp-studio/index.html
++++ b/rhwp-studio/index.html
+@@ -218,6 +218,7 @@
+           <div class="md-item" data-cmd="format:toggle-bullet"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.toggleBullet.menuLabel">글머리표 적용/해제</span><span class="md-shortcut">Ctrl+Shift+Delete</span></div>
+           <div class="md-item disabled" data-cmd="format:bullet-shape"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.bulletShape.label">글머리표 모양</span></div>
+           <div class="md-sep"></div>
++          <div class="md-item disabled" data-cmd="format:drop-cap"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.dropCap.label">문단 첫 글자 장식</span></div>
+           <div class="md-item" data-cmd="format:outline-toggle"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.outlineToggle.label">개요 적용/해제</span><span class="md-shortcut">Ctrl+Alt+Insert</span></div>
+           <div class="md-item" data-cmd="format:outline-numbering"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.outlineNumbering.label">개요 번호 모양</span><span class="md-shortcut">Ctrl+K,O</span></div>
+           <div class="md-item" data-cmd="format:level-increase"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.levelIncrease.label">한 수준 증가</span><span class="md-shortcut">Ctrl+Num -</span></div>
+diff --git a/rhwp-studio/src/command/commands/format.ts b/rhwp-studio/src/command/commands/format.ts
+index 00edb3fe..069a381c 100644
+--- a/rhwp-studio/src/command/commands/format.ts
++++ b/rhwp-studio/src/command/commands/format.ts
+@@ -9,9 +9,40 @@ import { StyleEditDialog } from '@/ui/style-edit-dialog';
+ import { PicturePropsDialog } from '@/ui/picture-props-dialog';
+ import { EquationPropertiesDialog } from '@/ui/equation-props-dialog';
+ import { TableCellPropsDialog } from '@/ui/table-cell-props-dialog';
++import { DropCapDialog } from '@/ui/drop-cap-dialog';
+ 
+ import { t } from '../../i18n/index.ts';
+ export const formatCommands: CommandDef[] = [
++  {
++    id: 'format:drop-cap',
++    opensDialog: true,
++    label: t('command.format.dropCap.label'),
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode && !ctx.inTable && !ctx.hasSelection,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (!ih) return;
++      const pos = ih.getCursorPosition();
++      if (pos.parentParaIndex !== undefined) return;
++      const fonts = [...new Set([...document.querySelectorAll<HTMLOptionElement>('#font-name option')].map(o => o.value).filter(Boolean))];
++      new DropCapDialog(services.wasm.dropCapAt(pos.sectionIndex, pos.paragraphIndex), fonts, (opts) => {
++        let failed = '';
++        ih.executeOperation({
++          kind: 'snapshot',
++          operationType: 'dropCap',
++          operation: (wasm) => {
++            try {
++              wasm.applyDropCap(pos.sectionIndex, pos.paragraphIndex, opts);
++            } catch (e) {
++              failed = String((e as Error)?.message ?? e);
++              return null;
++            }
++            return { ...pos, charOffset: 0 };
++          },
++        });
++        if (failed) showToast({ message: failed.includes('첫 글자') ? '장식할 첫 글자가 없습니다' : '문단 첫 글자 장식을 적용하지 못했습니다' });
++      }).show();
++    },
++  },
+   {
+     id: 'format:bold',
+     label: t('command.format.bold.registryLabel'),
+diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
+index 1705af32..3a559e72 100644
+--- a/rhwp-studio/src/core/wasm-bridge.ts
++++ b/rhwp-studio/src/core/wasm-bridge.ts
+@@ -3106,6 +3106,16 @@ export class WasmBridge {
+     return JSON.parse((this.doc as any).setDocumentSummary(JSON.stringify(summary)));
+   }
+ 
++  applyDropCap(sec: number, para: number, opts: import('@/ui/drop-cap-dialog').DropCapOptions): { ok: boolean; controlIdx: number } {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse((this.doc as any).applyDropCap(sec, para, JSON.stringify(opts)));
++  }
++
++  dropCapAt(sec: number, para: number): import('@/ui/drop-cap-dialog').DropCapStyle {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse((this.doc as any).dropCapAt(sec, para)).style;
++  }
++
+   /** [docwork] 문서 정보-글꼴 정보: 사용된 글꼴 바꾸기. */
+   replaceFontFace(from: string, to: string): { ok: boolean; changed: number } {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+@@ -3238,11 +3248,14 @@ export class WasmBridge {
+   }
+ 
+   /** [docwork] 문단이 속한 다단 구간의 단 정의. */
++  getColumnDefAt(sec: number, para: number): { columnCount: number; columnType: number; sameWidth: boolean; spacing: number; direction: number } {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+     return JSON.parse((this.doc as any).getColumnDefAt(sec, para));
+   }
+ 
++  setColumnDefAt(sec: number, para: number, columnCount: number, columnType: number, sameWidth: number, spacingHu: number, direction?: number): string {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return (this.doc as any).setColumnDefAt(sec, para, columnCount, columnType, sameWidth, spacingHu, direction);
+   }
+ 
+   splitSection(sec: number, para: number, charOffset: number): string {
+diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
+index c6bc8d57..11a2a7a1 100644
+--- a/rhwp-studio/src/i18n/locales/en.ts
++++ b/rhwp-studio/src/i18n/locales/en.ts
+@@ -110,6 +110,7 @@ const catalog = {
+   "command.format.alignSplit.registryLabel": "Justify Spaces",
+   "command.format.applyBullet.registryLabel": "Apply Bullets",
+   "command.format.applyStyle.registryLabel": "Apply Style",
++  "command.format.dropCap.label": "Drop Cap",
+   "command.format.bold.label": "Bold",
+   "command.format.bold.registryLabel": "Bold",
+   "command.format.bulletShape.label": "Bullet Style",
+diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
+index 8c3a19c6..ac9e3eb8 100644
+--- a/rhwp-studio/src/i18n/locales/ko.ts
++++ b/rhwp-studio/src/i18n/locales/ko.ts
+@@ -110,6 +110,7 @@ const catalog = {
+   "command.format.alignSplit.registryLabel": "나눔 정렬",
+   "command.format.applyBullet.registryLabel": "글머리표 적용",
+   "command.format.applyStyle.registryLabel": "스타일 적용",
++  "command.format.dropCap.label": "문단 첫 글자 장식",
+   "command.format.bold.label": "진하게",
+   "command.format.bold.registryLabel": "굵게",
+   "command.format.bulletShape.label": "글머리표 모양",
+diff --git a/rhwp-studio/src/ui/column-settings-dialog.ts b/rhwp-studio/src/ui/column-settings-dialog.ts
+index 62e1af6c..252da136 100644
+--- a/rhwp-studio/src/ui/column-settings-dialog.ts
++++ b/rhwp-studio/src/ui/column-settings-dialog.ts
+@@ -26,6 +26,7 @@ export class ColumnSettingsDialog extends ModalDialog {
+   private typeSelect!: HTMLSelectElement;
+   private sameWidthCheck!: HTMLInputElement;
+   private spacingInput!: HTMLInputElement;
++  private directionSelect!: HTMLSelectElement;
+ 
+   constructor(wasm: WasmBridge, eventBus: EventBus, sectionIdx: number, private services?: CommandServices, private paraIdx = 0) {
+     super(t('dialog.columnSettings.mmToHwpunit.title'), 360);
+@@ -89,9 +90,22 @@ export class ColumnSettingsDialog extends ModalDialog {
+     this.spacingInput.style.cssText = 'width:80px;padding:4px 6px;font-size:13px;';
+     spacingRow.appendChild(this.spacingInput);
+ 
++    const directionRow = addRow('단 방향');
++    this.directionSelect = document.createElement('select');
++    this.directionSelect.className = 'column-direction';
++    this.directionSelect.style.cssText = 'width:120px;padding:4px;font-size:13px;';
++    this.directionSelect.append(new Option('왼쪽부터', '0'), new Option('오른쪽부터', '1'), new Option('맞쪽', '2'));
++    directionRow.appendChild(this.directionSelect);
++    this.countInput.addEventListener('input', () => this.syncDirection());
++    this.typeSelect.addEventListener('change', () => this.syncDirection());
++
+     return body;
+   }
+ 
++  private syncDirection(): void {
++    this.directionSelect.disabled = (parseInt(this.countInput.value, 10) || 1) < 2 || this.typeSelect.value !== '0';
++  }
++
+   private populateFields(): void {
+     try {
+       const def = this.wasm.getColumnDefAt(this.sectionIdx, this.paraIdx); // [docwork] 커서가 있는 다단 구간
+@@ -99,12 +113,15 @@ export class ColumnSettingsDialog extends ModalDialog {
+       this.typeSelect.value = String(def.columnType);
+       this.sameWidthCheck.checked = def.sameWidth;
+       this.spacingInput.value = String(hwpunitToMm(def.spacing));
++      this.directionSelect.value = String(def.direction ?? 0);
+     } catch {
+       this.countInput.value = '1';
+       this.typeSelect.value = '0';
+       this.sameWidthCheck.checked = true;
+       this.spacingInput.value = '8';
++      this.directionSelect.value = '0';
+     }
++    this.syncDirection();
+   }
+ 
+   protected onConfirm(): boolean {
+@@ -112,8 +129,9 @@ export class ColumnSettingsDialog extends ModalDialog {
+     const type = Math.max(0, Math.min(2, parseInt(this.typeSelect.value, 10) || 0));
+     const sameWidth = this.sameWidthCheck.checked ? 1 : 0;
+     const spacingHu = Math.max(0, Math.min(32767, mmToHwpunit(parseFloat(this.spacingInput.value) || 0)));
++    const direction = count >= 2 && type === 0 ? Number(this.directionSelect.value) : 0;
+     // [다단 설정 이관] snapshot 으로 라우팅(#2077 동형). services 미주입 시 직접 적용 fallback.
+-    const apply = () => this.wasm.setColumnDef(this.sectionIdx, count, type, sameWidth, spacingHu);
++    const apply = () => this.wasm.setColumnDefAt(this.sectionIdx, this.paraIdx, count, type, sameWidth, spacingHu, direction);
+     return applyThroughRouter({
+       services: this.services,
+       label: 'ColumnSettingsDialog',
+diff --git a/rhwp-studio/src/ui/drop-cap-dialog.ts b/rhwp-studio/src/ui/drop-cap-dialog.ts
+new file mode 100644
+index 00000000..aa9d761f
+--- /dev/null
++++ b/rhwp-studio/src/ui/drop-cap-dialog.ts
+@@ -0,0 +1,92 @@
++import { ModalDialog } from './dialog';
++
++export type DropCapStyle = 'None' | 'DoubleLine' | 'TripleLine' | 'Margin';
++export interface DropCapOptions {
++  style: DropCapStyle;
++  fontName?: string;
++  lineType: number;
++  borderColor: number;
++  fillColor?: number;
++  gap: number;
++}
++
++const STYLES: Array<[DropCapStyle, string]> = [['None', '없음'], ['DoubleLine', '2줄'], ['TripleLine', '3줄'], ['Margin', '여백']];
++const HU_PER_MM = 7200 / 25.4;
++const toBgr = (hex: string) => { const n = parseInt(hex.slice(1), 16); return ((n & 255) << 16) | (n & 0xff00) | (n >> 16); };
++
++export class DropCapDialog extends ModalDialog {
++  private style: DropCapStyle;
++  private font!: HTMLInputElement;
++  private line!: HTMLSelectElement;
++  private lineColor!: HTMLInputElement;
++  private fillOn!: HTMLInputElement;
++  private fillColor!: HTMLInputElement;
++  private gap!: HTMLInputElement;
++
++  constructor(current: DropCapStyle, private fontChoices: string[], private onApply: (opts: DropCapOptions) => void) {
++    super('문단 첫 글자 장식', 360);
++    this.style = current === 'None' ? 'DoubleLine' : current;
++  }
++
++  protected createBody(): HTMLElement {
++    const body = document.createElement('div');
++    body.style.cssText = 'padding:8px 16px;display:grid;grid-template-columns:auto 1fr;gap:6px 10px;align-items:center';
++    const row = (label: string, el: HTMLElement) => {
++      const name = document.createElement('span');
++      name.textContent = label;
++      body.append(name, el);
++    };
++    const shapes = document.createElement('div');
++    shapes.className = 'drop-cap-styles';
++    for (const [value, label] of STYLES) {
++      const opt = document.createElement('label');
++      opt.style.marginRight = '10px';
++      const radio = document.createElement('input');
++      radio.type = 'radio'; radio.name = 'drop-cap-style'; radio.value = value; radio.checked = value === this.style;
++      radio.addEventListener('change', () => { this.style = value; });
++      opt.append(radio, ` ${label}`);
++      shapes.appendChild(opt);
++    }
++    row('모양', shapes);
++    this.font = document.createElement('input');
++    this.font.className = 'drop-cap-font';
++    this.font.placeholder = '본문 글꼴';
++    this.font.setAttribute('list', 'drop-cap-font-choices');
++    const list = document.createElement('datalist');
++    list.id = 'drop-cap-font-choices';
++    for (const name of this.fontChoices) list.appendChild(new Option(name, name));
++    const fontBox = document.createElement('div');
++    fontBox.append(this.font, list);
++    row('글꼴', fontBox);
++    this.line = document.createElement('select');
++    this.line.className = 'drop-cap-line';
++    this.line.append(new Option('없음', '0', true, true), new Option('실선', '1'));
++    this.lineColor = Object.assign(document.createElement('input'), { type: 'color', value: '#000000' });
++    const lineBox = document.createElement('div');
++    lineBox.append(this.line, ' ', this.lineColor);
++    row('선', lineBox);
++    this.fillOn = Object.assign(document.createElement('input'), { type: 'checkbox', className: 'drop-cap-fill' });
++    this.fillColor = Object.assign(document.createElement('input'), { type: 'color', value: '#ffffff' });
++    const fillBox = document.createElement('div');
++    fillBox.append(this.fillOn, ' ', this.fillColor);
++    row('면 색', fillBox);
++    this.gap = Object.assign(document.createElement('input'), { type: 'number', min: '0', max: '50', step: '0.1', value: '3.0', className: 'drop-cap-gap' });
++    this.gap.style.width = '70px';
++    const gapBox = document.createElement('div');
++    gapBox.append(this.gap, ' mm');
++    row('본문과의 간격', gapBox);
++    return body;
++  }
++
++  protected onConfirm(): void {
++    const mm = Math.min(50, Math.max(0, Number(this.gap.value) || 0));
++    this.onApply({
++      style: this.style,
++      fontName: this.font.value.trim() || undefined,
++      lineType: Number(this.line.value),
++      borderColor: toBgr(this.lineColor.value),
++      fillColor: this.fillOn.checked ? toBgr(this.fillColor.value) : undefined,
++      gap: Math.round(mm * HU_PER_MM),
++    });
++  }
++}

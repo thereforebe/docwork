@@ -1,0 +1,114 @@
+diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
+index 1adeae1a..96122433 100644
+--- a/src/renderer/style_resolver.rs
++++ b/src/renderer/style_resolver.rs
+@@ -273,6 +273,23 @@ pub(crate) fn resolve_styles_with_environment(
+                         .as_deref()
+                         .unwrap_or_else(|| primary_font_name(&style.font_families[lang]))
+                         .to_owned();
++                    if decision.requested_face == decision.normalized_face
++                        && lookup_font_name_decision(&lookup, lang, shape.font_ids[lang])
++                            .substitution_boundary == Some(FontSubstitutionBoundary::LegacyLatin)
++                        && !environment.is_some_and(|env| {
++                            decision
++                                .normalized_face
++                                .as_deref()
++                                .is_some_and(|face| env.selects_true_type(face))
++                        })
++                    {
++                        if style.font_families_metric_face[lang].is_none() {
++                            style.font_families_metric_face[lang] =
++                                Some(style.font_families[lang].clone());
++                        }
++                        style.font_families[lang] = decision.css_family_chain.join(",");
++                        continue;
++                    }
+                     style.font_families[lang] = decision.css_family_chain.join(",");
+                     style.font_families_glyph_fallback_advance_explicit[lang] = decision.embedded
+                         != Some(true)
+diff --git a/src/renderer/style_resolver/tests.rs b/src/renderer/style_resolver/tests.rs
+index 939eba70..1c777cd7 100644
+--- a/src/renderer/style_resolver/tests.rs
++++ b/src/renderer/style_resolver/tests.rs
+@@ -5,6 +5,81 @@ use crate::model::document::DocInfo;
+ use crate::model::style::*;
+ use crate::renderer::DEFAULT_DPI;
+ 
++fn legacy_identity_document(face: &str, alt_type: u8) -> Document {
++    let mut fonts = vec![vec![Font {
++        name: "휴먼명조".into(), alt_type: 2, ..Default::default()
++    }]; LANG_COUNT];
++    fonts[1][0] = Font { name: face.into(), alt_type, ..Default::default() };
++    Document {
++        doc_info: DocInfo {
++            font_faces: fonts,
++            char_shapes: vec![CharShape {
++                font_ids: [0; LANG_COUNT], base_size: 1000,
++                ratios: [100; LANG_COUNT], relative_sizes: [100; LANG_COUNT],
++                use_font_space: true, ..Default::default()
++            }],
++            ..Default::default()
++        },
++        ..Default::default()
++    }
++}
++
++#[test]
++fn legacy_identity_keeps_hci_and_bt_widths_and_ascii_policy() {
++    use crate::renderer::layout::{estimate_text_width_exact, resolved_to_text_style};
++    use crate::renderer::font_environment::FontEnvironment;
++    for face in ["HCI Poppy", "AmeriGarmnd BT"] {
++        for alt_type in [0, 1, 2] {
++            let doc = legacy_identity_document(face, alt_type);
++            let before = resolve_styles_with_environment(&doc, DEFAULT_DPI, None, Default::default());
++            let environment = FontEnvironment::from_json(&serde_json::json!({
++                "id": "supplied-hft", "substitutions": { (face): face }
++            }).to_string()).unwrap();
++            let after = resolve_styles_with_environment(&doc, DEFAULT_DPI, Some(&environment), Default::default());
++            let old = &before.char_styles[0];
++            let new = &after.char_styles[0];
++            assert_eq!(new.font_families[1], face);
++            let old_metric = old.font_families_metric_face[1].as_ref()
++                .unwrap_or(&old.font_families[1]);
++            assert_eq!(new.font_families_metric_face[1].as_ref(), Some(old_metric));
++            assert_eq!(new.ascii_punct_latin_slot, old.ascii_punct_latin_slot);
++            assert_eq!(new.font_space_em, old.font_space_em);
++            assert_eq!(new.font_families_hft_hangul, old.font_families_hft_hangul);
++            assert_eq!(new.font_families_hft_fullwidth_dot, old.font_families_hft_fullwidth_dot);
++            if face == "HCI Poppy" { assert!(new.ascii_punct_latin_slot); }
++            for lang in [0, 1] {
++                let old_style = resolved_to_text_style(&before, 0, lang);
++                let new_style = resolved_to_text_style(&after, 0, lang);
++                for code in 32u8..=126 {
++                    let text = (code as char).to_string();
++                    assert_eq!(estimate_text_width_exact(&text, &new_style),
++                        estimate_text_width_exact(&text, &old_style),
++                        "{face} type={alt_type} slot={lang} char={code}");
++                }
++            }
++            let restored = resolve_styles_with_environment(&doc, DEFAULT_DPI, None, Default::default());
++            assert_eq!(restored.char_styles[0].font_families, old.font_families);
++        }
++    }
++}
++
++#[test]
++fn legacy_identity_leaves_other_substitutions_and_explicit_true_type_unchanged() {
++    use crate::renderer::font_environment::FontEnvironment;
++    let doc = legacy_identity_document("HCI Poppy", 2);
++    for (target, true_type) in [("맑은 고딕", false), ("HCI Poppy", true)] {
++        let environment = FontEnvironment::from_json(&serde_json::json!({
++            "id": "explicit", "substitutions": { "HCI Poppy": target },
++            "trueTypeFaces": if true_type { vec![target] } else { vec![] }
++        }).to_string()).unwrap();
++        let styles = resolve_styles_with_environment(&doc, DEFAULT_DPI, Some(&environment), Default::default());
++        assert_eq!(styles.char_styles[0].font_families[1], target);
++        let source = resolve_styles_with_environment(&doc, DEFAULT_DPI, None, Default::default());
++        let expected = if true_type { None } else { source.char_styles[0].font_families_metric_face[1].clone() };
++        assert_eq!(styles.char_styles[0].font_families_metric_face[1], expected, "{target}");
++    }
++}
++
+ fn make_doc_info_with_font() -> DocInfo {
+     DocInfo {
+         font_faces: vec![

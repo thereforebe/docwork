@@ -1,0 +1,47 @@
+diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
+index 80b12633..faf7582e 100644
+--- a/src/renderer/layout/text_measurement.rs
++++ b/src/renderer/layout/text_measurement.rs
+@@ -2772,8 +2772,17 @@ fn char_width_decision_with_hft_tracking<'a>(
+             // (1em)으로 오분류해 반각 낫표 ｢｣ 뒤가 전각 공백처럼 벌어졌다
+             // (30269 1쪽 한글 2020 PDF 실측: ｢ 전진 7.9pt = 0.5em @ 15.95pt,
+             // rhwp 16.0pt). 메트릭 DB 에 항목이 있으면 위 embedded 가 이긴다.
++            let em = if matches!(c, '\u{FF62}' | '\u{FF63}')
++                && embedded
++                    .metric
++                    .is_some_and(|m| matches!(m.metric.name, "HCR Batang" | "HCR Dotum"))
++            {
++                0.485
++            } else {
++                0.5
++            };
+             (
+-                font_size * 0.5,
++                font_size * em,
+                 "heuristicHalfwidthForm",
+                 embedded.metric,
+                 embedded.character_match,
+@@ -3697,6 +3706,23 @@ pub(crate) fn vertical_punctuation_forms(items: &[(char, usize)]) -> Vec<char> {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn hcr_halfwidth_corner_brackets_use_the_hancom_glyph_advance() {
++        let fs = 1400.0 / 75.0;
++        let w = |face: &str, c: char| {
++            estimate_text_width_unrounded(
++                &c.to_string(),
++                &TextStyle { font_family: face.into(), font_size: fs, ..Default::default() },
++            )
++        };
++        for face in ["함초롬바탕", "함초롬돋움"] {
++            for c in ['\u{FF62}', '\u{FF63}'] {
++                assert!((w(face, c) - fs * 0.485).abs() < 0.02, "{face} {c:?} {} ≠ 0.485em", w(face, c));
++            }
++        }
++        assert!((w("한컴바탕", '\u{FF62}') - fs * 0.5).abs() < 0.02, "한컴바탕 ｢ {}", w("한컴바탕", '\u{FF62}'));
++    }
++
+     #[test]
+     fn default_tab_on_a_stop_advances_to_the_next_stop() {
+         // 4,000 HU 간격에서 28,000·44,000·56,000 HU는 px 나눗셈으로 몫이 n − ε가 된다.

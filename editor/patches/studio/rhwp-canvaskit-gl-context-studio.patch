@@ -1,0 +1,58 @@
+diff --git a/rhwp-studio/src/view/canvaskit-renderer.ts b/rhwp-studio/src/view/canvaskit-renderer.ts
+index 883c9e61..1245e3cd 100644
+--- a/rhwp-studio/src/view/canvaskit-renderer.ts
++++ b/rhwp-studio/src/view/canvaskit-renderer.ts
+@@ -24,6 +24,7 @@ import type {
+   Color,
+   Font,
+   FontMgr,
++  GrDirectContext,
+   Image as SkImage,
+   Paint,
+   Paragraph,
+@@ -1530,6 +1531,8 @@ export class CanvasKitLayerRenderer {
+ 
+   dispose(): void {
+     this.disposed = true;
++    for (const context of this.glContexts.values()) context.delete();
++    this.glContexts.clear();
+     this.resetDocumentResources();
+     this.defaultTypeface?.delete();
+     this.symbolFallbackTypeface?.delete();
+@@ -1543,6 +1546,24 @@ export class CanvasKitLayerRenderer {
+     this.webgpuDevice?.destroy();
+   }
+ 
++  private readonly glContexts = new Map<HTMLCanvasElement, GrDirectContext>();
++
++  private makeCachedGLSurface(targetCanvas: HTMLCanvasElement): SkSurface | null {
++    let context = this.glContexts.get(targetCanvas);
++    if (!context) {
++      for (const [canvas, stale] of this.glContexts) {
++        if (!canvas.isConnected) { stale.delete(); this.glContexts.delete(canvas); }
++      }
++      const handle = this.canvasKit.GetWebGLContext(targetCanvas);
++      if (!handle || handle < 0) return null;
++      context = this.canvasKit.MakeWebGLContext(handle) ?? undefined;
++      if (!context) return null;
++      this.glContexts.set(targetCanvas, context);
++    }
++    return this.canvasKit.MakeOnScreenGLSurface(context, targetCanvas.width, targetCanvas.height,
++      this.canvasKit.ColorSpace.SRGB);
++  }
++
+   private makeSurface(
+     targetCanvas: HTMLCanvasElement,
+   ): CanvasKitSurfaceTarget {
+@@ -1579,6 +1600,11 @@ export class CanvasKitLayerRenderer {
+     const originalChildIndex = originalParent
+       ? Array.prototype.indexOf.call(originalParent.children, targetCanvas)
+       : -1;
++    const cached = this.makeCachedGLSurface(targetCanvas);
++    if (cached) {
++      this.surfaceBackend = 'default';
++      return { surface: cached, canvas: targetCanvas };
++    }
+     try {
+       const surface = this.canvasKit.MakeCanvasSurface(targetCanvas);
+       if (surface) {

@@ -1,0 +1,268 @@
+diff --git a/src/renderer/inline_flow.rs b/src/renderer/inline_flow.rs
+index f94dfb50..98e3ded6 100644
+--- a/src/renderer/inline_flow.rs
++++ b/src/renderer/inline_flow.rs
+@@ -22,6 +22,8 @@ pub(crate) use table_rows::{
+ 
+ mod stored_host;
+ mod stored_square_rows;
++#[cfg(test)]
++mod tests;
+ pub(crate) use stored_host::{plan_stored_body_wide_host, plan_stored_empty_square_host};
+ 
+ use crate::model::{control::Control, paragraph::Paragraph, style::Alignment};
+@@ -815,11 +817,10 @@ pub(crate) fn plan_with_storage<S: crate::storage::Storage>(
+                     };
+                     next.1 > old.1 + 0.01
+                 };
+-                // 전진폭이 없는 상자(문단 끝 표시 등)는 줄 폭을 늘리지 않으므로 줄을
+-                // 넘기는 원인이 될 수 없다. 줄보다 넓은 첫 개체로 이미 넘친 줄에서도
+-                // 그 줄에 남는다 — 한/글은 넓은 글자처럼 그림 뒤 문단 끝을 그림 줄에 둔다.
++                let paragraph_end_box = matches!(&item.content, InlineFlowContent::Text { range, .. }
++                    if range.is_empty() && range.start == chars.len());
+                 if !row.is_empty()
+-                    && ((lookahead.width > 0.0
++                    && ((!paragraph_end_box
+                         && row_metrics.width + lookahead.width > row_width + 0.01
+                         && !first_overhang_space
+                         && !keep_oversized_space)
+diff --git a/src/renderer/inline_flow/tests.rs b/src/renderer/inline_flow/tests.rs
+new file mode 100644
+index 00000000..79f6e96b
+--- /dev/null
++++ b/src/renderer/inline_flow/tests.rs
+@@ -0,0 +1,234 @@
++//! 저장 줄 없는 글자처럼 그림 문단의 끝 상자 줄 구성 시험.
++
++use super::*;
++use crate::model::image::Picture;
++use crate::model::paragraph::CharShapeRef;
++use crate::model::shape::{
++    CommonObjAttr, RectangleShape, ShapeObject, TextWrap, VertAlign,
++};
++use crate::renderer::page_layout::LayoutRect;
++use crate::renderer::style_resolver::{ResolvedCharStyle, ResolvedParaStyle};
++
++const DPI: f64 = 96.0;
++const COLUMN_HU: i32 = 48_190;
++const HANGING_HU: i32 = 2_130;
++const PICTURE_HEIGHT_HU: u32 = 22_500;
++const FONT_PX: f64 = 20.0;
++const GAP_PX: f64 = 12.0;
++const TEXT: &str = "가나다\n";
++
++fn plan_hanging_picture_tail(
++    picture_width_hu: u32,
++    trailing: Option<Control>,
++) -> (InlineFlowPlan, LayoutRect) {
++    plan_picture_paragraph(TEXT, picture_width_hu, trailing)
++}
++
++fn plan_picture_paragraph(
++    text: &str,
++    picture_width_hu: u32,
++    trailing: Option<Control>,
++) -> (InlineFlowPlan, LayoutRect) {
++    let picture = Picture {
++        common: CommonObjAttr {
++            width: picture_width_hu,
++            height: PICTURE_HEIGHT_HU,
++            treat_as_char: true,
++            ..Default::default()
++        },
++        ..Default::default()
++    };
++    let char_len = text.chars().count() as u32;
++    let mut controls = vec![Control::Picture(Box::new(picture))];
++    controls.extend(trailing);
++    let para = Paragraph {
++        text: text.to_string(),
++        char_offsets: (0..char_len).collect(),
++        char_shapes: vec![CharShapeRef {
++            start_pos: 0,
++            char_shape_id: 0,
++        }],
++        char_count: char_len + 8 * controls.len() as u32 + 1,
++        controls,
++        ..Default::default()
++    };
++    assert!(supports_picture_rows(&para));
++    let styles = ResolvedStyleSet {
++        char_styles: vec![ResolvedCharStyle {
++            font_size: FONT_PX,
++            ..Default::default()
++        }],
++        para_styles: vec![ResolvedParaStyle {
++            alignment: Alignment::Left,
++            indent: -hwpunit_to_px(HANGING_HU, DPI),
++            ..Default::default()
++        }],
++        ..Default::default()
++    };
++    let column = LayoutRect {
++        x: 0.0,
++        y: 0.0,
++        width: hwpunit_to_px(COLUMN_HU, DPI),
++        height: 2_000.0,
++    };
++    let frame = ObjectPlacementFrame {
++        container: &column,
++        column: &column,
++        body: &column,
++        paper: &column,
++        paragraph_y: 0.0,
++        alignment: Alignment::Left,
++        dpi: DPI,
++    };
++    let plan = plan(&para, 0, &styles, &[], &frame, &[]).expect("picture rows plan");
++    (plan, column)
++}
++
++fn describe(plan: &InlineFlowPlan) -> String {
++    let rows: Vec<_> = plan
++        .rows
++        .iter()
++        .map(|row| format!("(y={:.2} h={:.2} boxes={:?})", row.y, row.height, row.boxes))
++        .collect();
++    format!("rows={} end={:.2}", rows.join(" "), plan.end)
++}
++
++fn assert_end_box_on_picture_row(plan: &InlineFlowPlan, column: &LayoutRect) -> f64 {
++    let detail = describe(plan);
++    let picture_index = plan
++        .boxes
++        .iter()
++        .position(|b| matches!(b.content, InlineFlowContent::Picture { .. }))
++        .expect("picture box");
++    let picture = &plan.boxes[picture_index];
++    let row_index = plan
++        .rows
++        .iter()
++        .position(|row| row.boxes.contains(&picture_index))
++        .expect("picture row");
++    assert!(row_index > 0, "picture must start after the text row: {detail}");
++    let row = &plan.rows[row_index];
++    let hanging = hwpunit_to_px(HANGING_HU, DPI);
++    assert!(
++        (row.x - (column.x + hanging)).abs() < 0.01,
++        "picture row is hanging-indented: {detail}"
++    );
++
++    let end_index = plan.boxes.len() - 1;
++    let text_len = TEXT.chars().count();
++    assert!(
++        matches!(&plan.boxes[end_index].content,
++            InlineFlowContent::Text { range, .. } if *range == (text_len..text_len)),
++        "last box is the zero-width paragraph-end box: {detail}"
++    );
++    assert_eq!(row_index, plan.rows.len() - 1, "no row after the picture row: {detail}");
++    assert!(row.boxes.contains(&end_index), "end box shares the picture row: {detail}");
++    assert!(
++        (row.height - picture.height).abs() < 0.01,
++        "picture row height equals the picture height {:.2}: {detail}",
++        picture.height
++    );
++    let text_row = &plan.rows[row_index - 1];
++    assert!(
++        (row.y - (text_row.y + text_row.height + GAP_PX)).abs() < 0.01,
++        "picture row follows the text row gap: {detail}"
++    );
++    assert!(
++        (plan.end - (row.y + row.height + GAP_PX)).abs() < 0.01,
++        "paragraph end is the picture row end plus its gap: {detail}"
++    );
++    picture.width
++}
++
++#[test]
++fn zero_width_end_box_stays_on_picture_row_wider_than_hanging_row() {
++    let (plan, column) = plan_hanging_picture_tail(46_488, None);
++    let picture_width = assert_end_box_on_picture_row(&plan, &column);
++    let hanging_row_width = column.width - hwpunit_to_px(HANGING_HU, DPI);
++    assert!(
++        picture_width > hanging_row_width && picture_width < column.width,
++        "precondition: hanging row {hanging_row_width:.2} < picture {picture_width:.2} < column {:.2}",
++        column.width
++    );
++    assert_eq!(plan.rows.len(), 2, "{}", describe(&plan));
++}
++
++#[test]
++fn zero_width_end_box_control_picture_within_hanging_row() {
++    let (plan, column) = plan_hanging_picture_tail(40_000, None);
++    let picture_width = assert_end_box_on_picture_row(&plan, &column);
++    let hanging_row_width = column.width - hwpunit_to_px(HANGING_HU, DPI);
++    assert!(
++        picture_width < hanging_row_width,
++        "precondition: picture {picture_width:.2} < hanging row {hanging_row_width:.2}"
++    );
++    assert_eq!(plan.rows.len(), 2, "{}", describe(&plan));
++}
++
++#[test]
++fn zero_width_end_box_exemption_excludes_floating_anchor() {
++    let anchor = Control::Shape(Box::new(ShapeObject::Rectangle(RectangleShape {
++        common: CommonObjAttr {
++            width: 3_000,
++            height: 3_000,
++            treat_as_char: false,
++            text_wrap: TextWrap::BehindText,
++            vert_align: VertAlign::Top,
++            ..Default::default()
++        },
++        ..Default::default()
++    })));
++    let (plan, column) = plan_hanging_picture_tail(46_488, Some(anchor));
++    let detail = describe(&plan);
++    let picture_index = plan
++        .boxes
++        .iter()
++        .position(|b| matches!(b.content, InlineFlowContent::Picture { .. }))
++        .expect("picture box");
++    let anchor_index = plan
++        .boxes
++        .iter()
++        .position(|b| matches!(b.content, InlineFlowContent::FloatingShape { .. }))
++        .expect("floating anchor box");
++    assert_eq!(plan.boxes[anchor_index].width, 0.0, "{detail}");
++    assert_eq!(anchor_index, plan.boxes.len() - 1, "anchor is the last box: {detail}");
++    let hanging_row_width = column.width - hwpunit_to_px(HANGING_HU, DPI);
++    assert!(
++        plan.boxes[picture_index].width > hanging_row_width,
++        "precondition: picture overflows the hanging row: {detail}"
++    );
++    let row_of = |index: usize| {
++        plan.rows
++            .iter()
++            .position(|row| row.boxes.contains(&index))
++            .expect("box row")
++    };
++    assert!(row_of(picture_index) > 0, "{detail}");
++    assert_eq!(
++        row_of(anchor_index),
++        row_of(picture_index) + 1,
++        "anchor starts the row after the picture row: {detail}"
++    );
++}
++
++#[test]
++fn empty_host_box_stays_on_overflowing_picture_row() {
++    let (plan, column) = plan_picture_paragraph("", 50_000, None);
++    let detail = describe(&plan);
++    let picture_index = plan
++        .boxes
++        .iter()
++        .position(|b| matches!(b.content, InlineFlowContent::Picture { .. }))
++        .expect("picture box");
++    let host_index = plan.boxes.len() - 1;
++    assert!(
++        matches!(&plan.boxes[host_index].content, InlineFlowContent::Text { range, .. } if *range == (0..0)),
++        "last box is the empty host box: {detail}"
++    );
++    assert_eq!(plan.boxes[host_index].width, 0.0, "{detail}");
++    assert!(
++        plan.boxes[picture_index].width > column.width,
++        "precondition: picture overflows the row: {detail}"
++    );
++    assert_eq!(plan.rows.len(), 1, "host box shares the picture row: {detail}");
++}

@@ -1,0 +1,111 @@
+diff --git a/rhwp-studio/src/core/local-fonts.ts b/rhwp-studio/src/core/local-fonts.ts
+index 97450827..98ac91bf 100644
+--- a/rhwp-studio/src/core/local-fonts.ts
++++ b/rhwp-studio/src/core/local-fonts.ts
+@@ -1305,6 +1305,13 @@ export function hostFontLayoutEnabled(): boolean { return hostFontSource.layoutE
+ export function hasHostFontProvider(): boolean { return hostFontSource.active; }
+ export function prepareHostFontCatalog(): Promise<void> { return hostFontSource.ready(); }
+ 
++export function getHostFontMenuNames(): string[] {
++  const hangul = /[\uAC00-\uD7A3]/;
++  const names = hostFontSource.references().map(({ face }) => hangul.test(face.family)
++    ? face.family : (face.aliases ?? []).find(name => hangul.test(name)) ?? face.family);
++  return [...new Set(names)].sort((a, b) => a.localeCompare(b, 'ko'));
++}
++
+ /** HCI/BT 공급 글꼴만 원래 이름으로 표시한다. 한글 HFT 치환·폭 정책은 그대로 둔다. */
+ export function getHostFontEnvironment(): string | null {
+   const names = [...new Set(hostFontSource.references().flatMap(({ face }) =>
+diff --git a/rhwp-studio/src/ui/toolbar.ts b/rhwp-studio/src/ui/toolbar.ts
+index 10770ff6..2ae37d13 100644
+--- a/rhwp-studio/src/ui/toolbar.ts
++++ b/rhwp-studio/src/ui/toolbar.ts
+@@ -5,7 +5,7 @@ import type { CharProperties, ParaProperties } from '@/core/types';
+ import type { CommandDispatcher } from '@/command/dispatcher';
+ import { userSettings } from '@/core/user-settings';
+ import type { FontSet } from '@/core/user-settings';
+-import { getLocalFonts } from '@/core/local-fonts';
++import { getLocalFonts, getHostFontMenuNames } from '@/core/local-fonts';
+ 
+ import { t } from '../i18n/index.ts';
+ type FontMenuCategory = 'all' | 'current' | 'document' | 'fontSets' | 'system';
+@@ -904,14 +904,14 @@ export class Toolbar {
+       case 'fontSets':
+         return fontSets;
+       case 'system':
+-        return getLocalFonts().map(name => ({ value: name, label: name }));
++        return this.systemFontMenuEntries();
+       case 'all':
+         return this.uniqueFontMenuEntries([
+           ...current,
+           ...documentFonts,
+           ...baseFonts,
+           ...fontSets,
+-          ...getLocalFonts().map(name => ({ value: name, label: name })),
++          ...this.systemFontMenuEntries(),
+         ]);
+     }
+   }
+@@ -925,6 +925,11 @@ export class Toolbar {
+     });
+   }
+ 
++  private systemFontMenuEntries(): FontMenuEntry[] {
++    return this.uniqueFontMenuEntries([...getHostFontMenuNames(), ...getLocalFonts()]
++      .map(name => ({ value: name, label: name })));
++  }
++
+   private selectFontMenuEntry(value: string): void {
+     if (!value) return;
+     this.ensureFontOption(value);
+diff --git a/rhwp-studio/tests/host-font-provider.test.ts b/rhwp-studio/tests/host-font-provider.test.ts
+index c333b061..934aa3c4 100644
+--- a/rhwp-studio/tests/host-font-provider.test.ts
++++ b/rhwp-studio/tests/host-font-provider.test.ts
+@@ -2,7 +2,7 @@ import test from 'node:test';
+ import assert from 'node:assert/strict';
+ import { HostFontSource, type HostFontProvider, type HostFontSnapshot } from '../src/core/host-font-provider.ts';
+ import { setHostFontProvider, prepareHostFontCatalog, resolveRendererLocalFont, resolveRendererLocalFontCandidates, resolveLocalFont,
+-  loadRendererLocalFont, getLocalFontState, getHostFontEnvironment } from '../src/core/local-fonts.ts';
++  loadRendererLocalFont, getLocalFontState, getHostFontEnvironment, getHostFontMenuNames } from '../src/core/local-fonts.ts';
+ import { fontFamilyChainForDisplay } from '../src/core/font-substitution.ts';
+ import { collectHostFontRequests, collectDocumentCanvasKitFontUsage, resolveDocumentCanvasKitFontUsage, resolveDocumentCanvasKitFontFamilies } from '../src/core/host-font-requests.ts';
+ import type { LayerEquationLayoutBox, PageLayerTree } from '../src/core/types.ts';
+@@ -481,3 +481,19 @@ test('host HCI/BT identity environment follows catalog replacement and removal w
+     assert.equal(getHostFontEnvironment(), null);
+   } finally { await setHostFontProvider(null); }
+ });
++
++test('font menu lists each supplied family once, preferring its Hangul name', async () => {
++  const f = fixture();
++  const [regular, bold] = f.snapshot().faces;
++  f.provider.getSnapshot = async () => ({ revision: 'menu', faces: [
++    regular, bold,
++    { ...regular, id: 'hft', family: '양재 튼튼B', aliases: ['양재 튼튼B', '양재튼튼체B'] },
++    { ...regular, id: 'latin', family: 'HCI Poppy', aliases: ['HCI Poppy'] },
++  ] });
++  try {
++    await setHostFontProvider(null);
++    assert.deepEqual(getHostFontMenuNames(), []);
++    await setHostFontProvider(f.provider);
++    assert.deepEqual(getHostFontMenuNames(), ['양재 튼튼B', '호스트전용', 'HCI Poppy'], '한글 이름 먼저');
++  } finally { await setHostFontProvider(null); }
++});
+diff --git a/rhwp-studio/tests/toolbar-local-font-options.test.ts b/rhwp-studio/tests/toolbar-local-font-options.test.ts
+index 20e20fb6..91b1c3a4 100644
+--- a/rhwp-studio/tests/toolbar-local-font-options.test.ts
++++ b/rhwp-studio/tests/toolbar-local-font-options.test.ts
+@@ -17,8 +17,11 @@ test('글꼴 메뉴는 문서 글꼴을 기본으로 열고 시스템 글꼴은
+ 
+   assert.match(initMethod, /this\.fontMenuCategory = this\.fontMenuDocumentFonts\.length > 0 \? 'document' : 'current'/);
+   assert.match(source, /event\.preventDefault\(\);\s*this\.toggleFontMenu\(\);/);
+-  assert.match(entriesMethod, /case 'system':\s*return getLocalFonts\(\)/);
+-  assert.match(entriesMethod, /case 'all':[\s\S]*getLocalFonts\(\)/);
++  const systemStart = source.indexOf('private systemFontMenuEntries(');
++  const systemMethod = source.slice(systemStart, source.indexOf('private selectFontMenuEntry(', systemStart));
++  assert.match(systemMethod, /getHostFontMenuNames\(\), \.\.\.getLocalFonts\(\)/);
++  assert.match(entriesMethod, /case 'system':\s*return this\.systemFontMenuEntries\(\)/);
++  assert.match(entriesMethod, /case 'all':[\s\S]*this\.systemFontMenuEntries\(\)/);
+   assert.doesNotMatch(entriesMethod.slice(0, entriesMethod.indexOf("case 'system':")), /getLocalFonts\(\)/);
+ });
+ 

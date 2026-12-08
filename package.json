@@ -1,0 +1,12 @@
+{
+  "name": "docwork-editor-workspace",
+  "private": true,
+  "scripts": {
+    "editor:nas": "node editor/cli.mjs build nas",
+    "editor:native": "node editor/cli.mjs build native",
+    "editor:native:fast": "node editor/cli.mjs build native --fast && node editor/cli.mjs prepare --fast",
+    "prepare:native": "node editor/cli.mjs prepare",
+    "verify:local": "node editor/cli.mjs verify-local",
+    "test:ipad": "bash apps/ipad/scripts/test-ui.sh"
+  }
+}

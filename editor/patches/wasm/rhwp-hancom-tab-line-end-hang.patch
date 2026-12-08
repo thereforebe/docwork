@@ -1,0 +1,42 @@
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+index 9b378e77..cd102f66 100755
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -2607,8 +2607,8 @@ fn fill_one_interval(
+                 }
+ 
+                 cursor.last_break_token_idx = Some(ti);
+-                cursor.last_break_char_idx = *idx;
+-                cursor.width_at_last_break = cursor.lw;
++                cursor.last_break_char_idx = *idx + 1;
++                cursor.width_at_last_break = next_tab_hwp;
+                 cursor.space_savings_at_last_break = cursor.line_space_savings;
+                 cursor.fs_at_last_break = cursor.line_max_fs;
+                 cursor.lw = next_tab_hwp;
+@@ -8741,6 +8741,26 @@ mod frame_reflow_tests {
+         }
+     }
+ 
++    #[test]
++    fn tab_whose_stop_fits_stays_at_the_end_of_a_full_line() {
++        let mut styles = styles(&[12.0]);
++        styles.para_styles[0].korean_break_unit = 1;
++        let text = "가나다라마바사아자\t차카타파하";
++        let tab = text.chars().position(|c| c == '\t').unwrap();
++        let (mut hung, mut leads) = (false, false);
++        for width in (40..=240).step_by(1) {
++            let mut para = paragraph(text, vec![CharShapeRef { start_pos: 0, char_shape_id: 0 }]);
++            reflow_line_segs(&mut para, ParagraphBox::content_width_px(width as f64, 96.0), &styles, 96.0);
++            if let Some(second) = para.line_segs.get(1) {
++                let start = second.text_start as usize;
++                hung |= start == tab + 1;
++                leads |= start == tab;
++            }
++        }
++        assert!(hung, "정지점이 줄 폭 안인데 탭이 줄 끝에 남는 폭이 없다");
++        assert!(leads, "정지점이 줄 폭 밖이면 탭이 다음 줄 처음이어야 한다");
++    }
++
+     #[test]
+     fn eligible_scalar_reflow_projects_the_frozen_scalar_oracle() {
+         let styles = styles(&[12.0]);

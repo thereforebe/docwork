@@ -1,0 +1,43 @@
+services:
+  docwork:
+    image: ${DOCWORK_IMAGE:-docwork-web:local}
+    build: .
+    user: "${DOCWORK_UID:?UID 설정 필요}:${DOCWORK_GID:?GID 설정 필요}"
+    ports:
+      - "${DOCWORK_BIND_IP:-127.0.0.1}:${DOCWORK_PORT:-8787}:8787"
+    environment:
+      DOCWORK_PASSWORD_HASH: ${DOCWORK_PASSWORD_HASH:?비밀번호 해시 설정 필요}
+      DOCWORK_SECURE_COOKIE: ${DOCWORK_SECURE_COOKIE:-0}
+      DOCWORK_LAW_OC: ${DOCWORK_LAW_OC:-}
+      DOCWORK_KOSIS_KEY: ${DOCWORK_KOSIS_KEY:-}
+      DOCWORK_KCI_KEY: ${DOCWORK_KCI_KEY:-}
+      DOCWORK_NTIS_KEY: ${DOCWORK_NTIS_KEY:-}
+      DOCWORK_ASSEMBLY_KEY: ${DOCWORK_ASSEMBLY_KEY:-}
+      DOCWORK_FISCAL_KEY: ${DOCWORK_FISCAL_KEY:-}
+      DOCWORK_OPENALEX_MAILTO: ${DOCWORK_OPENALEX_MAILTO:-}
+      DOCWORK_NCBI_EMAIL: ${DOCWORK_NCBI_EMAIL:-}
+      DOCWORK_NCBI_KEY: ${DOCWORK_NCBI_KEY:-}
+    volumes:
+      - type: bind
+        source: ${DOCWORK_SOURCE_DIR:?문서 폴더 설정 필요}
+        target: /documents
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${DOCWORK_STATE_DIR:?서버 데이터 폴더 설정 필요}
+        target: /data
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+    init: true
+    # Bounds a runaway parse or regular expression; raise mem_limit if a large document gets OOM-killed.
+    mem_limit: 2g
+    pids_limit: 256
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m,mode=1777,noexec,nosuid
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 15s

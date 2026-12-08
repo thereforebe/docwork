@@ -1,0 +1,228 @@
+// 저장 계약 점검(Chromium/Electron, iPad 사용자 에이전트): 리뷰 R02·R03. 네이티브 앱이 하는 일을 이 스크립트가 대신한다.
+//   저장 명령 → Studio가 암호·손실 확인을 거쳐 다운로드로 내보냄 → (네이티브) 선택기에서 저장 → 파일 바이트(크기·SHA-256)를 Studio에 알림.
+// 1) 암호 문서: 암호로 연 문서를 ⌘S(file:save)로 저장해도 암호 보호가 유지되고(평문 저장 불가), 암호 입력을 취소하면 아무것도 바뀌지 않는다.
+// 2) 오래된 저장 통지: 저장 바이트를 만든 뒤 친 글자는 저장 완료 통지로 미저장 표시가 지워지지 않는다. 다른 문서를 연 뒤 도착한
+//    통지, 알 수 없는 파일의 통지도 현재 문서를 바꾸지 않는다. 저장을 취소(통지 안 함)하면 그대로 미저장.
+// 실행: npx --prefix ../macos electron Checks/save-contract-electron.cjs   (hwp-ipad 폴더에서, HWP_STATIC=<정적 폴더>로 바꿀 수 있음)
+// 한계: WebKit·WKWebView·UIDocumentPicker가 아니다. 다운로드 가로채기와 이 스크립트의 통지 호출이 네이티브를 대신한다.
+'use strict';
+const { app, BrowserWindow } = require('electron');
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+const { execFileSync } = require('node:child_process');
+const { resolveRequest } = require('../../macos/server.js');
+
+const STATIC = path.resolve(process.env.HWP_STATIC || path.join(__dirname, '../../macos/static'));
+const EXTRA = {
+  '/harness.html': path.join(__dirname, 'harness.html'),
+  '/host-adapter.js': path.join(__dirname, '../HwpEditor/host-adapter.js'),
+};
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.wasm': 'application/wasm', '.json': 'application/json', '.woff2': 'font/woff2', '.css': 'text/css' };
+const IPAD_UA = 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const server = http.createServer((req, res) => {
+  const file = EXTRA[req.url.split('?')[0]] || resolveRequest(STATIC, req.url);
+  if (!file || !fs.existsSync(file) || !fs.statSync(file).isFile()) return res.writeHead(404).end();
+  res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
+  fs.createReadStream(file).pipe(res);
+});
+
+app.whenReady().then(() => server.listen(0, '127.0.0.1', async () => {
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const win = new BrowserWindow({ show: false, width: 1376, height: 1032 });
+  win.webContents.setUserAgent(IPAD_UA);
+  win.webContents.on('will-prevent-unload', (e) => e.preventDefault());
+  const out = { };
+  const host = (js) => { out.last = js.replace(/\s+/g, ' ').slice(0, 90); return win.webContents.executeJavaScript(js); }; // 실패하면 어느 단계인지 out.last에 남는다
+  const fail = (e) => { out.error = String(e && e.stack || e); };
+  try {
+    await win.loadURL(`${origin}/harness.html`);
+    await host(`(async () => { for (let i = 0; i < 120 && !window.__hwpStudio; i++) await new Promise((r) => setTimeout(r, 500)); })()`);
+    // 헬퍼는 호스트 페이지에 둔다. Studio 프레임에서는 WebKit처럼 파일 선택기를 없애고 다운로드를 가로챈다.
+    await host(`(() => {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const studio = window.__hwpStudio;
+      const win = () => studio.element.contentWindow, doc = () => studio.element.contentDocument;
+      win().showSaveFilePicker = undefined;
+      win().__downloads = [];
+      const blobs = new Map();
+      const W = win();
+      const create = W.URL.createObjectURL.bind(W.URL);
+      W.URL.createObjectURL = (b) => { const u = create(b); blobs.set(u, b); return u; };
+      W.HTMLAnchorElement.prototype.click = function () { if (this.download) W.__downloads.push({ name: this.download, blob: blobs.get(this.href) }); };
+      const hex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+      const dialogs = () => [...doc().querySelectorAll('.modal-overlay, .dialog-overlay, [role=dialog]')].filter((e) => e.offsetParent !== null || e.getClientRects().length);
+      const find = async (pred, ms = 6000) => { for (let t = 0; t < ms; t += 100) { const el = pred(); if (el) return el; await wait(100); } return null; };
+      const buttons = () => [...doc().querySelectorAll('button')].filter((b) => b.offsetParent !== null);
+      // iOS에서 Studio 입력 요소는 textarea가 아니라 contentEditable div다.
+      window.__t = {
+        wait, find, buttons,
+        type: async (text) => { const ta = await find(() => doc().querySelector('[aria-label="문서 편집 입력"], textarea'), 8000); ta.focus(); doc().execCommand('insertText', false, text); await wait(500); },
+        dirty: async () => (await studio.commands.context()).isDirty,
+        download: async (before) => { for (let t = 0; t < 6000 && win().__downloads.length <= before; t += 100) await wait(100); return win().__downloads[before]; },
+        // 저장 창(이름) 대화상자: 확인(기본 이름) 또는 암호 단추
+        confirmName: async () => { const b = await find(() => buttons().find((x) => x.classList.contains('dialog-btn-primary'))); b && b.click(); return !!b; },
+        passwordButton: async () => { const b = await find(() => buttons().find((x) => /암호/.test(x.textContent) && !x.classList.contains('dialog-btn-primary'))); b && b.click(); return !!b; },
+        fillSavePassword: async (pw) => {
+          const a = await find(() => doc().getElementById('hwp-save-password-input')); if (!a) return false;
+          const c = doc().getElementById('hwp-save-password-confirmation');
+          a.value = pw; c.value = pw;
+          buttons().find((x) => x.classList.contains('dialog-btn-primary')).click(); return true;
+        },
+        cancelDialog: async () => { const b = await find(() => buttons().find((x) => !x.classList.contains('dialog-btn-primary') && /취소/.test(x.textContent))); b && b.click(); return !!b; },
+        // 네이티브가 저장 선택기에서 저장한 파일 바이트를 Studio에 알린다.
+        notify: async (dl, name) => {
+          const buf = await dl.blob.arrayBuffer();
+          const sha = hex(await crypto.subtle.digest('SHA-256', buf));
+          return window.hwpHost.__notifySaved(name || dl.name, buf.byteLength, sha);
+        },
+        bytes: async (dl) => Array.from(new Uint8Array(await dl.blob.arrayBuffer())),
+        count: () => win().__downloads.length,
+        passwordDialogShown: async (ms = 3000) => !!(await find(() => doc().getElementById('hwp-password-input'), ms)),
+      };
+      return true;
+    })()`);
+
+    // ── 1. 오래된 저장 통지 ──
+    await host(`window.__hwpStudio.newDocument()`);
+    await wait(1500);
+    await host(`window.__t.type('SAVED')`);
+    let before = await host(`window.__t.count()`);
+    await host(`window.hwpHost.__command('file:save')`);
+    // 새 문서는 이름 대화상자 → 확인
+    await host(`window.__t.confirmName()`);
+    const dl1 = await host(`window.__t.download(${before}).then((d) => !!d)`);
+    out.firstDownload = dl1;
+    // 저장 바이트를 만든 뒤(선택기가 떠 있는 동안) 글자를 더 친다
+    await host(`window.__t.type('UNSAVED')`);
+    const stale = await host(`window.__t.notify(window.__hwpStudio.element.contentWindow.__downloads[${before}], 'saved.hwp')`);
+    out.staleNotify = stale;
+    out.dirtyAfterStale = await host(`window.__t.dirty()`);
+
+    // 알 수 없는 파일: 바꾸지 않는다
+    out.unknownNotify = await host(`window.hwpHost.__notifySaved('x.hwp', 123, '${'0'.repeat(64)}')`);
+    out.dirtyAfterUnknown = await host(`window.__t.dirty()`);
+
+    // 취소: 통지를 하지 않으면 그대로 미저장(저장 직후 상태로 확인)
+    before = await host(`window.__t.count()`);
+    await host(`window.hwpHost.__command('file:save')`);
+    await host(`window.__t.download(${before}).then((d) => !!d)`);
+    out.dirtyWhenPickerCancelled = await host(`window.__t.dirty()`);
+
+    // 같은 세대의 통지는 지운다
+    out.okNotify = await host(`window.__t.notify(window.__hwpStudio.element.contentWindow.__downloads[${before}])`);
+    out.dirtyAfterOk = await host(`window.__t.dirty()`);
+
+    // 다른 문서를 연 뒤 도착한 옛 통지
+    await host(`window.__t.type('OLD')`);
+    before = await host(`window.__t.count()`);
+    await host(`window.hwpHost.__command('file:save')`);
+    await host(`window.__t.download(${before}).then((d) => !!d)`);
+    const oldDownload = before;
+    await host(`window.__hwpStudio.newDocument({ skipUnsavedGuard: true })`); // 다른 문서
+    await wait(1500);
+    out.otherDirtyBefore = await host(`window.__t.dirty()`);
+    out.lateNotify = await host(`window.__t.notify(window.__hwpStudio.element.contentWindow.__downloads[${oldDownload}], 'old-name.hwp')`);
+    out.otherDirtyAfter = await host(`window.__t.dirty()`);
+    out.titleAfter = await host(`window.__posted.filter((m) => m.type === 'title').map((m) => m.name).at(-1)`);
+
+    // ── 2. 암호 문서(HWPX·HWP 모두) ──
+    const openBytes = (name, bytes) => host(`window.hwpHost.__deliver(${JSON.stringify(name)}, '${Buffer.from(bytes).toString('base64')}')`);
+    const clickCancel = () => host(`(() => { const d = window.__hwpStudio.element.contentDocument; [...d.querySelectorAll('button')].find((b) => b.offsetParent && /취소/.test(b.textContent)).click(); })()`);
+    // TEST-IPAD-ROUNDTRIP: 실제 저장 명령·어댑터 재열기·독립 파서를 함께 사용한다.
+    // 선택기만 __downloads/notify로 대신한다. UIDocumentPicker 동작은 WebKit UI 검사에서 별도로 본다.
+    out.roundtrip = {};
+    const root = path.resolve(__dirname, '../../..');
+    fs.mkdirSync(path.join(root, 'output/ipad-roundtrip'), { recursive: true });
+    const evidenceDir = fs.mkdtempSync(path.join(root, 'output/ipad-roundtrip/run-'));
+    const python = process.env.DOCWORK_PYTHON || path.join(root, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+    const parsedText = (name, bytes) => {
+      const file = path.join(evidenceDir, name);
+      fs.writeFileSync(file, Buffer.from(bytes));
+      return execFileSync(python, ['-X', 'utf8', '-c', 'from pathlib import Path; import sys; from docanalyzer.parsers.registry import parse_document; print(parse_document(Path(sys.argv[1])).text.strip())', file], { cwd: root, encoding: 'utf8' }).trim();
+    };
+    for (const format of ['hwpx', 'hwp']) {
+      await host(`window.__hwpStudio.newDocument({ skipUnsavedGuard: true })`);
+      await host(`window.__t.type('왕복 roundtrip')`);
+      const n = await host(`window.__t.count()`);
+      await host(`window.hwpHost.__command('file:save-as-${format}')`);
+      // 저장 창 확인은 한 번이다. 다운로드로 저장할 때 이름을 다시 묻지 않는다(rhwp-save-as-once-studio.patch).
+      if (!await host(`window.__t.confirmName()`)) {
+        throw new Error(`저장 확인 창 누락: ${format}`);
+      }
+      if (!await host(`window.__t.download(${n}).then((d) => !!d)`)) throw new Error(`다운로드 누락: ${format}`);
+      const bytes = await host(`window.__t.bytes(window.__hwpStudio.element.contentWindow.__downloads[${n}])`);
+      const savedText = parsedText(`saved.${format}`, bytes);
+      const notify = await host(`window.__t.notify(window.__hwpStudio.element.contentWindow.__downloads[${n}], 'roundtrip.${format}')`);
+      await host(`window.__hwpStudio.newDocument({ skipUnsavedGuard: true })`);
+      const reopened = await openBytes(`roundtrip.${format}`, bytes);
+      const clean = !await host(`window.__t.dirty()`);
+      const exported = await host(`window.__hwpStudio.exportHwpx().then((b) => Array.from(b))`);
+      const reopenedText = parsedText(`reopened-${format}.hwpx`, exported);
+      out.roundtrip[format] = { savedText, reopenedText, clean, reopened, notify,
+        ok: savedText === '왕복 roundtrip' && reopenedText === savedText && reopened.ok === true && clean && notify.clean === true };
+    }
+    out.protected = {};
+    for (const format of ['hwpx', 'hwp']) {
+      const r = (out.protected[format] = {});
+      await host(`window.__hwpStudio.newDocument({ skipUnsavedGuard: true })`);
+      await wait(1500);
+      await host(`window.__t.type('PROTECTED')`);
+      let n = await host(`window.__t.count()`);
+      await host(`window.hwpHost.__command('file:save-as-${format}')`);
+      r.passwordButtonClicked = await host(`window.__t.passwordButton()`);
+      r.passwordEntered = await host(`window.__t.fillSavePassword('pw-12345')`);
+      r.downloaded = await host(`window.__t.download(${n}).then((d) => !!d)`);
+      const first = await host(`window.__t.bytes(window.__hwpStudio.element.contentWindow.__downloads[${n}])`);
+      r.hasPlainText = Buffer.from(first).includes(Buffer.from('PROTECTED'));
+      r.firstNotify = await host(`window.__t.notify(window.__hwpStudio.element.contentWindow.__downloads[${n}])`); // 네이티브가 선택기에서 저장함
+      // 암호 없이는 열리지 않는다: 암호 대화상자가 뜨고 취소하면 열리지 않는다
+      const noPassword = openBytes(`prot.${format}`, first);
+      r.askedPassword = await host(`window.__t.passwordDialogShown()`);
+      await clickCancel();
+      r.openWithoutPassword = await noPassword;
+      // 올바른 암호로 열린다
+      const withPassword = openBytes(`prot.${format}`, first);
+      await host(`window.__t.passwordDialogShown()`);
+      await host(`(() => { const d = window.__hwpStudio.element.contentDocument; d.getElementById('hwp-password-input').value = 'pw-12345'; [...d.querySelectorAll('button.dialog-btn-primary')].find((b) => b.offsetParent).click(); })()`);
+      r.openWithPassword = await withPassword;
+      // 암호 문서를 ⌘S(file:save)로 저장: 암호를 다시 묻고, 취소하면 아무 일도 없다
+      await host(`window.__t.type('EDIT')`);
+      n = await host(`window.__t.count()`);
+      await host(`window.hwpHost.__command('file:save')`);
+      r.savePasswordAsked = await host(`window.__t.find(() => window.__hwpStudio.element.contentDocument.getElementById('hwp-save-password-input'), 4000).then((e) => !!e)`);
+      await host(`window.__t.cancelDialog()`);
+      await wait(500);
+      r.cancelNoDownload = (await host(`window.__t.count()`)) === n;
+      r.cancelStillDirty = await host(`window.__t.dirty()`);
+      // 암호를 넣고 저장하면 결과도 암호 문서(평문으로 풀리지 않음)
+      await host(`window.hwpHost.__command('file:save')`);
+      await host(`window.__t.fillSavePassword('pw-12345')`);
+      r.resaved = await host(`window.__t.download(${n}).then((d) => !!d)`);
+      await host(`window.__t.notify(window.__hwpStudio.element.contentWindow.__downloads[${n}])`);
+      const resaved = await host(`window.__t.bytes(window.__hwpStudio.element.contentWindow.__downloads[${n}])`);
+      r.resavedHasPlainText = Buffer.from(resaved).includes(Buffer.from('EDIT'));
+      const reopen = openBytes(`prot2.${format}`, resaved);
+      r.resavedAsksPassword = await host(`window.__t.passwordDialogShown()`);
+      await clickCancel();
+      await reopen;
+      r.ok = r.passwordButtonClicked && r.passwordEntered && r.downloaded && r.hasPlainText === false && r.firstNotify.clean === true
+        && r.askedPassword === true && r.openWithoutPassword.ok === false && r.openWithPassword.ok === true
+        && r.savePasswordAsked === true && r.cancelNoDownload === true && r.cancelStillDirty === true
+        && r.resaved === true && r.resavedHasPlainText === false && r.resavedAsksPassword === true;
+    }
+
+    out.ok = out.firstDownload === true
+      && out.staleNotify.matched === true && out.staleNotify.clean === false && out.dirtyAfterStale === true
+      && out.unknownNotify.matched === false && out.dirtyAfterUnknown === true
+      && out.dirtyWhenPickerCancelled === true
+      && out.okNotify.matched === true && out.okNotify.clean === true && out.dirtyAfterOk === false
+      && out.otherDirtyBefore === false && out.lateNotify.matched === false && out.otherDirtyAfter === false && out.titleAfter !== 'old-name.hwp'
+      && out.protected.hwpx.ok === true && out.protected.hwp.ok === true
+      && out.roundtrip.hwpx.ok === true && out.roundtrip.hwp.ok === true;
+  } catch (e) { fail(e); }
+  console.log(JSON.stringify(out));
+  app.exit(out.ok ? 0 : 1);
+}));

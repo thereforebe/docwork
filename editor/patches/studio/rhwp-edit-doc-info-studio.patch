@@ -1,0 +1,666 @@
+diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
+index cdbc34c1..bfb30587 100644
+--- a/rhwp-studio/index.html
++++ b/rhwp-studio/index.html
+@@ -45,6 +45,7 @@
+           <div class="md-item disabled" data-cmd="file:page-setup"><span class="md-icon icon-page-setup"></span><span class="md-label" data-i18n="command.file.pageSetup.label">편집 용지</span><span class="md-shortcut">F7</span></div>
+           <div class="md-item disabled" data-cmd="file:print"><span class="md-icon icon-print"></span><span class="md-label" data-i18n="command.file.print.label">인쇄</span><span class="md-shortcut">Ctrl+P</span></div>
+           <div class="md-sep"></div>
++          <div class="md-item disabled" data-cmd="file:document-info"><span class="md-label" data-i18n="command.file.documentInfo.label">문서 정보</span><span class="md-shortcut">Ctrl+Q,I</span></div>
+           <div class="md-item" data-cmd="file:about"><span class="md-icon icon-help"></span><span class="md-label" data-i18n="command.file.about.label">제품 정보</span></div>
+         </div>
+       </div>
+@@ -409,6 +410,7 @@
+         <div class="menu-dropdown">
+           <div class="md-item disabled" data-cmd="table:create"><span class="md-icon icon-table"></span><span class="md-label" data-i18n="command.table.create.label">표 만들기</span></div>
+           <div class="md-item disabled" data-cmd="table:cell-props"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.cellProps.label">표/셀 속성</span></div>
++          <div class="md-item disabled" data-cmd="table:style-gallery"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.styleGallery.label">표마당</span></div>
+           <div class="md-sep"></div>
+           <div class="md-sub disabled">
+             <span class="md-label" data-i18n="menu.table.label">셀 테두리/배경</span><span class="md-arrow">▶</span>
+diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
+index a3893126..55576554 100644
+--- a/rhwp-studio/src/command/commands/file.ts
++++ b/rhwp-studio/src/command/commands/file.ts
+@@ -7,6 +7,9 @@ import {
+ } from '@/command/export-html';
+ import { PageSetupDialog } from '@/ui/page-setup-dialog';
+ import { AboutDialog } from '@/ui/about-dialog';
++import { DocumentInfoDialog } from '@/ui/document-info-dialog';
++import { getDetectedOSFonts, REGISTERED_FONTS } from '@/core/font-loader';
++import { resolveLocalFont } from '@/core/local-fonts';
+ import { showSaveAs } from '@/ui/save-as-dialog';
+ import type { DocumentSaveSnapshot } from '@/core/document-dirty-state';
+ import { registerHostSave } from '@/core/host-save';
+@@ -807,6 +810,7 @@ export const fileCommands: CommandDef[] = [
+       services.eventBus.emit('create-new-document');
+     },
+   },
++  {
+   {
+     id: 'file:open',
+     label: t('command.file.open.label'),
+@@ -947,6 +951,39 @@ export const fileCommands: CommandDef[] = [
+     async execute(services) {
+       await runPrintPreview(services);
+     },
++  },
++    // [docwork] 한글 2022 파일-문서 정보(Ctrl+Q,I): 일반·문서 요약·문서 통계·글꼴 정보. 요약 고치기는 아직 없다.
++    id: 'file:document-info',
++    opensDialog: true,
++    label: t('command.file.documentInfo.label'),
++    canExecute: (ctx) => ctx.hasDocument,
++    execute(services) {
++      const wasm = services.wasm;
++      const info = wasm.getDocumentInfo();
++      const os = getDetectedOSFonts();
++      new DocumentInfoDialog({
++        fileName: wasm.fileName,
++        format: wasm.getSourceFormat(),
++        version: info.version,
++        sections: info.sectionCount,
++        encrypted: info.encrypted,
++        stats: wasm.documentStatistics(),
++        summary: wasm.documentSummary(),
++        fonts: info.fontsUsed.map((name): [string, string | null] => [name,
++          os.has(name) || resolveLocalFont(name) ? null : REGISTERED_FONTS.has(name) ? '웹 글꼴' : '기본 글꼴']),
++        fontChoices: [...new Set([...document.querySelectorAll<HTMLOptionElement>('#font-name option')].map(o => o.value).filter(Boolean))],
++      }, ({ summary, font }) => {
++        const ih = services.getInputHandler();
++        if (!ih) return;
++        const pos = ih.getCursorPosition();
++        ih.executeOperation({ kind: 'snapshot', operationType: 'documentInfo',
++          operation: (wasm) => {
++            const named = summary ? (wasm.setDocumentSummary(summary).changed ?? 0) : 0;
++            const fonts = font ? wasm.replaceFontFace(font[0], font[1]).changed : 0;
++            return named + fonts > 0 ? pos : null;
++          } });
++      }).show();
++    },
+   },
+   {
+     id: 'file:about',
+diff --git a/rhwp-studio/src/command/commands/table.ts b/rhwp-studio/src/command/commands/table.ts
+index 09eeaf62..ede34039 100644
+--- a/rhwp-studio/src/command/commands/table.ts
++++ b/rhwp-studio/src/command/commands/table.ts
+@@ -25,6 +25,8 @@ import { t } from '../../i18n/index.ts';
+ import { clampedCellAfterDelete } from '@/engine/table-cell-clamp';
+ import type { WasmBridge } from '@/core/wasm-bridge';
+ import type { CellPathEntry, DocumentPosition } from '@/core/types';
++import { TableStyleDialog } from '@/ui/table-style-dialog';
++import { planTableStyle } from '@/engine/table-styles';
+ const inTable = (ctx: EditorContext) => ctx.inTable;
+ const inTableOrCellSelection = (ctx: EditorContext) => ctx.inTable || ctx.inCellSelectionMode;
+ const hasMultiCellSelection = (ctx: EditorContext) => ctx.hasMultiCellSelection;
+@@ -443,6 +445,34 @@ export const tableCommands: CommandDef[] = [
+     },
+   },
+   {
++    id: 'table:style-gallery',
++    opensDialog: true,
++    label: t('command.table.styleGallery.label'),
++    canExecute: (ctx) => (ctx.inTable && !ctx.inCellSelectionMode) || ctx.inTableObjectSelection,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (!ih) return;
++      const pos = ih.getCursorPosition();
++      const ref = ih.isInTableObjectSelection() ? ih.getSelectedTableRef()
++        : pos.parentParaIndex !== undefined && pos.controlIndex !== undefined
++          ? { sec: pos.sectionIndex, ppi: pos.parentParaIndex, ci: pos.controlIndex } : null;
++      if (!ref) return;
++      new TableStyleDialog((style, opts) => {
++        const wasm = services.wasm;
++        const dims = wasm.getTableDimensions(ref.sec, ref.ppi, ref.ci);
++        const cells = Array.from({ length: dims.cellCount }, (_, i) => ({
++          cellIdx: i, ...wasm.getCellInfo(ref.sec, ref.ppi, ref.ci, i),
++          isHeader: wasm.getCellProperties(ref.sec, ref.ppi, ref.ci, i).isHeader,
++        }));
++        const plan = planTableStyle(cells, dims.rowCount, dims.colCount, style, opts);
++        if (!plan.length) return;
++        ih.executeOperation({ kind: 'snapshot', operationType: 'tableStyle', operation: (wasm) => {
++          wasm.runInBatch(() => { for (const { cellIdx, props } of plan) wasm.setCellProperties(ref.sec, ref.ppi, ref.ci, cellIdx, props); });
++          return pos;
++        } });
++      }).show();
++    },
++  },
+   {
+     id: 'table:border-each',
+     opensDialog: true,
+@@ -941,6 +971,7 @@ export const tableCommands: CommandDef[] = [
+       }, '표 붙이기');
+     },
+   },
++  {
+     // [docwork] 한글 2022 표-표 뒤집기(T, 도움말 `table/table(transform).htm`): 표를 고르거나 표 안 커서. 본문 표만.
+     // ponytail: 크기 고정·개체 보호 표 거절, 셀 테두리 방향 뒤집기, 표 안 표는 없음.
+     id: 'table:flip',
+diff --git a/rhwp-studio/src/command/hancom-shortcuts.ts b/rhwp-studio/src/command/hancom-shortcuts.ts
+index 828963cf..e195e6de 100644
+--- a/rhwp-studio/src/command/hancom-shortcuts.ts
++++ b/rhwp-studio/src/command/hancom-shortcuts.ts
+@@ -57,7 +57,8 @@ export const hancomChords: Record<string, Record<string, HancomTarget>> = {
+   g: { c: cmd('view:ctrl-mark'), t: cmd('view:para-mark'), p: cmd('view:zoom-fit-page'),
+     w: cmd('view:zoom-fit-width'), q: cmd('view:zoom-100'), l: cmd('view:toggle-clip'), z: action('fullscreen') },
+   q: { f: cmd('edit:find'), a: cmd('edit:find-replace'), l: { command: 'edit:find-again', params: { backward: true } },
+-    i: action('document-info'), d: action('document-info') },
++    i: cmd('file:document-info'), d: cmd('file:document-info'), b: action('link-back'), r: action('link-forward'),
++    ...Object.fromEntries([...'1234567890'].map(d => [d, action(`quick-goto:${d}`)])) },
+   m: Object.fromEntries(Object.entries({ k: '#000000', r: '#ff0000', b: '#0000ff', d: '#ff00ff',
+     g: '#008000', y: '#ffff00', c: '#00ffff', w: '#ffffff' }).map(([key, color]) => [key, { action: `color:${color}` }])),
+ };
+diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
+index ae76a9ce..1705af32 100644
+--- a/rhwp-studio/src/core/wasm-bridge.ts
++++ b/rhwp-studio/src/core/wasm-bridge.ts
+@@ -3094,6 +3094,28 @@ export class WasmBridge {
+     return JSON.parse(this.doc.deleteComposeControl(sec, para, controlIdx, true));
+   }
+ 
++  documentStatistics(): import('@/ui/document-info-dialog').DocumentStatistics {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse((this.doc as any).documentStatistics());
++  }
++
++  setDocumentSummary(summary: Record<string, string>): { ok: boolean; changed?: number } {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse((this.doc as any).setDocumentSummary(JSON.stringify(summary)));
++  }
++
++  /** [docwork] 문서 정보-글꼴 정보: 사용된 글꼴 바꾸기. */
++  replaceFontFace(from: string, to: string): { ok: boolean; changed: number } {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse((this.doc as any).replaceFontFace(from, to));
++  }
++
++  /** [docwork] 파일-문서 정보의 문서 요약(저장된 값). */
++  documentSummary(): import('@/ui/document-info-dialog').DocumentSummary {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse((this.doc as any).documentSummary());
++  }
++
+   /** [docwork] 숨은 설명 고치기: 본문 논리 위치 바로 뒤(없으면 앞)의 숨은 설명. 없으면 controlIdx -1. */
+   hiddenCommentAt(sec: number, para: number, logicalOffset: number): { controlIdx: number; text?: string } {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+diff --git a/rhwp-studio/src/engine/table-styles.ts b/rhwp-studio/src/engine/table-styles.ts
+new file mode 100644
+index 00000000..32f13a6a
+--- /dev/null
++++ b/rhwp-studio/src/engine/table-styles.ts
+@@ -0,0 +1,76 @@
++import type { BorderLineInfo, CellProperties } from '@/core/types';
++
++type Line = [type: number, width: number, color: string];
++export interface TableStyle {
++  name: string;
++  outer: Line; inner: Line; headerRule?: Line;
++  noVerticalInner?: boolean;
++  header?: string; lastRow?: string; firstCol?: string; lastCol?: string;
++  band?: string; bandBy?: 'row' | 'col';
++}
++
++const thin = (color = '#000000'): Line => [1, 1, color];
++const thick = (color = '#000000'): Line => [1, 6, color];
++const none: Line = [0, 0, '#000000'];
++
++export const TABLE_STYLES: TableStyle[] = [
++  { name: '기본 - 실선', outer: thin(), inner: thin() },
++  { name: '기본 - 굵은 바깥선', outer: thick(), inner: thin() },
++  { name: '위아래 선', outer: thick(), inner: thin('#808080'), headerRule: thin(), noVerticalInner: true },
++  { name: '제목 강조 - 회색', outer: thin('#7f7f7f'), inner: thin('#7f7f7f'), header: '#d9d9d9' },
++  { name: '제목 강조 - 파랑', outer: thin('#4f6f9f'), inner: thin('#8ea9cf'), header: '#dce6f2', headerRule: thick('#4f6f9f') },
++  { name: '수평 무늬 - 파랑', outer: thin('#4f6f9f'), inner: thin('#b8cce4'), header: '#b8cce4', band: '#eef3fa', bandBy: 'row' },
++  { name: '수평 무늬 - 초록', outer: thin('#5f8f4f'), inner: thin('#c4dcb8'), header: '#c4dcb8', band: '#f0f7ec', bandBy: 'row' },
++  { name: '수직 무늬 - 회색', outer: thin('#7f7f7f'), inner: thin('#bfbfbf'), header: '#d9d9d9', band: '#f2f2f2', bandBy: 'col' },
++  { name: '줄 강조', outer: thick(), inner: thin('#a6a6a6'), header: '#d9d9d9', lastRow: '#f2f2f2', headerRule: thick() },
++  { name: '칸 강조', outer: thick(), inner: thin('#a6a6a6'), header: '#d9d9d9', firstCol: '#f2f2f2' },
++];
++
++export interface TableStyleOptions {
++  borders: boolean; fills: boolean; grayscale: boolean;
++  header: boolean; lastRow: boolean; firstCol: boolean; lastCol: boolean;
++}
++export const DEFAULT_TABLE_STYLE_OPTIONS: TableStyleOptions = {
++  borders: true, fills: true, grayscale: false, header: true, lastRow: false, firstCol: false, lastCol: false,
++};
++
++export interface StyleCell { cellIdx: number; row: number; col: number; rowSpan: number; colSpan: number; isHeader?: boolean }
++
++function gray(color: string): string {
++  const n = parseInt(color.slice(1), 16);
++  const y = Math.round(0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255));
++  return `#${y.toString(16).padStart(2, '0').repeat(3)}`;
++}
++
++export function planTableStyle(cells: StyleCell[], rows: number, cols: number, style: TableStyle, opts: TableStyleOptions):
++  Array<{ cellIdx: number; props: Partial<CellProperties> }> {
++  const c = (color: string) => (opts.grayscale ? gray(color) : color);
++  const line = ([type, width, color]: Line): BorderLineInfo => ({ type, width, color: c(color) });
++  const headerRows = new Set(cells.filter(x => x.isHeader).flatMap(x => Array.from({ length: x.rowSpan }, (_, i) => x.row + i)));
++  if (headerRows.size === 0) headerRows.add(0);
++  const lastHeader = Math.max(...headerRows);
++  const out: Array<{ cellIdx: number; props: Partial<CellProperties> }> = [];
++  for (const cell of cells) {
++    const top = cell.row, bottom = cell.row + cell.rowSpan - 1, left = cell.col, right = cell.col + cell.colSpan - 1;
++    const part = headerRows.has(top) ? 'header' : bottom === rows - 1 ? 'lastRow' : left === 0 ? 'firstCol' : right === cols - 1 ? 'lastCol' : 'body';
++    if (part !== 'body' && !opts[part]) continue;
++    const props: Partial<CellProperties> = {};
++    if (opts.borders) {
++      const inner = line(style.inner);
++      const vertical = style.noVerticalInner ? line(none) : inner;
++      props.borderTop = top === 0 ? line(style.outer) : style.headerRule && top === lastHeader + 1 ? line(style.headerRule) : inner;
++      props.borderBottom = bottom === rows - 1 ? line(style.outer)
++        : style.headerRule && bottom === lastHeader ? line(style.headerRule) : inner;
++      props.borderLeft = left === 0 ? (style.noVerticalInner ? line(none) : line(style.outer)) : vertical;
++      props.borderRight = right === cols - 1 ? (style.noVerticalInner ? line(none) : line(style.outer)) : vertical;
++    }
++    if (opts.fills) {
++      const band = style.band && (style.bandBy === 'col' ? left % 2 === 1 : (top - lastHeader - 1) % 2 === 1) ? style.band : undefined;
++      const color = part === 'header' ? style.header : part === 'lastRow' ? style.lastRow ?? band
++        : part === 'firstCol' ? style.firstCol ?? band : part === 'lastCol' ? style.lastCol ?? band : band;
++      Object.assign(props, color ? { fillType: 'solid', fillColor: c(color) } : { fillType: 'none' });
++    }
++    out.push({ cellIdx: cell.cellIdx, props });
++  }
++  return out;
++}
+diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
+index 8eef79d3..c6bc8d57 100644
+--- a/rhwp-studio/src/i18n/locales/en.ts
++++ b/rhwp-studio/src/i18n/locales/en.ts
+@@ -64,6 +64,8 @@ const catalog = {
+   "command.field.edit.registryLabel": "Edit Field(E)...",
+   "command.field.remove.registryLabel": "Delete Field(J)",
+   "command.file.about.label": "About",
++  "command.file.documentInfo.label": "Document Info",
++  "command.table.styleGallery.label": "Table Styles",
+   "command.file.appendPrintPreviewBar.label": "Print Preview Tools",
+   "command.file.beginPrintJob.message": "Preparing the document for printing.",
+   "command.file.clearRecent.registryLabel": "Clear Recent Documents",
+diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
+index d0d8ddb5..8c3a19c6 100644
+--- a/rhwp-studio/src/i18n/locales/ko.ts
++++ b/rhwp-studio/src/i18n/locales/ko.ts
+@@ -64,6 +64,8 @@ const catalog = {
+   "command.field.edit.registryLabel": "누름틀 고치기(E)...",
+   "command.field.remove.registryLabel": "누름틀 지우기(J)",
+   "command.file.about.label": "제품 정보",
++  "command.file.documentInfo.label": "문서 정보",
++  "command.table.styleGallery.label": "표마당",
+   "command.file.appendPrintPreviewBar.label": "인쇄 미리보기 도구",
+   "command.file.beginPrintJob.message": "인쇄 문서를 준비하고 있습니다.",
+   "command.file.clearRecent.registryLabel": "최근 문서 목록 지우기",
+diff --git a/rhwp-studio/src/ui/document-info-dialog.ts b/rhwp-studio/src/ui/document-info-dialog.ts
+new file mode 100644
+index 00000000..87fd9dab
+--- /dev/null
++++ b/rhwp-studio/src/ui/document-info-dialog.ts
+@@ -0,0 +1,192 @@
++import { ModalDialog } from './dialog';
++
++export interface DocumentStatistics {
++  chars: number; charsNoSpace: number; hanja: number; words: number; lines: number;
++  paragraphs: number; pages: number; manuscriptPages: number; tables: number; pictures: number; textBoxes: number;
++}
++
++export interface DocumentSummary {
++  title?: string; subject?: string; author?: string; keywords?: string; comments?: string; date?: string;
++  lastSavedBy?: string; createdAt?: number | string; lastSavedAt?: number | string;
++}
++
++export interface DocumentInfoView {
++  fileName: string;
++  format: string;
++  version: string;
++  sections: number;
++  encrypted: boolean;
++  stats: DocumentStatistics;
++  summary: DocumentSummary;
++  fonts: Array<[string, string | null]>;
++  fontChoices: string[];
++}
++
++function when(v: number | string | undefined): string {
++  if (v === undefined) return '';
++  const date = new Date(v);
++  return Number.isNaN(date.getTime()) ? String(v) : date.toLocaleString('ko-KR');
++}
++
++export type SummaryEdit = Partial<Pick<DocumentSummary, 'title' | 'subject' | 'author' | 'date' | 'keywords' | 'comments'>>;
++export interface DocumentInfoChanges { summary?: SummaryEdit; font?: [from: string, to: string] }
++
++const SUMMARY_FIELDS: Array<[keyof SummaryEdit, string]> = [
++  ['title', '제목'], ['subject', '주제'], ['author', '지은이'], ['date', '날짜'], ['keywords', '키워드'], ['comments', '설명'],
++];
++
++const FORMAT_NAMES: Record<string, string> = {
++  hwp: '한글 문서(HWP)', hwpx: '한글 표준 문서(HWPX)', hwp3: '한글 97 이전 문서(HWP 3.0)', hml: '한글 XML 문서(HML)',
++};
++
++export class DocumentInfoDialog extends ModalDialog {
++  private picked: string | null = null;
++  private target: HTMLInputElement | null = null;
++  private summaryInputs = new Map<keyof SummaryEdit, HTMLInputElement | HTMLTextAreaElement>();
++
++  constructor(private info: DocumentInfoView, private onApply?: (changes: DocumentInfoChanges) => void) {
++    super('문서 정보', 420);
++  }
++
++  protected createBody(): HTMLElement {
++    const body = document.createElement('div');
++    const tabs = document.createElement('div');
++    tabs.className = 'dialog-tabs';
++    body.appendChild(tabs);
++    const { info } = this;
++    const s = info.stats;
++    const n = (v: number) => v.toLocaleString('ko-KR');
++    const sum = info.summary;
++    const panels: [string, string, Array<[string, string]> | HTMLElement][] = [
++      ['general', '일반', [
++        ['파일 이름', info.fileName],
++        ['종류', FORMAT_NAMES[info.format] ?? info.format.toUpperCase()],
++        ['문서 버전', info.version],
++        ['구역', n(info.sections)],
++        ['문서 암호', info.encrypted ? '있음' : '없음'],
++      ]],
++      ['summary', '문서 요약', this.onApply ? this.summaryForm() : SUMMARY_FIELDS.map(([k, label]) => [label, sum[k] ?? ''])],
++      ['statistics', '문서 통계', [
++        ['내용 작성 날짜', when(sum.createdAt)],
++        ['마지막 저장한 날짜', when(sum.lastSavedAt)],
++        ['마지막 저장한 사람', sum.lastSavedBy ?? ''],
++        ['글자(공백 포함)', n(s.chars)],
++        ['글자(공백 제외)', n(s.charsNoSpace)],
++        ['글자에 포함된 한자 수', n(s.hanja)],
++        ['낱말', n(s.words)],
++        ['줄', n(s.lines)],
++        ['문단', n(s.paragraphs)],
++        ['쪽', n(s.pages)],
++        ['원고지(200자 기준)', `${n(s.manuscriptPages)}매`],
++        ['표, 그림, 글상자', `${n(s.tables)}, ${n(s.pictures)}, ${n(s.textBoxes)}`],
++      ]],
++      ['fonts', '글꼴 정보', this.fontPanel()],
++    ];
++    panels.forEach(([id, label, content], i) => {
++      const tab = document.createElement('button');
++      tab.className = `dialog-tab${i === 0 ? ' active' : ''}`;
++      tab.dataset.tab = id;
++      tab.textContent = label;
++      tabs.appendChild(tab);
++      const panel = content instanceof HTMLElement ? content : this.table(content);
++      panel.classList.add('dialog-tab-panel');
++      if (i === 0) panel.classList.add('active');
++      panel.dataset.tab = id;
++      panel.style.padding = '8px 16px';
++      body.appendChild(panel);
++    });
++    tabs.addEventListener('click', (e) => {
++      const btn = (e.target as HTMLElement).closest('.dialog-tab') as HTMLElement | null;
++      if (!btn) return;
++      tabs.querySelectorAll('.dialog-tab').forEach(t => t.classList.toggle('active', t === btn));
++      body.querySelectorAll<HTMLElement>('.dialog-tab-panel').forEach(p => p.classList.toggle('active', p.dataset.tab === btn.dataset.tab));
++    });
++    return body;
++  }
++
++  private table(rows: Array<[string, string]>): HTMLElement {
++    const table = document.createElement('table');
++    table.style.width = '100%';
++    for (const [label, value] of rows) {
++      const tr = table.insertRow();
++      const th = document.createElement('th');
++      th.textContent = label;
++      th.style.textAlign = 'left'; th.style.fontWeight = 'normal'; th.style.padding = '2px 12px 2px 0'; th.style.whiteSpace = 'nowrap';
++      const td = tr.insertCell();
++      td.textContent = value;
++      td.style.textAlign = 'right'; td.style.whiteSpace = 'pre-wrap'; td.style.wordBreak = 'break-all';
++      tr.prepend(th);
++    }
++    return table;
++  }
++
++  private summaryForm(): HTMLElement {
++    const form = document.createElement('div');
++    for (const [key, label] of SUMMARY_FIELDS) {
++      const row = document.createElement('label');
++      row.style.cssText = 'display:flex;gap:8px;align-items:flex-start;margin:3px 0';
++      const name = document.createElement('span');
++      name.textContent = label; name.style.cssText = 'width:52px;flex:none;padding-top:3px';
++      const field = key === 'comments' ? document.createElement('textarea') : document.createElement('input');
++      field.className = `document-info-summary-${key}`;
++      field.value = this.info.summary[key] ?? '';
++      field.style.flex = '1';
++      if (field instanceof HTMLTextAreaElement) field.rows = 4;
++      this.summaryInputs.set(key, field);
++      row.append(name, field);
++      form.appendChild(row);
++    }
++    return form;
++  }
++
++  private fontPanel(): HTMLElement {
++    const panel = document.createElement('div');
++    const used = this.info.fonts.filter(([, via]) => via === null);
++    const replaced = this.info.fonts.filter(([, via]) => via !== null);
++    for (const [title, list] of [['사용된 글꼴', used], ['대체된 글꼴', replaced]] as const) {
++      const head = document.createElement('div');
++      head.className = 'dialog-section-title';
++      head.textContent = `${title} (${list.length})`;
++      const box = document.createElement('div');
++      box.className = `document-info-font-list`;
++      box.style.cssText = 'height:110px;overflow:auto;border:1px solid var(--dialog-border, #ccc);margin:4px 0 10px;padding:2px 6px';
++      for (const [name, via] of list) {
++        const row = document.createElement('div');
++        row.textContent = via ? `${name} → ${via}` : name;
++        row.dataset.font = name;
++        row.tabIndex = 0;
++        row.style.cursor = 'default';
++        row.addEventListener('click', () => {
++          this.picked = name;
++          panel.querySelectorAll<HTMLElement>('[data-font]').forEach(r => { r.style.background = r === row ? 'var(--dialog-selected, #cfe0ff)' : ''; });
++        });
++        box.appendChild(row);
++      }
++      panel.append(head, box);
++    }
++    const line = document.createElement('label');
++    line.textContent = '적용할 글꼴 ';
++    const input = this.target = document.createElement('input');
++    input.className = 'document-info-font-target';
++    input.setAttribute('list', 'document-info-font-choices');
++    input.style.width = '60%';
++    const choices = document.createElement('datalist');
++    choices.id = 'document-info-font-choices';
++    for (const name of this.info.fontChoices) choices.appendChild(new Option(name, name));
++    line.append(input, choices);
++    if (this.onApply) panel.appendChild(line);
++    return panel;
++  }
++
++  protected onConfirm(): void {
++    const changes: DocumentInfoChanges = {};
++    const summary: SummaryEdit = {};
++    for (const [key, field] of this.summaryInputs) {
++      if (field.value !== (this.info.summary[key] ?? '')) summary[key] = field.value;
++    }
++    if (Object.keys(summary).length) changes.summary = summary;
++    const to = this.target?.value.trim();
++    if (this.picked && to && to !== this.picked) changes.font = [this.picked, to];
++    if (changes.summary || changes.font) this.onApply?.(changes);
++  }
++}
+diff --git a/rhwp-studio/src/ui/table-style-dialog.ts b/rhwp-studio/src/ui/table-style-dialog.ts
+new file mode 100644
+index 00000000..ec901265
+--- /dev/null
++++ b/rhwp-studio/src/ui/table-style-dialog.ts
+@@ -0,0 +1,76 @@
++import { ModalDialog } from './dialog';
++import {
++  DEFAULT_TABLE_STYLE_OPTIONS, TABLE_STYLES, planTableStyle, type StyleCell, type TableStyle, type TableStyleOptions,
++} from '@/engine/table-styles';
++
++const OPTION_LABELS: Array<[keyof TableStyleOptions, string, 'format' | 'target']> = [
++  ['borders', '테두리', 'format'], ['fills', '셀 배경', 'format'], ['grayscale', '회색조', 'format'],
++  ['header', '제목 줄', 'target'], ['lastRow', '마지막 줄', 'target'], ['firstCol', '첫째 칸', 'target'], ['lastCol', '마지막 칸', 'target'],
++];
++
++export class TableStyleDialog extends ModalDialog {
++  private style: TableStyle = TABLE_STYLES[0];
++  private opts: TableStyleOptions = { ...DEFAULT_TABLE_STYLE_OPTIONS };
++  private preview!: HTMLTableElement;
++
++  constructor(private onApply: (style: TableStyle, opts: TableStyleOptions) => void) {
++    super('표마당', 440);
++  }
++
++  protected createBody(): HTMLElement {
++    const body = document.createElement('div');
++    body.style.cssText = 'display:flex;gap:12px;padding:8px 16px';
++    const list = document.createElement('select');
++    list.size = 12; list.className = 'table-style-list'; list.style.width = '170px';
++    TABLE_STYLES.forEach((s, i) => list.appendChild(new Option(s.name, String(i), i === 0, i === 0)));
++    list.addEventListener('change', () => { this.style = TABLE_STYLES[Number(list.value)]; this.draw(); });
++    const side = document.createElement('div');
++    side.style.flex = '1';
++    this.preview = document.createElement('table');
++    this.preview.style.cssText = 'border-collapse:collapse;width:100%;margin-bottom:8px;font-size:11px';
++    side.appendChild(this.preview);
++    for (const group of ['format', 'target'] as const) {
++      const box = document.createElement('fieldset');
++      box.style.cssText = 'margin:4px 0;padding:4px 8px';
++      const legend = document.createElement('legend');
++      legend.textContent = group === 'format' ? '적용할 서식' : '적용 대상';
++      box.appendChild(legend);
++      for (const [key, label] of OPTION_LABELS.filter(([, , g]) => g === group)) {
++        const row = document.createElement('label');
++        row.style.marginRight = '10px';
++        const check = document.createElement('input');
++        check.type = 'checkbox'; check.checked = this.opts[key]; check.dataset.option = key;
++        check.addEventListener('change', () => { this.opts[key] = check.checked; this.draw(); });
++        row.append(check, ` ${label}`);
++        box.appendChild(row);
++      }
++      side.appendChild(box);
++    }
++    body.append(list, side);
++    this.draw();
++    return body;
++  }
++
++  private draw(): void {
++    const cells: StyleCell[] = [];
++    for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) cells.push({ cellIdx: r * 4 + c, row: r, col: c, rowSpan: 1, colSpan: 1 });
++    const plan = new Map(planTableStyle(cells, 4, 4, this.style, this.opts).map(p => [p.cellIdx, p.props]));
++    const css = (b?: { type: number; width: number; color: string }) =>
++      !b ? '1px dotted #ccc' : b.type === 0 ? 'none' : `${b.width >= 6 ? 2 : 1}px solid ${b.color}`;
++    this.preview.replaceChildren();
++    for (let r = 0; r < 4; r++) {
++      const tr = this.preview.insertRow();
++      for (let c = 0; c < 4; c++) {
++        const td = tr.insertCell();
++        const p = plan.get(r * 4 + c);
++        td.textContent = r === 0 ? `제목${c + 1}` : String(r * 10 + c);
++        td.style.cssText = `padding:2px 4px;text-align:center;border-top:${css(p?.borderTop)};border-bottom:${css(p?.borderBottom)};`
++          + `border-left:${css(p?.borderLeft)};border-right:${css(p?.borderRight)};background:${p?.fillType === 'solid' ? p.fillColor : 'transparent'}`;
++      }
++    }
++  }
++
++  protected onConfirm(): void {
++    this.onApply(this.style, { ...this.opts });
++  }
++}
+diff --git a/rhwp-studio/tests/hancom-2022-edit-keys.test.ts b/rhwp-studio/tests/hancom-2022-edit-keys.test.ts
+index e912981c..dd9b8b5e 100644
+--- a/rhwp-studio/tests/hancom-2022-edit-keys.test.ts
++++ b/rhwp-studio/tests/hancom-2022-edit-keys.test.ts
+@@ -85,3 +85,15 @@ test('왼쪽/오른쪽 단으로: Ctrl+Alt+←/→', () => {
+   assert.deepEqual(press('ArrowLeft', { ctrlKey: true, altKey: true }), { action: 'column-left' });
+   assert.deepEqual(press('ArrowRight', { metaKey: true, altKey: true }), { action: 'column-right' });
+ });
++
++test('문서 정보 Ctrl+Q,I/D는 문서 정보 대화상자 명령', async () => {
++  const { readFileSync } = await import('node:fs');
++  const chord = (key: string) => resolveHancomShortcut({ key, code: `Key${key.toUpperCase()}`,
++    ctrlKey: false, metaKey: false, altKey: false, shiftKey: false }, 'q', context)?.target;
++  assert.deepEqual(chord('i'), { command: 'file:document-info' });
++  assert.deepEqual(chord('d'), { command: 'file:document-info' });
++  const root = new URL('..', import.meta.url);
++  assert.match(readFileSync(new URL('src/command/commands/file.ts', root), 'utf8'), /id: 'file:document-info'/);
++  assert.match(readFileSync(new URL('index.html', root), 'utf8'), /data-cmd="file:document-info"/);
++  assert.doesNotMatch(readFileSync(new URL('src/engine/input-handler-keyboard.ts', root), 'utf8'), /action === 'document-info'/);
++});
+diff --git a/rhwp-studio/tests/mutation-routing-guard.test.ts b/rhwp-studio/tests/mutation-routing-guard.test.ts
+index 10d57c1a..fd486941 100644
+--- a/rhwp-studio/tests/mutation-routing-guard.test.ts
++++ b/rhwp-studio/tests/mutation-routing-guard.test.ts
+@@ -241,11 +241,13 @@ function mutatorCallCount(src: string): number {
+ // 값을 낮추는 방향(이관)만 무해하며, 높이거나 신규 키 추가는 리뷰 대상이다.
+ const BASELINE: Readonly<Record<string, number>> = {
+   'src/command/commands/hyperlink.ts': 7, // #6963: 삽입·주소/표시 문자열 수정·해제 및 본문/셀 글자 삽입 모두 executeOperation snapshot 내부
+-  'src/command/commands/edit.ts': 1,
+-  'src/command/commands/format.ts': 1,
+-  'src/command/commands/insert.ts': 16, // -3: z순서 4 호출부를 changeZOrder 헬퍼 1곳으로 합침(#2370 A)
+-  'src/command/commands/page.ts': 13,
+-  'src/command/commands/table.ts': 37, // +1 [#8262]: 칸 안 표 만들기 createTableInCellByPath — 본문 생성과 같은 executeOperation snapshot 안 (undo 기록됨) / +1: 블록계산 이관 시 evaluateTableFormula dry-run(write=false, 검증) 추가 / +2: 표 나누기·붙이기(splitTable·mergeTableWithNext) — 둘 다 executeOperation snapshot 으로 라우팅 (undo 기록됨)
++  'src/command/commands/file.ts': 2, // [docwork] 문서 정보-요약 고치기(setDocumentSummary)·사용된 글꼴 바꾸기(replaceFontFace) — executeOperation snapshot 내부
++  'src/command/commands/edit.ts': 4, // [docwork] +3: 덧말 넣기·지우기(setRuby·removeRubyKeepMain)·숨은 설명 고치기(setHiddenComment) — executeOperation snapshot 내부
++  'src/command/commands/format.ts': 7, // [docwork] 글꼴 id 등록은 findOrCreateFontIds 로 대체(기존처럼 히스토리 밖 사전 등록) / +3: 문단 번호 새로 만들기(createNumbering)·구역 정의(setSectionDef·setSectionDefAll) / +1: 문단 첫 글자 장식(applyDropCap) / +2: 스타일마당(findOrCreateFontIds·updateStyleShapes) — executeOperation 내부 / +7: 바탕쪽(begin·end·deleteMasterPage, masterPageOp 스냅숏)
++  'src/command/commands/insert.ts': 30, // 원본 +1: 셀 안 도형 지우기(deleteCellShapeControlByPath, 7213ed1f 이관) / [docwork] +1: 공공누리 넣기(insertText) snapshot 내부 / [docwork] +1: 문서 끼워 넣기(pasteDocument) / +4: 메모 넣기·고치기·지우기·모두 지우기(insertMemo·setMemoText·deleteMemo) — executeOperation snapshot 내부 / -3: z순서 4 호출부를 changeZOrder 헬퍼 1곳으로 합침(#2370 A) / [docwork] +7: 한글 2022 입력 메뉴(상호 참조·날짜 코드·파일 이름·덧말·숨은 설명·글자 겹치기·각주↔미주 등) — executeOperation snapshot·recordObjectMutation 내부
++  'src/command/commands/page.ts': 27, // [docwork] setColumnDef → setColumnDefAt 대체 / +3: 다단 나누기·쪽 번호 위치·구역 나누기(insertMulticolumnBreak·setPageNumberPos·splitSection) / +1: 줄 번호(setLineNumberSetting) — executeOperation 내부 / +7: 바탕쪽(begin·end·deleteMasterPage, masterPageOp 스냅숏) / +2: 앞 구역 바탕쪽 연결(지우기+앞 구역 고치기, 같은 masterPageOp) / +1: 바탕쪽 가져오기(replaceMasterPageFromSection, masterPageOp)
++  'src/command/commands/tool.ts': 6, // [docwork] +1: 변경 내용 모두 적용·취소(resolveAllTrackChanges) / 제목 차례 표시·차례 만들기·차례 새로 고침·색인 표시·색인 만들기(toggleTitleMark·insertToc·refreshToc·insertIndexMark·insertIndex) — executeOperation snapshot 내부
++  'src/command/commands/table.ts': 38, // +1 [#8262]: 칸 안 표 만들기 createTableInCellByPath — executeOperation snapshot 안 / [docwork] +1: 표마당(setCellProperties 일괄)은 executeOperation snapshot 안 / +1: 표 뒤집기(flipTable)는 executeOperation snapshot 안 / -1: 이관 진행 반영 // +1: 블록계산 이관 시 evaluateTableFormula dry-run(write=false, 검증) 추가 / +2: 표 나누기·붙이기(splitTable·mergeTableWithNext) — 둘 다 executeOperation snapshot 으로 라우팅 (undo 기록됨)
+   'src/ui/bookmark-dialog.ts': 3,
+   'src/ui/cell-border-bg-dialog.ts': 5,
+   'src/ui/chart-data-dialog.ts': 3, // [#4694] dryRun 선검증 1 + snapshot 라우팅 실쓰기 1 + services 미주입 폴백 1
+diff --git a/rhwp-studio/tests/table-styles.test.ts b/rhwp-studio/tests/table-styles.test.ts
+new file mode 100644
+index 00000000..c73d485a
+--- /dev/null
++++ b/rhwp-studio/tests/table-styles.test.ts
+@@ -0,0 +1,44 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { DEFAULT_TABLE_STYLE_OPTIONS, TABLE_STYLES, planTableStyle, type StyleCell } from '../src/engine/table-styles.ts';
++
++const grid = (rows: number, cols: number, extra: Partial<StyleCell>[] = []): StyleCell[] => {
++  const cells: StyleCell[] = [];
++  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) cells.push({ cellIdx: r * cols + c, row: r, col: c, rowSpan: 1, colSpan: 1 });
++  extra.forEach((e, i) => Object.assign(cells[i], e));
++  return cells;
++};
++const style = (name: string) => TABLE_STYLES.find(s => s.name === name)!;
++
++test('표마당: 기본은 제목 줄과 본문만, 끈 적용 대상(마지막 줄·첫째·마지막 칸)은 그대로 둔다', () => {
++  const plan = planTableStyle(grid(4, 4), 4, 4, style('수평 무늬 - 파랑'), DEFAULT_TABLE_STYLE_OPTIONS);
++  const touched = new Set(plan.map(p => p.cellIdx));
++  assert.deepEqual([...touched].sort((a, b) => a - b), [0, 1, 2, 3, 5, 6, 9, 10]);
++  const fill = (i: number) => plan.find(p => p.cellIdx === i)!.props;
++  assert.equal(fill(0).fillColor, '#b8cce4');
++  assert.equal(fill(5).fillType, 'none'); // 제목 다음 첫 줄
++  assert.equal(fill(9).fillColor, '#eef3fa'); // 둘째 줄은 무늬
++});
++
++test('표마당: 모든 대상을 켜면 모든 칸, 바깥선·제목 아래선·회색조', () => {
++  const all = { ...DEFAULT_TABLE_STYLE_OPTIONS, lastRow: true, firstCol: true, lastCol: true, grayscale: true };
++  const plan = planTableStyle(grid(3, 3), 3, 3, style('제목 강조 - 파랑'), all);
++  assert.equal(plan.length, 9);
++  const at = (i: number) => plan.find(p => p.cellIdx === i)!.props;
++  assert.equal(at(0).borderTop!.width, 1);
++  assert.equal(at(4).borderTop!.width, 6, '제목 줄 바로 아래 선은 굵게');
++  assert.equal(at(1).borderBottom!.width, 6);
++  assert.match(at(0).fillColor!, /^#([0-9a-f]{2})\1\1$/, '회색조');
++});
++
++test('표마당: 제목 셀 속성이 있는 줄이 제목 줄, 위아래 선 서식은 세로선이 없다', () => {
++  const cells = grid(3, 2, [{}, {}, { isHeader: true }, { isHeader: true }]);
++  const all = { ...DEFAULT_TABLE_STYLE_OPTIONS, lastRow: true, firstCol: true, lastCol: true };
++  const plan = planTableStyle(cells, 3, 2, style('위아래 선'), all);
++  const at = (i: number) => plan.find(p => p.cellIdx === i)!.props;
++  assert.equal(at(4).borderTop!.width, 1, '둘째 줄(제목 셀) 다음 선');
++  assert.equal(at(0).borderLeft!.type, 0);
++  assert.equal(at(0).borderRight!.type, 0);
++  const bordersOff = planTableStyle(cells, 3, 2, style('위아래 선'), { ...all, borders: false });
++  assert.equal(bordersOff[0].props.borderTop, undefined);
++});

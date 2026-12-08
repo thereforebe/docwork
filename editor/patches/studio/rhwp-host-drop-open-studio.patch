@@ -1,0 +1,36 @@
+diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
+index 2a3a0c3f..b204e1ac 100644
+--- a/rhwp-studio/src/main.ts
++++ b/rhwp-studio/src/main.ts
+@@ -181,6 +181,7 @@ initStyleToolbarOverflow(document.getElementById('style-bar'));
+  * 저장 뒤 변경이 있으면 이름만 반영하고 미저장 표시와 복구본은 남긴다(`clean: false`).
+  */
+ let hostCloseHandler: (() => unknown) | null = null;
++let hostDropHandler: ((file: File) => unknown) | null = null;
+ 
+ // 앱은 문서 닫기를 ⌘W(Ctrl+W)로 받는다(macOS 메뉴·iPad 키 명령). 메뉴의 한컴 단축키 표시(Ctrl+F4)도 그에 맞춘다.
+ // 웹(NAS)은 브라우저가 Ctrl+W로 탭을 닫으므로 처리기가 없고 표시도 그대로다.
+@@ -234,7 +235,10 @@ async function completeHostSave(
+   // [docwork] 문서 닫기를 앱이 마무리한다(macOS는 창 닫기, iPad는 빈 화면). 등록하지 않으면 빈 새 문서만 남는다.
+   close: { setHandler: setHostCloseHandler },
+   // [docwork] 앱이 연 파일에 앱이 직접 저장한다(macOS Finder 열기). 쓰지 않았으면 false.
+-  files: { setWriter: setHostFileWriter },
++  files: {
++    setWriter: setHostFileWriter,
++    setDropHandler: (fn: unknown) => { hostDropHandler = typeof fn === 'function' ? fn as (file: File) => unknown : null; },
++  },
+   // [docwork] 앱(iPad)의 진단 실행을 도구 메뉴 끝에 넣는다.
+   tools: { setDiagnostics: setHostDiagnostics },
+ };
+@@ -1207,7 +1211,10 @@ function setupFileInput(): void {
+     const isDoc = isSupportedDocumentFileName(dropName, wasm.hasPdfImportCapability());
+     // embed 프로파일: 문서 드롭은 호스트가 감지할 수 없는 문서 교체 경로이므로 무시한다.
+     // 이미지 드롭은 수명주기가 아니라 편집 기능이라 그대로 둔다.
+-    if (chromeMode === 'embed' && isDoc) return;
++    if (chromeMode === 'embed' && isDoc) {
++      void hostDropHandler?.(file);
++      return;
++    }
+     if (!isImage && !isDoc) {
+       alert(unsupportedDocumentMessage(dropName, wasm.hasPdfImportCapability(), true));
+       return;

@@ -1,0 +1,677 @@
+diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
+index 72c5142e..42cb3e97 100644
+--- a/rhwp-studio/index.html
++++ b/rhwp-studio/index.html
+@@ -159,6 +159,8 @@
+           <div class="md-item" data-cmd="insert:endnote-shape"><span class="md-icon icon-endnote"></span><span class="md-label" data-i18n="command.insert.endnoteShape.label">미주 모양</span></div>
+           <div class="md-sep"></div>
+           <div class="md-item" data-cmd="insert:symbols"><span class="md-icon icon-symbols"></span><span class="md-label" data-i18n="command.insert.symbols.label">문자표</span><span class="md-shortcut">Alt+F10</span></div>
++          <div class="md-item" data-cmd="insert:autotext"><span class="md-icon"></span><span class="md-label">상용구 넣기·등록</span><span class="md-shortcut">Alt+I</span></div>
++          <div class="md-item" data-cmd="insert:autotext-list"><span class="md-icon"></span><span class="md-label">상용구 목록</span><span class="md-shortcut">Ctrl+F3</span></div>
+           <div class="md-sep"></div>
+           <div class="md-item" data-cmd="insert:hyperlink"><span class="md-icon icon-hyperlink"></span><span class="md-label" data-i18n="command.insert.hyperlink.label">하이퍼링크</span><span class="md-shortcut">Ctrl+K+H</span></div>
+           <div class="md-item" data-cmd="insert:bookmark"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.bookmark.label">책갈피</span><span class="md-shortcut">Ctrl+K,B</span></div>
+diff --git a/rhwp-studio/src/command/commands/insert.ts b/rhwp-studio/src/command/commands/insert.ts
+index 421cb67d..d1041f7d 100644
+--- a/rhwp-studio/src/command/commands/insert.ts
++++ b/rhwp-studio/src/command/commands/insert.ts
+@@ -6,6 +6,7 @@ import { chartTargetFromSelection, matchChartRef } from '@/core/chart-data-targe
+ import { EquationEditorDialog } from '@/ui/equation-editor-dialog';
+ import { EquationPropertiesDialog } from '@/ui/equation-props-dialog';
+ import { SymbolsDialog } from '@/ui/symbols-dialog';
++import { AutotextListDialog, runAutotext } from '@/ui/autotext-dialog';
+ import { BookmarkDialog } from '@/ui/bookmark-dialog';
+ import { EndnoteShapeDialog } from '@/ui/endnote-shape-dialog';
+ import { FieldInsertDialog } from '@/ui/field-insert-dialog';
+@@ -342,6 +343,27 @@ export const insertCommands: CommandDef[] = [
+       symbolsDialog.show();
+     },
+   },
++  {
++    id: 'insert:autotext',
++    label: '상용구 넣기·등록',
++    shortcutLabel: 'Alt+I',
++    canExecute: (ctx) => ctx.hasDocument,
++    execute(services) { runAutotext(services); },
++  },
++  {
++    id: 'insert:autotext-after-ime',
++    label: '상용구 넣기·등록',
++    canExecute: (ctx) => ctx.hasDocument,
++    execute(services) { runAutotext(services, true); },
++  },
++  {
++    id: 'insert:autotext-list',
++    opensDialog: true,
++    label: '상용구 목록',
++    shortcutLabel: 'Ctrl+F3',
++    canExecute: (ctx) => ctx.hasDocument,
++    execute(services) { new AutotextListDialog(services).show(); },
++  },
+   hyperlinkCommand,
+   editHyperlinkCommand,
+   removeHyperlinkCommand,
+diff --git a/rhwp-studio/src/command/shortcut-map.ts b/rhwp-studio/src/command/shortcut-map.ts
+index 9b336e8c..99b7373e 100644
+--- a/rhwp-studio/src/command/shortcut-map.ts
++++ b/rhwp-studio/src/command/shortcut-map.ts
+@@ -82,6 +82,9 @@ export const defaultShortcuts: [ShortcutDef, string][] = [
+ 
+   // 입력
+   [{ key: 'f10', alt: true }, 'insert:symbols'],
++  [{ key: 'i', code: 'KeyI', alt: true }, 'insert:autotext'],
++  [{ key: 'ㅑ', alt: true }, 'insert:autotext'],
++  [{ key: 'f3', ctrl: true }, 'insert:autotext-list'],
+ 
+   // 쪽
+   [{ key: 'enter', ctrl: true }, 'page:break'],
+diff --git a/rhwp-studio/src/core/autotext.ts b/rhwp-studio/src/core/autotext.ts
+new file mode 100644
+index 00000000..1e715e27
+--- /dev/null
++++ b/rhwp-studio/src/core/autotext.ts
+@@ -0,0 +1,118 @@
++/**
++ * 상용구(한/글 Alt+I). 글자 상용구는 글자만, 본문 상용구는 서식·표를 담은 HWP·HWPX 문서 바이트를 둔다.
++ * 목록은 이 기기의 localStorage 에 두고, 기기 사이에는 JSON 파일로 내보내고 가져온다.
++ */
++export type AutotextKind = 'text' | 'body';
++
++export interface AutotextEntry {
++  abbr: string;
++  kind: AutotextKind;
++  text: string;
++  data?: string;
++}
++
++export const AUTOTEXT_FILE_FORMAT = 'rhwp-autotext';
++const STORAGE_KEY = 'rhwp-autotext-v1';
++
++/**
++ * 가져오기·등록 한도. 실사용 파일(한/글 상용구 변환본: 101개·247KB·본문 base64 최대 약 1만 자)보다 넉넉히 잡되,
++ * 목록 전체를 담는 localStorage(브라우저마다 보통 origin당 5MB 안팎)를 크게 넘지 않게 한다.
++ */
++export const AUTOTEXT_LIMITS = {
++  fileBytes: 8 * 1024 * 1024,
++  entries: 2000,
++  abbrChars: 30,
++  textChars: 20_000,
++  dataChars: 4 * 1024 * 1024,
++} as const;
++
++const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
++const HWP_CFB = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
++
++function isDocumentBase64(data: string): boolean {
++  if (data.length % 4 !== 0 || !BASE64.test(data)) return false;
++  const head = base64ToBytes(data.slice(0, 12));
++  return (head[0] === 0x50 && head[1] === 0x4b && head[2] === 0x03 && head[3] === 0x04)
++    || HWP_CFB.every((b, i) => head[i] === b);
++}
++
++export function autotextEntryProblem(e: any): string | null {
++  if (!e || typeof e.abbr !== 'string' || typeof e.text !== 'string') return '형식이 맞지 않음';
++  const abbr = codePointLength(e.abbr);
++  if (abbr === 0 || abbr > AUTOTEXT_LIMITS.abbrChars || /\s/.test(e.abbr)) return `준말은 빈칸 없이 1~${AUTOTEXT_LIMITS.abbrChars}자`;
++  if (e.text.length > AUTOTEXT_LIMITS.textChars) return `본말이 ${AUTOTEXT_LIMITS.textChars}자를 넘음`;
++  if (e.kind === 'text') return null;
++  if (e.kind !== 'body' || typeof e.data !== 'string' || e.data.length === 0) return '종류가 맞지 않음';
++  if (e.data.length > AUTOTEXT_LIMITS.dataChars) return '본문 상용구 문서가 너무 큼';
++  return isDocumentBase64(e.data) ? null : '본문 상용구 문서가 HWP·HWPX가 아님';
++}
++
++export function readAutotextFile(json: string): { entries: AutotextEntry[]; skipped: number } {
++  const file = JSON.parse(json);
++  if (file?.format !== AUTOTEXT_FILE_FORMAT || file.version !== 1 || !Array.isArray(file.entries)) {
++    throw new Error('상용구 파일 형식이 아닙니다');
++  }
++  if (file.entries.length > AUTOTEXT_LIMITS.entries) throw new Error(`상용구가 ${AUTOTEXT_LIMITS.entries}개를 넘습니다`);
++  const entries = file.entries.filter((e: unknown) => autotextEntryProblem(e) === null)
++    .map(({ abbr, kind, text, data }: AutotextEntry) => (kind === 'body' ? { abbr, kind, text, data } : { abbr, kind, text }));
++  return { entries, skipped: file.entries.length - entries.length };
++}
++
++export function parseAutotextFile(json: string): AutotextEntry[] {
++  return readAutotextFile(json).entries;
++}
++
++export function autotextFileJson(entries: readonly AutotextEntry[]): string {
++  return JSON.stringify({ format: AUTOTEXT_FILE_FORMAT, version: 1, entries }, null, 1);
++}
++
++export function loadAutotext(storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): AutotextEntry[] {
++  try {
++    const raw = storage?.getItem(STORAGE_KEY);
++    return raw ? parseAutotextFile(raw) : [];
++  } catch {
++    return [];
++  }
++}
++
++export function saveAutotext(entries: readonly AutotextEntry[], storage: Pick<Storage, 'setItem'> = globalThis.localStorage): void {
++  if (entries.length > AUTOTEXT_LIMITS.entries) throw new Error(`상용구는 ${AUTOTEXT_LIMITS.entries}개까지 둘 수 있습니다`);
++  storage.setItem(STORAGE_KEY, autotextFileJson(entries));
++}
++
++export function mergeAutotext(current: readonly AutotextEntry[], incoming: readonly AutotextEntry[]): AutotextEntry[] {
++  const key = (e: AutotextEntry) => `${e.kind}\u0000${e.abbr}`;
++  const merged = new Map(current.map(e => [key(e), e]));
++  for (const e of incoming) merged.set(key(e), e);
++  return [...merged.values()];
++}
++
++export function findAutotext(entries: readonly AutotextEntry[], before: string): AutotextEntry | null {
++  let best: AutotextEntry | null = null;
++  for (const e of entries) {
++    if (!before.endsWith(e.abbr)) continue;
++    const longer = !best || codePointLength(e.abbr) > codePointLength(best.abbr);
++    const sameLengthText = !!best && codePointLength(e.abbr) === codePointLength(best.abbr)
++      && e.kind === 'text' && best.kind === 'body';
++    if (longer || sameLengthText) best = e;
++  }
++  return best;
++}
++
++export function codePointLength(text: string): number {
++  return [...text].length;
++}
++
++export function longestAbbrLength(entries: readonly AutotextEntry[]): number {
++  return entries.reduce((max, e) => Math.max(max, codePointLength(e.abbr)), 0);
++}
++
++export function bytesToBase64(bytes: Uint8Array): string {
++  let binary = '';
++  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
++  return btoa(binary);
++}
++
++export function base64ToBytes(base64: string): Uint8Array {
++  return Uint8Array.from(atob(base64), c => c.charCodeAt(0));
++}
+diff --git a/rhwp-studio/src/core/mutation-method-registry.ts b/rhwp-studio/src/core/mutation-method-registry.ts
+index 5b2bb303..9ef037ca 100755
+--- a/rhwp-studio/src/core/mutation-method-registry.ts
++++ b/rhwp-studio/src/core/mutation-method-registry.ts
+@@ -57,7 +57,7 @@ export const MUTATING_METHODS: readonly string[] = [
+   'mergeParagraphInFootnote', 'applyParaFormatInFootnote',
+   // 붙여넣기
+   'pasteInternal', 'pasteInternalInCell', 'pasteInternalInCellByPath', 'pasteControl',
+-  'pasteHtml', 'pasteHtmlInCell', 'pasteHtmlInCellByPath', 'pasteHwpJson',
++  'pasteHtml', 'pasteHtmlInCell', 'pasteHtmlInCellByPath', 'pasteHwpJson', 'pasteDocument',
+   // 글자/문단 모양
+   'applyCharFormat', 'setCharShapeId', 'applyCharFormatInCell', 'applyCharFormatInCellByPath',
+   'setCharShapeIdInCell', 'setCharShapeIdInCellByPath',
+diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
+index a16bf8dd..96e424d9 100644
+--- a/rhwp-studio/src/core/wasm-bridge.ts
++++ b/rhwp-studio/src/core/wasm-bridge.ts
+@@ -3218,6 +3218,18 @@ export class WasmBridge {
+     return fn.call(this.doc, sec, para, charOffset, json);
+   }
+ 
++  /** 다른 HWP·HWPX 문서의 본문을 서식·표째 넣는다(본문 상용구). */
++  pasteDocument(sec: number, para: number, charOffset: number, data: Uint8Array): string {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return this.doc.pasteDocument(sec, para, charOffset, data);
++  }
++
++  /** 선택 범위를 서식·표째 담은 HWPX 바이트(본문 상용구 등록). 내부 클립보드는 바꾸지 않는다. */
++  exportSelectionHwpx(sec: number, startPara: number, startOffset: number, endPara: number, endOffset: number): Uint8Array {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return this.doc.exportSelectionHwpx(sec, startPara, startOffset, endPara, endOffset);
++  }
++
+   pasteHtml(sec: number, para: number, charOffset: number, html: string): string {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+     return this.doc.pasteHtml(sec, para, charOffset, html);
+diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
+index a2d28ce8..2de847a0 100755
+--- a/rhwp-studio/src/engine/input-handler-keyboard.ts
++++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
+@@ -713,6 +713,10 @@ function hitTestAfterPageScroll(
+  */
+ export function onKeyDown(this: any, e: KeyboardEvent): void {
+   if (!this.active) return;
++  // 예약된 Option+I 상용구(아래 조합 분기)는 다음 키보다 먼저 실행한다. 첫 그리기 등으로 타이머가 밀려도
++  // 바로 뒤의 ⌘Z가 상용구보다 먼저 처리되지 않게 한다.
++  this._autotextAfterIme?.();
++
+   if (['Delete', 'Backspace', 'Enter', 'Tab'].includes(e.key)
+     && !(e.key === 'Tab' && this.isFormMode?.())
+     && this.cursor.hasSelection()
+@@ -881,6 +885,25 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+     // (조합 중에 되돌리기를 실행하면 확정 전 글자를 건드려 글자가 깨짐). 탐색 키의 중복 keydown은
+     // 원본 ImeNavigationGuard가 거른다. iPad는 별도 입력 경로라 제외한다.
+     const macDesktop = !this._isIOS && detectPlatformKind() === 'mac';
++    if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyI' && this.dispatcher) {
++      e.preventDefault();
++      if (!macDesktop) {
++        this.dispatcher.dispatch('insert:autotext');
++        return;
++      }
++      const run = () => {
++        if (this._autotextAfterIme !== run) return;
++        this._autotextAfterIme = null;
++        if (this.isComposing) {
++          this.textarea.blur();
++          this.focus();
++        }
++        this.dispatcher?.dispatch('insert:autotext-after-ime');
++      };
++      this._autotextAfterIme = run;
++      setTimeout(run, 50);
++      return;
++    }
+     // 조합 중에도 e.code로 판별 가능한 기본 Ctrl/Meta 단축키는 일반 경로와 같은 dispatcher로 보낸다.
+     // Ctrl+M chord는 위에서 먼저 소비하고, 매칭되지 않는 키는 기존 조합 처리로 계속 진행한다.
+     if ((e.ctrlKey || e.metaKey) && this.dispatcher) {
+@@ -1165,7 +1188,8 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+   }
+ 
+   // ─── F3 선택 영역 확장 (#220) ──────────────────────────
+-  if (e.key === 'F3') {
++  // Ctrl·⌘+F3은 상용구 목록 단축키라 아래 단축키 처리로 넘긴다.
++  if (e.key === 'F3' && !e.ctrlKey && !e.metaKey) {
+     e.preventDefault();
+     if (!this.cursor.isInBlockSelectionMode()) {
+       this.cursor.enterBlockSelectionMode();
+diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
+index d818ca48..c3d8f6d9 100644
+--- a/rhwp-studio/src/engine/input-handler.ts
++++ b/rhwp-studio/src/engine/input-handler.ts
+@@ -5067,6 +5067,11 @@ export class InputHandler {
+   /** 선택 영역이 있는가? */
+   hasSelection(): boolean { return this.getNonEmptySelection() !== null; }
+ 
++  /** macOS 입력기를 거친 Option+I 상용구 실행 예약(input-handler-keyboard 참고). */
++  private _autotextAfterIme: (() => void) | null = null;
++
++  getOrderedSelection(): { start: DocumentPosition; end: DocumentPosition } | null { return this.getNonEmptySelection(); }
++
+   /** 모양 복사 상태가 있는가? */
+   hasCopiedFormat(): boolean { return this.formatCopyState !== null; }
+ 
+diff --git a/rhwp-studio/src/ui/autotext-dialog.ts b/rhwp-studio/src/ui/autotext-dialog.ts
+new file mode 100644
+index 00000000..61e7beac
+--- /dev/null
++++ b/rhwp-studio/src/ui/autotext-dialog.ts
+@@ -0,0 +1,297 @@
++import { ModalDialog } from './dialog';
++import { showToast } from './toast';
++import type { CommandServices } from '@/command/types';
++import type { DocumentPosition } from '@/core/types';
++import type { WasmBridge } from '@/core/wasm-bridge';
++import { deleteTextWithMutationEffects, insertTextWithMutationEffects } from '@/engine/command';
++import {
++  AUTOTEXT_LIMITS, autotextEntryProblem, autotextFileJson, base64ToBytes, bytesToBase64, codePointLength, findAutotext,
++  loadAutotext, longestAbbrLength, mergeAutotext, readAutotextFile, saveAutotext, type AutotextEntry, type AutotextKind,
++} from '@/core/autotext';
++
++const toast = (message: string) => showToast({ message, durationMs: 3000 });
++const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
++
++function trySaveAutotext(entries: readonly AutotextEntry[]): boolean {
++  try {
++    saveAutotext(entries);
++    return true;
++  } catch (error) {
++    toast(`상용구 목록을 저장하지 못했습니다(기존 목록은 그대로): ${errorText(error)}`);
++    return false;
++  }
++}
++
++function textAt(wasm: WasmBridge, pos: DocumentPosition, charOffset: number, count: number): string {
++  if ((pos.cellPath?.length ?? 0) > 1) {
++    return wasm.getTextInCellByPath(pos.sectionIndex, pos.parentParaIndex!, JSON.stringify(pos.cellPath), charOffset, count);
++  }
++  if (pos.parentParaIndex !== undefined) {
++    return wasm.getTextInCell(pos.sectionIndex, pos.parentParaIndex, pos.controlIndex!, pos.cellIndex!, pos.cellParaIndex!, charOffset, count);
++  }
++  return wasm.getTextRange(pos.sectionIndex, pos.paragraphIndex, charOffset, count);
++}
++
++export function insertAutotext(services: CommandServices, entry: AutotextEntry, abbrLength = 0): void {
++  const ih = services.getInputHandler();
++  if (!ih) return;
++  const pos = ih.getCursorPosition();
++  if (entry.kind === 'body' && pos.parentParaIndex !== undefined) {
++    toast('본문 상용구는 표 칸 밖 본문에서만 넣을 수 있습니다');
++    return;
++  }
++  const start: DocumentPosition = { ...pos, charOffset: pos.charOffset - abbrLength };
++  // 본문 문서는 문서를 바꾸기 전에 해독한다. 끼워 넣기가 실패하면 snapshot 명령이 준말 지우기까지 함께 되돌린다.
++  const problem = autotextEntryProblem(entry);
++  if (problem) {
++    toast(`상용구를 넣지 못했습니다: ${problem}`);
++    return;
++  }
++  try {
++    const bytes = entry.kind === 'body' ? base64ToBytes(entry.data!) : null;
++    ih.executeOperation({
++      kind: 'snapshot',
++      operationType: 'autotext',
++      operation: (wasm: WasmBridge) => {
++        if (abbrLength > 0) deleteTextWithMutationEffects(wasm, start, abbrLength);
++        if (!bytes) {
++          insertTextWithMutationEffects(wasm, start, entry.text);
++          return { ...start, charOffset: start.charOffset + codePointLength(entry.text) };
++        }
++        const result = JSON.parse(wasm.pasteDocument(start.sectionIndex, start.paragraphIndex, start.charOffset, bytes));
++        if (!result.ok) throw new Error(result.error ?? '본문 상용구를 넣지 못했습니다');
++        return { sectionIndex: start.sectionIndex, paragraphIndex: result.paraIdx, charOffset: result.charOffset };
++      },
++    });
++  } catch (error) {
++    toast(`상용구를 넣지 못했습니다: ${errorText(error)}`);
++    ih.focus();
++    return;
++  }
++  services.eventBus.emit('document-changed');
++  ih.focus();
++}
++
++export function runAutotext(services: CommandServices, afterIme = false): void {
++  const ih = services.getInputHandler();
++  if (!ih) return;
++  if (!ih.canEditHyperlink()) {
++    toast('머리말·꼬리말·각주와 개체 선택 중에는 상용구를 쓸 수 없습니다');
++    return;
++  }
++  const selection = ih.getOrderedSelection();
++  if (selection) {
++    new AutotextRegisterDialog(services, selection.start, selection.end).show();
++    return;
++  }
++  let pos = ih.getCursorPosition();
++  if (afterIme && pos.charOffset > 0 && /^[iIˆ]$/.test(textAt(services.wasm, pos, pos.charOffset - 1, 1))) {
++    const start: DocumentPosition = { ...pos, charOffset: pos.charOffset - 1 };
++    ih.executeOperation({
++      kind: 'snapshot',
++      operationType: 'autotext',
++      operation: (wasm: WasmBridge) => { deleteTextWithMutationEffects(wasm, start, 1); return start; },
++    });
++    pos = start;
++  }
++  const entries = loadAutotext();
++  const length = Math.min(longestAbbrLength(entries), pos.charOffset);
++  const before = length > 0 ? textAt(services.wasm, pos, pos.charOffset - length, length) : '';
++  const entry = findAutotext(entries, before);
++  if (!entry) {
++    toast(entries.length ? '커서 앞에 등록된 준말이 없습니다' : '등록된 상용구가 없습니다. 블록을 잡고 Alt+I로 등록하세요');
++    return;
++  }
++  insertAutotext(services, entry, codePointLength(entry.abbr));
++}
++
++class AutotextRegisterDialog extends ModalDialog {
++  private abbrInput!: HTMLInputElement;
++  private kindInputs: HTMLInputElement[] = [];
++  private readonly text: string;
++  private readonly inCell: boolean;
++
++  constructor(private services: CommandServices, private start: DocumentPosition, private end: DocumentPosition) {
++    super('상용구 등록', 380);
++    this.inCell = start.parentParaIndex !== undefined;
++    this.text = this.selectedText();
++  }
++
++  private selectedText(): string {
++    const { wasm } = this.services;
++    const { start, end } = this;
++    if (this.inCell || start.paragraphIndex === end.paragraphIndex) {
++      if (this.inCell && (start.cellParaIndex !== end.cellParaIndex || start.cellIndex !== end.cellIndex)) return '';
++      return textAt(wasm, start, start.charOffset, end.charOffset - start.charOffset);
++    }
++    const lines: string[] = [];
++    for (let p = start.paragraphIndex; p <= end.paragraphIndex; p++) {
++      const from = p === start.paragraphIndex ? start.charOffset : 0;
++      const to = p === end.paragraphIndex ? end.charOffset : wasm.getParagraphLength(start.sectionIndex, p);
++      lines.push(wasm.getTextRange(start.sectionIndex, p, from, to - from));
++    }
++    return lines.join(' ');
++  }
++
++  protected createBody(): HTMLElement {
++    const body = document.createElement('div');
++    body.style.cssText = 'display:grid;gap:10px;padding:4px 2px';
++    const preview = document.createElement('div');
++    preview.style.cssText = 'max-height:4.5em;overflow:hidden;color:#555;border:1px solid #ddd;padding:6px;white-space:pre-wrap';
++    preview.textContent = this.text || '(글자 없음 — 표·개체만 있는 블록)';
++    const abbr = document.createElement('label');
++    abbr.textContent = '준말 ';
++    this.abbrInput = document.createElement('input');
++    this.abbrInput.style.width = '12em';
++    abbr.appendChild(this.abbrInput);
++    const kinds = document.createElement('div');
++    for (const [kind, label] of [['text', '글자 상용구(글자만)'], ['body', '본문 상용구(서식·표 포함)']] as const) {
++      const option = document.createElement('label');
++      option.style.marginRight = '12px';
++      const input = document.createElement('input');
++      input.type = 'radio';
++      input.name = 'autotext-kind';
++      input.value = kind;
++      input.disabled = kind === 'body' && this.inCell;
++      input.checked = kind === (this.inCell ? 'text' : 'body');
++      option.append(input, ` ${label}`);
++      kinds.appendChild(option);
++      this.kindInputs.push(input);
++    }
++    body.append(preview, abbr, kinds);
++    return body;
++  }
++
++  show(): void {
++    super.show();
++    this.abbrInput.focus();
++  }
++
++  protected onConfirm(): boolean {
++    const abbr = this.abbrInput.value.trim();
++    if (!abbr || /\s/.test(abbr) || codePointLength(abbr) > AUTOTEXT_LIMITS.abbrChars) {
++      toast(`준말은 빈칸 없이 ${AUTOTEXT_LIMITS.abbrChars}자까지 입력하세요`);
++      return false;
++    }
++    const kind = (this.kindInputs.find(i => i.checked)?.value ?? 'text') as AutotextKind;
++    let entry: AutotextEntry;
++    if (kind === 'text') {
++      if (!this.text) { toast('글자 상용구로 담을 글자가 없습니다'); return false; }
++      entry = { abbr, kind, text: this.text };
++    } else {
++      const { start, end } = this;
++      const bytes = this.services.wasm.exportSelectionHwpx(start.sectionIndex, start.paragraphIndex, start.charOffset, end.paragraphIndex, end.charOffset);
++      entry = { abbr, kind, text: this.text, data: bytesToBase64(bytes) };
++    }
++    const problem = autotextEntryProblem(entry);
++    if (problem) {
++      toast(`상용구로 등록할 수 없습니다: ${problem}`);
++      return false;
++    }
++    const entries = loadAutotext();
++    const replaced = entries.some(e => e.kind === kind && e.abbr === abbr);
++    if (!trySaveAutotext(mergeAutotext(entries, [entry]))) return false;
++    toast(`상용구 '${abbr}'을(를) ${replaced ? '바꿨습니다' : '등록했습니다'}`);
++    return true;
++  }
++}
++
++export class AutotextListDialog extends ModalDialog {
++  private list!: HTMLSelectElement;
++  private entries: AutotextEntry[] = [];
++
++  constructor(private services: CommandServices) {
++    super('상용구 목록', 460);
++  }
++
++  protected createBody(): HTMLElement {
++    const body = document.createElement('div');
++    body.style.cssText = 'display:grid;gap:8px';
++    this.list = document.createElement('select');
++    this.list.size = 12;
++    this.list.style.cssText = 'width:100%;font-size:13px';
++    this.list.addEventListener('dblclick', () => { if (this.onConfirm()) this.hide(); });
++    const buttons = document.createElement('div');
++    buttons.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap';
++    const button = (label: string, action: () => void) => {
++      const b = document.createElement('button');
++      b.className = 'dialog-btn';
++      b.textContent = label;
++      b.addEventListener('click', action);
++      buttons.appendChild(b);
++    };
++    button('지우기', () => this.removeSelected());
++    button('내보내기…', () => this.exportFile());
++    button('가져오기…', () => this.importFile());
++    const hint = document.createElement('div');
++    hint.style.cssText = 'color:#666;font-size:12px';
++    hint.textContent = '확인을 누르면 고른 상용구를 커서 위치에 넣습니다. 등록: 블록을 잡고 Alt+I(Mac은 Option+I).';
++    body.append(this.list, buttons, hint);
++    this.refresh();
++    return body;
++  }
++
++  private refresh(): void {
++    this.entries = loadAutotext().sort((a, b) => a.abbr.localeCompare(b.abbr, 'ko'));
++    this.list.replaceChildren(...this.entries.map((e, i) => {
++      const option = document.createElement('option');
++      option.value = String(i);
++      option.textContent = `[${e.kind === 'text' ? '글자' : '본문'}] ${e.abbr} — ${e.text.replace(/\s+/g, ' ').slice(0, 40)}`;
++      return option;
++    }));
++    if (this.entries.length) this.list.selectedIndex = 0;
++  }
++
++  private selected(): AutotextEntry | null {
++    return this.entries[this.list.selectedIndex] ?? null;
++  }
++
++  private removeSelected(): void {
++    const entry = this.selected();
++    if (!entry) return;
++    if (trySaveAutotext(loadAutotext().filter(e => !(e.kind === entry.kind && e.abbr === entry.abbr)))) this.refresh();
++  }
++
++  private exportFile(): void {
++    const url = URL.createObjectURL(new Blob([autotextFileJson(loadAutotext())], { type: 'application/json' }));
++    const a = document.createElement('a');
++    a.href = url;
++    a.download = '상용구.json';
++    a.click();
++    setTimeout(() => URL.revokeObjectURL(url), 60_000);
++  }
++
++  private importFile(): void {
++    const input = document.createElement('input');
++    input.type = 'file';
++    input.accept = '.json,application/json';
++    input.addEventListener('change', async () => {
++      const file = input.files?.[0];
++      if (!file) return;
++      if (file.size > AUTOTEXT_LIMITS.fileBytes) {
++        toast(`가져오지 못했습니다: 파일이 ${AUTOTEXT_LIMITS.fileBytes / 1024 / 1024}MB를 넘습니다`);
++        return;
++      }
++      let read: { entries: AutotextEntry[]; skipped: number };
++      try {
++        read = readAutotextFile(await file.text());
++      } catch (error) {
++        toast(`가져오지 못했습니다: ${errorText(error)}`);
++        return;
++      }
++      if (!trySaveAutotext(mergeAutotext(loadAutotext(), read.entries))) return;
++      this.refresh();
++      toast(`상용구 ${read.entries.length}개를 가져왔습니다(같은 준말은 바뀜)`
++        + (read.skipped ? `. 형식·크기가 맞지 않는 ${read.skipped}개는 건너뜀` : ''));
++    });
++    input.click();
++  }
++
++  protected onConfirm(): boolean {
++    const entry = this.selected();
++    if (!entry) return true;
++    this.hide();
++    insertAutotext(this.services, entry);
++    return false;
++  }
++}
+diff --git a/rhwp-studio/tests/autotext.test.ts b/rhwp-studio/tests/autotext.test.ts
+new file mode 100644
+index 00000000..059f3def
+--- /dev/null
++++ b/rhwp-studio/tests/autotext.test.ts
+@@ -0,0 +1,74 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  AUTOTEXT_LIMITS, autotextEntryProblem, autotextFileJson, base64ToBytes, bytesToBase64, findAutotext, loadAutotext,
++  longestAbbrLength, mergeAutotext, parseAutotextFile, readAutotextFile, saveAutotext, type AutotextEntry,
++} from '../src/core/autotext.ts';
++
++const HWPX = bytesToBase64(Uint8Array.of(0x50, 0x4b, 0x03, 0x04, 0x14, 0x00)); // ZIP 시작
++const HWP = bytesToBase64(Uint8Array.of(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0)); // 복합 문서 시작
++
++const entries: AutotextEntry[] = [
++  { abbr: '세', kind: 'text', text: '▴' },
++  { abbr: '세2', kind: 'body', text: '▴', data: HWPX },
++  { abbr: '헤드', kind: 'body', text: '머리', data: HWP },
++  { abbr: '헤드', kind: 'text', text: '헤드라인' },
++  { abbr: '네1', kind: 'text', text: '\u{F02B1}' },
++];
++
++test('준말은 커서 앞 글자로 끝나는 가장 긴 것을, 같은 길이면 글자 상용구를 고른다', () => {
++  assert.equal(findAutotext(entries, '앞 글 세2')?.abbr, '세2');
++  assert.equal(findAutotext(entries, '앞 글 세')?.kind, 'text');
++  assert.equal(findAutotext(entries, '가 헤드')?.kind, 'text');
++  assert.equal(findAutotext(entries, '없음'), null);
++  assert.equal(longestAbbrLength(entries), 2);
++});
++
++test('파일·저장소 왕복과 병합', () => {
++  assert.deepEqual(parseAutotextFile(autotextFileJson(entries)), entries);
++  assert.throws(() => parseAutotextFile('{"format":"other","version":1,"entries":[]}'));
++  assert.deepEqual(parseAutotextFile(autotextFileJson([{ abbr: 'x', kind: 'body', text: '' } as AutotextEntry])), []);
++  const store = new Map<string, string>();
++  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
++  assert.deepEqual(loadAutotext(storage), []);
++  saveAutotext(entries, storage);
++  assert.deepEqual(loadAutotext(storage), entries);
++  const merged = mergeAutotext(entries, [{ abbr: '세', kind: 'text', text: '△' }, { abbr: '새', kind: 'text', text: '새것' }]);
++  assert.equal(merged.length, entries.length + 1);
++  assert.equal(findAutotext(merged, '세')?.text, '△');
++  assert.deepEqual([...base64ToBytes(bytesToBase64(Uint8Array.of(0, 255, 7)))], [0, 255, 7]);
++});
++
++test('가져오기는 항목마다 한도·형식을 보고 맞지 않는 것만 건너뛴다', () => {
++  const bad = [
++    { abbr: '', kind: 'text', text: 'x' },
++    { abbr: '빈 칸', kind: 'text', text: 'x' },
++    { abbr: '가'.repeat(AUTOTEXT_LIMITS.abbrChars + 1), kind: 'text', text: 'x' },
++    { abbr: '길다', kind: 'text', text: 'x'.repeat(AUTOTEXT_LIMITS.textChars + 1) },
++    { abbr: '이상', kind: 'body', text: '', data: 'AQI=' }, // 문서가 아님
++    { abbr: '깨짐', kind: 'body', text: '', data: 'UEsDBA=!' }, // base64 아님
++    { abbr: '큼', kind: 'body', text: '', data: HWPX.padEnd(AUTOTEXT_LIMITS.dataChars + 4, 'A') },
++    { abbr: '종류', kind: 'other', text: 'x' },
++    null,
++  ];
++  for (const e of bad) assert.notEqual(autotextEntryProblem(e), null, JSON.stringify(e)?.slice(0, 60));
++  const json = JSON.stringify({ format: 'rhwp-autotext', version: 1, entries: [...entries, ...bad] });
++  const read = readAutotextFile(json);
++  assert.deepEqual(read.entries, entries);
++  assert.equal(read.skipped, bad.length);
++  const many = JSON.stringify({ format: 'rhwp-autotext', version: 1, entries: Array(AUTOTEXT_LIMITS.entries + 1).fill(entries[0]) });
++  assert.throws(() => readAutotextFile(many), /넘습니다/);
++});
++
++test('저장 공간이 모자라면 예외를 내고 저장소의 기존 목록은 그대로다', () => {
++  const store = new Map<string, string>();
++  const storage = {
++    getItem: (k: string) => store.get(k) ?? null,
++    setItem: (k: string, v: string) => { if (v.length > 2000) throw new DOMException('quota', 'QuotaExceededError'); store.set(k, v); },
++  };
++  saveAutotext(entries, storage);
++  const big = [...entries, { abbr: '큰', kind: 'text' as const, text: 'x'.repeat(5000) }];
++  assert.throws(() => saveAutotext(big, storage), /quota/);
++  assert.deepEqual(loadAutotext(storage), entries);
++  assert.throws(() => saveAutotext(Array(AUTOTEXT_LIMITS.entries + 1).fill(entries[0]), storage), /까지/);
++});

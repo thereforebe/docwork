@@ -1,0 +1,212 @@
+diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
+index c819af7c..7841c492 100644
+--- a/src/document_core/commands/footnote_ops.rs
++++ b/src/document_core/commands/footnote_ops.rs
+@@ -1520,6 +1520,31 @@ mod tests {
+         assert!(empty.insert_index_native(0, 0, 0).is_err());
+     }
+ 
++    #[test]
++    fn page_hide_dialog_roundtrip() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "표지 글").unwrap();
++        let hide = |c: &DocumentCore| c.document.sections[0].paragraphs[0].controls.iter().find_map(|c| match c {
++            Control::PageHide(h) => Some((h.hide_header, h.hide_footer, h.hide_master_page, h.hide_border, h.hide_fill, h.hide_page_num)),
++            _ => None,
++        });
++        core.set_page_hide_native(0, 0, true, true, false, false, false, true).unwrap();
++        core.insert_text_native(0, 0, 2, "X").unwrap();
++        for bytes in [core.export_hwp_native().unwrap(), core.export_hwpx_native().unwrap()] {
++            let back = DocumentCore::from_bytes(&bytes).unwrap();
++            assert_eq!((back.document.sections[0].paragraphs[0].text.as_str(), hide(&back)), ("표지X 글", Some((true, true, false, false, false, true))));
++        }
++        core.set_page_hide_native(0, 0, false, false, true, true, true, false).unwrap();
++        assert_eq!(hide(&core), Some((false, false, true, true, true, false)));
++        core.set_page_hide_native(0, 0, false, false, false, false, false, false).unwrap();
++        core.insert_text_native(0, 0, 0, "Y").unwrap();
++        for bytes in [core.export_hwp_native().unwrap(), core.export_hwpx_native().unwrap()] {
++            let back = DocumentCore::from_bytes(&bytes).unwrap();
++            assert_eq!((back.document.sections[0].paragraphs[0].text.as_str(), hide(&back)), ("Y표지X 글", None));
++        }
++    }
++
+     /// [docwork] 파일 이름 넣기: `%pat` `$F`, 경계 입력은 필드 밖, 이름 바꾸면 다시 계산, HWP·HWPX 왕복.
+     #[test]
+     fn file_name_field_insert_refresh_roundtrip() {
+@@ -1545,6 +1570,25 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn page_start_positions() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "가나").unwrap();
++        core.insert_page_break_native(0, 0, 1).unwrap();
++        core.insert_page_break_native(0, 1, 1).unwrap();
++        assert_eq!(core.page_start_native(0).unwrap(), (0, 0, 0));
++        assert_eq!(core.page_start_native(1).unwrap(), (0, 1, 0));
++        assert_eq!(core.page_start_native(2).unwrap(), (0, 2, 0));
++        assert!(core.page_start_native(3).is_err());
++        let mut long = DocumentCore::new_empty();
++        long.create_blank_document_native().unwrap();
++        long.insert_text_native(0, 0, 0, &"가나다라마바사아자차카타파하 ".repeat(400)).unwrap();
++        let (sec, para, offset) = long.page_start_native(1).unwrap();
++        assert_eq!((sec, para), (0, 0));
++        assert!(offset > 0 && offset < 6000, "{offset}");
++    }
++
+     /// [docwork] 상호 참조: 한컴 실물(사용자 샘플)과 같은 `%xrf`·Command·HWPX 인자, 쪽·이름·위/아래, 다시 계산.
+     #[test]
+     fn cross_ref_insert_roundtrip_refresh() {
+@@ -1618,6 +1662,29 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn find_goto_style_and_code() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "a").unwrap();
++        core.split_paragraph_native(0, 0, 1, None).unwrap();
++        core.insert_text_native(0, 1, 0, "bc").unwrap();
++        core.split_paragraph_native(0, 1, 2, None).unwrap();
++        core.insert_text_native(0, 2, 0, "d").unwrap();
++        let s1 = core.document.doc_info.styles.iter().position(|s| s.local_name == "개요 1").unwrap();
++        core.apply_style_native(0, 0, s1).unwrap();
++        core.apply_style_native(0, 2, s1).unwrap();
++        assert!(core.add_bookmark_native(0, 1, 1, "가").unwrap().contains("true"));
++        let go = |c: &DocumentCore, k: &str, key: &str, p: usize, o: usize, f: bool| c.find_goto_native(k, key, 0, p, o, f);
++        let k = s1.to_string();
++        assert_eq!(go(&core, "style", &k, 0, 0, true), r#"{"offset":0,"ok":true,"para":2,"sec":0}"#);
++        assert_eq!(go(&core, "style", &k, 2, 0, true), r#"{"offset":0,"ok":true,"para":0,"sec":0}"#);
++        assert_eq!(go(&core, "style", &k, 2, 0, false), r#"{"offset":0,"ok":true,"para":0,"sec":0}"#);
++        assert_eq!(go(&core, "code", "Bookmark", 0, 0, true), r#"{"offset":1,"ok":true,"para":1,"sec":0}"#);
++        assert_eq!(go(&core, "code", "SectionDef", 2, 0, true), r#"{"offset":0,"ok":true,"para":0,"sec":0}"#);
++        assert_eq!(go(&core, "code", "Table", 0, 0, true), r#"{"ok":false}"#);
++    }
++
+     /// [docwork] 책갈피가 있는 문단에도 하이퍼링크: 개체 바로 앞·뒤에서 끝나고 시작하는 링크는 개체를 감싸지 않는다.
+     /// 범위 안에 개체가 있으면 거절. 표시 글자 바꾸기·링크 지우기·HWP/HWPX 왕복.
+     #[test]
+diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core/commands/object_ops/common.rs
+index e346d52c..8c4d51c6 100644
+--- a/src/document_core/commands/object_ops/common.rs
++++ b/src/document_core/commands/object_ops/common.rs
+@@ -1331,6 +1331,46 @@ impl crate::document_core::DocumentCore {
+         }.to_string())
+     }
+ 
++    pub fn find_goto_native(&self, kind: &str, key: &str, sec: usize, para: usize, logical: usize, forward: bool) -> String {
++        use crate::model::control::{Control, FieldType};
++        let code_name = |c: &Control| match c {
++            Control::SectionDef(_) => "SectionDef", Control::ColumnDef(_) => "ColumnDef", Control::Table(_) => "Table",
++            Control::Shape(_) => "Shape", Control::Picture(_) => "Picture", Control::Header(_) => "Header",
++            Control::Footer(_) => "Footer", Control::Footnote(_) => "Footnote", Control::Endnote(_) => "Endnote",
++            Control::AutoNumber(_) => "AutoNumber", Control::NewNumber(_) => "NewNumber", Control::PageNumberPos(_) => "PageNumberPos",
++            Control::Bookmark(_) => "Bookmark", Control::IndexMark(_) => "IndexMark", Control::PageNumCtrl(_) => "PageNumCtrl",
++            Control::Hyperlink(_) => "Hyperlink", Control::Field(f) if f.field_type == FieldType::Hyperlink => "Hyperlink",
++            Control::Field(_) => "Field", Control::Ruby(_) => "Ruby", Control::CharOverlap(_) => "CharOverlap",
++            Control::PageHide(_) => "PageHide", Control::HiddenComment(_) => "HiddenComment", Control::Equation(_) => "Equation",
++            _ => "Other",
++        };
++        let mut hits: Vec<(usize, usize, usize)> = Vec::new();
++        for (si, section) in self.document.sections.iter().enumerate() {
++            for (pi, p) in section.paragraphs.iter().enumerate() {
++                match kind {
++                    "style" if key.parse::<u8>().ok() == Some(p.style_id) => hits.push((si, pi, 0)),
++                    "code" => {
++                        let positions = p.logical_control_positions();
++                        for (ci, c) in p.controls.iter().enumerate() {
++                            if code_name(c) == key { hits.push((si, pi, positions.get(ci).copied().unwrap_or(0))); }
++                        }
++                    }
++                    _ => {}
++                }
++            }
++        }
++        let here = (sec, para, logical);
++        let found = if forward {
++            hits.iter().find(|h| **h > here).or(hits.first())
++        } else {
++            hits.iter().rev().find(|h| **h < here).or(hits.last())
++        };
++        match found {
++            Some(&(s, p, o)) => serde_json::json!({ "ok": true, "sec": s, "para": p, "offset": o }),
++            None => serde_json::json!({ "ok": false }),
++        }.to_string()
++    }
++
+     /// [docwork] 숨은 설명 내용 바꾸기. 줄마다 문단 하나(넣기와 같은 규칙), 본문 글자 위치는 그대로다.
+     pub fn set_hidden_comment_native(&mut self, section_idx: usize, para_idx: usize, control_idx: usize, text: &str) -> Result<String, crate::error::HwpError> {
+         use crate::model::control::Control;
+diff --git a/src/document_core/queries/search_query.rs b/src/document_core/queries/search_query.rs
+index aeeb9d05..150474cd 100644
+--- a/src/document_core/queries/search_query.rs
++++ b/src/document_core/queries/search_query.rs
+@@ -821,6 +821,33 @@ impl DocumentCore {
+         )))
+     }
+ 
++    pub fn page_start_native(&self, global_page: usize) -> Result<(usize, usize, usize), HwpError> {
++        use crate::renderer::pagination::PageItem;
++        let mut page_offset = 0usize;
++        for (sec_idx, pr) in self.pagination.iter().enumerate() {
++            for page in &pr.pages {
++                if page_offset == global_page {
++                    let first = page.column_contents.iter().flat_map(|c| c.items.iter()).find(|i| !matches!(i, PageItem::EndnoteSeparator { .. }));
++                    return match first {
++                        Some(PageItem::PartialParagraph { para_index, start_line, .. }) => {
++                            let p = &self.document.sections[sec_idx].paragraphs[*para_index];
++                            let text = p.line_segs.get(*start_line).map(|l| p.utf16_pos_to_char_idx(l.text_start)).unwrap_or(0);
++                            Ok((sec_idx, *para_index, crate::document_core::helpers::text_to_logical_offset(p, text)))
++                        }
++                        Some(PageItem::PartialTable { start_row, .. }) if *start_row > 0 => {
++                            Err(HwpError::RenderError("표가 쪽에 걸쳐 있어 쪽을 지울 수 없습니다".into()))
++                        }
++                        Some(PageItem::FullParagraph { para_index } | PageItem::Table { para_index, .. }
++                            | PageItem::PartialTable { para_index, .. } | PageItem::Shape { para_index, .. }) => Ok((sec_idx, *para_index, 0)),
++                        _ => Ok((sec_idx, 0, 0)),
++                    };
++                }
++                page_offset += 1;
++            }
++        }
++        Err(HwpError::RenderError(format!("쪽 번호 {} 범위 초과", global_page)))
++    }
++
+     /// 위치에 해당하는 글로벌 쪽 번호를 반환
+     pub fn get_page_of_position_native(
+         &self,
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index 9e8ae0c4..76bc54e9 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -3210,6 +3210,11 @@ impl HwpDocument {
+         self.refresh_cross_refs_native() as u32
+     }
+ 
++    #[wasm_bindgen(js_name = findGoto)]
++    pub fn find_goto(&self, kind: &str, key: &str, sec: u32, para: u32, logical_offset: u32, forward: bool) -> String {
++        self.find_goto_native(kind, key, sec as usize, para as usize, logical_offset as usize, forward)
++    }
++
+     #[wasm_bindgen(js_name = setHiddenComment)]
+     pub fn set_hidden_comment(&mut self, sec: u32, para: u32, control_idx: u32, text: &str) -> Result<String, JsValue> {
+         self.set_hidden_comment_native(sec as usize, para as usize, control_idx as usize, text).map_err(|e| e.into())
+@@ -6825,6 +6830,14 @@ impl HwpDocument {
+             .map_err(|e| e.into())
+     }
+ 
++    #[wasm_bindgen(js_name = getPageStart)]
++    pub fn get_page_start(&self, global_page: u32) -> String {
++        match self.page_start_native(global_page as usize) {
++            Ok((sec, para, offset)) => serde_json::json!({ "ok": true, "sec": sec, "para": para, "offset": offset }).to_string(),
++            Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
++        }
++    }
++
+     /// 위치에 해당하는 글로벌 쪽 번호 반환
+     #[wasm_bindgen(js_name = getPageOfPosition)]
+     pub fn get_page_of_position(&self, section_idx: u32, para_idx: u32) -> Result<String, JsValue> {

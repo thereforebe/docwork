@@ -1,0 +1,551 @@
+from collections import defaultdict, deque
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from uuid import uuid4
+from urllib.parse import quote, urlsplit
+import csv
+import hmac
+import io
+import json
+import logging
+import multiprocessing
+import os
+import re
+import time
+import threading
+
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
+
+from .auth import Sessions, check_password
+from .index import DEFERRED_TIMEOUT, MAX_BYTES, PARSE_TIMEOUT, refresh
+from .law import LawClient, LawError, checked, http_fetch
+from .papers import Papers, to_csv
+from .public import Public
+from .stats import Stats, ids_from_url
+from .storage import Storage, StorageError
+
+IDLE_SECONDS = 300
+
+
+@dataclass
+class Settings:
+    documents: Path
+    data: Path
+    password_hash: str
+    static: Path | None = None
+    secure_cookie: bool = False
+    law_oc: str = ""
+    kosis_key: str = ""
+    ntis_key: str = ""
+    assembly_key: str = ""
+    fiscal_key: str = ""
+    openalex_mailto: str = ""
+    kci_key: str = ""
+    ncbi_email: str = ""
+    ncbi_key: str = ""
+
+    @classmethod
+    def environment(cls):
+        return cls(Path(os.environ["DOCWORK_DOCUMENTS_DIR"]), Path(os.environ["DOCWORK_DATA_DIR"]),
+                   os.environ["DOCWORK_PASSWORD_HASH"], Path(os.environ.get("DOCWORK_STATIC_DIR", "/app/static")),
+                   os.environ.get("DOCWORK_SECURE_COOKIE", "0") == "1",
+                   *(os.environ.get(f"DOCWORK_{name}", "").strip() for name in ("LAW_OC", "KOSIS_KEY", "NTIS_KEY", "ASSEMBLY_KEY", "FISCAL_KEY",
+                                                                      "OPENALEX_MAILTO", "KCI_KEY", "NCBI_EMAIL", "NCBI_KEY")))
+
+
+def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> FastAPI:
+    settings = settings or Settings.environment()
+    os.umask(0o077)
+    if not settings.password_hash.startswith("scrypt$"):
+        raise ValueError("scrypt 비밀번호 해시를 설정하세요")
+    storage = Storage(settings.documents, settings.data)
+    sessions = Sessions(storage.index)
+    law = LawClient(settings.law_oc, storage.index, remote_fetch) if settings.law_oc else None
+    papers = Papers(storage.index, remote_fetch, settings.kci_key, settings.ncbi_email, settings.ncbi_key, settings.openalex_mailto)
+    public = Public(storage.index, remote_fetch, settings.ntis_key, settings.assembly_key, settings.fiscal_key)
+    stats = Stats(storage.index, settings.kosis_key, remote_fetch) if settings.kosis_key else None
+    process, cancel = None, None
+    current_job = ""
+    job_lock = threading.Lock()
+    failures = defaultdict(deque)
+    # The idle queue runs only after IDLE_SECONDS without user requests and yields to the next one.
+    idle = {"last": time.time(), "deferred": False, "stop": threading.Event()}
+
+    @asynccontextmanager
+    async def lifespan(app):
+        with storage.index.connection() as db:
+            # Nothing reads a finished job after a restart, and a law search older than 30 days is fetched again anyway
+            # (its cache lasts a day). Law texts and the other sources stay: they are the offline copy.
+            db.execute("DELETE FROM jobs WHERE state!='running'")
+            db.execute("UPDATE jobs SET state='interrupted' WHERE state='running'")
+            db.execute("DELETE FROM law_cache WHERE key LIKE 'lawSearch.do?%' AND fetched_at<?", (time.time() - 30 * 86400,))
+        watcher = threading.Thread(target=idle_loop, daemon=True)
+        watcher.start()
+        yield
+        idle["stop"].set()
+        if process is not None and process.is_alive():
+            cancel.set()
+            await run_in_threadpool(process.join, 4)
+            if process.is_alive():
+                process.terminate()
+                await run_in_threadpool(process.join, 2)
+
+    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.exception_handler(StorageError)
+    @app.exception_handler(LawError)
+    async def status_error(request, error):
+        return JSONResponse({"detail": str(error)}, status_code=error.status)
+
+    def law_client() -> LawClient:
+        if law is None:
+            raise LawError("법령 API 인증 ID(DOCWORK_LAW_OC)가 설정되지 않았습니다", 404)
+        return law
+
+    @app.get("/api/law/search")
+    def law_search(q: str):
+        return law_client().search(checked(q.strip(), r".{1,100}", "법령명"))
+
+    @app.get("/api/law/text")
+    def law_text(mst: str, efYd: str):
+        return law_client().text(checked(mst, r"\d{1,12}", "법령일련번호"), checked(efYd, r"\d{8}", "시행일자"))
+
+    @app.get("/api/law/delegated")
+    def law_delegated(id: str):
+        return law_client().delegated(checked(id, r"\d{1,12}", "법령ID"))
+
+    @app.get("/api/law/admrul/search")
+    def admrul_search(q: str):
+        return law_client().admrul_search(checked(q.strip(), r".{1,100}", "행정규칙명"))
+
+    @app.get("/api/law/admrul/text")
+    def admrul_text(id: str):
+        return law_client().admrul_text(checked(id, r"\d{1,20}", "행정규칙일련번호"))
+
+    @app.get("/api/law/compare")
+    def law_compare(mst: str):
+        return law_client().compare(checked(mst, r"\d{1,12}", "법령일련번호"))
+
+    def csv_response(text: str, name: str) -> Response:
+        return Response(text.encode("utf-8"), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": "attachment; filename*=UTF-8''" + quote(name)})
+
+    @app.get("/api/papers/projects")
+    def paper_projects():
+        return papers.projects()
+
+    @app.post("/api/papers/projects")
+    async def paper_create(request: Request):
+        body = await small_json(request)
+        name = str(body.get("name", "")).strip()
+        if not 1 <= len(name) <= 100:
+            raise LawError("프로젝트 이름은 1~100자로 입력하세요", 400)
+        return papers.create(name, str(body.get("query", ""))[:300], str(body.get("note", ""))[:1000])
+
+    @app.get("/api/papers/projects/{project}")
+    def paper_rows(project: int, decision: str | None = None, stage: str | None = None):
+        return papers.rows(project, decision, stage)
+
+    @app.post("/api/papers/projects/{project}/import")
+    async def paper_import(project: int, request: Request):
+        body = await small_json(request)
+        source, field = body.get("source"), body.get("field", "title")
+        query = str(body.get("query", "")).strip()
+        limit = body.get("max", 100)
+        if source not in ("pubmed", "kci") or field not in ("title", "keyword", "abstract") \
+                or not 1 <= len(query) <= 300 or type(limit) is not int or not 1 <= limit <= (200 if source == "pubmed" else 100):
+            raise LawError("출처·검색식·건수를 확인하세요(PubMed 200건, KCI 100건까지)", 400)
+        return await run_in_threadpool(papers.import_, project, source, query, field, limit)
+
+    @app.delete("/api/papers/projects/{project}")
+    def paper_project_delete(project: int):
+        return papers.delete_project(project)
+
+    @app.delete("/api/papers/{paper}")
+    def paper_delete(paper: int):
+        return papers.delete_paper(paper)
+
+    @app.delete("/api/stats/tables/{table}")
+    def stat_delete(table: int):
+        return stats_client().delete(table)
+
+    @app.patch("/api/papers/{paper}")
+    async def paper_update(paper: int, request: Request):
+        return papers.update(paper, await small_json(request))
+
+    @app.get("/api/papers/projects/{project}/export.csv")
+    def paper_csv(project: int):
+        return csv_response(papers.csv(project), f"선별표-{project}.csv")
+
+    @app.post("/api/papers/projects/{project}/enrich")
+    def paper_enrich(project: int):
+        return papers.enrich(project)
+
+    @app.get("/api/rnd/search")
+    def rnd_search(q: str, field: str = "BI", year: str = "", limit: int = 50):
+        if field not in ("BI", "TI", "KW", "OA", "RN") or not re.fullmatch(r"(\d{4})?", year) or not 1 <= limit <= 100:
+            raise LawError("검색 필드·연도·건수를 확인하세요", 400)
+        return public.rnd(checked(q.strip(), r".{1,100}", "검색어"), field, year, limit)
+
+    @app.get("/api/rnd/search.csv")
+    def rnd_csv(q: str, field: str = "BI", year: str = "", limit: int = 50):
+        data = rnd_search(q, field, year, limit)
+        return csv_response(to_csv(("number", "title", "year", "ministry", "agency", "manager", "funds", "total_funds",
+                                    "period", "budget_project", "summary"), data["projects"]), "국가RnD과제.csv")
+
+    @app.get("/api/bills/search")
+    def bill_search(q: str, age: str = "22", limit: int = 100):
+        if not re.fullmatch(r"\d{2}", age) or not 1 <= limit <= 1000:
+            raise LawError("대수·건수를 확인하세요", 400)
+        return public.bills(checked(q.strip(), r".{1,100}", "법률안명"), age, limit)
+
+    @app.get("/api/bills/watch")
+    def bill_watched():
+        return public.watched()
+
+    @app.post("/api/bills/watch")
+    async def bill_watch(request: Request):
+        return public.watch(await small_json(request))
+
+    @app.post("/api/bills/watch/refresh")
+    def bill_refresh():
+        return public.refresh()
+
+    @app.post("/api/bills/watch/{bill_id}/seen")
+    def bill_seen(bill_id: str):
+        return public.seen(bill_id)
+
+    @app.delete("/api/bills/watch/{bill_id}")
+    def bill_unwatch(bill_id: str):
+        return public.unwatch(bill_id)
+
+    def budget_args(year: str, office: str, q: str):
+        if not re.fullmatch(r"\d{4}", year) or not 1 <= len(office.strip()) <= 50 or len(q) > 100:
+            raise LawError("연도·소관·검색어를 확인하세요", 400)
+        return year, office.strip(), q
+
+    @app.get("/api/budget")
+    def budget(year: str, office: str = "보건복지부", q: str = ""):
+        return public.budget(*budget_args(year, office, q))
+
+    @app.get("/api/budget.csv")
+    def budget_csv(year: str, office: str = "보건복지부", q: str = ""):
+        data = public.budget(*budget_args(year, office, q))
+        # 파일만 받아도 출처·단위·일부 조회·이전 저장 결과 여부를 알 수 있게 끝에 한 칸짜리 행으로 덧붙인다.
+        notes = [data["source"], f"금액 단위: {data['unit']}"]
+        if data["limited"]:
+            notes.append(f"주의: 전체 {data['available']}건 중 {data['total']}건만 조회한 일부 결과입니다")
+        if data["stale"]:
+            notes.append("주의: 열린재정 연결 실패로 이전에 저장한 결과입니다")
+        footer = io.StringIO()
+        csv.writer(footer).writerows([note] for note in notes)
+        return csv_response(to_csv(("field", "sector", "program", "unit", "project", "account", "kind", "basis", "proposed", "final"),
+                                   data["rows"]) + "\r\n" + footer.getvalue(), f"세출예산-{year}.csv")
+
+    def stats_client() -> Stats:
+        if stats is None:
+            raise LawError("KOSIS 인증키(DOCWORK_KOSIS_KEY)가 설정되지 않았습니다", 404)
+        return stats
+
+    @app.get("/api/stats/tables")
+    def stat_tables():
+        return stats_client().tables()
+
+    @app.post("/api/stats/tables")
+    async def stat_register(request: Request):
+        body = await small_json(request)
+        org_id, tbl_id = ids_from_url(str(body.get("url", "")))
+        periods = body.get("periods", 5)
+        return stats_client().register(str(body.get("name", "")).strip()[:100], str(body.get("org_name", "")).strip()[:100],
+                                       org_id or str(body.get("org_id", "")).strip(), tbl_id or str(body.get("tbl_id", "")).strip(),
+                                       str(body.get("prd_se", "Y")), periods if type(periods) is int else 0,
+                                       str(body.get("obj", "ALL")).strip() or "ALL", str(body.get("itm", "ALL")).strip() or "ALL",
+                                       str(body.get("note", ""))[:1000])
+
+    @app.get("/api/stats/tables/{table}/rows")
+    def stat_rows(table: int):
+        return stats_client().rows(table)
+
+    def table_ids(ids: str) -> list[int]:
+        if not re.fullmatch(r"\d{1,9}(,\d{1,9}){0,9}", ids):
+            raise LawError("통계표를 1~10개 선택하세요", 400)
+        return [int(i) for i in ids.split(",")]
+
+    @app.get("/api/stats/evidence")
+    def stat_evidence(ids: str):
+        return stats_client().evidence(table_ids(ids))
+
+    @app.get("/api/stats/evidence.csv")
+    def stat_csv(ids: str):
+        return csv_response(stats_client().csv(table_ids(ids)), "근거표.csv")
+
+    @app.exception_handler(OSError)
+    async def filesystem_error(request, error):
+        print(f"filesystem error on {request.method} {request.url.path}: {error!r}", flush=True)  # cause for the container log
+        return JSONResponse({"detail": "파일 처리 실패: 저장 공간·폴더 권한을 확인하세요"}, status_code=503)
+
+    @app.middleware("http")
+    async def boundary(request: Request, call_next):
+        path = request.url.path
+        if request.method not in {"GET", "HEAD", "OPTIONS"}:
+            origin = request.headers.get("origin")
+            if origin and urlsplit(origin).netloc != request.headers.get("host"):
+                return JSONResponse({"detail": "다른 출처의 요청은 허용하지 않습니다"}, status_code=403)
+        if path.startswith(("/api/", "/rhwp/", "/hancom-fonts/")):
+            # Progress polling is not user work; everything else pauses the idle queue.
+            if not (request.method == "GET" and path.startswith("/api/index/")):
+                idle["last"] = time.time()
+                if idle["deferred"]:
+                    cancel.set()
+            if path != "/api/login":
+                csrf = await run_in_threadpool(sessions.get, request.cookies.get("docwork_session", ""))
+                if not csrf:
+                    return JSONResponse({"detail": "로그인이 필요합니다"}, status_code=401)
+                request.state.csrf = csrf
+                if request.method not in {"GET", "HEAD", "OPTIONS"} and not hmac.compare_digest(
+                        request.headers.get("x-csrf-token", ""), csrf):
+                    return JSONResponse({"detail": "CSRF 검사에 실패했습니다"}, status_code=403)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data: blob:; font-src 'self' blob:; connect-src 'self'; "
+            "frame-src 'self' blob:; frame-ancestors 'self'; worker-src 'self' blob:; object-src 'self' blob:")
+        if path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        elif "/assets/" not in path:
+            # Pages and unhashed files are revalidated (ETag, 304) so a deployment shows at once; Vite's
+            # content-hashed bundles under assets/ keep the browser's default caching.
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
+    @app.get("/health")
+    def health():
+        with storage.index.connection() as db:
+            db.execute("SELECT 1")
+        return {"status": "ok"}
+
+    @app.post("/api/login")
+    async def login(request: Request):
+        key = request.client.host if request.client else "local"
+        queue = failures[key]
+        while queue and queue[0] < time.time() - 60:
+            queue.popleft()
+        if len(queue) >= 10:
+            raise StorageError("로그인 시도가 많습니다. 1분 후 다시 시도하세요", 429)
+        # Counted before the slow check so concurrent guesses cannot all pass the limit above.
+        queue.append(time.time())
+        body = await small_json(request)
+        password = body.get("password")
+        if not isinstance(password, str) or not await run_in_threadpool(check_password, password, settings.password_hash):
+            raise StorageError("비밀번호가 올바르지 않습니다", 401)
+        queue.clear()
+        token, csrf = await run_in_threadpool(sessions.create)
+        response = JSONResponse({"csrf": csrf})
+        response.set_cookie("docwork_session", token, max_age=86400, httponly=True,
+                            secure=settings.secure_cookie, samesite="strict")
+        return response
+
+    @app.get("/api/session")
+    def session(request: Request):
+        # A reloaded page resumes progress display and cancel for the running refresh.
+        running = process is not None and process.is_alive()
+        return {"csrf": request.state.csrf, "job": current_job if running else "", "law": law is not None,
+                "kci": bool(settings.kci_key), "stats": stats is not None, "ntis": bool(settings.ntis_key),
+                "assembly_key": bool(settings.assembly_key), "fiscal_key": bool(settings.fiscal_key)}
+
+    @app.post("/api/logout")
+    def logout(request: Request):
+        sessions.remove(request.cookies.get("docwork_session", ""))
+        response = JSONResponse({"logged_out": True})
+        response.delete_cookie("docwork_session")
+        return response
+
+    @app.get("/api/folders")
+    def folders(path: str = ".", sort: str = "name", desc: bool = False):
+        return storage.folder(path, sort, desc)
+
+    @app.get("/api/search")
+    def search(q: str, folder: str = ".", regex: bool = False, word: bool = False, case: bool = False,
+               path: bool = False, sort: str = "name", desc: bool = False, content: bool = False):
+        if len(q) > 1000:
+            raise StorageError("검색어는 1000자까지 지원합니다")
+        directory = storage.resolve(folder, directory=True).relative_to(storage.root).as_posix()
+        try:
+            # File names by default; document text only when asked (it is the slow part on a large library).
+            return storage.index.search(q, directory, regex=regex, word=word, case=case, path=path, sort=sort,
+                                        desc=desc, content=content)
+        except ValueError as error:
+            raise StorageError(str(error)) from error
+        except TimeoutError as error:
+            raise StorageError(str(error), 408) from error
+
+    def start_job(deferred: bool = False) -> str:
+        nonlocal process, cancel, current_job
+        with job_lock:
+            if process is not None and process.is_alive():
+                if deferred:
+                    return ""
+                # A finished or yielding idle job may still be shutting down its parse worker.
+                if idle["deferred"] or (storage.index.job(current_job) or {}).get("state") != "running":
+                    process.join(10)
+                if process.is_alive():
+                    raise StorageError("색인 갱신이 이미 실행 중입니다", 409)
+            job = uuid4().hex
+            context = multiprocessing.get_context("spawn")
+            cancel = context.Event()
+            storage.index.set_job(job, "running", {"processed": 0, "updated": 0, "skipped": 0, "errors": 0, "deferred": 0,
+                                                   "kind": "deferred" if deferred else "full"})
+            timeout = DEFERRED_TIMEOUT if deferred else PARSE_TIMEOUT
+            # Not daemonic: it owns the parse worker.
+            process = context.Process(target=refresh, args=(str(storage.root), str(storage.data_dir), job, cancel, timeout),
+                                      kwargs={"deferred": deferred})
+            process.start()
+            current_job, idle["deferred"] = job, deferred
+            return job
+
+    def idle_tick() -> str:
+        if time.time() - idle["last"] < IDLE_SECONDS:
+            return ""
+        with storage.index.connection() as db:
+            if not db.execute("SELECT 1 FROM documents WHERE status='deferred' LIMIT 1").fetchone():
+                return ""
+        return start_job(deferred=True)
+
+    def idle_loop():
+        # shortcut: a queue that keeps failing retries every minute while idle; add backoff if the log below repeats.
+        while not idle["stop"].wait(60):
+            try:
+                idle_tick()
+            except Exception:
+                logging.getLogger(__name__).exception("idle queue tick failed")
+
+    app.state.idle, app.state.idle_tick = idle, idle_tick
+
+    @app.post("/api/index")
+    def start_index():
+        return {"id": start_job()}
+
+    @app.get("/api/index/{job}")
+    def index_status(job: str):
+        record = storage.index.job(job)
+        if not record:
+            raise StorageError("작업을 찾을 수 없습니다", 404)
+        if record["state"] == "running" and process is not None and not process.is_alive():
+            record["state"] = "interrupted"
+        return record
+
+    @app.post("/api/index/{job}/cancel")
+    def cancel_index(job: str):
+        if storage.index.job(job) is None:
+            raise StorageError("작업을 찾을 수 없습니다", 404)
+        if job == current_job:
+            cancel.set()
+        return {"requested": True}
+
+    def content_response(data, name, digest, inline=False):
+        return Response(data, media_type="application/pdf" if name.lower().endswith(".pdf") else "application/octet-stream",
+                        headers={"ETag": '"' + digest + '"', "Content-Disposition":
+                                 ("inline" if inline else "attachment") + "; filename*=UTF-8''" + quote(name)})
+
+    @app.get("/api/documents/{id}/content")
+    def read(id: str, request: Request):
+        path, record = storage.path_for_id(id)
+        data, digest = storage.read_path(record["path"])
+        if request.headers.get("if-none-match") == '"' + digest + '"':
+            return Response(status_code=304, headers={"ETag": '"' + digest + '"'})
+        return content_response(data, path.name, digest, inline=True)
+
+    @app.post("/api/documents")
+    async def create(request: Request, path: str):
+        data = await bounded_body(request)
+        return await run_in_threadpool(storage.save, path, data, report=export_report(request))
+
+    @app.post("/api/uploads")
+    async def upload(request: Request, path: str):
+        data = await bounded_body(request)
+        return await run_in_threadpool(storage.save, path, data, upload=True)
+
+    @app.put("/api/documents/{id}/content")
+    async def save(id: str, request: Request):
+        _, record = await run_in_threadpool(storage.path_for_id, id)
+        expected = expected_hash(request)
+        report = export_report(request)
+        data = await bounded_body(request)
+        return await run_in_threadpool(storage.save, record["path"], data, expected, report)
+
+    @app.delete("/api/documents/{id}")
+    def delete(id: str, request: Request):
+        return storage.delete(id, expected_hash(request))
+
+    @app.get("/api/documents/{id}/versions")
+    def versions(id: str):
+        return storage.versions(id)
+
+    @app.get("/api/documents/{id}/versions/{version}/content")
+    def version_content(id: str, version: str):
+        data, record = storage.version(id, version)
+        return content_response(data, Path(record["path"]).name, record["hash"])
+
+    @app.post("/api/documents/{id}/versions/{version}/restore")
+    def restore(id: str, version: str, request: Request):
+        expected = expected_hash(request)
+        data, record = storage.version(id, version)
+        return storage.save(record["path"], data, expected, restoring=True)
+
+    # 개인 글꼴은 이미지·Git 밖의 기존 데이터 마운트에 둔다.
+    fonts = settings.data / "hancom-fonts"
+    if fonts.is_dir():
+        app.mount("/hancom-fonts", StaticFiles(directory=fonts), name="personal-fonts")
+
+    if settings.static and settings.static.is_dir():
+        app.mount("/rhwp", StaticFiles(directory=settings.static / "rhwp", html=True), name="rhwp")
+        app.mount("/assets", StaticFiles(directory=settings.static / "assets"), name="assets")
+
+        @app.get("/")
+        def home():
+            return FileResponse(settings.static / "index.html")
+    return app
+
+
+async def bounded_body(request: Request, limit=MAX_BYTES) -> bytes:
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > limit:
+            raise StorageError("요청 크기가 허용 한도를 초과합니다", 413)
+        data.extend(chunk)
+    return bytes(data)
+
+
+async def small_json(request: Request) -> dict:
+    if request.headers.get("content-type", "").split(";")[0] != "application/json":
+        raise StorageError("JSON 요청이 필요합니다", 415)
+    try:
+        body = json.loads(await bounded_body(request, 8192))
+        if isinstance(body, dict):
+            return body
+    except ValueError:  # UnicodeError is a ValueError
+        pass
+    raise StorageError("잘못된 JSON 요청입니다")
+
+
+def expected_hash(request: Request) -> str:
+    value = request.headers.get("if-match", "")
+    if not re.fullmatch(r'"[0-9a-f]{64}"', value):
+        raise StorageError("원본 버전 If-Match가 필요합니다", 428)
+    return value[1:-1]
+
+
+def export_report(request: Request) -> dict | None:
+    value = request.headers.get("x-export-report", "")
+    if len(value) > 8192:
+        raise StorageError("내보내기 보고가 너무 큽니다", 422)
+    try:
+        return json.loads(value)
+    except ValueError:
+        return None

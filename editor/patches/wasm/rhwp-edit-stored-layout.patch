@@ -1,0 +1,610 @@
+diff --git a/src/diagnostics/ir_field_sweep.rs b/src/diagnostics/ir_field_sweep.rs
+index 73e938d4..573df4f6 100644
+--- a/src/diagnostics/ir_field_sweep.rs
++++ b/src/diagnostics/ir_field_sweep.rs
+@@ -664,6 +664,7 @@ fn sweep_paragraph(base: &str, a: &Paragraph, b: &Paragraph, out: &mut Divergenc
+         // [#4677] 조판 전용 보강 줄 표식 — 파일에 실리지 않으므로 IR 비교 대상 아님.
+         layout_only_fill_lines: _,
+         cell_format_vpos_dirty: _,
++        edited_in_session: _,
+         cell_vpos_reset: _,
+         stored_flow_shifted: _,
+         // 행 메트릭의 출처와 계산한 번호는 직렬화 원문에 없는 파생값이다.
+diff --git a/src/model/paragraph.rs b/src/model/paragraph.rs
+index a6ccafca..4035de24 100644
+--- a/src/model/paragraph.rs
++++ b/src/model/paragraph.rs
+@@ -197,6 +197,8 @@ pub struct Paragraph {
+     /// never serialized, and flushed before saving an undo snapshot.
+     #[serde(skip_serializing)]
+     pub cell_format_vpos_dirty: bool,
++    #[serde(skip_serializing)]
++    pub edited_in_session: bool,
+     /// Stored cell fragment boundary, captured before the first formatting vpos update.
+     /// False also records that later growth must not invent a reset. Snapshots retain it;
+     /// splitting starts a continuation, and width reflow discards the old frames.
+@@ -1012,6 +1014,7 @@ impl Paragraph {
+         self.layout_object_projection = false;
+         self.layout_float_band = false;
+         self.layout_field_values.clear();
++        self.edited_in_session = true;
+     }
+ 
+     /// PARA_TEXT 로 실을 내용이 있는가 — 글자, 컨트롤, 제목 차례 표시, 짝 fieldBegin 을 아는
+@@ -1038,6 +1041,13 @@ impl Paragraph {
+         }
+     }
+ 
++    pub fn touched_in_session(&self) -> bool {
++        self.edited_in_session
++            || self.stored_text_partition_dirty
++            || self.cell_format_vpos_dirty
++            || self.controls.iter().any(|c| matches!(c, Control::Table(t) if table_touched_in_session(t)))
++    }
++
+     #[inline]
+     pub fn stored_text_partition_is_dirty(&self) -> bool {
+         self.stored_text_partition_dirty
+@@ -1589,6 +1599,7 @@ impl Paragraph {
+     /// 다를 수 있으므로, 삽입 뒤 위치를 알려야 하는 호출부는 요청 값이 아니라 이 값을
+     /// 기준으로 삼는다 (Task #3216).
+     pub fn insert_text_at(&mut self, char_offset: usize, new_text: &str) -> usize {
++        self.edited_in_session = true; // [docwork] 한글 2022 참조 D2
+         self.insert_text_at_caret(char_offset, new_text, false)
+     }
+ 
+@@ -1637,6 +1648,7 @@ impl Paragraph {
+         new_text: &str,
+         after_inline_control: bool,
+     ) -> usize {
++        self.edited_in_session = true; // [docwork] 한글 2022 참조 D2
+         if new_text.is_empty() {
+             return char_offset.min(self.text.chars().count());
+         }
+@@ -1923,6 +1935,7 @@ impl Paragraph {
+     /// 삭제 후 char_offsets, char_shapes, line_segs, char_count가 자동 갱신된다.
+     /// 반환값: 실제 삭제된 문자 수.
+     pub fn delete_text_at(&mut self, char_offset: usize, count: usize) -> usize {
++        self.edited_in_session = true; // [docwork] 한글 2022 참조 D2
+         if count == 0 {
+             return 0;
+         }
+@@ -2120,6 +2133,7 @@ impl Paragraph {
+ 
+     /// 캡처한 메타데이터를 되돌린다 — 병합 undo 의 `split_at` 직후에 호출한다.
+     pub fn apply_meta(&mut self, meta: ParaMeta) {
++        self.edited_in_session = true; // [docwork] 한글 2022 참조 D2
+         self.para_shape_id = meta.para_shape_id;
+         self.style_id = meta.style_id;
+         self.column_type = meta.column_type;
+@@ -2141,6 +2155,7 @@ impl Paragraph {
+     pub fn split_at(&mut self, char_offset: usize) -> Paragraph {
+         self.layout_object_projection = false;
+         self.layout_float_band = false;
++        self.edited_in_session = true; // [docwork] 한글 2022 참조 D2
+         let control_positions = self.split_logical_control_positions();
+         let split_pos = self.split_text_pos_for_logical_offset(char_offset, &control_positions);
+         let nb_spaces = self.materialized_nb_space_controls();
+@@ -2562,6 +2577,7 @@ impl Paragraph {
+             numbering_restart: None,
+             stored_text_partition_dirty: false,
+             cell_format_vpos_dirty: self.cell_format_vpos_dirty,
++            edited_in_session: true,
+             cell_vpos_reset: Some(false),
+             // 번호는 문서 순서로 다시 계산해야 하는 파생값이다 (#7436).
+             numbering_marker: NumberingMarker::Unresolved,
+@@ -2590,6 +2606,7 @@ impl Paragraph {
+         other: &Paragraph,
+         storage: &S,
+     ) -> Result<usize, S::Error> {
++        self.edited_in_session = true; // [docwork] 한글 2022 참조 D2
+         // 텍스트 없이 컨트롤만 있는 문단(예: 그림 복사 클립보드)도 병합 대상 (#1323)
+         if other.text.is_empty() && other.controls.is_empty() {
+             return Ok(self.text.chars().count());
+@@ -3692,6 +3709,7 @@ impl Paragraph {
+         end_char_offset: usize,
+         new_char_shape_id: u32,
+     ) {
++        self.edited_in_session = true; // [docwork] 한글 2022 참조 D2
+         self.try_map_char_shape_range(start_char_offset, end_char_offset, |_| {
+             Ok::<_, std::convert::Infallible>(new_char_shape_id)
+         })
+@@ -3982,6 +4000,7 @@ impl Paragraph {
+ 
+     /// 문단 전체에 글자 스타일의 CharShape를 적용한다.
+     pub fn apply_char_shape_to_entire_text(&mut self, char_shape_id: u32) {
++        self.edited_in_session = true; // [docwork] 한글 2022 참조 D2
+         let text_len = self.text.chars().count();
+         if text_len == 0 || self.char_offsets.is_empty() {
+             self.set_single_char_shape(char_shape_id);
+@@ -4013,3 +4032,11 @@ fn is_memo_control(ctrl: Option<&Control>) -> bool {
+ 
+ #[cfg(test)]
+ mod tests;
++
++pub fn table_touched_in_session(table: &crate::model::table::Table) -> bool {
++    table.cells.iter().flat_map(|c| &c.paragraphs).any(Paragraph::touched_in_session)
++}
++
++pub fn session_edit_reaches(paragraphs: &[Paragraph], idx: usize) -> bool {
++    paragraphs.iter().take(idx + 1).any(Paragraph::touched_in_session)
++}
+diff --git a/src/model/paragraph/tests.rs b/src/model/paragraph/tests.rs
+index d61deaa2..202148c6 100644
+--- a/src/model/paragraph/tests.rs
++++ b/src/model/paragraph/tests.rs
+@@ -1681,3 +1681,35 @@ fn shift_for_inline_control_insert_leaves_earlier_lines_alone() {
+     assert_eq!(para.line_segs[1].text_start, 4);
+     assert_eq!(para.line_segs[2].text_start, 16);
+ }
++
++/// [docwork] 한글 2022 참조 D2: 편집 문서에서도 칸을 편집하지 않은 표는 저장 형상을 믿는다.
++/// 표 뒤 본문 입력은 표를 건드리지 않고, 칸 글자 입력·행 추가는 표를 편집한 것으로 본다.
++#[test]
++fn docwork_session_touch_tracks_cell_and_structure_edits() {
++    use crate::model::table::Cell;
++    let host = |table: Table| Paragraph {
++        controls: vec![Control::Table(Box::new(table))],
++        ..Paragraph::default()
++    };
++    let table = Table {
++        row_count: 1,
++        col_count: 1,
++        cells: vec![Cell { row_span: 1, col_span: 1, paragraphs: vec![Paragraph::default()], ..Cell::default() }],
++        ..Table::default()
++    };
++    let mut para = host(table.clone());
++    assert!(!para.touched_in_session());
++    let Control::Table(t) = &para.controls[0] else { unreachable!() };
++    assert!(!table_touched_in_session(t));
++    para.insert_text_at(para.text.chars().count(), "가");
++    let Control::Table(t) = &para.controls[0] else { unreachable!() };
++    assert!(para.touched_in_session() && !table_touched_in_session(t));
++
++    let mut typed = table.clone();
++    typed.cells[0].paragraphs[0].insert_text_at(0, "가");
++    assert!(table_touched_in_session(&typed) && host(typed).touched_in_session());
++
++    let mut grown = table;
++    grown.insert_row(0, true).unwrap();
++    assert!(table_touched_in_session(&grown));
++}
+diff --git a/src/model/table.rs b/src/model/table.rs
+index 6f19dbda..948e0004 100644
+--- a/src/model/table.rs
++++ b/src/model/table.rs
+@@ -1418,6 +1418,7 @@ impl Table {
+ 
+     /// 병합 없는 전체 표를 제자리에서 전치한다.
+     pub fn transpose_unmerged_table_in_place(&mut self) -> Result<Vec<(usize, usize)>, String> {
++        self.mark_cells_edited(); // [docwork] 한글 2022 참조 D2
+         if self.row_count == 0 || self.col_count == 0 {
+             return Err("행/열을 바꿀 표가 비어 있습니다".to_string());
+         }
+@@ -1773,6 +1774,12 @@ impl Table {
+     ///
+     /// `row_idx`: 기준 행 인덱스, `below`: true면 아래에, false면 위에 삽입.
+     /// 반환: Ok(()) 또는 에러 메시지.
++    fn mark_cells_edited(&mut self) {
++        for p in self.cells.iter_mut().flat_map(|c| c.paragraphs.iter_mut()) {
++            p.edited_in_session = true;
++        }
++    }
++
+     pub fn insert_row(&mut self, row_idx: u16, below: bool) -> Result<(), String> {
+         self.insert_row_inheriting(row_idx, below, |_, _| {})
+     }
+@@ -1785,6 +1792,7 @@ impl Table {
+         below: bool,
+         mut inherit: impl FnMut(&Cell, &Cell),
+     ) -> Result<(), String> {
++        self.mark_cells_edited(); // [docwork] 한글 2022 참조 D2
+         if row_idx >= self.row_count {
+             return Err(format!(
+                 "행 인덱스 {} 범위 초과 (총 {}행)",
+@@ -1926,6 +1934,7 @@ impl Table {
+         right: bool,
+         mut inherit: impl FnMut(&Cell, &Cell),
+     ) -> Result<(), String> {
++        self.mark_cells_edited(); // [docwork] 한글 2022 참조 D2
+         if col_idx >= self.col_count {
+             return Err(format!(
+                 "열 인덱스 {} 범위 초과 (총 {}열)",
+@@ -2049,6 +2058,7 @@ impl Table {
+     ///
+     /// `row_idx`: 삭제할 행 인덱스. 최소 1행은 유지 (row_count == 1이면 에러).
+     pub fn delete_row(&mut self, row_idx: u16) -> Result<(), String> {
++        self.mark_cells_edited(); // [docwork] 한글 2022 참조 D2
+         if row_idx >= self.row_count {
+             return Err(format!(
+                 "행 인덱스 {} 범위 초과 (총 {}행)",
+@@ -2121,6 +2131,7 @@ impl Table {
+     ///
+     /// `col_idx`: 삭제할 열 인덱스. 최소 1열은 유지 (col_count == 1이면 에러).
+     pub fn delete_column(&mut self, col_idx: u16) -> Result<(), String> {
++        self.mark_cells_edited(); // [docwork] 한글 2022 참조 D2
+         if col_idx >= self.col_count {
+             return Err(format!(
+                 "열 인덱스 {} 범위 초과 (총 {}열)",
+@@ -2205,6 +2216,7 @@ impl Table {
+         end_row: u16,
+         end_col: u16,
+     ) -> Result<(), String> {
++        self.mark_cells_edited(); // [docwork] 한글 2022 참조 D2
+         // 범위 유효성 검증
+         if start_row > end_row || start_col > end_col {
+             return Err("병합 범위가 유효하지 않습니다".to_string());
+@@ -2338,6 +2350,7 @@ impl Table {
+     /// 원본 셀은 (target_col, target_row)에 col_span=1, row_span=1로 축소되고,
+     /// 나머지 위치에 새 빈 셀이 생성된다.
+     pub fn split_cell(&mut self, target_row: u16, target_col: u16) -> Result<(), String> {
++        self.mark_cells_edited(); // [docwork] 한글 2022 참조 D2
+         // 대상 셀 찾기 및 검증
+         let cell_idx = self
+             .cells
+@@ -2463,6 +2476,7 @@ impl Table {
+         equal_row_height: bool,
+         merge_first: bool,
+     ) -> Result<(), String> {
++        self.mark_cells_edited(); // [docwork] 한글 2022 참조 D2
+         if n_rows < 1 || m_cols < 1 {
+             return Err("분할 행/열 수는 1 이상이어야 합니다".to_string());
+         }
+@@ -2687,6 +2701,7 @@ impl Table {
+         m_cols: u16,
+         equal_row_height: bool,
+     ) -> Result<(), String> {
++        self.mark_cells_edited(); // [docwork] 한글 2022 참조 D2
+         if n_rows < 1 || m_cols < 1 {
+             return Err("분할 행/열 수는 1 이상이어야 합니다".to_string());
+         }
+diff --git a/src/renderer/height_cursor.rs b/src/renderer/height_cursor.rs
+index c58870c9..7d8bd591 100644
+--- a/src/renderer/height_cursor.rs
++++ b/src/renderer/height_cursor.rs
+@@ -2866,9 +2866,10 @@ impl HeightCursor {
+         }
+         // [편집 세션] 전방 점프 목적지가 쪽 말미(하단 15%)면 낡은 저장 좌표다 —
+         // fresh 흐름을 유지한다. 같은 쪽 소폭 재동기화(상단·중단)는 종전대로.
+         if self.session_edited
+             && result > y_offset
+             && result > self.col_area_y + self.col_area_height * 0.85
++            && crate::model::paragraph::session_edit_reaches(paragraphs, item_para)
+         {
+             return y_offset;
+         }
+diff --git a/src/renderer/layout/integration_tests.rs b/src/renderer/layout/integration_tests.rs
+index 47261092..c318e18c 100644
+--- a/src/renderer/layout/integration_tests.rs
++++ b/src/renderer/layout/integration_tests.rs
+@@ -1132,4 +1132,24 @@ mod tests {
+     // 는 Table/Image 는 전체 `cell_context`(다단계 경로)를, Rectangle/Line/Ellipse/
+     // Path/Equation 은 단일 레벨(`cell_index`/`cell_para_index`/
+     // `outer_table_control_index`, Task #1138/#1151 패턴)을 반영한다.
++
++    #[test]
++    fn docwork_end_typing_keeps_stored_layout_before_edit() {
++        for (path, pages) in [
++            ("samples/task2430/1382000_domestic_violence_survey.hwp", 39),
++            ("samples/pr-149.hwp", 1),
++            ("samples/issue5699/16758113_pruning_forms.hwp", 5),
++            ("samples/task2070/1130000-201900011_D0150004-1-002_2017년기준 시장구조조사.hwp", 315),
++        ] {
++            let Some(mut core) = load_document(path) else {
++                continue;
++            };
++            assert_eq!(core.page_count(), pages, "{path} 열기");
++            let s = core.document.sections.len() - 1;
++            let p = core.document.sections[s].paragraphs.len() - 1;
++            let at = core.document.sections[s].paragraphs[p].text.chars().count();
++            core.insert_text_native(s, p, at, "가").unwrap();
++            assert_eq!(core.page_count(), pages, "{path} 끝 입력 직후");
++        }
++    }
+ }
+diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
+index e53a0101..a07c2017 100644
+--- a/src/renderer/layout/table_layout.rs
++++ b/src/renderer/layout/table_layout.rs
+@@ -14020,8 +14020,9 @@ impl LayoutEngine {
+                         i32::from(table.outer_margin_top) + i32::from(table.outer_margin_bottom),
+                         self.dpi,
+                     );
+             let stored_inline_child_frame = self.profile.get().hwp5_stored_pagination_layout()
+-                && !self.profile.get().session_edited()
++                && !(self.profile.get().session_edited()
++                    && crate::model::paragraph::table_touched_in_session(table))
+                 && !has_authoritative_frame_boundary
+                 && stored_page_frame_boundaries <= 1
+                 && table.common.height > 0
+diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
+index a22d4d64..92017b22 100755
+--- a/src/renderer/typeset.rs
++++ b/src/renderer/typeset.rs
+@@ -2799,6 +2799,32 @@ fn preceding_stored_line_span(paragraphs: &[Paragraph], para_idx: usize) -> Opti
+         })
+ }
+ 
++fn stored_ladder_page_fill_px(
++    paragraphs: &[Paragraph],
++    para_idx: usize,
++    current_items: &[PageItem],
++    dpi: f64,
++) -> Option<f64> {
++    let Some(PageItem::FullParagraph { para_index: first }) = current_items.first() else {
++        return None;
++    };
++    let segs = paragraphs.get(*first..para_idx)?.iter().flat_map(|p| {
++        p.line_segs.iter().filter(|s| !is_synthetic_line_seg(s))
++    });
++    let mut last: Option<&LineSeg> = None;
++    for seg in segs {
++        match last {
++            None if seg.vertical_pos > 5000 => return None,
++            Some(prev) if seg.vertical_pos < prev.vertical_pos => return None,
++            _ => {}
++        }
++        last = Some(seg);
++    }
++    let last = last?;
++    let end = last.vertical_pos.saturating_add(last.line_height.saturating_add(last.line_spacing));
++    Some(hwpunit_to_px(end, dpi))
++}
++
+ /// 값이 있는 가장 가까운 앞 문단의 마지막 저장 `vpos` — 직전 문단이 비어 line_segs 가
+ /// 없을 수 있다.
+ fn preceding_stored_vpos(paragraphs: &[Paragraph], para_idx: usize) -> Option<i32> {
+@@ -6215,7 +6241,8 @@ impl TypesetEngine {
+             // 하한을 넘으면 문구를 새 쪽으로 보낸다. 저장 형상 열람은 저장 vpos를
+             // 신뢰하므로 제외한다(셀 끝 Enter 재현: 하단 문구·로고가 페이지
+             // 밖으로 잘리던 구간).
+-            let session_grown_topbottom_spill = (self.profile.get().session_edited()
++            let session_grown_topbottom_spill = ((self.profile.get().session_edited()
++                && crate::model::paragraph::table_touched_in_session(table))
+                 || split_host_prefix.is_some())
+                 && !table.common.treat_as_char
+                 && is_para_topbottom_float(&table.common);
+diff --git a/src/renderer/typeset/controls/tac_reconcile.rs b/src/renderer/typeset/controls/tac_reconcile.rs
+index 7a026257..90e2ba07 100644
+--- a/src/renderer/typeset/controls/tac_reconcile.rs
++++ b/src/renderer/typeset/controls/tac_reconcile.rs
+@@ -156,12 +156,15 @@ pub(super) fn measure(
+     let mut tac_idx = 0;
+     // TAC 개체가 소유한 줄. 나머지 줄은 같은 문단의 글줄이다.
+     let mut tac_owned_lines = Vec::new();
++    // [docwork] 편집 문서라도 손대지 않은 문단은 저장 줄을 믿는다(한글 2022 참조 D2).
++    let stored_rows = profile.hwp5_stored_pagination_layout()
++        && !(profile.session_edited() && para.touched_in_session());
+     for (ci, c) in para.controls.iter().enumerate() {
+         if let Control::Table(t) = c {
+             if flow.is_effective_tac_table(para, t, fmt) {
+                 let composed_rows = crate::renderer::para_has_composed_object_rows(para);
+                 let seg_index = if composed_rows
+-                    || (profile.hwp5_stored_pagination_layout() && !profile.session_edited())
++                    || stored_rows
+                 {
+                     crate::renderer::layout::control_line_seg_index(para, ci).unwrap_or(tac_idx)
+                 } else {
+@@ -189,7 +192,7 @@ pub(super) fn measure(
+                             ci,
+                             seg,
+                             profile.hwpx_stored_layout(),
+-                            profile.hwp5_stored_pagination_layout() && !profile.session_edited(),
++                            stored_rows,
+                             !profile.hangul2024_layout(),
+                             dpi,
+                         )
+diff --git a/src/renderer/typeset/paragraph.rs b/src/renderer/typeset/paragraph.rs
+index 8a141f91..9ae3e9e4 100644
+--- a/src/renderer/typeset/paragraph.rs
++++ b/src/renderer/typeset/paragraph.rs
+@@ -1275,10 +1275,10 @@ pub(super) fn prepare_fit_budget_with_storage<S: crate::storage::Storage>(
+         );
+     }
+ 
+     if entry::edited_picture_requires_transition(
+         para,
+         fmt,
+-        session_edited,
++        || session_edited && crate::model::paragraph::session_edit_reaches(paragraphs, para_idx),
+         !st.current_items.is_empty(),
+         st.current_height,
+         dpi,
+@@ -1396,7 +1396,8 @@ pub(super) fn try_absorb_rowbreak_guide_with_storage<S: crate::storage::Storage>
+         para_idx,
+         st.current_height,
+         dpi,
+-    ) {
++    ) && !empty::stored_line_matches_flow(para, st.current_height, dpi)
++    {
+         st.hide_empty_paragraph_with_storage(para_idx, storage)?;
+         return Ok(true);
+     }
+@@ -1419,6 +1420,7 @@ pub(super) fn try_absorb_empty_paragraph(
+     para_idx: usize,
+     para: &Paragraph,
+     fmt: &FormattedParagraph,
++    paragraphs: &[Paragraph],
+     is_last_in_section: bool,
+     available: f64,
+     layout_drift_safety_px: f64,
+@@ -1428,6 +1430,7 @@ pub(super) fn try_absorb_empty_paragraph(
+         para_idx,
+         para,
+         fmt,
++        paragraphs,
+         is_last_in_section,
+         available,
+         layout_drift_safety_px,
+@@ -1443,6 +1446,7 @@ pub(super) fn try_absorb_empty_paragraph_with_storage<S: crate::storage::Storage
+     para_idx: usize,
+     para: &Paragraph,
+     fmt: &FormattedParagraph,
++    paragraphs: &[Paragraph],
+     is_last_in_section: bool,
+     available: f64,
+     layout_drift_safety_px: f64,
+@@ -1468,6 +1472,10 @@ pub(super) fn try_absorb_empty_paragraph_with_storage<S: crate::storage::Storage
+             return Ok(true);
+         }
+     }
++    if empty::stored_zero_advance_overflow(para, fmt.height_for_fit, paragraphs, para_idx, st.current_items.last(), st.current_height, available) {
++        st.place_unadvanced_empty_paragraph_with_storage(para_idx, storage)?;
++        return Ok(true);
++    }
+     // 마지막 빈 문단도 유효한 줄 상자를 소유한다. 저장 줄이 이미 본문 밖에
+     // 있으면 미세 drift용 Unadvanced 처리로 그 소유를 없애지 않는다.
+     if stored_line_overflows_body(para, st.layout.body_area.height, st.layout.dpi) {
+diff --git a/src/renderer/typeset/paragraph/empty.rs b/src/renderer/typeset/paragraph/empty.rs
+index 01e63f18..6a4dc628 100644
+--- a/src/renderer/typeset/paragraph/empty.rs
++++ b/src/renderer/typeset/paragraph/empty.rs
+@@ -79,6 +79,31 @@ pub(super) fn hide_rowbreak_guide(
+     false
+ }
+ 
++pub(super) fn stored_line_matches_flow(para: &Paragraph, current_height_px: f64, dpi: f64) -> bool {
++    para.line_segs.first().is_some_and(|ls| {
++        let advance_px = crate::renderer::hwpunit_to_px(ls.line_height.saturating_add(ls.line_spacing).max(0), dpi);
++        (crate::renderer::hwpunit_to_px(ls.vertical_pos, dpi) - current_height_px).abs() <= advance_px
++    })
++}
++
++pub(super) fn stored_zero_advance_overflow(
++    para: &Paragraph,
++    height_for_fit: f64,
++    paragraphs: &[Paragraph],
++    para_idx: usize,
++    last_item: Option<&PageItem>,
++    current_height: f64,
++    available: f64,
++) -> bool {
++    let is_empty_line = |p: &Paragraph| p.controls.is_empty() && !para_has_visible_text(p) && p.line_segs.len() == 1;
++    let Some(prev_idx) = para_idx.checked_sub(1) else { return false };
++    matches!(last_item, Some(PageItem::FullParagraph { para_index }) if *para_index == prev_idx)
++        && is_empty_line(para)
++        && is_empty_line(&paragraphs[prev_idx])
++        && para.line_segs[0].vertical_pos == paragraphs[prev_idx].line_segs[0].vertical_pos
++        && current_height + height_for_fit > available
++}
++
+ pub(super) fn hide_overflowing_empty(
+     para: &Paragraph,
+     fmt: &FormattedParagraph,
+@@ -133,3 +158,33 @@ pub(super) fn trailing_disposition(
+ 
+     TailDisposition::Continue
+ }
++
++#[cfg(test)]
++mod docwork_stored_empty_tests {
++    use super::*;
++    use crate::model::paragraph::LineSeg;
++
++    fn empty(vpos: i32) -> Paragraph {
++        Paragraph {
++            line_segs: vec![LineSeg { vertical_pos: vpos, line_height: 848, line_spacing: 256, ..Default::default() }],
++            ..Default::default()
++        }
++    }
++
++    #[test]
++    fn empty_after_table_piece_keeps_stored_line_that_matches_flow() {
++        assert!(stored_line_matches_flow(&empty(37166), 495.5, 96.0));
++        assert!(!stored_line_matches_flow(&empty(56364), 358.3, 96.0));
++    }
++
++    #[test]
++    fn overflowing_empty_with_same_stored_vpos_stays_unadvanced() {
++        let paras = vec![empty(55934), empty(55934), empty(57038)];
++        let prev = PageItem::FullParagraph { para_index: 0 };
++        assert!(stored_zero_advance_overflow(&paras[1], 14.7, &paras, 1, Some(&prev), 745.8, 744.5));
++        assert!(!stored_zero_advance_overflow(&paras[1], 14.7, &paras, 1, Some(&prev), 700.0, 744.5));
++        let prev1 = PageItem::FullParagraph { para_index: 1 };
++        assert!(!stored_zero_advance_overflow(&paras[2], 14.7, &paras, 2, Some(&prev1), 745.8, 744.5));
++        assert!(!stored_zero_advance_overflow(&paras[1], 14.7, &paras, 1, None, 745.8, 744.5));
++    }
++}
+diff --git a/src/renderer/typeset/paragraph/entry.rs b/src/renderer/typeset/paragraph/entry.rs
+index 5d6da693..f10a5951 100644
+--- a/src/renderer/typeset/paragraph/entry.rs
++++ b/src/renderer/typeset/paragraph/entry.rs
+@@ -94,7 +94,7 @@ pub(super) fn stored_tail_fills_page(
+ pub(super) fn edited_picture_requires_transition(
+     para: &Paragraph,
+     fmt: &FormattedParagraph,
+-    session_edited: bool,
++    session_edited: impl FnOnce() -> bool,
+     has_items: bool,
+     current_height: f64,
+     dpi: f64,
+@@ -106,7 +106,7 @@ pub(super) fn edited_picture_requires_transition(
+     // 이를 모른 채 문단을 쪽 말미에 배정하고, 렌더의 쪽-안 클램프(#2032)가
+     // 그림을 끌어올려 앞 표에 겹친다(셀 Enter 재현: 그림이 커진 표 하단
+     // 위에 얹힘). 한글은 문단 블록째 다음 쪽으로 보낸다.
+-    if session_edited && has_items {
++    if has_items {
+         let para_float_bottom_req = para
+             .controls
+             .iter()
+@@ -134,6 +134,7 @@ pub(super) fn edited_picture_requires_transition(
+             .fold(0.0_f64, f64::max);
+         if para_float_bottom_req > 0.0
+             && current_height + para_float_bottom_req.max(fmt.total_height) > available_height()
++            && session_edited()
+         {
+             return true;
+         }
+diff --git a/src/renderer/typeset/paragraph/flow.rs b/src/renderer/typeset/paragraph/flow.rs
+index 3aa5ec53..6d65e3ea 100644
+--- a/src/renderer/typeset/paragraph/flow.rs
++++ b/src/renderer/typeset/paragraph/flow.rs
+@@ -148,6 +148,7 @@ pub(in crate::renderer::typeset) fn place_with_storage<S: crate::storage::Storag
+         para_idx,
+         para,
+         early_format,
++        paragraphs,
+         is_last_in_section,
+         available,
+         layout_drift_safety_px,
+diff --git a/src/renderer/typeset/paragraph/forced_boundary.rs b/src/renderer/typeset/paragraph/forced_boundary.rs
+index 2d12ac27..359d5d14 100644
+--- a/src/renderer/typeset/paragraph/forced_boundary.rs
++++ b/src/renderer/typeset/paragraph/forced_boundary.rs
+@@ -38,8 +38,9 @@ pub(in crate::renderer::typeset) fn prepare_forced_page_boundary(
+         && st.col_count == 1
+         && para.controls.is_empty()
+         && st.current_height + fmt.height_for_fit <= available;
+     let anchored_stored_body_reset_line = (!reflowed_text_fits
+-        && !st.profile.session_edited()
++        && !(st.profile.session_edited()
++            && crate::model::paragraph::session_edit_reaches(paragraphs, para_idx))
+         && stored_frame_valid
+         && para_has_visible_text(para)
+         && fmt.line_heights.len() == para.line_segs.len())
+diff --git a/src/renderer/typeset/paragraph/whole_fit.rs b/src/renderer/typeset/paragraph/whole_fit.rs
+index 588f73f5..19afe106 100644
+--- a/src/renderer/typeset/paragraph/whole_fit.rs
++++ b/src/renderer/typeset/paragraph/whole_fit.rs
+@@ -5,7 +5,7 @@ use super::super::{
+     para_controls_only_topbottom_floats, para_has_visible_text, paragraph_page_end_fit_height,
+     paragraph_text_looks_like_list_continuation_tail, preceding_stored_line_span,
+     saved_bounds_fit_at_flow_tail, saved_flow_marks_page_last, single_line_visible_bounds_px,
+-    stored_rewind_boundary_matches_current_flow, stored_vpos_restarts_near_body_top,
++    stored_ladder_page_fill_px, stored_rewind_boundary_matches_current_flow, stored_vpos_restarts_near_body_top,
+     stored_vpos_rewinds, stored_vpos_rewinds_after, VisibleFloatExclusion,
+     STORED_VPOS_REWIND_MIN_FILL,
+ };
+@@ -264,9 +264,11 @@ pub(super) fn inspect(
+             page.body_height,
+             dpi,
+         );
++    let page_fill_height = stored_ladder_page_fill_px(paragraphs, para_idx, page.current_items, dpi)
++        .map_or(page_occupied_height, |stored| stored.max(page_occupied_height));
+     let stored_vpos_rewind_break = saved_object_frame_reset
+         || (stored_vpos_rewind_base
+-            && (page_occupied_height >= available * STORED_VPOS_REWIND_MIN_FILL
++            && (page_fill_height >= available * STORED_VPOS_REWIND_MIN_FILL
+                 || stored_rewind_at_matching_flow_position));
+     // [#5755] 되돌아간 문단이 통째로는 안 들어가는 경우 — 어차피 전체 배치는 실패라
+     // 종전엔 split 경로로 흘러가 저장 좌표(새 쪽의 쪽-지역 좌표)를 현재 쪽 꼬리

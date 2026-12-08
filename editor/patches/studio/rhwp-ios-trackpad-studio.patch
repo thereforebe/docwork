@@ -1,0 +1,290 @@
+diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
+index 735523b4..3e027afd 100755
+--- a/rhwp-studio/src/engine/input-handler-keyboard.ts
++++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
+@@ -722,6 +722,8 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+   this._hancomAfterIme?.();
+   if (hancomEnabled() && handleHancomKey.call(this, e)) return;
+ 
++  if (this._isIOS && !(e as any).iosTrackpad) this.iosTrackpad?.settle();
++
+   if (['Delete', 'Backspace', 'Enter', 'Tab'].includes(e.key)
+     && !(e.key === 'Tab' && this.isFormMode?.())
+     && this.cursor.hasSelection()
+@@ -748,7 +750,7 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+   // [iOS] 이름 있는 편집·이동 키는 아래에서 문서·캐럿을 직접 바꾼다. 글자 키(조합 중 229·Unidentified)와
+   // 수식 키는 iOS 입력 묶음을 이어 간다.
+   if (this._isIOS && e.key.length > 1 && !(e.isComposing || e.keyCode === 229)
+-    && !IOS_SESSION_KEEP_KEYS.has(e.key)) {
++    && !IOS_SESSION_KEEP_KEYS.has(e.key) && !(e as any).iosTrackpad) {
+     this.endIosInputSession();
+   }
+ 
+diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
+index 1a0a16c2..b768c312 100644
+--- a/rhwp-studio/src/engine/input-handler.ts
++++ b/rhwp-studio/src/engine/input-handler.ts
+@@ -12,6 +12,7 @@ import { EventBus } from '@/core/event-bus';
+ import { CursorState } from './cursor';
+ import { CaretRenderer } from './caret-renderer';
+ import { bindTouchSelection } from './touch-selection';
++import { bindIosTrackpad, unpadInput, PAD_STYLE, type IosTrackpad } from './ios-trackpad';
+ import { resolveGlyphStartRect, isCompositionBoxRepresentable } from './line-start-affinity';
+ import { FieldMarkerRenderer } from './field-marker-renderer';
+ import { SelectionRenderer } from './selection-renderer';
+@@ -583,6 +584,7 @@ export class InputHandler {
+ 
+   private onClickBound: (e: MouseEvent) => void;
+   private touchCleanup?: () => void;
++  private iosTrackpad?: IosTrackpad;
+   private onDblClickBound: (e: MouseEvent) => void;
+   private onKeyDownBound: (e: KeyboardEvent) => void;
+   private onKeyUpBound: (e: KeyboardEvent) => void;
+@@ -628,9 +630,9 @@ export class InputHandler {
+       const div = document.createElement('div');
+       div.contentEditable = 'true';
+       div.style.cssText =
+-        'position:absolute;left:0;top:0;width:2em;height:1.5em;' +
++        PAD_STYLE +
+         'color:transparent;background:transparent;caret-color:transparent;' +
+-        'border:none;outline:none;overflow:hidden;white-space:nowrap;' +
++        'border:none;outline:none;overflow:hidden;white-space:pre;' +
+         'z-index:10;font-size:16px;padding:0;margin:0;';
+       div.setAttribute('autocomplete', 'off');
+       div.setAttribute('autocorrect', 'off');
+@@ -639,10 +641,16 @@ export class InputHandler {
+       div.setAttribute('inputmode', 'text');
+       div.setAttribute('aria-label', '문서 편집 입력');
+       inputHost.appendChild(div);
++      // [docwork] 스페이스바 길게 누르기로 캐럿을 옮길 수 있게 입력 요소를 안 보이는 글자로 채운다(ios-trackpad.ts).
++      // 이동은 방향키로 바꿔 문서 캐럿에 반영하고, 입력 묶음은 채움을 뺀 값만 본다.
++      this.iosTrackpad = bindIosTrackpad(div, {
++        press: (key) => this.onKeyDown(Object.assign(new KeyboardEvent('keydown', { key }), { iosTrackpad: true })),
++        endBatch: () => { this._iosAnchor = null; this._iosLength = 0; },
++      });
+       // textarea 인터페이스 호환을 위한 프록시
+       Object.defineProperty(div, 'value', {
+-        get() { return div.textContent || ''; },
+-        set(v: string) { div.textContent = v; },
++        get() { return unpadInput(div.textContent || ''); },
++        set: (v: string) => this.iosTrackpad!.setValue(v),
+       });
+       // Return은 keydown에서 막지 않고(onKeyDown 참고) iOS 키보드가 조합을 확정한 뒤 오는 insertParagraph에서 나눈다.
+       div.addEventListener('beforeinput', (e: InputEvent) => {
+@@ -4690,6 +4698,7 @@ export class InputHandler {
+     this.cancelPendingObjectCut?.();
+     this.cancelPendingObjectCut = null;
+     this.touchCleanup?.();
++    this.iosTrackpad?.dispose();
+     this.flushDeferredPaginationIfNeeded('before-dispose', false);
+     if (this.isResizeDragging) {
+       this.cleanupResizeDrag();
+diff --git a/rhwp-studio/src/engine/ios-trackpad.ts b/rhwp-studio/src/engine/ios-trackpad.ts
+new file mode 100644
+index 00000000..7cc9c068
+--- /dev/null
++++ b/rhwp-studio/src/engine/ios-trackpad.ts
+@@ -0,0 +1,137 @@
++export const PAD_COLS = 25;
++export const PAD_ROWS = 4;
++const PAD_CHAR = '\u2002';
++const SIDE = PAD_CHAR.repeat(PAD_COLS);
++const ROW = SIDE + SIDE;
++export const PAD_BEFORE = (ROW + '\n').repeat(PAD_ROWS) + SIDE;
++export const PAD_AFTER = SIDE + ('\n' + ROW).repeat(PAD_ROWS);
++export const PAD_STYLE = `position:fixed;left:0;bottom:0;width:${PAD_COLS * 2 * 8 + 16}px;height:${(PAD_ROWS * 2 + 1) * 20}px;line-height:20px;`;
++export const PAD_IDLE_MS = 700;
++
++export interface PadPos { off: number; row: number; col: number }
++export interface PadMove { key: 'ArrowLeft' | 'ArrowRight' | 'ArrowUp' | 'ArrowDown'; count: number }
++
++export function padInput(value: string): string {
++  return PAD_BEFORE + value + PAD_AFTER;
++}
++
++export function unpadInput(text: string): string {
++  if (text.startsWith(PAD_BEFORE) && text.endsWith(PAD_AFTER) && text.length >= PAD_BEFORE.length + PAD_AFTER.length) {
++    return text.slice(PAD_BEFORE.length, text.length - PAD_AFTER.length);
++  }
++  return text.replace(/[\u2002\n]/g, '');
++}
++
++export function padPosition(text: string, off: number): PadPos {
++  const before = text.slice(0, off);
++  return { off, row: before.split('\n').length - 1, col: off - (before.lastIndexOf('\n') + 1) };
++}
++
++export function padMove(prev: PadPos, next: PadPos): PadMove | null {
++  const diff = next.off - prev.off;
++  if (diff === 0) return null;
++  if (next.row === prev.row || Math.abs(diff) <= PAD_COLS / 2) {
++    return { key: diff < 0 ? 'ArrowLeft' : 'ArrowRight', count: Math.abs(diff) };
++  }
++  const rows = next.row - prev.row;
++  return { key: rows < 0 ? 'ArrowUp' : 'ArrowDown', count: Math.abs(rows) };
++}
++
++export interface IosTrackpadHost {
++  press(key: PadMove['key']): void;
++  endBatch(): void;
++}
++
++export interface IosTrackpad {
++  setValue(value: string): void;
++  settle(): void;
++  dispose(): void;
++}
++
++function caretOffset(div: HTMLElement, sel: Selection): number {
++  const range = div.ownerDocument.createRange();
++  range.selectNodeContents(div);
++  range.setEnd(sel.anchorNode!, sel.anchorOffset);
++  return range.toString().length;
++}
++
++export function bindIosTrackpad(div: HTMLElement, host: IosTrackpadHost): IosTrackpad {
++  const doc = div.ownerDocument;
++  let last: PadPos = { off: 0, row: 0, col: 0 };
++  let lastText = '';
++  let moved = false;
++  let timer: ReturnType<typeof setTimeout> | undefined;
++  const log: Record<string, unknown>[] = [];
++  (doc.defaultView as any).__hwpTrackpadLog = log;
++  const note = (entry: Record<string, unknown>) => {
++    log.push({ t: Math.round(performance.now()), ...entry });
++    if (log.length > 80) log.shift();
++  };
++
++  const place = (off: number) => {
++    const sel = doc.getSelection();
++    const node = div.firstChild;
++    if (!sel || !node || doc.activeElement !== div) return;
++    const range = doc.createRange();
++    range.setStart(node, off);
++    range.collapse(true);
++    sel.removeAllRanges();
++    sel.addRange(range);
++  };
++  const setValue = (value: string) => {
++    clearTimeout(timer);
++    moved = false;
++    const text = padInput(value);
++    div.textContent = text;
++    const off = PAD_BEFORE.length + value.length;
++    place(off);
++    lastText = text;
++    last = padPosition(text, off);
++  };
++  const settle = () => {
++    if (!moved) return;
++    setValue('');
++  };
++  const onSelectionChange = () => {
++    const sel = doc.getSelection();
++    if (doc.activeElement !== div || !sel || !sel.rangeCount || !div.contains(sel.anchorNode)) {
++      note({ skip: doc.activeElement === div ? 'selection-outside' : `focus:${doc.activeElement?.tagName}` });
++      return;
++    }
++    const text = div.textContent ?? '';
++    const pos = padPosition(text, caretOffset(div, sel));
++    const move = sel.isCollapsed && text === lastText ? padMove(last, pos) : null;
++    note({ off: pos.off, row: pos.row, col: pos.col, collapsed: sel.isCollapsed, same: text === lastText, move: move ? `${move.key}×${move.count}` : null });
++    last = pos;
++    lastText = text;
++    if (!move) return;
++    host.endBatch();
++    moved = true;
++    for (let i = 0; i < move.count; i++) host.press(move.key);
++    clearTimeout(timer);
++    timer = setTimeout(settle, PAD_IDLE_MS);
++  };
++  const onFocus = () => {
++    if (!div.firstChild) div.textContent = padInput('');
++    const value = unpadInput(div.textContent ?? '');
++    setValue(value);
++  };
++
++  doc.addEventListener('selectionchange', onSelectionChange);
++  div.addEventListener('focus', onFocus);
++  div.addEventListener('beforeinput', settle, true);
++  div.textContent = padInput('');
++  lastText = div.textContent;
++  last = padPosition(lastText, PAD_BEFORE.length);
++
++  return {
++    setValue,
++    settle,
++    dispose() {
++      clearTimeout(timer);
++      doc.removeEventListener('selectionchange', onSelectionChange);
++      div.removeEventListener('focus', onFocus);
++      div.removeEventListener('beforeinput', settle, true);
++    },
++  };
++}
+diff --git a/rhwp-studio/tests/ios-trackpad.test.ts b/rhwp-studio/tests/ios-trackpad.test.ts
+new file mode 100644
+index 00000000..a18c1367
+--- /dev/null
++++ b/rhwp-studio/tests/ios-trackpad.test.ts
+@@ -0,0 +1,60 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  PAD_AFTER, PAD_BEFORE, PAD_COLS, PAD_ROWS, padInput, padMove, padPosition, unpadInput,
++} from '../src/engine/ios-trackpad.ts';
++
++const center = (value = '') => padPosition(padInput(value), PAD_BEFORE.length + value.length);
++
++test('채움은 입력 묶음에 보이지 않는다', () => {
++  assert.equal(unpadInput(padInput('')), '');
++  assert.equal(unpadInput(padInput('가나 다')), '가나 다');
++  assert.equal(PAD_BEFORE.split('\n').length, PAD_ROWS + 1);
++  assert.equal(PAD_AFTER.split('\n').length, PAD_ROWS + 1);
++});
++
++test('가운데 위치는 가운데 줄 채움 폭 뒤다', () => {
++  assert.deepEqual(center(), { off: PAD_BEFORE.length, row: PAD_ROWS, col: PAD_COLS });
++  assert.equal(center('abc').col, PAD_COLS + 3);
++});
++
++test('같은 줄의 이동은 좌우 방향키 오프셋 차이만큼이다', () => {
++  const from = center('abc');
++  assert.deepEqual(padMove(from, { ...from, off: from.off - 2, col: from.col - 2 }), { key: 'ArrowLeft', count: 2 });
++  assert.deepEqual(padMove(from, { ...from, off: from.off + 3, col: from.col + 3 }), { key: 'ArrowRight', count: 3 });
++  assert.equal(padMove(from, from), null);
++});
++
++test('줄바꿈을 넘는 좌우 이동도 한 칸이다', () => {
++  const text = padInput('');
++  const lineStart = padPosition(text, PAD_BEFORE.length - PAD_COLS); // 가운데 줄 맨 앞
++  const prevEnd = padPosition(text, lineStart.off - 1); // 위 줄 끝
++  assert.equal(prevEnd.row, PAD_ROWS - 1);
++  assert.deepEqual(padMove(lineStart, prevEnd), { key: 'ArrowLeft', count: 1 });
++  assert.deepEqual(padMove(prevEnd, lineStart), { key: 'ArrowRight', count: 1 });
++});
++
++test('줄이 바뀌고 오프셋이 한 줄 폭을 넘으면 위아래 줄 수다', () => {
++  const text = padInput('');
++  const from = center();
++  const up = padPosition(text, from.off - (2 * PAD_COLS + 1));
++  const down2 = padPosition(text, from.off + 2 * (2 * PAD_COLS + 1));
++  assert.deepEqual(padMove(from, up), { key: 'ArrowUp', count: 1 });
++  assert.deepEqual(padMove(from, down2), { key: 'ArrowDown', count: 2 });
++});
++
++test('글자 폭이 0이라 줄 앞·끝에 선 위아래 이동도 줄 수로 읽는다', () => {
++  const text = padInput('');
++  const from = center();
++  const rowStart = (row: number) => padPosition(text, row * (2 * PAD_COLS + 1));
++  const rowEnd = (row: number) => padPosition(text, row * (2 * PAD_COLS + 1) + 2 * PAD_COLS);
++  assert.deepEqual(padMove(from, rowEnd(PAD_ROWS - 1)), { key: 'ArrowUp', count: 1 });
++  assert.deepEqual(padMove(from, rowStart(PAD_ROWS - 1)), { key: 'ArrowUp', count: 1 });
++  assert.deepEqual(padMove(from, rowStart(PAD_ROWS + 1)), { key: 'ArrowDown', count: 1 });
++  assert.deepEqual(padMove(from, rowEnd(PAD_ROWS + 1)), { key: 'ArrowDown', count: 1 });
++});
++
++test('채움이 깨져도 입력 묶음은 채움 없이 나온다', () => {
++  assert.equal(unpadInput(padInput('가나') .slice(1)), '가나');
++  assert.equal(unpadInput(padInput('\u2002ab')), '\u2002ab'); // 구조가 맞으면 입력한 같은 글자는 그대로 둔다
++});

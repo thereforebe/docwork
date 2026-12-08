@@ -1,0 +1,114 @@
+diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
+index 29e4a90b..e5699fd9 100644
+--- a/src/renderer/float_placement.rs
++++ b/src/renderer/float_placement.rs
+@@ -10597,6 +10597,34 @@ pub(crate) fn column_relative_left_aligned_square_outer_margin_left_hu(
+     Some(i32::from(table.outer_margin_left))
+ }
+ 
++/// 글자 없는 호스트에 문단 기준으로 앵커한 **자리차지(TopAndBottom)** 표의 위쪽 바깥여백 (HU).
++/// 한/글 2022는 이 표의 위 테두리를 앵커 문단 위끝 + `outMargin.top` 에 둔다(PDF 실측,
++/// `comp/omtop/rules3.md`: 표 위 테두리가 앞 줄 끝 + 141HU, 첫 칸 글자 dy −1.39pt 해소).
++/// 글자 있는 호스트는 본문 호출부의 `visible_outer_top_px` 가 같은 몫을 싣는다.
++/// 세로 오프셋이 있는 표와 같은 문단에서 앞선 TAC 개체 뒤의 표는 한/글이 이 몫을 싣지 않으므로
++/// (그림 위끝 PDF 대조: W50 +0.6pt, 여백을 실으면 +3.4pt) 열지 않는다.
++pub(crate) fn blank_host_para_topbottom_outer_margin_top_hu(
++    table: &Table,
++    para: &Paragraph,
++    control_index: usize,
++) -> Option<i32> {
++    if table.common.treat_as_char
++        || !matches!(table.common.text_wrap, TextWrap::TopAndBottom)
++        || !matches!(table.common.vert_rel_to, VertRelTo::Para)
++        || table.common.vertical_offset != 0
++        || table.outer_margin_top <= 0
++        || crate::renderer::layout::para_has_non_whitespace_text(para)
++        || para
++            .controls
++            .iter()
++            .take(control_index)
++            .any(Control::is_treat_as_char_object)
++    {
++        return None;
++    }
++    Some(i32::from(table.outer_margin_top))
++}
++
+ /// [#7063] 왼쪽 정렬 **자리차지(TopAndBottom)** 표의 왼쪽 바깥여백 (HU).
+ ///
+ /// 위 [`para_relative_left_aligned_outer_margin_left_hu`] 와 같은 규칙이지만 **다른
+@@ -12229,4 +12257,45 @@ mod tests {
+             assert_eq!(got, want, "{wrap:?} {rel:?} {align:?} tac={tac} om={om}");
+         }
+     }
++
++    #[test]
++    fn blank_host_para_topbottom_table_owns_outer_margin_top() {
++        let table = |wrap: TextWrap, tac: bool, voff: u32, om: i16| Table {
++            common: CommonObjAttr {
++                treat_as_char: tac,
++                text_wrap: wrap,
++                vert_rel_to: VertRelTo::Para,
++                vertical_offset: voff,
++                ..Default::default()
++            },
++            outer_margin_top: om,
++            ..Default::default()
++        };
++        let para = |text: &str, controls: Vec<Control>| Paragraph {
++            text: text.to_string(),
++            controls,
++            ..Default::default()
++        };
++        let f = blank_host_para_topbottom_outer_margin_top_hu;
++        let t = table(TextWrap::TopAndBottom, false, 0, 141);
++        let tac = || Control::Table(Box::new(table(TextWrap::TopAndBottom, true, 0, 283)));
++        let blank = para("", vec![]);
++        let tac_after = para("", vec![Control::Table(Box::new(t.clone())), tac()]);
++        let tac_before = para("", vec![tac(), Control::Table(Box::new(t.clone()))]);
++        let text = para("본문", vec![]);
++        #[rustfmt::skip]
++        let cases = [
++            (t.clone(), &blank, 0, Some(141)),
++            (t.clone(), &tac_after, 0, Some(141)),
++            (t.clone(), &tac_before, 1, None),
++            (t.clone(), &text, 0, None),
++            (table(TextWrap::TopAndBottom, false, 1693, 141), &blank, 0, None),
++            (table(TextWrap::TopAndBottom, false, 0, 0), &blank, 0, None),
++            (table(TextWrap::TopAndBottom, true, 0, 141), &blank, 0, None),
++            (table(TextWrap::Square, false, 0, 141), &blank, 0, None),
++        ];
++        for (i, (tbl, host, ci, want)) in cases.iter().enumerate() {
++            assert_eq!(f(tbl, host, *ci), *want, "case {i}");
++        }
++    }
+ }
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index 1aaa8d7c..e910b233 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -14369,7 +14369,23 @@ impl LayoutEngine {
+                         margin_right,
+                         tbl_inline_x,
+                         None,
+-                        Some(para_y_for_table + visible_outer_top_px),
++                        Some(
++                            para_y_for_table
++                                + visible_outer_top_px
++                                + if !ctx.paragraph_float_placements.contains_key(&(para_index, control_index))
++                                    && (table_y_start - para_y_for_table).abs() <= 0.05
++                                    && para_y_for_table > col_area.y + 0.5
++                                {
++                                    crate::renderer::float_placement::blank_host_para_topbottom_outer_margin_top_hu(
++                                        t,
++                                        para,
++                                        control_index,
++                                    )
++                                    .map_or(0.0, |hu| hwpunit_to_px(hu, self.dpi))
++                                } else {
++                                    0.0
++                                },
++                        ),
+                         outer_host_stored_vpos_hu,
+                         allow_para_top_bleed,
+                         false,

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<RESULT><TOTALHITS>2</TOTALHITS><HITS>2</HITS>
+ <HIT><ProjectNumber>9999000001</ProjectNumber><ProjectTitle><Korean>가상 의사과학자 양성 연구</Korean><English>Virtual</English></ProjectTitle>
+  <ProjectYear>2025</ProjectYear><Ministry code="1352000">가상부</Ministry><ResearchAgency><Name>가상대학교</Name></ResearchAgency>
+  <Manager><Name>홍가상</Name></Manager><GovernmentFunds>500000000</GovernmentFunds><TotalFunds>600000000</TotalFunds>
+  <ProjectPeriod><Start>2023</Start><End>2027</End></ProjectPeriod><BudgetProject><Name>가상 인력양성사업</Name></BudgetProject>
+  <Abstract><Teaser>가상 요약입니다.</Teaser></Abstract></HIT>
+ <HIT><ProjectNumber>9999000002</ProjectNumber><ProjectTitle><Korean>가상 연구지원 체계</Korean></ProjectTitle><ProjectYear>2024</ProjectYear>
+  <Ministry><Name>가상부</Name><Code>P99</Code></Ministry><Goal><Teaser>가상 목표.</Teaser></Goal></HIT>
+</RESULT>

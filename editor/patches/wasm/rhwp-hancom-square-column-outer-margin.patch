@@ -1,0 +1,75 @@
+diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
+index 42b215d0..29e4a90b 100644
+--- a/src/renderer/float_placement.rs
++++ b/src/renderer/float_placement.rs
+@@ -10577,6 +10577,20 @@ pub(crate) fn para_relative_left_aligned_outer_margin_left_hu(table: &Table) ->
+     Some(i32::from(table.outer_margin_left))
+ }
+ 
++pub(crate) fn column_relative_left_aligned_square_outer_margin_left_hu(
++    table: &Table,
++) -> Option<i32> {
++    if table.common.treat_as_char
++        || !matches!(table.common.text_wrap, TextWrap::Square)
++        || !matches!(table.common.horz_rel_to, HorzRelTo::Column)
++        || !matches!(table.common.horz_align, HorzAlign::Left | HorzAlign::Inside)
++        || table.outer_margin_left <= 0
++    {
++        return None;
++    }
++    Some(i32::from(table.outer_margin_left))
++}
++
+ /// [#7063] 왼쪽 정렬 **자리차지(TopAndBottom)** 표의 왼쪽 바깥여백 (HU).
+ ///
+ /// 위 [`para_relative_left_aligned_outer_margin_left_hu`] 와 같은 규칙이지만 **다른
+@@ -12177,4 +12191,35 @@ mod tests {
+         let stacked = place(&para, &zero, 290.0, 80000.0);
+         assert!(stacked.is_none_or(|f| !matches!(f.flow, ParagraphFloatFlow::NextLine)));
+     }
++
++    #[test]
++    fn column_square_left_table_owns_outer_margin_box_left() {
++        let table = |wrap: TextWrap, rel: HorzRelTo, align: HorzAlign, tac: bool, om: i16| Table {
++            common: CommonObjAttr {
++                treat_as_char: tac,
++                text_wrap: wrap,
++                horz_rel_to: rel,
++                horz_align: align,
++                ..Default::default()
++            },
++            outer_margin_left: om,
++            ..Default::default()
++        };
++        let f = column_relative_left_aligned_square_outer_margin_left_hu;
++        #[rustfmt::skip]
++        let cases = [
++            (TextWrap::Square, HorzRelTo::Column, HorzAlign::Left, false, 141, Some(141)),
++            (TextWrap::Square, HorzRelTo::Column, HorzAlign::Inside, false, 141, Some(141)),
++            (TextWrap::Square, HorzRelTo::Para, HorzAlign::Left, false, 141, None),
++            (TextWrap::TopAndBottom, HorzRelTo::Column, HorzAlign::Left, false, 141, None),
++            (TextWrap::Square, HorzRelTo::Column, HorzAlign::Center, false, 141, None),
++            (TextWrap::Square, HorzRelTo::Column, HorzAlign::Right, false, 141, None),
++            (TextWrap::Square, HorzRelTo::Column, HorzAlign::Left, true, 141, None),
++            (TextWrap::Square, HorzRelTo::Column, HorzAlign::Left, false, 0, None),
++        ];
++        for (wrap, rel, align, tac, om, want) in cases {
++            let got = f(&table(wrap, rel, align, tac, om));
++            assert_eq!(got, want, "{wrap:?} {rel:?} {align:?} tac={tac} om={om}");
++        }
++    }
+ }
+diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
+index ee8218c3..58102dc4 100644
+--- a/src/renderer/layout/table_layout.rs
++++ b/src/renderer/layout/table_layout.rs
+@@ -7257,6 +7257,9 @@ impl LayoutEngine {
+                     .or_else(|| {
+                         crate::renderer::float_placement::overlay_table_outer_margin_left_hu(table)
+                     })
++                    .or_else(|| {
++                        crate::renderer::float_placement::column_relative_left_aligned_square_outer_margin_left_hu(table)
++                    })
+                     .filter(|_| !topbottom_outer_margin_already_applied)
+                     .map(|hu| hwpunit_to_px(hu, self.dpi))
+                     .unwrap_or(0.0);

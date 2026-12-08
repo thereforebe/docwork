@@ -1,0 +1,4 @@
+{"nzmimeepazxkubdpn":[{"head":[{"list_total_count":25},{"RESULT":{"CODE":"INFO-000","MESSAGE":"정상 처리되었습니다."}}]},{"row":[
+ {"BILL_ID":"PRC_VIRTUAL_1","BILL_NO":"2299001","BILL_NAME":"가상기술 진흥법 일부개정법률안","PROPOSER":"가상의원 등 10인","PROPOSE_DT":"2026-09-01","COMMITTEE":"보건복지위원회","PROC_RESULT":null,"PROC_DT":null,"CMT_PROC_RESULT_CD":null,"LAW_PROC_RESULT_CD":null,"AGE":"22","DETAIL_LINK":"http://likms.assembly.go.kr/bill/billDetail.do?billId=PRC_VIRTUAL_1"},
+ {"BILL_ID":"PRC_VIRTUAL_2","BILL_NO":"2299002","BILL_NAME":"가상 보건의료 기본법안","PROPOSER":"나가상의원 등 12인","PROPOSE_DT":"2026-08-01","COMMITTEE":null,"PROC_RESULT":"원안가결","PROC_DT":"2026-09-30","AGE":"22","DETAIL_LINK":"javascript:alert(1)"}
+]}]}

@@ -1,0 +1,87 @@
+diff --git a/src/document_core/commands/foreign_paste.rs b/src/document_core/commands/foreign_paste.rs
+index eeefe224..92e03f26 100755
+--- a/src/document_core/commands/foreign_paste.rs
++++ b/src/document_core/commands/foreign_paste.rs
+@@ -224,8 +224,14 @@ impl crate::document_core::DocumentCore {
+         }
+ 
+         let last_para_idx = insert_idx - 1;
++        let inline_before_merge = self.document.sections[section_idx].paragraphs[last_para_idx]
++            .controls
++            .iter()
++            .filter(|c| crate::document_core::helpers::is_treat_as_char_object_control(c))
++            .count();
+         let merge_point =
+-            self.document.sections[section_idx].paragraphs[last_para_idx].merge_from(&right_half);
++            self.document.sections[section_idx].paragraphs[last_para_idx].merge_from(&right_half)
++                + inline_before_merge;
+ 
+         for i in para_idx..=last_para_idx {
+             self.reflow_paragraph(section_idx, i);
+diff --git a/src/document_core/queries/cursor_rect.rs b/src/document_core/queries/cursor_rect.rs
+index 3982cd38..0470ff06 100644
+--- a/src/document_core/queries/cursor_rect.rs
++++ b/src/document_core/queries/cursor_rect.rs
+@@ -683,6 +683,15 @@ impl DocumentCore {
+             }
+         }
+ 
++        fn collect_column_bboxes(node: &RenderNode, out: &mut Vec<(f64, f64, f64, f64)>) {
++            if matches!(node.node_type, RenderNodeType::Column(_)) {
++                out.push((node.bbox.x, node.bbox.y, node.bbox.width, node.bbox.height));
++            }
++            for child in &node.children {
++                collect_column_bboxes(child, out);
++            }
++        }
++
+         fn find_inline_flow_cursor_hit(
+             tree: &crate::renderer::render_tree::PageRenderTree,
+             sec: usize,
+@@ -690,6 +699,7 @@ impl DocumentCore {
+             para: &Paragraph,
+             offset: usize,
+             page_index: u32,
++            dpi: f64,
+         ) -> Option<CursorHit> {
+             if !para.controls.iter().any(is_inline_cursor_control) {
+                 return None;
+@@ -709,6 +719,8 @@ impl DocumentCore {
+ 
+             let mut control_bboxes = std::collections::HashMap::new();
+             collect_inline_control_bboxes(&tree.root, sec, para_idx, &mut control_bboxes);
++            let mut columns = Vec::new();
++            collect_column_bboxes(&tree.root, &mut columns);
+             let ctrl_positions = find_logical_control_positions(para);
+             let raw_ctrl_positions = para.control_text_positions();
+             let mut inline_controls = Vec::new();
+@@ -754,10 +766,19 @@ impl DocumentCore {
+                         height: line_metrics.1,
+                     },
+                 );
++                let below_full_width_table = match ctrl {
++                    Control::Table(table) => columns
++                        .iter()
++                        .find(|(cx, cy, cw, ch)| x >= *cx - 1.0 && x <= *cx + *cw && y >= *cy - 1.0 && y <= *cy + *ch)
++                        .filter(|(cx, _, cw, _)| x + w + crate::renderer::hwpunit_to_px(table.outer_margin_right as i32, dpi) >= *cx + *cw - 1.0)
++                        .map(|(cx, _, _, _)| (*cx, y + h + crate::renderer::hwpunit_to_px(table.outer_margin_bottom as i32, dpi))),
++                    _ => None,
++                };
++                let (after_x, after_y) = below_full_width_table.unwrap_or((x + w, line_metrics.0));
+                 stops.entry(pos + 1).or_insert(CursorHit {
+                     page_index,
+-                    x: x + w,
+-                    y: line_metrics.0,
++                    x: after_x,
++                    y: after_y,
+                     height: line_metrics.1,
+                 });
+             }
+@@ -1123,6 +1144,7 @@ impl DocumentCore {
+                             para,
+                             char_offset,
+                             page_num,
++                            self.dpi,
+                         ) {
+                             return Ok(format!(
+                                 "{{\"pageIndex\":{},\"x\":{:.1},\"y\":{:.1},\"height\":{:.1}}}",

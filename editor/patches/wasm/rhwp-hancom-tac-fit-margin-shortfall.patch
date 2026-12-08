@@ -1,0 +1,29 @@
+diff --git a/src/renderer/typeset/controls/tac_fit.rs b/src/renderer/typeset/controls/tac_fit.rs
+index 54d6fb92..ce84ed94 100644
+--- a/src/renderer/typeset/controls/tac_fit.rs
++++ b/src/renderer/typeset/controls/tac_fit.rs
+@@ -121,16 +121,21 @@ pub(super) fn prepare(
+         // 이다(본 문서 TAC 개체 18/18 일치, 2248+283+283=2814). 이 항이 빠져 쪽마다
+         // 566 HU 씩 덜 쌓였고, 소제목 표가 앞 쪽 바닥에 남아 이후 쪽이 통째로 밀렸다.
+         // 소유 줄이 상하 여백까지 담는 경로는 위에서 한 번만 계상한다.
+-        // 그 증거가 없는 저장 줄은 기존 수용 판정의 여백 보충을 유지한다.
++        let tac_line_px = first_line_tac_height
++            .unwrap_or_else(|| fmt.line_heights.iter().copied().fold(0.0f64, f64::max));
+         let tac_outer_margin_px: f64 = para
+             .controls
+             .iter()
+             .filter_map(|ctrl| match ctrl {
+                 Control::Table(t) if flow.is_effective_tac_table(para, t, fmt) => {
+-                    Some(crate::renderer::hwpunit_to_px(
++                    let margins = crate::renderer::hwpunit_to_px(
+                         i32::from(t.common.margin.top) + i32::from(t.common.margin.bottom),
+                         dpi,
+-                    ))
++                    );
++                    Some(
++                        (hwpunit_to_px(t.common.height as i32, dpi) + margins - tac_line_px)
++                            .clamp(0.0, margins),
++                    )
+                 }
+                 _ => None,
+             })

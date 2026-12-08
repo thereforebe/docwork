@@ -1,0 +1,179 @@
+diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
+index 3c5f6d99..920c8154 100644
+--- a/src/document_core/commands/document.rs
++++ b/src/document_core/commands/document.rs
+@@ -714,6 +714,7 @@ impl DocumentCore {
+                         | crate::model::shape::CaptionDirection::Right => caption.width as i32,
+                     };
+                     let width = crate::renderer::hwpunit_to_px(width_hu, dpi);
++                    let all_fresh = caption.paragraphs.iter().all(|p| p.line_segs.is_empty());
+                     for caption_para in &mut caption.paragraphs {
+                         if caption_para.line_segs.is_empty()
+                             && width > 0.0
+@@ -741,6 +742,9 @@ impl DocumentCore {
+                             );
+                         }
+                     }
++                    if all_fresh {
++                        chain_fresh_caption_vpos(&mut caption.paragraphs, styles, dpi);
++                    }
+                     Self::reflow_unstored_caption_paragraphs(
+                         &mut caption.paragraphs,
+                         styles,
+@@ -5016,3 +5020,156 @@ mod set_document_tests {
+         );
+     }
+ }
++
++fn chain_fresh_caption_vpos(
++    paragraphs: &mut [Paragraph],
++    styles: &crate::renderer::style_resolver::ResolvedStyleSet,
++    dpi: f64,
++) {
++    let Some(first) = paragraphs.first_mut() else {
++        return;
++    };
++    let before = styles
++        .para_styles
++        .get(first.para_shape_id as usize)
++        .map(|style| crate::renderer::px_to_hwpunit(style.spacing_before, dpi))
++        .unwrap_or(0);
++    if let Some(origin) = first.line_segs.first().map(|seg| seg.vertical_pos) {
++        for seg in &mut first.line_segs {
++            seg.vertical_pos += before - origin;
++        }
++    }
++    super::text_editing::recalculate_cell_paragraph_vpos(paragraphs, 0, None, styles, dpi, false);
++}
++
++#[cfg(test)]
++mod w77_caption_ladder_tests {
++    use super::*;
++    use crate::model::paragraph::CharShapeRef;
++    use crate::model::shape::Caption;
++    use crate::model::table::Table;
++    use crate::renderer::style_resolver::{ResolvedCharStyle, ResolvedParaStyle, ResolvedStyleSet};
++
++    #[test]
++    fn w77_fresh_caption_lines_follow_stored_ladder() {
++        let hu = |v: i32| crate::renderer::hwpunit_to_px(v, crate::renderer::DEFAULT_DPI);
++        let styles = w77r_styles();
++        let table = Table {
++            caption: Some(Caption {
++                paragraphs: vec![w77r_text_para("가나다라마바사아자차"), w77r_text_para("가나")],
++                ..Default::default()
++            }),
++            ..Default::default()
++        };
++        let mut host = vec![Paragraph {
++            controls: vec![Control::Table(Box::new(table))],
++            ..Default::default()
++        }];
++        if let Control::Table(t) = &mut host[0].controls[0] {
++            t.common.width = 20000;
++        }
++        DocumentCore::reflow_unstored_caption_paragraphs(
++            &mut host,
++            &styles,
++            crate::renderer::DEFAULT_DPI,
++            0,
++        );
++        let Control::Table(t) = &host[0].controls[0] else { unreachable!() };
++        let paras = &t.caption.as_ref().unwrap().paragraphs;
++        let (p0, p1) = (&paras[0].line_segs, &paras[1].line_segs);
++        assert!(!p0.is_empty() && !p1.is_empty(), "캡션 줄이 만들어져야 한다");
++        let before = crate::renderer::px_to_hwpunit(hu(1000), crate::renderer::DEFAULT_DPI);
++        let after = crate::renderer::px_to_hwpunit(hu(300), crate::renderer::DEFAULT_DPI);
++        assert_eq!(p0[0].vertical_pos, before, "첫 줄 vpos = 앞 간격");
++        let last0 = p0.last().unwrap();
++        let expected1 = last0.vertical_pos + last0.line_height + last0.line_spacing + after + before;
++        assert_eq!(p1[0].vertical_pos, expected1, "둘째 문단 첫 줄 = 앞 문단 끝 + 뒤 + 앞 간격");
++    }
++
++    fn w77r_styles() -> ResolvedStyleSet {
++        let hu = |v: i32| crate::renderer::hwpunit_to_px(v, crate::renderer::DEFAULT_DPI);
++        ResolvedStyleSet {
++            char_styles: vec![ResolvedCharStyle { font_size: hu(1000), ..Default::default() }],
++            para_styles: vec![ResolvedParaStyle {
++                spacing_before: hu(1000),
++                spacing_after: hu(300),
++                ..Default::default()
++            }],
++            ..Default::default()
++        }
++    }
++
++    fn w77r_text_para(text: &str) -> Paragraph {
++        Paragraph {
++            text: text.to_string(),
++            char_count: text.chars().count() as u32 + 1,
++            char_offsets: (0..text.chars().count() as u32).collect(),
++            char_shapes: vec![CharShapeRef { start_pos: 0, char_shape_id: 0 }],
++            ..Default::default()
++        }
++    }
++
++    #[test]
++    fn w77_mixed_stored_and_fresh_caption_is_not_chained() {
++        let styles = w77r_styles();
++        let stored = vec![LineSeg {
++            vertical_pos: 500,
++            line_height: 1000,
++            text_height: 1000,
++            baseline_distance: 850,
++            line_spacing: 600,
++            ..Default::default()
++        }];
++        let mut stored_para = w77r_text_para("가나");
++        stored_para.line_segs = stored.clone();
++        let table = Table {
++            caption: Some(Caption {
++                paragraphs: vec![stored_para, w77r_text_para("가나")],
++                ..Default::default()
++            }),
++            ..Default::default()
++        };
++        let mut host = vec![Paragraph {
++            controls: vec![Control::Table(Box::new(table))],
++            ..Default::default()
++        }];
++        if let Control::Table(t) = &mut host[0].controls[0] {
++            t.common.width = 20000;
++        }
++        DocumentCore::reflow_unstored_caption_paragraphs(
++            &mut host,
++            &styles,
++            crate::renderer::DEFAULT_DPI,
++            0,
++        );
++        let Control::Table(t) = &host[0].controls[0] else { unreachable!() };
++        let paras = &t.caption.as_ref().unwrap().paragraphs;
++        assert_eq!(paras[0].line_segs, stored, "저장 문단 줄은 바뀌지 않아야 한다");
++        assert!(!paras[1].line_segs.is_empty(), "새 문단 줄은 만들어져야 한다");
++        assert_eq!(paras[1].line_segs[0].vertical_pos, 0, "섞인 캡션은 잇지 않는다(새 문단 첫 줄 vpos 0)");
++    }
++
++    #[test]
++    fn w77_chain_skipped_middle_paragraph_pins_current_ladder() {
++        let styles = w77r_styles();
++        let seg = LineSeg {
++            vertical_pos: 0,
++            line_height: 1000,
++            line_spacing: 600,
++            ..Default::default()
++        };
++        let mut paras = vec![
++            Paragraph { line_segs: vec![seg.clone()], ..Default::default() },
++            Paragraph::default(),
++            Paragraph { line_segs: vec![seg], ..Default::default() },
++        ];
++        chain_fresh_caption_vpos(&mut paras, &styles, crate::renderer::DEFAULT_DPI);
++        assert_eq!(paras[0].line_segs[0].vertical_pos, 1000, "첫 줄 vpos = 앞 간격");
++        assert!(paras[1].line_segs.is_empty(), "가운데 문단은 줄 없이 남는다");
++        assert_eq!(
++            paras[2].line_segs[0].vertical_pos,
++            5200,
++            "줄 없는 가운데 문단은 간격만 두 번 받고 높이는 받지 않는다(지금 동작)"
++        );
++    }
++}

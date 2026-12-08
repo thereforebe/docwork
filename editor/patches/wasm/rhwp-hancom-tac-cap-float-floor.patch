@@ -1,0 +1,94 @@
+diff --git a/src/renderer/typeset/controls.rs b/src/renderer/typeset/controls.rs
+index 45906d84..36901c3e 100644
+--- a/src/renderer/typeset/controls.rs
++++ b/src/renderer/typeset/controls.rs
+@@ -491,7 +491,11 @@ pub(super) fn reconcile_tac_height(
+ 
+     let capped_bottom =
+         tac_reconcile::capped_bottom(para_idx, snapped_base, cap, st.tac_height_page());
+-    st.commit_tac_capped_bottom(capped_bottom);
++    let has_non_tac_table = para
++        .controls
++        .iter()
++        .any(|c| matches!(c, Control::Table(t) if !t.common.treat_as_char));
++    st.commit_tac_capped_bottom(para_idx, has_non_tac_table, capped_bottom);
+ }
+ 
+ /// 표 문단의 비표 개체 배치 순서만 조정한다. 뒤쪽 문단 높이 보정은 호출자에 남는다.
+diff --git a/src/renderer/typeset/state.rs b/src/renderer/typeset/state.rs
+index 643ad8c3..04977c77 100644
+--- a/src/renderer/typeset/state.rs
++++ b/src/renderer/typeset/state.rs
+@@ -559,7 +559,21 @@ impl TypesetState {
+         self.data.vpos_ladder_dirty = true;
+     }
+ 
+-    pub(super) fn commit_tac_capped_bottom(&mut self, capped_bottom: f64) {
++    pub(super) fn commit_tac_capped_bottom(
++        &mut self,
++        para_idx: usize,
++        has_non_tac_table: bool,
++        capped_bottom: f64,
++    ) {
++        let floor = if has_non_tac_table
++            && self.data.vpos_ladder_dirty
++            && self.data.vpos_page_base.is_none()
++        {
++            self.data.stored_paragraph_flow_ends.get(&para_idx).copied()
++        } else {
++            None
++        };
++        let capped_bottom = floor.map_or(capped_bottom, |f| capped_bottom.max(f));
+         if self.data.current_height > capped_bottom {
+             self.data.current_height = capped_bottom;
+         }
+@@ -1669,3 +1683,49 @@ impl<T> std::ops::DerefMut for Revised<T> {
+         &mut self.value
+     }
+ }
++
++#[cfg(test)]
++mod tac_cap_flow_floor_tests {
++    use super::TypesetState;
++    use crate::model::page::{ColumnDef, PageDef};
++    use crate::renderer::page_layout::PageLayoutInfo;
++    use crate::renderer::DEFAULT_DPI;
++
++    fn capped_height(
++        has_non_tac_table: bool,
++        ladder_dirty: bool,
++        page_base: Option<i32>,
++        flow_end: Option<f64>,
++    ) -> f64 {
++        let page = PageDef {
++            width: 59528,
++            height: 84188,
++            ..Default::default()
++        };
++        let layout = PageLayoutInfo::from_page_def(&page, &ColumnDef::default(), DEFAULT_DPI);
++        let mut state = TypesetState::new(layout, 1, 0, 0.0, 0.0, Default::default());
++        state.data.current_height = 200.0;
++        state.data.vpos_ladder_dirty = ladder_dirty;
++        state.data.vpos_page_base = page_base;
++        if let Some(end) = flow_end {
++            state.data.stored_paragraph_flow_ends.insert(3, end);
++        }
++        state.commit_tac_capped_bottom(3, has_non_tac_table, 120.0);
++        state.current_height
++    }
++
++    #[test]
++    fn tac_cap_keeps_non_tac_float_flow_in_reflow() {
++        assert_eq!(capped_height(true, true, None, Some(180.0)), 180.0);
++        assert_eq!(capped_height(true, true, None, Some(100.0)), 120.0);
++        assert_eq!(capped_height(true, true, None, Some(250.0)), 200.0);
++    }
++
++    #[test]
++    fn tac_cap_ignores_flow_end_unless_all_conditions_hold() {
++        assert_eq!(capped_height(false, true, None, Some(180.0)), 120.0);
++        assert_eq!(capped_height(true, false, None, Some(180.0)), 120.0);
++        assert_eq!(capped_height(true, true, Some(0), Some(180.0)), 120.0);
++        assert_eq!(capped_height(true, true, None, None), 120.0);
++    }
++}

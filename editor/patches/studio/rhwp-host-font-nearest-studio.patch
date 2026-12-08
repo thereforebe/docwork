@@ -1,0 +1,73 @@
+diff --git a/rhwp-studio/src/core/local-fonts.ts b/rhwp-studio/src/core/local-fonts.ts
+index 9f904585..97450827 100644
+--- a/rhwp-studio/src/core/local-fonts.ts
++++ b/rhwp-studio/src/core/local-fonts.ts
+@@ -1358,10 +1358,26 @@ export function resolveRendererLocalFont(name: string, style?: LocalFontStyleReq
+   if (styled.length) return styled.length === 1 ? styled[0] : null;
+   // Document styles expose an italic flag, while host catalogs can distinguish
+   // italic from oblique. Prefer the exact slant, then its inclined counterpart.
+-  if (style.slant === 'normal') return null;
+-  const alternate = candidates.filter(record => record.hostReference?.face.weight === style.weight
+-    && record.hostReference?.face.slant === (style.slant === 'italic' ? 'oblique' : 'italic'));
+-  return alternate.length === 1 ? alternate[0] : null;
++  if (style.slant !== 'normal') {
++    const alternate = candidates.filter(record => record.hostReference?.face.weight === style.weight
++      && record.hostReference?.face.slant === (style.slant === 'italic' ? 'oblique' : 'italic'));
++    if (alternate.length) return alternate.length === 1 ? alternate[0] : null;
++  }
++  return nearestHostFace(candidates, style);
++}
++
++function nearestHostFace(candidates: LocalFontRecord[], style: LocalFontStyleRequest): LocalFontRecord | null {
++  const score = (record: LocalFontRecord) => {
++    const face = record.hostReference?.face;
++    if (!face) return Infinity;
++    const weight = face.weight ?? 400;
++    const wrongSide = style.weight < 600 ? weight > style.weight : weight < style.weight;
++    return (((face.slant ?? 'normal') !== 'normal') === (style.slant !== 'normal') ? 0 : 10_000)
++      + Math.abs(weight - style.weight) * 2 + (wrongSide ? 1 : 0);
++  };
++  const best = Math.min(...candidates.map(score));
++  const nearest = candidates.filter(record => score(record) === best);
++  return best !== Infinity && nearest.length === 1 ? nearest[0] : null;
+ }
+ 
+ /** 같은 family/style의 분할 프로그램을 호스트가 열거한 순서대로 반환한다.
+diff --git a/rhwp-studio/tests/host-font-provider.test.ts b/rhwp-studio/tests/host-font-provider.test.ts
+index d6cd7879..c333b061 100644
+--- a/rhwp-studio/tests/host-font-provider.test.ts
++++ b/rhwp-studio/tests/host-font-provider.test.ts
+@@ -292,6 +292,33 @@ test('Regular fullName equal to family does not intercept a family Bold request'
+   } finally { await setHostFontProvider(null); }
+ });
+ 
++test('runs without an exact face use the nearest host face instead of the default font', async () => {
++  const f = fixture();
++  const [regular, bold] = f.snapshot().faces;
++  const boldItalic = { ...bold, id: 'bold-italic', fullName: 'Host Only Bold Italic',
++    postscriptName: 'HostOnly-BoldItalic', style: 'Bold Italic', slant: 'italic' as const };
++  const light = { ...regular, id: 'light', fullName: 'Host Only Light', postscriptName: 'HostOnly-Light', style: 'Light', weight: 300 };
++  const face = (style: { weight: number; slant: 'normal' | 'italic' }) =>
++    resolveRendererLocalFont('Host Only', style)?.hostReference?.face.id;
++  f.provider.getSnapshot = async () => ({ revision: 'regular-only', faces: [regular] });
++  try {
++    await setHostFontProvider(f.provider);
++    assert.equal(face({ weight: 700, slant: 'normal' }), 'regular', 'bold is synthesized from Regular');
++    assert.equal(face({ weight: 700, slant: 'italic' }), 'regular');
++    f.provider.getSnapshot = async () => ({ revision: 'bold-only', faces: [bold, boldItalic] });
++    f.change(); await prepareHostFontCatalog();
++    assert.equal(face({ weight: 400, slant: 'normal' }), 'bold', 'a Bold-only family still draws itself');
++    assert.equal(face({ weight: 400, slant: 'italic' }), 'bold-italic');
++    f.provider.getSnapshot = async () => ({ revision: 'light-bold', faces: [light, bold] });
++    f.change(); await prepareHostFontCatalog();
++    assert.equal(face({ weight: 400, slant: 'normal' }), 'light');
++    assert.equal(face({ weight: 700, slant: 'italic' }), 'bold');
++    f.provider.getSnapshot = async () => ({ revision: 'tie', faces: [regular, { ...regular, id: 'twin' }] });
++    f.change(); await prepareHostFontCatalog();
++    assert.equal(face({ weight: 700, slant: 'normal' }), undefined, 'ambiguous nearest faces stay unresolved');
++  } finally { await setHostFontProvider(null); }
++});
++
+ test('italic runs can select an unambiguous oblique face when no italic face exists', async () => {
+   const f = fixture();
+   const regular = f.snapshot().faces[0];

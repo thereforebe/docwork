@@ -1,0 +1,74 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { writeOpenedFile } = require('../host-save');
+
+test('Finder로 연 파일에 저장 바이트를 바꿔 넣고 임시 파일을 남기지 않는다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opened-file-'));
+  const target = path.join(dir, 'a.hwpx');
+  fs.writeFileSync(target, 'old');
+  assert.strictEqual(await writeOpenedFile(target, new Uint8Array([1, 2, 3])), true);
+  assert.deepStrictEqual([...fs.readFileSync(target)], [1, 2, 3]);
+  assert.deepStrictEqual(fs.readdirSync(dir), ['a.hwpx']);
+});
+
+test('연 파일이 없거나 빈 바이트면 쓰지 않는다', async () => {
+  assert.strictEqual(await writeOpenedFile(undefined, new Uint8Array([1])), false);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opened-file-'));
+  const target = path.join(dir, 'a.hwpx');
+  fs.writeFileSync(target, 'old');
+  assert.strictEqual(await writeOpenedFile(target, new Uint8Array()), false);
+  assert.strictEqual(fs.readFileSync(target, 'utf8'), 'old');
+});
+
+test('쓰기에 실패하면 원본과 폴더를 그대로 두고 오류를 낸다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opened-file-'));
+  const target = path.join(dir, 'a.hwpx');
+  fs.writeFileSync(target, 'old');
+  fs.chmodSync(dir, 0o500); // 폴더에 쓸 수 없어 임시 파일을 못 만든다
+  try {
+    await assert.rejects(writeOpenedFile(target, new Uint8Array([1])));
+  } finally { fs.chmodSync(dir, 0o700); }
+  assert.deepStrictEqual(fs.readdirSync(dir), ['a.hwpx']);
+  assert.strictEqual(fs.readFileSync(target, 'utf8'), 'old');
+});
+
+test('원본 권한을 유지하고 링크로 열었으면 실제 파일을 바꾼다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opened-file-'));
+  const real = path.join(dir, 'real.hwpx');
+  const link = path.join(dir, 'link.hwpx');
+  fs.writeFileSync(real, 'old');
+  fs.chmodSync(real, 0o600);
+  fs.symlinkSync(real, link);
+  assert.strictEqual(await writeOpenedFile(link, new Uint8Array([7])), true);
+  assert.ok(fs.lstatSync(link).isSymbolicLink(), '링크는 그대로');
+  assert.deepStrictEqual([...fs.readFileSync(real)], [7]);
+  assert.strictEqual(fs.statSync(real).mode & 0o777, 0o600);
+});
+
+test('이름이 한도(APFS 255자)에 가까운 파일에도 저장한다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opened-file-'));
+  const name = '가'.repeat(245) + '.hwpx'; // 250자
+  const target = path.join(dir, name);
+  fs.writeFileSync(target, 'old');
+  assert.strictEqual(await writeOpenedFile(target, new Uint8Array([1, 2, 3])), true);
+  assert.deepStrictEqual([...fs.readFileSync(target)], [1, 2, 3]);
+  assert.deepStrictEqual(fs.readdirSync(dir), [name]);
+});
+
+test('Finder 태그 같은 확장 속성과 읽기 전용 권한을 저장 뒤에도 유지한다', { skip: process.platform !== 'darwin' }, async () => {
+  const { execFileSync } = require('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opened-file-'));
+  const target = path.join(dir, 'a.hwpx');
+  fs.writeFileSync(target, 'old-and-longer-than-new');
+  execFileSync('xattr', ['-w', 'com.example.tag', 'kept', target]);
+  fs.chmodSync(target, 0o400);
+  assert.strictEqual(await writeOpenedFile(target, new Uint8Array([1, 2, 3])), true);
+  assert.deepStrictEqual([...fs.readFileSync(target)], [1, 2, 3]);
+  assert.strictEqual(execFileSync('xattr', ['-p', 'com.example.tag', target], { encoding: 'utf8' }).trim(), 'kept');
+  assert.strictEqual(fs.statSync(target).mode & 0o777, 0o400);
+  assert.deepStrictEqual(fs.readdirSync(dir), ['a.hwpx']);
+});

@@ -1,0 +1,108 @@
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+index 7f5a756a..ba1f6cab 100755
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -2058,6 +2058,8 @@ struct FillCursor {
+     word_gap_natural_hwp: Option<i32>,
+     /// 물리 프레임의 폭이 확정되면 추정 메트릭의 초과 허용을 얹지 않는다.
+     allow_metric_tolerance: bool,
++    /// [docwork] 허용 오차가 꺼진 채움에서도 문단 끝·강제 줄바꿈 바로 앞 글자 토큰에는 허용 오차를 준다.
++    terminal_tolerance: bool,
+     /// 등간격 탭 격자가 속한 단/셀 좌표계의 현재 줄 원점.
+     tab_grid_origin_px: Option<f64>,
+     finished: bool,
+@@ -2082,6 +2084,7 @@ impl FillCursor {
+             fs_at_last_break: 0.0,
+             word_gap_natural_hwp: None,
+             allow_metric_tolerance: true,
++            terminal_tolerance: false,
+             tab_grid_origin_px: None,
+             finished: false,
+             emitted_any: false,
+@@ -2821,6 +2824,25 @@ fn fill_one_interval(
+                     effective_width,
+                     new_word_natural,
+                 );
++                // [docwork] 문단 끝·강제 줄바꿈 바로 앞 글자는 허용 오차가 꺼진 프레임 채움에서도 허용 오차로 잰다.
++                // 허용 오차가 하한에 묶이는 좁은 상자(폭 11,400 HU 미만)에서는 주지 않는다: 요청 Q 문단 끝 문턱
++                // 2,908 HU는 정확하다(`docwork_q_line_fit_section_head_paragraph`, rtol B2 → B3).
++                // shortcut: 실측은 줄 끝 토큰(문단 끝·lineBreak)과 상자 양 끝(2.9k, 43.5k~46.6k HU)뿐이다. '\n'에 섞인
++                // 단 나눔(columnBreak)과 그 사이 폭은 779문서 A/B만 근거다. 줄 가운데 토큰은 여전히 0이다.
++                // 칸 안 낱말 중간 문턱이나 중간 폭 상자를 가르는 한/글 요청이 나오면 바꾼다.
++                let token_fits = token_fits
++                    || (cursor.terminal_tolerance
++                        && !allow_metric_tolerance
++                        && matches!(text_chars.get(*end_idx), None | Some('\n'))
++                        && effective_width / LINE_BREAK_TOLERANCE_WIDTH_PER_HWP >= LINE_BREAK_TOLERANCE_MIN_HWP
++                        && text_token_fits_in_line_with_tolerance_hwp(
++                            cursor.lw,
++                            w_hwp_fit.with_pair_adjustment(pair_adjustment_hwp),
++                            cursor.line_space_savings,
++                            effective_width,
++                            new_word_natural,
++                            line_break_tolerance_hwp(effective_width),
++                        ));
+ 
+                 // 단일 문자 CJK/한글 토큰의 줄바꿈 가능 지점 처리
+                 // 이 글자를 포함한 후 break point 갱신 (end_idx 사용)
+@@ -5104,6 +5126,7 @@ fn try_layout_paragraph_in_frame_impl<S: Storage>(
+     // 확정된 물리 구간은 원본 격자 폭 자체가 경계다. 추정 여유를 더하면
+     // 4 HU 격자로 내린 칸에도 26 HU 초과 글자가 들어가 격자 계약이 무효화된다.
+     cursor.allow_metric_tolerance = false;
++    cursor.terminal_tolerance = crate::renderer::para_has_no_stored_line_segs(para);
+ 
+     let result = (|| {
+         while !cursor.finished {
+@@ -5237,6 +5260,7 @@ fn try_layout_paragraph_in_frame_impl<S: Storage>(
+                             cursor.is_first_line,
+                         );
+                         replay.allow_metric_tolerance = false;
++                        replay.terminal_tolerance = crate::renderer::para_has_no_stored_line_segs(para);
+                         replay.tab_grid_origin_px = Some(tab_grid_origin_px);
+                         let filled = fill_one_interval(
+                             terminal_tokens,
+@@ -7491,6 +7515,44 @@ fn compute_line_spacing_hwp(
+ mod fill_cursor_tests {
+     use super::*;
+ 
++    #[test]
++    fn terminal_tolerance_keeps_overflowing_glyph_before_line_end_only() {
++        let text = |n: usize| BreakToken::Text {
++            start_idx: n,
++            end_idx: n + 1,
++            base_width: if n == 0 { 600.0 } else { 1220.0 / 75.0 },
++            width: if n == 0 { 600.0 } else { 1220.0 / 75.0 },
++            max_font_size: 12.0,
++            base_char_widths: vec![if n == 0 { 600.0 } else { 1220.0 / 75.0 }],
++            char_widths: vec![if n == 0 { 600.0 } else { 1220.0 / 75.0 }],
++        };
++        let first_line_end_in = |box_px: f64, chars: &str, tokens: Vec<BreakToken>, terminal: bool| {
++            let text_chars = chars.chars().collect::<Vec<_>>();
++            let mut cursor = FillCursor::new(0, true);
++            cursor.allow_metric_tolerance = false;
++            cursor.terminal_tolerance = terminal;
++            fill_one_interval(&tokens, &text_chars, box_px, 0.0, TabFill::default_only(40.0), 1, 0, &[], &mut cursor, None)
++                .expect("첫 줄")
++                .line
++                .end_idx
++        };
++        let first_line_end = |chars: &str, tokens: Vec<BreakToken>, terminal: bool| first_line_end_in(616.0, chars, tokens, terminal);
++        let before_break = || vec![text(0), text(1), BreakToken::LineBreak { idx: 2 }, text(3)];
++        assert!(first_line_end("가나\n다", before_break(), true) >= 2, "강제 줄바꿈 앞 글자는 남는다");
++        assert_eq!(first_line_end("가나\n다", before_break(), false), 1, "끄면 종전대로 꺾는다");
++        assert_eq!(first_line_end("가나다", vec![text(0), text(1), text(2)], true), 1, "낱말 안 글자는 꺾는다");
++        assert_eq!(first_line_end("가나", vec![text(0), text(1)], true), 2, "문단 끝 글자는 남는다");
++        let narrow = |n: usize| {
++            let w = if n == 0 { 1800.0 / 75.0 } else { 1220.0 / 75.0 };
++            BreakToken::Text { start_idx: n, end_idx: n + 1, base_width: w, width: w, max_font_size: 12.0, base_char_widths: vec![w], char_widths: vec![w] }
++        };
++        assert_eq!(first_line_end_in(40.0, "가나", vec![narrow(0), narrow(1)], true), 1, "좁은 상자는 정확한 문턱");
++        let mut para = Paragraph::default();
++        assert!(crate::renderer::para_has_no_stored_line_segs(&para));
++        para.line_segs.push(LineSeg::default());
++        assert!(!crate::renderer::para_has_no_stored_line_segs(&para));
++    }
++
+     fn collect_one_interval_at_a_time(
+         tokens: &[BreakToken],
+         text_chars: &[char],

@@ -1,0 +1,12 @@
+diff --git a/src/renderer/font_metrics_data.rs b/src/renderer/font_metrics_data.rs
+index 10482b40..3d85616f 100644
+--- a/src/renderer/font_metrics_data.rs
++++ b/src/renderer/font_metrics_data.rs
+@@ -224,6 +224,7 @@ pub(crate) fn verified_missing_glyph_supplier(
+         // 10645 운영지침의 독립 한컴2022 Print는 바탕 사이의 `․`만 Haansoft Batang
+         // CID 글꼴로 출력한다. U+2027과 다른 weight/style은 확인하지 않아 바꾸지 않는다.
+         ("Batang", 1024, false, false, '\u{2024}') => Some("Haansoft Batang"),
++        ("Batang" | "BatangChe", 1024, false, false, '\u{2027}') => Some("Haansoft Batang"),
+         // 법원 서식 Print의 Haansoft Dotum CID 3과 HDOTUM hmtx의 대응.
+         ("Gulim", 1024, false, false, '\u{2024}' | '\u{2027}') => Some("Haansoft Dotum"),
+         // [#8619] gulim.ttc(SHA 05a38ff2…ee12)의 Dotum cmap에도 U+2024가 없다.

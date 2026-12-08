@@ -1,0 +1,188 @@
+diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
+index 5bc42855..fcb5df36 100644
+--- a/src/renderer/float_placement.rs
++++ b/src/renderer/float_placement.rs
+@@ -7405,19 +7405,90 @@ impl ParagraphFloatPlacement {
+         text_origin: f64,
+         lines: &[ParagraphHostLine],
+         table_height: f64,
++        line_advance: f64,
++        page_bottom: f64,
+         dpi: f64,
+     ) -> Option<Self> {
+         let text_len = para.text.chars().count();
+         if text_len == 0
+             || !para.text.chars().all(|ch| matches!(ch, ' ' | '\t'))
+-            || !para.line_segs.is_empty()
+             || para.char_offsets.len() != text_len
+             || !matches!(para.controls.as_slice(), [Control::Table(_)])
+         {
+             return None;
+         }
++        let synthetic_only = para
++            .line_segs
++            .iter()
++            .all(|line| line.tag & crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0);
++        if !synthetic_only {
++            return None;
++        }
+         let char_pos = *para.control_text_positions().get(control_index)?;
+-        Self::from_computed_host_at(char_pos, para, table, text_origin, lines, table_height, dpi)
++        para.line_segs
++            .is_empty()
++            .then(|| {
++                Self::from_computed_host_at(
++                    char_pos, para, table, text_origin, lines, table_height, dpi,
++                )
++            })
++            .flatten()
++            .or_else(|| {
++                Self::whitespace_host_next_line(
++                    para, table, text_origin, lines, table_height, line_advance, page_bottom, dpi,
++                )
++            })
++    }
++
++    fn whitespace_host_next_line(
++        para: &Paragraph,
++        table: &Table,
++        text_origin: f64,
++        lines: &[ParagraphHostLine],
++        table_height: f64,
++        line_advance: f64,
++        page_bottom: f64,
++        dpi: f64,
++    ) -> Option<Self> {
++        let [line] = lines else {
++            return None;
++        };
++        let offset = signed_hwpunit(table.common.vertical_offset);
++        if !dpi.is_finite()
++            || dpi <= 0.0
++            || !table_height.is_finite()
++            || !line_advance.is_finite()
++            || line_advance <= 0.0
++            || offset <= 0
++            || line.char_start != 0
++            || line.top != 0.0
++            || !is_para_topbottom_float(&table.common)
++            || !matches!(table.common.vert_align, VertAlign::Top)
++            || !table.common.flow_with_text
++            || table.caption.is_some()
++            || !matches!(para.controls.as_slice(), [Control::Table(_)])
++            || line.top + line.height <= hwpunit_to_px(offset, dpi)
++        {
++            return None;
++        }
++        let table_top = text_origin
++            + hwpunit_to_px(offset, dpi)
++            + hwpunit_to_px(table.outer_margin_top as i32, dpi);
++        let host_origin =
++            table_top + table_height + hwpunit_to_px(table.outer_margin_bottom as i32, dpi);
++        let successor = host_origin + line_advance;
++        if successor > page_bottom {
++            return None;
++        }
++        Some(Self {
++            flow: ParagraphFloatFlow::NextLine,
++            anchor_y: text_origin,
++            stored_host_origin: Some(host_origin),
++            stored_successor_line_origin: Some(successor),
++            table_left: None,
++            table_top,
++            occupied_bottom: successor,
++        })
+     }
+ 
+     fn from_computed_host_at(
+@@ -11962,4 +12033,77 @@ mod tests {
+             Some(&next),
+         ));
+     }
++
++    #[test]
++    fn whitespace_host_next_line_matches_stored_host_line() {
++        let table = Table {
++            common: CommonObjAttr {
++                vertical_offset: 289,
++                vert_align: VertAlign::Top,
++                flow_with_text: true,
++                ..base_common()
++            },
++            outer_margin_top: 141,
++            outer_margin_bottom: 141,
++            ..Default::default()
++        };
++        let mut para = Paragraph {
++            text: " ".into(),
++            char_offsets: vec![8],
++            controls: vec![Control::Table(Box::new(table.clone()))],
++            ..Default::default()
++        };
++        let line = |height: f64| ParagraphHostLine {
++            char_start: 0,
++            top: 0.0,
++            height,
++        };
++        let place = |para: &Paragraph, table: &Table, height: f64, page_bottom: f64| {
++            ParagraphFloatPlacement::from_computed_whitespace_host(
++                para,
++                table,
++                0,
++                61435.0,
++                &[line(height)],
++                6252.0,
++                1000.0,
++                page_bottom,
++                7200.0,
++            )
++        };
++
++        let frame = place(&para, &table, 290.0, 80000.0).expect("줄이 오프셋 밖이면 다음 줄 계획");
++        assert!(matches!(frame.flow, ParagraphFloatFlow::NextLine));
++        assert_eq!(frame.anchor_y, 61435.0);
++        assert_eq!(frame.table_top, 61865.0);
++        assert_eq!(frame.stored_host_origin, Some(68258.0));
++        assert_eq!(frame.stored_successor_line_origin, Some(69258.0));
++        assert_eq!(frame.occupied_bottom, 69258.0);
++        assert_eq!(frame.table_left, None);
++
++        let inside = place(&para, &table, 289.0, 80000.0);
++        assert!(inside.is_none_or(|f| !matches!(f.flow, ParagraphFloatFlow::NextLine)));
++
++        assert!(place(&para, &table, 290.0, 69258.0).is_some());
++        assert!(place(&para, &table, 290.0, 69257.0).is_none());
++
++        para.line_segs = vec![LineSeg {
++            line_height: 290,
++            tag: LineSeg::TAG_IMPLEMENTATION_PROPERTY,
++            ..Default::default()
++        }];
++        assert_eq!(
++            place(&para, &table, 290.0, 80000.0).and_then(|f| f.stored_host_origin),
++            Some(68258.0)
++        );
++
++        para.line_segs[0].tag = 0;
++        assert!(place(&para, &table, 290.0, 80000.0).is_none());
++        para.line_segs.clear();
++
++        let mut zero = table.clone();
++        zero.common.vertical_offset = 0;
++        let stacked = place(&para, &zero, 290.0, 80000.0);
++        assert!(stacked.is_none_or(|f| !matches!(f.flow, ParagraphFloatFlow::NextLine)));
++    }
+ }
+diff --git a/src/renderer/typeset/table/block/entry.rs b/src/renderer/typeset/table/block/entry.rs
+index 151b01b8..b22a65a6 100644
+--- a/src/renderer/typeset/table/block/entry.rs
++++ b/src/renderer/typeset/table/block/entry.rs
+@@ -2541,6 +2541,8 @@ impl TypesetEngine {
+                 text_origin,
+                 lines,
+                 ft.effective_height,
++                fmt.line_advances_sum(0..1),
++                available,
+                 self.dpi,
+             )
+         });

@@ -1,0 +1,23 @@
+diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
+index c249fd83..0799eccd 100755
+--- a/src/renderer/typeset.rs
++++ b/src/renderer/typeset.rs
+@@ -4521,13 +4521,17 @@ impl TypesetEngine {
+                 .map(|s| s.vertical_pos)
+                 .unwrap_or(-1)
+                 == 0;
+         let seg_reset = tac_seg_idx > 0
+             && para
+                 .line_segs
+                 .get(tac_seg_idx)
+                 .filter(|s| !is_synthetic_line_seg(s))
+                 .map(|s| s.vertical_pos)
+-                == Some(0);
++                == Some(0)
++            && para
++                .line_segs
++                .get(tac_seg_idx - 1)
++                .is_some_and(|s| s.vertical_pos > 0);
+         let intra_para_reset = ctrl_reset || seg_reset;
+         if intra_para_reset && !st.current_items.is_empty() {
+             st.advance_column_or_new_page();

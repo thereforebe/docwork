@@ -1,0 +1,1211 @@
+diff --git a/rhwp-shared/forms/action-runtime.js b/rhwp-shared/forms/action-runtime.js
+new file mode 100644
+index 00000000..78956714
+--- /dev/null
++++ b/rhwp-shared/forms/action-runtime.js
+@@ -0,0 +1,526 @@
++"use strict";
++Object.defineProperty(exports, "__esModule", { value: true });
++exports.evaluateFormAction = evaluateFormAction;
++const bad = (message = '지원하지 않는 script 문법 또는 기능입니다.') => { throw new Error(`FORM_ACTION_SCRIPT: ${message}`); };
++const MAX_STEPS = 20_000, MAX_TEXT = 65_536;
++const forbidden = new Set(['__proto__', 'prototype', 'constructor', 'caller', 'callee', 'arguments']);
++function tokens(source) {
++    if (source.length > 1_048_576)
++        bad('script 크기 한도를 초과했습니다.');
++    const out = [];
++    const pattern = /\s+|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[$_\p{ID_Start}][$_\u200c\u200d\p{ID_Continue}]*|===|!==|==|!=|<=|>=|&&|\|\||\+\+|--|\+=|-=|[{}()[\].,;:+*\/<>!=?%-]/uy;
++    let offset = 0;
++    while (offset < source.length) {
++        pattern.lastIndex = offset;
++        const match = pattern.exec(source);
++        if (!match)
++            bad();
++        const text = match[0];
++        offset = pattern.lastIndex;
++        if (/^\s|^\/\//.test(text) || text.startsWith('/*'))
++            continue;
++        let literal;
++        if (/^["']/.test(text)) {
++            const quote = text[0];
++            let result = '';
++            for (let i = 1; i < text.length - 1; i++) {
++                const c = text[i];
++                if (c !== '\\') {
++                    result += c;
++                    continue;
++                }
++                const next = text[++i];
++                if (next === 'u') {
++                    const hex = text.slice(i + 1, i + 5);
++                    if (!/^[\da-f]{4}$/i.test(hex))
++                        bad();
++                    result += String.fromCharCode(parseInt(hex, 16));
++                    i += 4;
++                }
++                else if (next === quote || next === '\\' || next === '/')
++                    result += next;
++                else if (next === 'n')
++                    result += '\n';
++                else if (next === 'r')
++                    result += '\r';
++                else if (next === 't')
++                    result += '\t';
++                else
++                    bad();
++            }
++            literal = result;
++        }
++        else if (/^[\d.]/.test(text) && text !== '.')
++            literal = Number(text);
++        else if (text === 'true' || text === 'false')
++            literal = text === 'true';
++        else if (text === 'null' || text === 'undefined')
++            literal = null;
++        if (forbidden.has(text))
++            bad();
++        out.push({ v: text, ...(literal !== undefined ? { literal } : {}) });
++        if (out.length > 20_000)
++            bad('token 한도를 초과했습니다.');
++    }
++    out.push({ v: '<end>' });
++    return out;
++}
++class Parser {
++    at = 0;
++    depth = 0;
++    functions = new Map();
++    list;
++    constructor(list) { this.list = list; }
++    peek(v) { return v === undefined ? this.list[this.at]?.v ?? '<end>' : this.list[this.at]?.v === v; }
++    take(v) {
++        const token = this.list[this.at++];
++        if (!token || (v !== undefined && token.v !== v))
++            bad();
++        return token;
++    }
++    name() { const name = this.take().v; if (!/^[$_\p{ID_Start}][$_\u200c\u200d\p{ID_Continue}]*$/u.test(name))
++        bad(); return name; }
++    program() { const list = []; while (!this.peek('<end>'))
++        list.push(this.statement()); return { k: 'block', list }; }
++    statement() {
++        if (++this.depth > 64)
++            bad('중첩 한도를 초과했습니다.');
++        try {
++            if (this.peek('{')) {
++                this.take();
++                const list = [];
++                while (!this.peek('}')) {
++                    if (this.peek('<end>'))
++                        bad();
++                    list.push(this.statement());
++                }
++                this.take('}');
++                return { k: 'block', list };
++            }
++            if (this.peek(';')) {
++                this.take();
++                return { k: 'block', list: [] };
++            }
++            if (this.peek('function')) {
++                if (this.depth !== 1)
++                    bad('중첩 함수 선언은 지원하지 않습니다.');
++                this.take();
++                const name = this.name();
++                this.take('(');
++                const params = [];
++                while (!this.peek(')')) {
++                    params.push(this.name());
++                    if (params.length > 16)
++                        bad();
++                    if (!this.peek(','))
++                        break;
++                    this.take();
++                }
++                this.take(')');
++                const body = this.statement();
++                if (this.functions.has(name) || this.functions.size >= 256)
++                    bad();
++                this.functions.set(name, { params, body });
++                return { k: 'block', list: [] };
++            }
++            if (['var', 'let', 'const'].includes(this.peek())) {
++                this.take();
++                const declarations = [];
++                do {
++                    if (this.peek(','))
++                        this.take();
++                    const name = this.name();
++                    const value = this.peek('=') ? (this.take(), this.expression(1)) : { k: 'literal', value: null };
++                    declarations.push({ k: 'declare', name, value });
++                } while (this.peek(','));
++                if (this.peek(';'))
++                    this.take();
++                return { k: 'block', list: declarations };
++            }
++            if (this.peek('if')) {
++                this.take();
++                this.take('(');
++                const condition = this.expression();
++                this.take(')');
++                const yes = this.statement();
++                const no = this.peek('else') ? (this.take(), this.statement()) : null;
++                return { k: 'if', condition, yes, no };
++            }
++            if (this.peek('while')) {
++                this.take();
++                this.take('(');
++                const condition = this.expression();
++                this.take(')');
++                return { k: 'loop', condition, body: this.statement() };
++            }
++            if (this.peek('for')) {
++                this.take();
++                this.take('(');
++                const init = this.statement();
++                const condition = this.peek(';') ? { k: 'literal', value: true } : this.expression();
++                this.take(';');
++                const after = this.peek(')') ? null : this.expression();
++                this.take(')');
++                return { k: 'loop', init, condition, after, body: this.statement() };
++            }
++            if (this.peek('return')) {
++                this.take();
++                const value = this.peek(';') || this.peek('}') ? null : this.expression();
++                if (this.peek(';'))
++                    this.take();
++                return { k: 'return', value };
++            }
++            const value = this.expression();
++            if (this.peek(';'))
++                this.take();
++            return { k: 'expression', value };
++        }
++        finally {
++            this.depth--;
++        }
++    }
++    expression(min = 0) {
++        if (++this.depth > 64)
++            bad('중첩 한도를 초과했습니다.');
++        try {
++            const first = this.take();
++            let left;
++            if (first.v === '(') {
++                left = this.expression();
++                this.take(')');
++            }
++            else if (['!', '-', '+'].includes(first.v))
++                left = { k: 'unary', op: first.v, value: this.expression(8) };
++            else if ('literal' in first)
++                left = { k: 'literal', value: first.literal };
++            else if (/^[$_\p{ID_Start}]/u.test(first.v))
++                left = { k: 'identifier', name: first.v };
++            else
++                return bad();
++            const precedence = { '=': 1, '+=': 1, '-=': 1, '||': 2, '&&': 3,
++                '==': 4, '!=': 4, '===': 4, '!==': 4, '<': 5, '>': 5, '<=': 5, '>=': 5, '+': 6, '-': 6, '*': 7, '/': 7, '%': 7 };
++            while (true) {
++                const next = this.peek();
++                if (next === '.') {
++                    this.take();
++                    left = { k: 'member', object: left, name: { k: 'literal', value: this.name() } };
++                    continue;
++                }
++                if (next === '[') {
++                    this.take();
++                    const name = this.expression();
++                    this.take(']');
++                    left = { k: 'member', object: left, name };
++                    continue;
++                }
++                if (next === '(') {
++                    this.take();
++                    const args = [];
++                    while (!this.peek(')')) {
++                        args.push(this.expression());
++                        if (args.length > 16)
++                            bad();
++                        if (!this.peek(','))
++                            break;
++                        this.take();
++                    }
++                    this.take(')');
++                    left = { k: 'call', callee: left, args };
++                    continue;
++                }
++                if (next === '++' || next === '--') {
++                    this.take();
++                    left = { k: 'increment', value: left, delta: next === '++' ? 1 : -1 };
++                    continue;
++                }
++                const rank = precedence[next];
++                if (!rank || rank < min)
++                    break;
++                this.take();
++                const right = this.expression(rank === 1 ? rank : rank + 1);
++                left = { k: rank === 1 ? 'assign' : 'binary', op: next, left, right };
++            }
++            return left;
++        }
++        finally {
++            this.depth--;
++        }
++    }
++}
++function evaluateFormAction(context) {
++    if (context.schemaVersion !== 1 || context.forms.length > 4096)
++        bad();
++    const parser = new Parser(tokens(`${context.header}\n${context.source}`));
++    const program = parser.program();
++    const environment = new Map();
++    for (const name of ['XHwpDocuments', 'HAction', 'HParameterSet', 'Math', 'String', 'Number', 'parseInt'])
++        environment.set(name, { tag: 'host', path: [name] });
++    const forms = structuredClone(context.forms);
++    const dirty = new Set();
++    const commands = [];
++    const parameters = new Map();
++    let steps = 0, calls = 0, outputBytes = 0, valueWork = 0;
++    const parents = new WeakMap();
++    const owner = (name, current) => {
++        for (let env = current; env; env = parents.get(env))
++            if (env.has(name))
++                return env;
++        return null;
++    };
++    const tick = () => { if (++steps > MAX_STEPS)
++        bad('실행 단계 한도를 초과했습니다.'); };
++    const checked = (value) => {
++        if (typeof value === 'string' && (valueWork += value.length * 2) > 4_194_304)
++            bad('문자열 작업 예산을 초과했습니다.');
++        if ((typeof value === 'string' && value.length > MAX_TEXT) || (typeof value === 'number' && !Number.isFinite(value)))
++            bad('값의 크기 한도를 초과했습니다.');
++        return value;
++    };
++    const member = (node) => {
++        const object = expression(node.object), name = String(expression(node.name));
++        if (forbidden.has(name) || name.length > 256)
++            bad();
++        return { object, name };
++    };
++    const fieldNames = { Text: 'text', Caption: 'caption', Value: 'value', Enabled: 'enabled' };
++    const get = (object, name) => {
++        if (typeof object === 'string' && name === 'length')
++            return object.length;
++        if (!object || typeof object !== 'object')
++            return bad();
++        if (object.tag === 'form') {
++            const field = fieldNames[name];
++            return field ? forms[object.index][field] : { tag: 'host', path: ['formMethod', String(object.index), name] };
++        }
++        const path = [...object.path, name];
++        if (path[0] === 'HParameterSet' && name !== 'HSet' && path.length >= 3)
++            return parameters.get(path.join('.')) ?? null;
++        return { tag: 'host', path };
++    };
++    const assign = (node, value, scope) => {
++        checked(value);
++        if (node.k === 'identifier') {
++            if (!owner(node.name, scope) || typeof value === 'object' && value !== null && value.tag === 'host' && value.path.length > 16)
++                bad();
++            owner(node.name, scope).set(node.name, value);
++            return value;
++        }
++        if (node.k !== 'member')
++            return bad();
++        const { object, name } = member(node);
++        if (!object || typeof object !== 'object')
++            return bad();
++        if (object.tag === 'form') {
++            const form = forms[object.index];
++            if (name === 'Text' || name === 'Caption')
++                form[fieldNames[name]] = String(value);
++            else if (name === 'Value') {
++                const number = Number(value);
++                if (!Number.isInteger(number) || number < -2147483648 || number > 2147483647)
++                    bad();
++                form.value = number;
++            }
++            else if (name === 'Enabled')
++                form.enabled = Boolean(value);
++            else
++                return bad();
++            dirty.add(object.index);
++            return value;
++        }
++        if (object.path[0] === 'HParameterSet' && object.path.length <= 3) {
++            parameters.set([...object.path, name].join('.'), value);
++            return value;
++        }
++        return bad();
++    };
++    const invoke = (ref, args, scope) => {
++        if (!ref || typeof ref !== 'object' || ref.tag !== 'host')
++            return bad();
++        const path = ref.path, method = path.at(-1);
++        if (method === 'ItemFromName' && typeof args[0] === 'string') {
++            const matches = forms.flatMap((form, index) => form.name === args[0] ? [index] : []);
++            if (matches.length !== 1)
++                return bad('양식 이름을 유일하게 찾을 수 없습니다.');
++            return { tag: 'form', index: matches[0] };
++        }
++        if (path[0] === 'formMethod') {
++            const index = Number(path[1]), form = forms[index];
++            if (!form)
++                return bad();
++            if (method === 'ResetContent')
++                form.items = [];
++            else if (method === 'InsertString') {
++                const at = Number(args[1]);
++                if (!Number.isInteger(at) || at < 0 || at > form.items.length || form.items.length >= 512)
++                    return bad();
++                const text = String(args[0]);
++                checked(text);
++                form.items.splice(at, 0, text);
++            }
++            else
++                return bad();
++            dirty.add(index);
++            return true;
++        }
++        if (path[0] === 'HAction') {
++            const name = String(args[0]);
++            if (method === 'GetDefault' && name === 'InsertText') {
++                parameters.set('HParameterSet.HInsertText.Text', '');
++                return true;
++            }
++            if (!['Run', 'Execute'].includes(method))
++                return bad();
++            if (!['MoveDocBegin', 'MoveDocEnd', 'InsertText', 'Print', 'FileSave'].includes(name))
++                return bad(`지원하지 않는 편집 명령: ${name}`);
++            const text = name === 'InsertText' ? String(parameters.get('HParameterSet.HInsertText.Text') ?? '') : undefined;
++            outputBytes += text?.length ?? 0;
++            if (commands.length >= 512 || outputBytes > 262144)
++                return bad('편집 계획 한도를 초과했습니다.');
++            commands.push({ name: name, ...(text !== undefined ? { text } : {}) });
++            return true;
++        }
++        if (path.length === 1 && ['String', 'Number', 'parseInt'].includes(method)) {
++            if (method === 'String')
++                return checked(String(args[0]));
++            return checked(method === 'Number' ? Number(args[0]) : parseInt(String(args[0]), args[1] === undefined ? 10 : Number(args[1])));
++        }
++        if (path[0] === 'Math' && path.length === 2 && ['round', 'floor', 'ceil', 'abs', 'min', 'max'].includes(method)) {
++            const numbers = args.map(Number);
++            return checked(Math[method](...numbers));
++        }
++        return bad();
++    };
++    let scope = environment;
++    const expression = (node) => {
++        tick();
++        if (node.k === 'literal')
++            return checked(node.value);
++        if (node.k === 'identifier') {
++            if (parser.functions.has(node.name))
++                return { tag: 'host', path: ['function', node.name] };
++            const env = owner(node.name, scope);
++            if (!env)
++                return bad(`이름을 찾을 수 없습니다: ${node.name}`);
++            return env.get(node.name);
++        }
++        if (node.k === 'member') {
++            const value = member(node);
++            return get(value.object, value.name);
++        }
++        if (node.k === 'unary') {
++            const v = expression(node.value);
++            return checked(node.op === '!' ? !v : node.op === '-' ? -Number(v) : Number(v));
++        }
++        if (node.k === 'increment') {
++            const before = expression(node.value);
++            assign(node.value, checked(Number(before) + node.delta), scope);
++            return before;
++        }
++        if (node.k === 'assign') {
++            let value = expression(node.right);
++            if (node.op !== '=') {
++                const before = expression(node.left);
++                value = node.op === '+=' ? (typeof before === 'string' || typeof value === 'string' ? String(before) + String(value) : Number(before) + Number(value)) : Number(before) - Number(value);
++            }
++            return assign(node.left, checked(value), scope);
++        }
++        if (node.k === 'call') {
++            const ref = expression(node.callee), args = node.args.map(expression);
++            if (ref && typeof ref === 'object' && ref.tag === 'host' && ref.path[0] === 'function') {
++                const fn = parser.functions.get(ref.path[1]);
++                if (++calls > 32)
++                    return bad('호출 깊이 한도를 초과했습니다.');
++                const previous = scope;
++                scope = new Map();
++                parents.set(scope, environment);
++                fn.params.forEach((name, index) => scope.set(name, args[index] ?? null));
++                try {
++                    const returned = statement(fn.body);
++                    return returned?.value ?? null;
++                }
++                finally {
++                    scope = previous;
++                    calls--;
++                }
++            }
++            return invoke(ref, args, scope);
++        }
++        if (node.k === 'binary') {
++            const a = expression(node.left);
++            if (node.op === '&&' && !a || node.op === '||' && a)
++                return a;
++            const b = expression(node.right);
++            switch (node.op) {
++                case '&&':
++                case '||': return b;
++                case '+': return checked(typeof a === 'string' || typeof b === 'string' ? String(a) + String(b) : Number(a) + Number(b));
++                case '-': return checked(Number(a) - Number(b));
++                case '*': return checked(Number(a) * Number(b));
++                case '/': return checked(Number(a) / Number(b));
++                case '%': return checked(Number(a) % Number(b));
++                case '==': return a == b;
++                case '!=': return a != b;
++                case '===': return a === b;
++                case '!==': return a !== b;
++                case '<': return Number(a) < Number(b);
++                case '>': return Number(a) > Number(b);
++                case '<=': return Number(a) <= Number(b);
++                case '>=': return Number(a) >= Number(b);
++            }
++        }
++        return bad();
++    };
++    const statement = (node) => {
++        tick();
++        switch (node.k) {
++            case 'block':
++                for (const child of node.list) {
++                    const result = statement(child);
++                    if (result)
++                        return result;
++                }
++                break;
++            case 'declare':
++                if (scope.size >= 256)
++                    return bad('변수 한도를 초과했습니다.');
++                scope.set(node.name, expression(node.value));
++                break;
++            case 'expression':
++                expression(node.value);
++                break;
++            case 'if':
++                if (expression(node.condition))
++                    return statement(node.yes);
++                else if (node.no)
++                    return statement(node.no);
++                break;
++            case 'loop':
++                if (node.init)
++                    statement(node.init);
++                while (expression(node.condition)) {
++                    const result = statement(node.body);
++                    if (result)
++                        return result;
++                    if (node.after)
++                        expression(node.after);
++                }
++                break;
++            case 'return': return { value: node.value ? expression(node.value) : null };
++            default: return bad();
++        }
++        return null;
++    };
++    const button = forms.findIndex(form => JSON.stringify(form.address) === JSON.stringify(context.button));
++    if (button < 0 || !forms[button].enabled)
++        bad();
++    environment.set('this', { tag: 'form', index: button });
++    statement(program);
++    const trigger = parser.functions.get(context.trigger);
++    if (!trigger)
++        bad('이 단추의 Click 처리기가 없습니다.');
++    statement(trigger.body);
++    const updates = [...dirty].map(index => { const { name: _name, formType: _type, ...update } = forms[index]; return update; });
++    if (JSON.stringify(updates).length > 1_048_576)
++        bad('편집 계획 한도를 초과했습니다.');
++    return { updates, commands, steps };
++}
+diff --git a/rhwp-studio/src/core/mutation-method-registry.ts b/rhwp-studio/src/core/mutation-method-registry.ts
+index a64a16a0..5346ee92 100755
+--- a/rhwp-studio/src/core/mutation-method-registry.ts
++++ b/rhwp-studio/src/core/mutation-method-registry.ts
+@@ -44,7 +44,7 @@ export const MUTATING_METHODS: readonly string[] = [
+   'assignPictureImage', 'setPictureProperties',
+   'setHeaderFooterPictureProperties', 'setCellPicturePropertiesByPath',
+   'setCellShapePropertiesByPath', 'deletePictureControl', 'deleteCellPictureControlByPath',
+-  'deleteCellShapeControlByPath',
++  'deleteCellShapeControlByPath', 'deleteCellInlineControlByPath',
+   'createShapeControl', 'setShapeProperties', 'deleteShapeControl', 'changeShapeZOrder',
+   'applyShapeZOrderPairs', // [#5769 후속] z 절대 대입 — SetZOrderCommand 의 undo/redo 경로
+   'groupShapes', 'ungroupShape', 'moveLineEndpoint', 'updateConnectorsInSection',
+diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
+index c7d8152f..660b1037 100644
+--- a/rhwp-studio/src/core/wasm-bridge.ts
++++ b/rhwp-studio/src/core/wasm-bridge.ts
+@@ -1677,6 +1677,95 @@ export class WasmBridge {
+     return this.doc.mergeParagraph(sec, para);
+   }
+ 
++
++  private cellPathJson(controlIdx: number, cellIdx: number, cellParaIdx: number): string {
++    return JSON.stringify([{ controlIndex: controlIdx, cellIndex: cellIdx, cellParaIndex: cellParaIdx }]);
++  }
++
++  private cellPathForPara(pathJson: string, cellParaIdx: number): string {
++    const path = JSON.parse(pathJson) as { cellParaIndex: number }[];
++    if (path.length > 0) path[path.length - 1] = { ...path[path.length - 1], cellParaIndex: cellParaIdx };
++    return JSON.stringify(path);
++  }
++
++  private cellOffset(sec: number, parentPara: number, pathJson: string, logical: number): { text: number; after: boolean; logicalLength: number } | null {
++    const f = (this.doc as any)?.cellOffsetInfoByPath;
++    if (typeof f !== 'function') return null;
++    const info = JSON.parse(f.call(this.doc, sec, parentPara, pathJson, logical));
++    if (info.logicalLength === info.textLength) return null;
++    return { text: info.textOffset, after: info.afterControl === true, logicalLength: info.logicalLength };
++  }
++
++  private cellText(sec: number, parentPara: number, pathJson: string, logical: number): number {
++    return this.cellOffset(sec, parentPara, pathJson, logical)?.text ?? logical;
++  }
++
++  /**
++   * 논리 위치 [logical, logical+count) 의 셀 글자 변경. 텍스트 위치·글자 수로 run 을 부르고, 개체 바로 뒤면 그 입력을
++   * 개체 뒤에 넣게 한다(표시는 실패해도 지운다). 결과 charOffset(텍스트)은 같은 거리만큼 논리 위치로 돌린다.
++   */
++  private cellMutate(sec: number, parentPara: number, pathJson: string, logical: number, count: number, run: (text: number, textCount: number) => string): string {
++    const m = this.cellOffset(sec, parentPara, pathJson, logical);
++    if (!m) return run(logical, count);
++    const textCount = count > 0 ? this.cellText(sec, parentPara, pathJson, logical + count) - m.text : 0;
++    const d = this.doc as any;
++    if (m.after) d.setCellInsertAfterInlineControl?.(true);
++    let raw: string;
++    try {
++      raw = run(m.text, textCount);
++    } finally {
++      d.setCellInsertAfterInlineControl?.(false);
++    }
++    const r = JSON.parse(raw);
++    if (typeof r.charOffset === 'number') r.charOffset = logical + (r.charOffset - m.text);
++    return JSON.stringify(r);
++  }
++
++  private cellRange(sec: number, parentPara: number, pathJson: string, startPara: number, startOffset: number, endPara: number, endOffset: number): [number, number] | null {
++    const a = this.cellOffset(sec, parentPara, this.cellPathForPara(pathJson, startPara), startOffset);
++    const b = this.cellOffset(sec, parentPara, this.cellPathForPara(pathJson, endPara), endOffset);
++    return a || b ? [a?.text ?? startOffset, b?.text ?? endOffset] : null;
++  }
++
++  private deleteCellInlineObjects(sec: number, parentPara: number, pathJson: string, startPara: number, startOffset: number, endPara: number, endOffset: number): void {
++    const d = this.doc as any;
++    if (typeof d?.getInlineObjectsInRange !== 'function' || typeof d.deleteCellInlineControlByPath !== 'function') return;
++    const spans: [number, number, number | null][] = startPara === endPara
++      ? [[startPara, startOffset, endOffset]]
++      : [[endPara, 0, endOffset], [startPara, startOffset, null]];
++    for (const [cp, from, to] of spans) {
++      const path = this.cellPathForPara(pathJson, cp);
++      const m = this.cellOffset(sec, parentPara, path, 0);
++      if (!m) continue;
++      const end = to ?? m.logicalLength;
++      if (end <= from) continue;
++      const hits = JSON.parse(d.getInlineObjectsInRange(sec, parentPara, path, from, end)) as { controlIndex: number }[];
++      for (const h of hits.reverse()) d.deleteCellInlineControlByPath(sec, parentPara, path, h.controlIndex);
++    }
++  }
++
++  private cellDeleteRange(sec: number, parentPara: number, pathJson: string, startPara: number, startOffset: number, endPara: number, endOffset: number, run: (s: number, e: number) => string): string {
++    const r = this.cellRange(sec, parentPara, pathJson, startPara, startOffset, endPara, endOffset);
++    if (!r) return run(startOffset, endOffset);
++    this.deleteCellInlineObjects(sec, parentPara, pathJson, startPara, startOffset, endPara, endOffset);
++    const res = JSON.parse(run(r[0], r[1]));
++    if (typeof res.charOffset === 'number') res.charOffset = startOffset;
++    return JSON.stringify(res);
++  }
++
++  private cellMerge(sec: number, parentPara: number, pathJson: string, cellParaIdx: number, run: () => string): string {
++    const prev = cellParaIdx > 0 ? this.cellOffset(sec, parentPara, this.cellPathForPara(pathJson, cellParaIdx - 1), 0) : null;
++    const raw = run();
++    if (!prev) return raw;
++    const r = JSON.parse(raw);
++    if (typeof r.charOffset === 'number') r.charOffset = prev.logicalLength;
++    return JSON.stringify(r);
++  }
++
++  private cellLength(sec: number, parentPara: number, pathJson: string, textLength: number): number {
++    return this.cellOffset(sec, parentPara, pathJson, 0)?.logicalLength ?? textLength;
++  }
++
+   splitParagraphInCell(sec: number, parentPara: number, controlIdx: number, cellIdx: number, cellParaIdx: number, charOffset: number, removedParaMeta?: RemovedParaMeta): string {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+     return this.doc.splitParagraphInCell(sec, parentPara, controlIdx, cellIdx, cellParaIdx, charOffset, serializeParaMeta(removedParaMeta));
+@@ -1684,7 +1773,7 @@ export class WasmBridge {
+ 
+   mergeParagraphInCell(sec: number, parentPara: number, controlIdx: number, cellIdx: number, cellParaIdx: number): string {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    return this.doc.mergeParagraphInCell(sec, parentPara, controlIdx, cellIdx, cellParaIdx);
++    return this.cellMerge(sec, parentPara, this.cellPathJson(controlIdx, cellIdx, cellParaIdx), cellParaIdx, () => this.doc!.mergeParagraphInCell(sec, parentPara, controlIdx, cellIdx, cellParaIdx));
+   }
+ 
+   getTextRange(sec: number, para: number, charOffset: number, count: number): string {
+@@ -1806,7 +1895,7 @@ export class WasmBridge {
+ 
+   insertTextInCell(sec: number, parentPara: number, controlIdx: number, cellIdx: number, cellParaIdx: number, charOffset: number, text: string): string {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    return this.doc.insertTextInCell(sec, parentPara, controlIdx, cellIdx, cellParaIdx, charOffset, text);
++    return this.cellMutate(sec, parentPara, this.cellPathJson(controlIdx, cellIdx, cellParaIdx), charOffset, 0, (t) => this.doc!.insertTextInCell(sec, parentPara, controlIdx, cellIdx, cellParaIdx, t, text));
+   }
+ 
+   insertTextInCellDeferredPagination(sec: number, parentPara: number, controlIdx: number, cellIdx: number, cellParaIdx: number, charOffset: number, text: string): DeferredCellTextMutationResult {
+@@ -1822,14 +1911,10 @@ export class WasmBridge {
+         text: string,
+       ) => string;
+     };
+-    let raw: string;
+-    let paginationDeferred = false;
+-    if (typeof d.insertTextInCellDeferredPagination === 'function') {
+-      raw = d.insertTextInCellDeferredPagination(sec, parentPara, controlIdx, cellIdx, cellParaIdx, charOffset, text);
+-      paginationDeferred = true;
+-    } else {
+-      raw = this.doc.insertTextInCell(sec, parentPara, controlIdx, cellIdx, cellParaIdx, charOffset, text);
+-    }
++    const paginationDeferred = typeof d.insertTextInCellDeferredPagination === 'function';
++    const raw = this.cellMutate(sec, parentPara, this.cellPathJson(controlIdx, cellIdx, cellParaIdx), charOffset, 0, (t) => paginationDeferred
++      ? d.insertTextInCellDeferredPagination!(sec, parentPara, controlIdx, cellIdx, cellParaIdx, t, text)
++      : this.doc!.insertTextInCell(sec, parentPara, controlIdx, cellIdx, cellParaIdx, t, text));
+     const parsed = JSON.parse(raw) as Partial<DeferredCellTextMutationResult>;
+     const parsedCharOffset = parsed.charOffset;
+     if (
+@@ -1883,10 +1968,11 @@ export class WasmBridge {
+       ) => string;
+     };
+ 
++    const paginationDeferred = typeof d.replaceTextInCellDeferredPagination === 'function';
++    const raw = this.cellMutate(sec, parentPara, this.cellPathJson(controlIdx, cellIdx, cellParaIdx), charOffset, deleteCount, (charOffset, deleteCount) => {
+     let raw: string;
+-    let paginationDeferred = false;
+-    if (typeof d.replaceTextInCellDeferredPagination === 'function') {
+-      raw = d.replaceTextInCellDeferredPagination(
++    if (paginationDeferred) {
++      raw = d.replaceTextInCellDeferredPagination!(
+         sec,
+         parentPara,
+         controlIdx,
+@@ -1896,10 +1982,9 @@ export class WasmBridge {
+         deleteCount,
+         text,
+       );
+-      paginationDeferred = true;
+     } else {
+       if (deleteCount > 0) {
+-        raw = this.doc.deleteTextInCell(
++        raw = this.doc!.deleteTextInCell(
+           sec,
+           parentPara,
+           controlIdx,
+@@ -1912,7 +1997,7 @@ export class WasmBridge {
+         raw = JSON.stringify({ ok: true, charOffset });
+       }
+       if (text.length > 0) {
+-        raw = this.doc.insertTextInCell(
++        raw = this.doc!.insertTextInCell(
+           sec,
+           parentPara,
+           controlIdx,
+@@ -1923,6 +2008,8 @@ export class WasmBridge {
+         );
+       }
+     }
++    return raw;
++    });
+ 
+     const parsed = JSON.parse(raw) as Partial<DeferredCellTextMutationResult>;
+     const parsedCharOffset = parsed.charOffset;
+@@ -1953,7 +2040,7 @@ export class WasmBridge {
+ 
+   deleteTextInCell(sec: number, parentPara: number, controlIdx: number, cellIdx: number, cellParaIdx: number, charOffset: number, count: number): string {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    return this.doc.deleteTextInCell(sec, parentPara, controlIdx, cellIdx, cellParaIdx, charOffset, count);
++    return this.cellMutate(sec, parentPara, this.cellPathJson(controlIdx, cellIdx, cellParaIdx), charOffset, count, (t, n) => this.doc!.deleteTextInCell(sec, parentPara, controlIdx, cellIdx, cellParaIdx, t, n));
+   }
+ 
+   deleteTextInCellDeferredPagination(sec: number, parentPara: number, controlIdx: number, cellIdx: number, cellParaIdx: number, charOffset: number, count: number): DeferredCellTextMutationResult {
+@@ -1969,14 +2056,10 @@ export class WasmBridge {
+         count: number,
+       ) => string;
+     };
+-    let raw: string;
+-    let paginationDeferred = false;
+-    if (typeof d.deleteTextInCellDeferredPagination === 'function') {
+-      raw = d.deleteTextInCellDeferredPagination(sec, parentPara, controlIdx, cellIdx, cellParaIdx, charOffset, count);
+-      paginationDeferred = true;
+-    } else {
+-      raw = this.doc.deleteTextInCell(sec, parentPara, controlIdx, cellIdx, cellParaIdx, charOffset, count);
+-    }
++    const paginationDeferred = typeof d.deleteTextInCellDeferredPagination === 'function';
++    const raw = this.cellMutate(sec, parentPara, this.cellPathJson(controlIdx, cellIdx, cellParaIdx), charOffset, count, (t, n) => paginationDeferred
++      ? d.deleteTextInCellDeferredPagination!(sec, parentPara, controlIdx, cellIdx, cellParaIdx, t, n)
++      : this.doc!.deleteTextInCell(sec, parentPara, controlIdx, cellIdx, cellParaIdx, t, n));
+     const parsed = JSON.parse(raw) as Partial<DeferredCellTextMutationResult>;
+     const parsedCharOffset = parsed.charOffset;
+     if (
+@@ -2008,18 +2091,19 @@ export class WasmBridge {
+ 
+   insertTextInCellByPath(sec: number, parentPara: number, pathJson: string, charOffset: number, text: string): string {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    return (this.doc as any).insertTextInCellByPath(sec, parentPara, pathJson, charOffset, text);
++    return this.cellMutate(sec, parentPara, pathJson, charOffset, 0, (t) => (this.doc as any).insertTextInCellByPath(sec, parentPara, pathJson, t, text));
+   }
+ 
+   deleteTextInCellByPath(sec: number, parentPara: number, pathJson: string, charOffset: number, count: number): string {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    return (this.doc as any).deleteTextInCellByPath(sec, parentPara, pathJson, charOffset, count);
++    return this.cellMutate(sec, parentPara, pathJson, charOffset, count, (t, n) => (this.doc as any).deleteTextInCellByPath(sec, parentPara, pathJson, t, n));
+   }
+ 
+   /** deleteRangeInCell 의 cellPath 변형 — 중첩 표 셀의 선택 삭제가 최내곽 셀을 대상으로 한다. */
+   deleteRangeInCellByPath(sec: number, parentPara: number, pathJson: string, startPara: number, startOffset: number, endPara: number, endOffset: number): string {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    return (this.doc as any).deleteRangeInCellByPath(sec, parentPara, pathJson, startPara, startOffset, endPara, endOffset);
++    return this.cellDeleteRange(sec, parentPara, pathJson, startPara, startOffset, endPara, endOffset,
++      (s, e) => (this.doc as any).deleteRangeInCellByPath(sec, parentPara, pathJson, startPara, s, endPara, e));
+   }
+ 
+   splitParagraphInCellByPath(sec: number, parentPara: number, pathJson: string, charOffset: number, removedParaMeta?: RemovedParaMeta): string {
+@@ -2029,22 +2113,26 @@ export class WasmBridge {
+ 
+   mergeParagraphInCellByPath(sec: number, parentPara: number, pathJson: string): string {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    return (this.doc as any).mergeParagraphInCellByPath(sec, parentPara, pathJson);
++    const cp = (JSON.parse(pathJson) as { cellParaIndex: number }[]).at(-1)?.cellParaIndex ?? 0;
++    return this.cellMerge(sec, parentPara, pathJson, cp, () => (this.doc as any).mergeParagraphInCellByPath(sec, parentPara, pathJson));
+   }
+ 
+   getTextInCell(sec: number, parentPara: number, controlIdx: number, cellIdx: number, cellParaIdx: number, charOffset: number, count: number): string {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    return this.doc.getTextInCell(sec, parentPara, controlIdx, cellIdx, cellParaIdx, charOffset, count);
++    const path = this.cellPathJson(controlIdx, cellIdx, cellParaIdx);
++    const t = this.cellText(sec, parentPara, path, charOffset);
++    return this.doc.getTextInCell(sec, parentPara, controlIdx, cellIdx, cellParaIdx, t, this.cellText(sec, parentPara, path, charOffset + count) - t);
+   }
+ 
+   getTextInCellByPath(sec: number, parentPara: number, pathJson: string, charOffset: number, count: number): string {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    return (this.doc as any).getTextInCellByPath(sec, parentPara, pathJson, charOffset, count);
++    const t = this.cellText(sec, parentPara, pathJson, charOffset);
++    return (this.doc as any).getTextInCellByPath(sec, parentPara, pathJson, t, this.cellText(sec, parentPara, pathJson, charOffset + count) - t);
+   }
+ 
+   getCellParagraphLength(sec: number, parentPara: number, controlIdx: number, cellIdx: number, cellParaIdx: number): number {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    return this.doc.getCellParagraphLength(sec, parentPara, controlIdx, cellIdx, cellParaIdx);
++    return this.cellLength(sec, parentPara, this.cellPathJson(controlIdx, cellIdx, cellParaIdx), this.doc.getCellParagraphLength(sec, parentPara, controlIdx, cellIdx, cellParaIdx));
+   }
+ 
+   getCellParagraphCount(sec: number, parentPara: number, controlIdx: number, cellIdx: number): number {
+@@ -2059,7 +2147,7 @@ export class WasmBridge {
+ 
+   getCellParagraphLengthByPath(sec: number, parentPara: number, pathJson: string): number {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    return this.doc.getCellParagraphLengthByPath(sec, parentPara, pathJson);
++    return this.cellLength(sec, parentPara, pathJson, this.doc.getCellParagraphLengthByPath(sec, parentPara, pathJson));
+   }
+ 
+   getCellTextDirection(sec: number, parentPara: number, controlIdx: number, cellIdx: number): number {
+@@ -2811,6 +2899,11 @@ export class WasmBridge {
+     ));
+   }
+ 
++  deleteCellInlineControlByPath(sec: number, parentPara: number, cellPath: CellPathLike, innerControlIdx: number): { ok: boolean } {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse((this.doc as any).deleteCellInlineControlByPath(sec, parentPara, JSON.stringify(cellPath), innerControlIdx));
++  }
++
+   createShapeControl(params: Record<string, unknown>): { ok: boolean; paraIdx: number; controlIdx: number } {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+     return JSON.parse(this.doc.createShapeControl(JSON.stringify(params)));
+@@ -2915,6 +3008,29 @@ export class WasmBridge {
+     return JSON.parse(getter.call(this.doc, sec, para, charOffset, direction));
+   }
+ 
++  /**
++   * [docwork] 논리 캐럿 바로 앞(backward)·뒤(forward)의 글자처럼 취급 개체(그림·표·도형·수식).
++   * cellPath 가 비면 본문 문단 para, 아니면 para 를 부모 문단으로 한 셀·글상자 문단을 본다.
++   */
++  getInlineObjectAtCursor(
++    sec: number, para: number, cellPath: unknown[], charOffset: number, direction: 'backward' | 'forward',
++  ): { hit: boolean; controlIndex?: number; kind?: 'image' | 'table' | 'shape' | 'equation'; charOffset?: number } {
++    if (!this.doc) return { hit: false };
++    const getter = (this.doc as any).getInlineObjectAtCursor;
++    if (typeof getter !== 'function') return { hit: false };
++    return JSON.parse(getter.call(this.doc, sec, para, JSON.stringify(cellPath), charOffset, direction));
++  }
++
++  /** [docwork] 논리 오프셋 [from, to) 안의 글자처럼 취급 개체(컨트롤 순서). 옛 WASM이면 빈 목록. */
++  getInlineObjectsInRange(
++    sec: number, para: number, cellPath: unknown[], from: number, to: number,
++  ): { controlIndex: number; kind: 'image' | 'table' | 'shape' | 'equation'; charOffset: number }[] {
++    if (!this.doc) return [];
++    const getter = (this.doc as any).getInlineObjectsInRange;
++    if (typeof getter !== 'function') return [];
++    return JSON.parse(getter.call(this.doc, sec, para, JSON.stringify(cellPath), from, to));
++  }
++
+   deleteFootnote(sec: number, para: number, controlIdx: number): DeleteFootnoteResult {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+     return JSON.parse((this.doc as any).deleteFootnote(sec, para, controlIdx));
+@@ -3123,7 +3239,8 @@ export class WasmBridge {
+ 
+   deleteRangeInCell(sec: number, parentPara: number, controlIdx: number, cellIdx: number, startCellPara: number, startOffset: number, endCellPara: number, endOffset: number): { ok: boolean; paraIdx: number; charOffset: number } {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    return JSON.parse(this.doc.deleteRangeInCell(sec, parentPara, controlIdx, cellIdx, startCellPara, startOffset, endCellPara, endOffset));
++    return JSON.parse(this.cellDeleteRange(sec, parentPara, this.cellPathJson(controlIdx, cellIdx, startCellPara), startCellPara, startOffset, endCellPara, endOffset,
++      (s, e) => this.doc!.deleteRangeInCell(sec, parentPara, controlIdx, cellIdx, startCellPara, s, endCellPara, e)));
+   }
+ 
+   // ─── 클립보드 API ──────────────────────────────────────
+@@ -3135,12 +3252,14 @@ export class WasmBridge {
+ 
+   copySelectionInCell(sec: number, parentPara: number, controlIdx: number, cellIdx: number, startCellPara: number, startOffset: number, endCellPara: number, endOffset: number): string {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    return this.doc.copySelectionInCell(sec, parentPara, controlIdx, cellIdx, startCellPara, startOffset, endCellPara, endOffset);
++    const r = this.cellRange(sec, parentPara, this.cellPathJson(controlIdx, cellIdx, startCellPara), startCellPara, startOffset, endCellPara, endOffset) ?? [startOffset, endOffset];
++    return this.doc.copySelectionInCell(sec, parentPara, controlIdx, cellIdx, startCellPara, r[0], endCellPara, r[1]);
+   }
+ 
+   copySelectionInCellByPath(sec: number, parentPara: number, pathJson: string, startCellPara: number, startOffset: number, endCellPara: number, endOffset: number): string {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    return (this.doc as any).copySelectionInCellByPath(sec, parentPara, pathJson, startCellPara, startOffset, endCellPara, endOffset);
++    const r = this.cellRange(sec, parentPara, pathJson, startCellPara, startOffset, endCellPara, endOffset) ?? [startOffset, endOffset];
++    return (this.doc as any).copySelectionInCellByPath(sec, parentPara, pathJson, startCellPara, r[0], endCellPara, r[1]);
+   }
+ 
+   pasteInternal(sec: number, para: number, charOffset: number): string {
+@@ -3207,12 +3326,14 @@ export class WasmBridge {
+ 
+   exportSelectionInCellHtml(sec: number, parentPara: number, controlIdx: number, cellIdx: number, startCellPara: number, startOffset: number, endCellPara: number, endOffset: number): string {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    return this.doc.exportSelectionInCellHtml(sec, parentPara, controlIdx, cellIdx, startCellPara, startOffset, endCellPara, endOffset);
++    const r = this.cellRange(sec, parentPara, this.cellPathJson(controlIdx, cellIdx, startCellPara), startCellPara, startOffset, endCellPara, endOffset) ?? [startOffset, endOffset];
++    return this.doc.exportSelectionInCellHtml(sec, parentPara, controlIdx, cellIdx, startCellPara, r[0], endCellPara, r[1]);
+   }
+ 
+   exportSelectionInCellHtmlByPath(sec: number, parentPara: number, pathJson: string, startCellPara: number, startOffset: number, endCellPara: number, endOffset: number): string {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    return (this.doc as any).exportSelectionInCellHtmlByPath(sec, parentPara, pathJson, startCellPara, startOffset, endCellPara, endOffset);
++    const r = this.cellRange(sec, parentPara, pathJson, startCellPara, startOffset, endCellPara, endOffset) ?? [startOffset, endOffset];
++    return (this.doc as any).exportSelectionInCellHtmlByPath(sec, parentPara, pathJson, startCellPara, r[0], endCellPara, r[1]);
+   }
+ 
+   /**
+@@ -3269,13 +3390,13 @@ export class WasmBridge {
+ 
+   getCellCharPropertiesAt(sec: number, parentPara: number, controlIdx: number, cellIdx: number, cellParaIdx: number, charOffset: number): CharProperties {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    return JSON.parse(this.doc.getCellCharPropertiesAt(sec, parentPara, controlIdx, cellIdx, cellParaIdx, charOffset));
++    return JSON.parse(this.doc.getCellCharPropertiesAt(sec, parentPara, controlIdx, cellIdx, cellParaIdx, this.cellText(sec, parentPara, this.cellPathJson(controlIdx, cellIdx, cellParaIdx), charOffset)));
+   }
+ 
+   /** getCellCharPropertiesAt 의 cellPath 변형 — 중첩 셀의 charShapeId 조회. */
+   getCellCharPropertiesAtByPath(sec: number, parentPara: number, pathJson: string, charOffset: number): CharProperties {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    return JSON.parse((this.doc as any).getCellCharPropertiesAtByPath(sec, parentPara, pathJson, charOffset));
++    return JSON.parse((this.doc as any).getCellCharPropertiesAtByPath(sec, parentPara, pathJson, this.cellText(sec, parentPara, pathJson, charOffset)));
+   }
+ 
+   applyCharFormat(sec: number, para: number, startOffset: number, endOffset: number, propsJson: string): string {
+@@ -3294,11 +3415,13 @@ export class WasmBridge {
+   }
+ 
+   getCharShapeRunsInCellByPath(sec: number, para: number, path: string, start: number, end: number): CharShapeRun[] {
++    [start, end] = [this.cellText(sec, para, path, start), this.cellText(sec, para, path, end)];
+     return parseCharShapeRuns(requireCharShapeRunsDocument(this.doc).getCharShapeRunsInCellByPath(sec, para, path, start, end), start, end);
+   }
+ 
+   setCharShapeRunsInCellByPath(sec: number, para: number, path: string, start: number, end: number, runs: CharShapeRun[]): string {
+     const doc = requireCharShapeRunsDocument(this.doc);
++    [start, end] = [this.cellText(sec, para, path, start), this.cellText(sec, para, path, end)];
+     const json = JSON.stringify(validateCharShapeRuns(runs, start, end));
+     return doc.setCharShapeRunsInCellByPath(sec, para, path, start, end, json);
+   }
+@@ -3310,24 +3433,26 @@ export class WasmBridge {
+ 
+   applyCharFormatInCell(sec: number, parentPara: number, controlIdx: number, cellIdx: number, cellParaIdx: number, startOffset: number, endOffset: number, propsJson: string): string {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    return this.doc.applyCharFormatInCell(sec, parentPara, controlIdx, cellIdx, cellParaIdx, startOffset, endOffset, propsJson);
++    const path = this.cellPathJson(controlIdx, cellIdx, cellParaIdx);
++    return this.doc.applyCharFormatInCell(sec, parentPara, controlIdx, cellIdx, cellParaIdx, this.cellText(sec, parentPara, path, startOffset), this.cellText(sec, parentPara, path, endOffset), propsJson);
+   }
+ 
+   /** applyCharFormatInCell 의 cellPath 변형 — 중첩 셀 선택에 서식을 적용한다. */
+   applyCharFormatInCellByPath(sec: number, parentPara: number, pathJson: string, startOffset: number, endOffset: number, propsJson: string): string {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    return (this.doc as any).applyCharFormatInCellByPath(sec, parentPara, pathJson, startOffset, endOffset, propsJson);
++    return (this.doc as any).applyCharFormatInCellByPath(sec, parentPara, pathJson, this.cellText(sec, parentPara, pathJson, startOffset), this.cellText(sec, parentPara, pathJson, endOffset), propsJson);
+   }
+ 
+   setCharShapeIdInCell(sec: number, parentPara: number, controlIdx: number, cellIdx: number, cellParaIdx: number, startOffset: number, endOffset: number, charShapeId: number): string {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    return (this.doc as any).setCharShapeIdInCell(sec, parentPara, controlIdx, cellIdx, cellParaIdx, startOffset, endOffset, charShapeId);
++    const path = this.cellPathJson(controlIdx, cellIdx, cellParaIdx);
++    return (this.doc as any).setCharShapeIdInCell(sec, parentPara, controlIdx, cellIdx, cellParaIdx, this.cellText(sec, parentPara, path, startOffset), this.cellText(sec, parentPara, path, endOffset), charShapeId);
+   }
+ 
+   /** setCharShapeIdInCell 의 cellPath 변형 — 중첩 셀 서식 undo 복원. */
+   setCharShapeIdInCellByPath(sec: number, parentPara: number, pathJson: string, startOffset: number, endOffset: number, charShapeId: number): string {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    return (this.doc as any).setCharShapeIdInCellByPath(sec, parentPara, pathJson, startOffset, endOffset, charShapeId);
++    return (this.doc as any).setCharShapeIdInCellByPath(sec, parentPara, pathJson, this.cellText(sec, parentPara, pathJson, startOffset), this.cellText(sec, parentPara, pathJson, endOffset), charShapeId);
+   }
+ 
+   findOrCreateFontId(name: string): number {
+diff --git a/rhwp-studio/src/engine/command.ts b/rhwp-studio/src/engine/command.ts
+index 94413f32..884b661b 100644
+--- a/rhwp-studio/src/engine/command.ts
++++ b/rhwp-studio/src/engine/command.ts
+@@ -13,6 +13,7 @@ import { normalizeTextNewlines } from '../core/text-newlines';
+ import { MAX_PAGE_LOCAL_TEXT_EDIT_CHARS } from './input-edit-invalidation';
+ import type { LineEndpoints as LineEndpointsLike } from './object-drag-record';
+ import { setObjectProps, type ObjectPropsRef } from './object-props';
++import { deleteInlineObjectsInBodyRange } from './inline-object-delete';
+ import { CharFormatError, CharFormatRecoveryError, isCharFormatError } from '../core/char-format-error';
+ import type { RollbackOutcome } from '../core/command-error';
+ 
+@@ -359,6 +360,20 @@ function bodyTextOffset(wasm: WasmBridge, sec: number, para: number, logical: nu
+   return wasm.logicalToTextOffset(sec, para, logical);
+ }
+ 
++/**
++ * [docwork] 본문 선택 영역을 지운다. 글자처럼 취급한 개체도 글자로 보아 범위 안이면 함께 지운다.
++ * 텍스트 오프셋은 개체를 지우기 전에 구한다(개체 삭제는 텍스트 위치를 바꾸지 않는다).
++ */
++function deleteBodyRangeWithInlineObjects(wasm: WasmBridge, start: DocumentPosition, end: DocumentPosition): void {
++  const sec = start.sectionIndex;
++  const startText = bodyTextOffset(wasm, sec, start.paragraphIndex, start.charOffset);
++  const endText = bodyTextOffset(wasm, sec, end.paragraphIndex, end.charOffset);
++  if (sec === end.sectionIndex) {
++    deleteInlineObjectsInBodyRange(wasm, sec, start.paragraphIndex, start.charOffset, end.paragraphIndex, end.charOffset);
++  }
++  wasm.deleteRange(sec, start.paragraphIndex, startText, end.paragraphIndex, endText);
++}
++
+ /** 캐럿부터 논리 count 칸의 [텍스트 시작, 텍스트 글자 수]. 사이의 개체는 세지 않는다. */
+ function bodyTextSpan(wasm: WasmBridge, pos: DocumentPosition, count: number): [number, number] {
+   const start = bodyTextOffset(wasm, pos.sectionIndex, pos.paragraphIndex, pos.charOffset);
+@@ -1240,10 +1255,7 @@ export class DeleteSelectionCommand implements EditCommand {
+         start.paragraphIndex,
+         end.paragraphIndex,
+         (wasm) => {
+-          wasm.deleteRange(
+-            start.sectionIndex, start.paragraphIndex, bodyTextOffset(wasm, start.sectionIndex, start.paragraphIndex, start.charOffset),
+-            end.paragraphIndex, bodyTextOffset(wasm, start.sectionIndex, end.paragraphIndex, end.charOffset),
+-          );
++          deleteBodyRangeWithInlineObjects(wasm, start, end);
+           return { ...start };
+         },
+       );
+diff --git a/rhwp-studio/src/engine/inline-object-delete.ts b/rhwp-studio/src/engine/inline-object-delete.ts
+new file mode 100644
+index 00000000..918579cc
+--- /dev/null
++++ b/rhwp-studio/src/engine/inline-object-delete.ts
+@@ -0,0 +1,59 @@
++/* eslint-disable @typescript-eslint/no-explicit-any */
++import type { DocumentPosition } from '@/core/types';
++
++export function tryDeleteInlineObjectAtCursor(
++  this: any,
++  pos: DocumentPosition,
++  direction: 'backward' | 'forward',
++): boolean {
++  const inContainer = pos.parentParaIndex !== undefined;
++  const sec = pos.sectionIndex;
++  const para = inContainer ? pos.parentParaIndex! : pos.paragraphIndex;
++  const path = !inContainer ? [] : (pos.cellPath?.length ? pos.cellPath : [{
++    controlIndex: pos.controlIndex!, cellIndex: pos.cellIndex!, cellParaIndex: pos.cellParaIndex!,
++  }]);
++  let hit;
++  try {
++    hit = this.wasm.getInlineObjectAtCursor(sec, para, path, pos.charOffset, direction);
++  } catch {
++    return false;
++  }
++  if (!hit?.hit || hit.controlIndex === undefined) return false;
++  const remove = inlineObjectRemover(sec, para, path, hit.controlIndex, hit.kind);
++  if (!remove) return false;
++  const after = { ...pos, charOffset: direction === 'backward' ? pos.charOffset - 1 : pos.charOffset };
++  this.executeOperation({
++    kind: 'snapshot',
++    operationType: 'deleteObject',
++    operation: (wasm: any) => {
++      remove(wasm);
++      return after;
++    },
++  });
++  return true;
++}
++
++export function inlineObjectRemover(
++  sec: number, para: number, path: unknown[], ci: number, kind: string | undefined,
++): ((wasm: any) => void) | null {
++  if (path.length === 0) {
++    if (kind === 'image') return (wasm) => wasm.deletePictureControl(sec, para, ci);
++    if (kind === 'table') return (wasm) => wasm.deleteTableControl(sec, para, ci);
++    if (kind === 'equation') return (wasm) => wasm.deleteEquationControl(sec, para, ci);
++    return (wasm) => wasm.deleteShapeControl(sec, para, ci);
++  }
++  return (wasm) => wasm.deleteCellInlineControlByPath(sec, para, path, ci);
++}
++
++export function deleteInlineObjectsInBodyRange(
++  wasm: any, sec: number, startPara: number, startOffset: number, endPara: number, endOffset: number,
++): void {
++  const spans: [number, number, number][] = startPara === endPara
++    ? [[startPara, startOffset, endOffset]]
++    : [[endPara, 0, endOffset], [startPara, startOffset, Number.MAX_SAFE_INTEGER]];
++  for (const [para, from, to] of spans) {
++    if (to <= from) continue;
++    const hits = wasm.getInlineObjectsInRange(sec, para, [], from, Math.min(to, 0xffffffff));
++    for (const hit of [...hits].reverse()) inlineObjectRemover(sec, para, [], hit.controlIndex, hit.kind)!(wasm);
++  }
++}
+diff --git a/rhwp-studio/src/engine/input-handler-text.ts b/rhwp-studio/src/engine/input-handler-text.ts
+index 316f0285..ea949238 100644
+--- a/rhwp-studio/src/engine/input-handler-text.ts
++++ b/rhwp-studio/src/engine/input-handler-text.ts
+@@ -26,6 +26,7 @@ import type { TextMutationEffects } from './command';
+ import type { DocumentPosition } from '@/core/types';
+ import { showConfirm } from '@/ui/confirm-dialog';
+ import { tryConfirmDeleteHyperlink } from './input-handler-hyperlink-delete';
++import { tryDeleteInlineObjectAtCursor } from './inline-object-delete';
+ import type { NavigationKeyInput } from './navigation-keymap';
+ 
+ /**
+@@ -258,6 +259,8 @@ export function handleBackspace(this: any, pos: DocumentPosition, inCell: boolea
+     }
+   } catch { /* 무시 */ }
+ 
++  if (tryDeleteInlineObjectAtCursor.call(this, pos, 'backward')) return;
++
+   if (inCell) {
+     if (charOffset > 0) {
+       const deletePos = { ...pos, charOffset: charOffset - 1 };
+@@ -325,6 +328,8 @@ export function handleDelete(this: any, pos: DocumentPosition, inCell: boolean):
+     }
+   } catch { /* 무시 */ }
+ 
++  if (tryDeleteInlineObjectAtCursor.call(this, pos, 'forward')) return;
++
+   if (inCell) {
+     const sec = pos.sectionIndex;
+     const ppi = pos.parentParaIndex!;
+diff --git a/rhwp-studio/tests/inline-object-delete.test.ts b/rhwp-studio/tests/inline-object-delete.test.ts
+new file mode 100644
+index 00000000..13e2b1df
+--- /dev/null
++++ b/rhwp-studio/tests/inline-object-delete.test.ts
+@@ -0,0 +1,100 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++
++import { tryDeleteInlineObjectAtCursor, deleteInlineObjectsInBodyRange } from '../src/engine/inline-object-delete.ts';
++
++function harness(hit: Record<string, unknown>) {
++  const calls: unknown[][] = [];
++  const ops: { operationType: string; after: unknown }[] = [];
++  const wasm: Record<string, (...a: unknown[]) => unknown> = {};
++  for (const name of ['deletePictureControl', 'deleteTableControl', 'deleteEquationControl', 'deleteShapeControl',
++    'deleteCellInlineControlByPath']) {
++    wasm[name] = (...a) => { calls.push([name, ...a]); return { ok: true }; };
++  }
++  const queries: unknown[][] = [];
++  wasm.getInlineObjectAtCursor = (...a) => { queries.push(a); return hit; };
++  const self = {
++    wasm,
++    executeOperation(op: { kind: string; operationType: string; operation: (w: unknown) => unknown }) {
++      assert.equal(op.kind, 'snapshot');
++      ops.push({ operationType: op.operationType, after: op.operation(wasm) });
++    },
++  };
++  return { self, calls, ops, queries };
++}
++
++test('본문 Backspace는 캐럿 앞 개체를 종류에 맞는 API로 지우고 캐럿을 한 칸 앞으로', () => {
++  for (const [kind, api] of [['image', 'deletePictureControl'], ['table', 'deleteTableControl'],
++    ['equation', 'deleteEquationControl'], ['shape', 'deleteShapeControl']]) {
++    const h = harness({ hit: true, controlIndex: 3, kind, charOffset: 4 });
++    const pos = { sectionIndex: 0, paragraphIndex: 2, charOffset: 5 };
++    assert.equal(tryDeleteInlineObjectAtCursor.call(h.self, pos, 'backward'), true);
++    assert.deepEqual(h.queries, [[0, 2, [], 5, 'backward']]);
++    assert.deepEqual(h.calls, [[api, 0, 2, 3]]);
++    assert.deepEqual(h.ops, [{ operationType: 'deleteObject', after: { ...pos, charOffset: 4 } }]);
++  }
++});
++
++test('Delete는 캐럿 뒤 개체를 지우고 캐럿을 그대로 둔다', () => {
++  const h = harness({ hit: true, controlIndex: 1, kind: 'image', charOffset: 2 });
++  const pos = { sectionIndex: 0, paragraphIndex: 0, charOffset: 2 };
++  assert.equal(tryDeleteInlineObjectAtCursor.call(h.self, pos, 'forward'), true);
++  assert.deepEqual(h.ops[0].after, pos);
++});
++
++test('셀·글상자 안은 경로 API 하나로 4종 모두 지운다', () => {
++  const cellPath = [{ controlIndex: 0, cellIndex: 1, cellParaIndex: 0 }];
++  const pos = { sectionIndex: 0, paragraphIndex: 0, charOffset: 1, parentParaIndex: 4, controlIndex: 0, cellIndex: 1, cellParaIndex: 0, cellPath };
++  for (const kind of ['image', 'table', 'shape', 'equation']) {
++    const h = harness({ hit: true, controlIndex: 2, kind });
++    assert.equal(tryDeleteInlineObjectAtCursor.call(h.self, pos, 'backward'), true);
++    assert.deepEqual(h.queries, [[0, 4, cellPath, 1, 'backward']]);
++    assert.deepEqual(h.calls, [['deleteCellInlineControlByPath', 0, 4, cellPath, 2]]);
++  }
++});
++
++test('셀 경로가 없는 평면 셀 위치는 셀 좌표로 경로를 만든다', () => {
++  const h = harness({ hit: true, controlIndex: 0, kind: 'image' });
++  const pos = { sectionIndex: 1, paragraphIndex: 0, charOffset: 1, parentParaIndex: 2, controlIndex: 5, cellIndex: 3, cellParaIndex: 1 };
++  tryDeleteInlineObjectAtCursor.call(h.self, pos, 'backward');
++  assert.deepEqual(h.queries[0][2], [{ controlIndex: 5, cellIndex: 3, cellParaIndex: 1 }]);
++});
++
++test('개체가 없거나 조회가 실패하면 아무것도 하지 않는다', () => {
++  const pos = { sectionIndex: 0, paragraphIndex: 0, charOffset: 1 };
++  const miss = harness({ hit: false });
++  assert.equal(tryDeleteInlineObjectAtCursor.call(miss.self, pos, 'backward'), false);
++  const broken = harness({});
++  broken.self.wasm.getInlineObjectAtCursor = () => { throw new Error('old wasm'); };
++  assert.equal(tryDeleteInlineObjectAtCursor.call(broken.self, pos, 'backward'), false);
++  assert.equal(miss.calls.length + miss.ops.length + broken.calls.length, 0);
++});
++
++test('선택 영역 삭제: 끝 문단 앞쪽·첫 문단 뒤쪽 개체를 끝 문단부터, 뒤 개체부터 지운다', () => {
++  const calls: unknown[][] = [];
++  const wasm = {
++    getInlineObjectsInRange: (sec: number, para: number, path: unknown[], from: number, to: number) => {
++      calls.push(['query', sec, para, path, from, to]);
++      return para === 1 ? [{ controlIndex: 0, kind: 'image', charOffset: 2 }, { controlIndex: 2, kind: 'table', charOffset: 5 }]
++        : [{ controlIndex: 1, kind: 'equation', charOffset: 0 }];
++    },
++    deletePictureControl: (...a: unknown[]) => calls.push(['image', ...a]),
++    deleteTableControl: (...a: unknown[]) => calls.push(['table', ...a]),
++    deleteEquationControl: (...a: unknown[]) => calls.push(['equation', ...a]),
++  };
++  deleteInlineObjectsInBodyRange(wasm, 0, 1, 2, 3, 4);
++  assert.deepEqual(calls, [
++    ['query', 0, 3, [], 0, 4], ['equation', 0, 3, 1],
++    ['query', 0, 1, [], 2, 0xffffffff], ['table', 0, 1, 2], ['image', 0, 1, 0],
++  ]);
++});
++
++test('선택 영역 삭제: 한 문단 안은 그 범위만, 빈 범위는 조회하지 않는다', () => {
++  const calls: unknown[][] = [];
++  const wasm = {
++    getInlineObjectsInRange: (...a: unknown[]) => { calls.push(['query', ...a]); return []; },
++  };
++  deleteInlineObjectsInBodyRange(wasm, 0, 2, 3, 2, 7);
++  deleteInlineObjectsInBodyRange(wasm, 0, 2, 3, 2, 3);
++  assert.deepEqual(calls, [['query', 0, 2, [], 3, 7]]);
++});

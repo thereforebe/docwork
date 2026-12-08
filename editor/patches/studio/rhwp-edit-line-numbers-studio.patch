@@ -1,0 +1,462 @@
+diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
+index 43c78a65..5060ed4b 100644
+--- a/rhwp-studio/index.html
++++ b/rhwp-studio/index.html
+@@ -126,6 +126,7 @@
+           <div class="md-item" data-cmd="view:ctrl-mark"><span class="md-icon icon-ctrl-mark"></span><span class="md-label" data-i18n="command.view.ctrlMark.label">조판 부호</span><span class="md-shortcut">Ctrl+G,C</span></div>
+           <div class="md-item" data-cmd="view:para-mark"><span class="md-icon icon-para-mark"></span><span class="md-label" data-i18n="command.view.paraMark.label">문단 부호</span><span class="md-shortcut">Ctrl+G,T</span></div>
+           <div class="md-item" data-cmd="view:border-transparent"><span class="md-icon"></span><span class="md-label" data-i18n="command.view.borderTransparent.label">투명 선</span><span class="md-shortcut">Alt+V,T</span></div>
++          <div class="md-item active" data-cmd="view:page-outline"><span class="md-icon"></span><span class="md-label">쪽 윤곽</span><span class="md-shortcut">Ctrl+G,L</span></div>
+           <div class="md-item" data-cmd="view:toggle-clip"><span class="md-icon"></span><span class="md-label" data-i18n="command.view.toggleClip.label">잘림 보기</span></div>
+           <div class="md-item" data-cmd="view:grayscale"><span class="md-icon"></span><span class="md-label">회색조 보기</span></div>
+           <div class="md-item" data-cmd="view:hanja-pronounce"><span class="md-icon"></span><span class="md-label">한자 발음 표시</span></div>
+@@ -392,6 +393,14 @@
+           </div>
+           <div class="md-item disabled" data-cmd="page:page-number"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.pageNumber.label">쪽 번호 매기기...</span><span class="md-shortcut">Ctrl+N,P</span></div>
+           <div class="md-item disabled" data-cmd="page:new-page-num"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.newPageNum.label">새 번호로 시작</span></div>
++          <div class="md-sub disabled">
++            <span class="md-icon"></span><span class="md-label">줄 번호</span><span class="md-arrow">▶</span>
++            <div class="md-sub-panel">
++              <div class="md-item" data-cmd="page:line-number-toggle"><span class="md-icon"></span><span class="md-label">줄 번호 표시</span></div>
++              <div class="md-item" data-cmd="page:line-number-skip"><span class="md-icon"></span><span class="md-label">현재 문단 건너뜀</span></div>
++              <div class="md-item" data-cmd="page:line-number-settings"><span class="md-icon"></span><span class="md-label">줄 번호 설정...</span></div>
++            </div>
++          </div>
+           <div class="md-item disabled" data-cmd="page:copy-page"><span class="md-icon"></span><span class="md-label">쪽 복사하기</span></div>
+           <div class="md-item disabled" data-cmd="page:paste-page"><span class="md-icon"></span><span class="md-label">쪽 붙이기</span></div>
+           <div class="md-item disabled" data-cmd="page:delete-page"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.deletePage.label">쪽 지우기</span></div>
+diff --git a/rhwp-studio/src/command/commands/page.ts b/rhwp-studio/src/command/commands/page.ts
+index 99c09002..dccbaac3 100644
+--- a/rhwp-studio/src/command/commands/page.ts
++++ b/rhwp-studio/src/command/commands/page.ts
+@@ -8,6 +8,8 @@ import { SectionSettingsDialog } from '@/ui/section-settings-dialog';
+ import { ColumnSettingsDialog } from '@/ui/column-settings-dialog';
+ import { NewNumberDialog } from '@/ui/new-number-dialog';
+ import { PageNumberDialog } from '@/ui/page-number-dialog';
++import { LineNumberDialog, type LineNumberSetting } from '@/ui/line-number-dialog';
++import type { CommandServices } from '../types';
+ import { InsertFieldInHeaderFooterCommand } from '@/engine/command';
+ import { emitHeaderFooterModeChanged } from '@/engine/header-footer-mode';
+ 
+@@ -222,7 +224,60 @@ function applyHfTemplate(
+   setTimeout(() => textarea?.focus(), 50);
+ }
+ 
++function setLineNumbers(services: CommandServices, change: Partial<LineNumberSetting>): void {
++  const ih = services.getInputHandler();
++  if (!ih) return;
++  const sec = ih.getCursorPosition().sectionIndex;
++  const wasOn = services.wasm.lineNumberSetting(sec).show;
++  ih.executeOperation({
++    kind: 'snapshot',
++    operationType: 'setLineNumberSetting',
++    operation: (wasm) => {
++      wasm.setLineNumberSetting(sec, change);
++      return ih.getCursorPosition();
++    },
++  });
++  if (change.show && !wasOn && !/\.hwpx$/i.test(services.wasm.fileName)) {
++    showToast({ message: '줄 번호는 HWPX로 저장할 때만 문서에 남습니다' });
++  }
++}
++
+ export const pageCommands: CommandDef[] = [
++  {
++    // [docwork] 한글 2022 쪽-줄 번호-줄 번호 표시(도움말 view/line_number_show.htm): 커서 구역의 본문 줄 왼쪽에 번호.
++    id: 'page:line-number-toggle',
++    label: '줄 번호 표시',
++    canExecute: (ctx) => ctx.hasDocument,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (!ih) return;
++      setLineNumbers(services, { show: !services.wasm.lineNumberSetting(ih.getCursorPosition().sectionIndex).show });
++    },
++  },
++  {
++    id: 'page:line-number-skip',
++    label: '현재 문단 건너뜀',
++    canExecute: (ctx) => ctx.hasDocument && !ctx.inTable,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (!ih) return;
++      const pos = ih.getCursorPosition();
++      const skip = !services.wasm.getParaPropertiesAt(pos.sectionIndex, pos.paragraphIndex).suppressLineNumbers;
++      ih.applyParaProps({ suppressLineNumbers: skip });
++      showToast({ message: skip ? '이 문단은 줄 번호를 건너뜁니다' : '이 문단에 줄 번호를 다시 매깁니다' });
++    },
++  },
++  {
++    id: 'page:line-number-settings',
++    opensDialog: true,
++    label: '줄 번호 설정',
++    canExecute: (ctx) => ctx.hasDocument,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (!ih) return;
++      new LineNumberDialog(services.wasm.lineNumberSetting(ih.getCursorPosition().sectionIndex), (v) => setLineNumbers(services, v)).show();
++    },
++  },
+   {
+     id: 'page:setup',
+     opensDialog: true,
+diff --git a/rhwp-studio/src/command/commands/view.ts b/rhwp-studio/src/command/commands/view.ts
+index 59eb4016..a26919b4 100644
+--- a/rhwp-studio/src/command/commands/view.ts
++++ b/rhwp-studio/src/command/commands/view.ts
+@@ -1,3 +1,4 @@
++import { pageOutlineEnabled, setPageOutlineEnabled } from '@/view/page-outline';
+ import type { CommandDef, CommandServices } from '../types';
+ import { setThemeMode, setThemeSkin, syncThemeMenu, type EffectiveTheme } from '../../core/theme';
+ import { userSettings, type ThemeMode, type ThemeSkin } from '../../core/user-settings';
+@@ -416,6 +417,15 @@ export const viewCommands: CommandDef[] = [
+       }).show();
+     },
+   },
++  {
++    id: 'view:page-outline',
++    label: '쪽 윤곽',
++    canExecute: (ctx) => ctx.hasDocument,
++    execute(services) {
++      setPageOutlineEnabled(!pageOutlineEnabled());
++      services.eventBus.emit('page-outline-changed');
++    },
++  },
+   {
+     id: 'view:toggle-clip',
+     label: t('command.view.toggleClip.label'),
+diff --git a/rhwp-studio/src/command/hancom-shortcuts.ts b/rhwp-studio/src/command/hancom-shortcuts.ts
+index d57b1513..665e3146 100644
+--- a/rhwp-studio/src/command/hancom-shortcuts.ts
++++ b/rhwp-studio/src/command/hancom-shortcuts.ts
+@@ -57,7 +57,7 @@ export const hancomChords: Record<string, Record<string, HancomTarget>> = {
+     // [docwork] 책갈피 바로 넣기(위치 기억)·기억된 위치로 이동: Ctrl+K,1..0 / Ctrl+Q,1..0.
+     ...Object.fromEntries([...'1234567890'].map(d => [d, action(`quick-mark:${d}`)])) },
+   g: { c: cmd('view:ctrl-mark'), t: cmd('view:para-mark'), p: cmd('view:zoom-fit-page'),
+-    w: cmd('view:zoom-fit-width'), q: cmd('view:zoom-100'), l: cmd('view:toggle-clip'), z: action('fullscreen') },
++    w: cmd('view:zoom-fit-width'), q: cmd('view:zoom-100'), l: cmd('view:page-outline'), z: action('fullscreen') },
+   q: { f: cmd('edit:find'), a: cmd('edit:find-replace'), l: { command: 'edit:find-again', params: { backward: true } },
+     i: cmd('file:document-info'), d: cmd('file:document-info'), b: action('link-back'), r: action('link-forward'),
+     ...Object.fromEntries([...'1234567890'].map(d => [d, action(`quick-goto:${d}`)])) },
+diff --git a/rhwp-studio/src/core/types.ts b/rhwp-studio/src/core/types.ts
+index c983764e..d5d6a8e6 100644
+--- a/rhwp-studio/src/core/types.ts
++++ b/rhwp-studio/src/core/types.ts
+@@ -423,6 +423,7 @@ export interface ParaProperties {
+   autoSpaceKrEn?: boolean;
+   autoSpaceKrNum?: boolean;
+   verticalAlign?: number;    // 0=글꼴기준, 1=위, 2=가운데, 3=아래
++  suppressLineNumbers?: boolean; // [docwork] 줄 번호 건너뜀
+   englishBreakUnit?: number; // 0=단어, 1=하이픈, 2=글자
+   koreanBreakUnit?: number;  // 0=어절, 1=글자
+   // 탭 설정 탭 속성
+diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
+index 5e0e8673..3e5a8a14 100644
+--- a/rhwp-studio/src/core/wasm-bridge.ts
++++ b/rhwp-studio/src/core/wasm-bridge.ts
+@@ -3130,6 +3130,16 @@ export class WasmBridge {
+     return (this.doc as any).mailMerge(JSON.stringify(records));
+   }
+ 
++  lineNumberSetting(sec: number): import('@/ui/line-number-dialog').LineNumberSetting {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse((this.doc as any).lineNumberSetting(sec));
++  }
++
++  setLineNumberSetting(sec: number, change: Partial<import('@/ui/line-number-dialog').LineNumberSetting>): { ok: boolean } {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse((this.doc as any).setLineNumberSetting(sec, JSON.stringify(change)));
++  }
++
+   /** [docwork] 파일-문서마당: 새 문서 기본 용지의 빈 문서에 양식 HTML을 붙여 만든 HWPX(열린 문서와 무관한 임시 문서). */
+   documentFromHtml(html: string): Uint8Array {
+     const doc = HwpDocument.createEmpty();
+diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
+index 8a1a49b2..e63d3509 100644
+--- a/rhwp-studio/src/engine/input-handler.ts
++++ b/rhwp-studio/src/engine/input-handler.ts
+@@ -6852,6 +6852,10 @@ export class InputHandler {
+     this.applyParaFormat({ alignment: align });
+   }
+ 
++  applyParaProps(props: Record<string, unknown>): void {
++    this.applyParaFormat(props);
++  }
++
+   /** 줄 간격 적용 (커맨드 시스템용, Percent 타입) */
+   setLineSpacing(value: number): void {
+     this.applyParaFormat({ lineSpacing: value, lineSpacingType: 'Percent' });
+diff --git a/rhwp-studio/src/ui/line-number-dialog.ts b/rhwp-studio/src/ui/line-number-dialog.ts
+new file mode 100644
+index 00000000..e3f7422e
+--- /dev/null
++++ b/rhwp-studio/src/ui/line-number-dialog.ts
+@@ -0,0 +1,39 @@
++import { ModalDialog } from './dialog';
++
++export interface LineNumberSetting { show: boolean; restartType: number; countBy: number; distance: number; startNumber: number }
++
++const HU_PER_MM = 7200 / 25.4;
++
++export class LineNumberDialog extends ModalDialog {
++  private form!: HTMLFormElement;
++  constructor(private value: LineNumberSetting, private onApply: (v: LineNumberSetting) => void) {
++    super('줄 번호 설정', 340);
++  }
++
++  protected createBody(): HTMLElement {
++    const v = this.value;
++    this.form = document.createElement('form');
++    this.form.style.cssText = 'padding:8px 16px;display:grid;grid-template-columns:auto 1fr;gap:6px 10px;align-items:center';
++    const mm = v.distance ? Math.round((v.distance / HU_PER_MM) * 10) / 10 : 5;
++    const radio = (value: number, text: string) =>
++      `<label style="grid-column:1/3"><input type="radio" name="ln-restart" value="${value}"${(v.restartType === 1 || v.restartType === 2 ? v.restartType : 3) === value ? ' checked' : ''}> ${text}</label>`;
++    this.form.innerHTML = `<label for="ln-start">시작 번호</label><input id="ln-start" name="ln-start" type="number" min="1" max="65535" value="${v.startNumber || 1}">
++      <label for="ln-distance">본문과의 간격(mm)</label><input id="ln-distance" name="ln-distance" type="number" min="0" max="100" step="0.1" value="${mm}">
++      <label for="ln-count">번호 간격</label><input id="ln-count" name="ln-count" type="number" min="1" max="65535" value="${v.countBy || 1}">
++      ${radio(1, '쪽마다 새 번호 시작')}${radio(2, '구역마다 새 번호 시작')}${radio(3, '이전 번호에 이어서 매기기')}`;
++    this.form.addEventListener('submit', (e) => e.preventDefault());
++    return this.form;
++  }
++
++  protected onConfirm(): void {
++    const f = new FormData(this.form);
++    const int = (k: string, min: number) => Math.max(min, Math.min(65535, Math.round(Number(f.get(k)) || min)));
++    this.onApply({
++      show: true,
++      startNumber: int('ln-start', 1),
++      countBy: int('ln-count', 1),
++      distance: Math.round(Math.max(0, Number(f.get('ln-distance')) || 0) * HU_PER_MM),
++      restartType: Number(f.get('ln-restart') ?? 3),
++    });
++  }
++}
+diff --git a/rhwp-studio/src/view/canvas-view.ts b/rhwp-studio/src/view/canvas-view.ts
+index 80207d60..7ae8d6a5 100644
+--- a/rhwp-studio/src/view/canvas-view.ts
++++ b/rhwp-studio/src/view/canvas-view.ts
+@@ -1,4 +1,5 @@
+ import { WasmBridge } from '@/core/wasm-bridge';
++import { pageOutlineEnabled, setPageOutlineEnabled } from './page-outline';
+ import { CanvasMetricRecovery } from '@/core/canvas-metric-recovery';
+ import { EventBus } from '@/core/event-bus';
+ import type { PageInfo } from '@/core/types';
+@@ -229,8 +230,13 @@ export class CanvasView {
+         this.setPageViewSettings(payload);
+       }),
+       eventBus.on('headerFooterModeChanged', (payload) => {
++        if (parseHeaderFooterModeChanged(payload) !== 'none' && !pageOutlineEnabled()) {
++          setPageOutlineEnabled(true);
++          this.applyPageOutlineChange();
++        }
+         this.handleHeaderFooterModeChanged(payload);
+       }),
++      eventBus.on('page-outline-changed', () => this.applyPageOutlineChange()),
+       eventBus.on('document-page-invalidated', (payload) => {
+         void this.refreshInvalidatedPageForMutation(payload);
+       }),
+@@ -596,6 +602,12 @@ export class CanvasView {
+   private recalcLayout(): void {
+     const zoom = this.viewportManager.getZoom();
+     const viewport = this.viewportManager.getViewportSize();
++    this.scrollContent?.ownerDocument?.querySelectorAll?.('[data-cmd="view:page-outline"]')
++      .forEach(el => el.classList.toggle('active', pageOutlineEnabled()));
++    this.virtualScroll.setPageCrops(pageOutlineEnabled() ? null : this.pages.map((p) => ({
++      top: p.marginHeader + p.marginTop,
++      bottom: p.marginFooter + p.marginBottom,
++    })));
+     this.virtualScroll.setPageDimensions(
+       this.pages,
+       zoom,
+@@ -629,6 +641,13 @@ export class CanvasView {
+   /** 페이지 요소(캔버스·오버레이)에 현재 레이아웃 좌표를 적용하는 단일 관문. */
+   private positionPageElement(element: HTMLElement, pageIdx: number): void {
+     element.style.top = `${this.virtualScroll.getPageOffset(pageIdx)}px`;
++    const crop = this.virtualScroll.getPageCrop(pageIdx);
++    if (crop.top || crop.bottom) {
++      element.style.clipPath = `polygon(-9999px ${crop.top}px, calc(100% + 9999px) ${crop.top}px, `
++        + `calc(100% + 9999px) calc(100% - ${crop.bottom}px), -9999px calc(100% - ${crop.bottom}px))`;
++    } else if (element.style.clipPath) {
++      element.style.clipPath = '';
++    }
+ 
+     // 그리드/광폭 팬: 고정 left 좌표, 단일 열: CSS 중앙 정렬
+     const pageLeft = this.virtualScroll.getPageLeft(pageIdx);
+@@ -643,6 +662,17 @@ export class CanvasView {
+     this.applyCanvasRasterFilter(element, pageIdx, this.viewportManager.getZoom());
+   }
+ 
++  private applyPageOutlineChange(): void {
++    if (this.pages.length === 0) return;
++    const y = this.viewportManager.getScrollY();
++    const page = this.virtualScroll.getPageAtY(y);
++    const within = y - this.virtualScroll.getPageOffset(page);
++    this.recalcLayout();
++    this.repositionActivePages();
++    this.viewportManager.setScrollTop(this.virtualScroll.getPageOffset(page) + within);
++    this.updateVisiblePages('zoom-settled');
++  }
++
+   /** [#3377] 이미 렌더된 페이지의 캔버스와 오버레이를 현재 레이아웃 좌표로 재배치한다. */
+   private repositionActivePages(): void {
+     const zoom = this.viewportManager.getZoom();
+@@ -2517,7 +2547,7 @@ export class CanvasView {
+         this.virtualScroll.getPageLeft(pageIndex) - this.virtualScroll.getPageGap(),
+       ));
+     } else {
+-      this.viewportManager.setScrollTop(this.virtualScroll.getPageOffset(pageIndex));
++      this.viewportManager.setScrollTop(this.virtualScroll.getPageOffset(pageIndex) + this.virtualScroll.getPageCrop(pageIndex).top);
+     }
+     return true;
+   }
+diff --git a/rhwp-studio/src/view/page-outline.ts b/rhwp-studio/src/view/page-outline.ts
+new file mode 100644
+index 00000000..c2187c71
+--- /dev/null
++++ b/rhwp-studio/src/view/page-outline.ts
+@@ -0,0 +1,11 @@
++const KEY = 'rhwp-page-outline';
++let enabled = (() => {
++  try { return localStorage.getItem(KEY) !== '0'; } catch { return true; }
++})();
++
++export const pageOutlineEnabled = (): boolean => enabled;
++
++export function setPageOutlineEnabled(on: boolean): void {
++  enabled = on;
++  try { localStorage.setItem(KEY, on ? '1' : '0'); } catch { /* 저장소 없음: 이번 실행에만 */ }
++}
+diff --git a/rhwp-studio/src/view/virtual-scroll.ts b/rhwp-studio/src/view/virtual-scroll.ts
+index 82fe6a6e..833193ba 100644
+--- a/rhwp-studio/src/view/virtual-scroll.ts
++++ b/rhwp-studio/src/view/virtual-scroll.ts
+@@ -132,6 +132,8 @@ export class VirtualScroll {
+   private committedAutoColumns: number | undefined;
+   private readonly pageGapAt100Percent: number;
+   private pageGap: number;
++  private cropSource: { top: number; bottom: number }[] | null = null;
++  private pageCrops: { top: number; bottom: number }[] = [];
+ 
+   constructor(pageGapAt100Percent = 10) {
+     this.pageGapAt100Percent = pageGapAt100Percent;
+@@ -150,6 +152,7 @@ export class VirtualScroll {
+     this.geometryRevision += 1;
+     this.visibilityCache = null;
+     this.pageGap = resolvePageGap(zoom, this.pageGapAt100Percent);
++    this.pageCrops = [];
+     this.pageHeights = pages.map((p) => p.height * zoom);
+     this.pageWidths = pages.map((p) => p.width * zoom);
+     this.maxPageWidth = Math.max(...this.pageWidths, 0);
+@@ -168,6 +171,7 @@ export class VirtualScroll {
+     switch (normalized.kind) {
+       case 'single':
+         this.gridMode = false;
++        this.applyCrops(zoom);
+         this.layoutSingleColumn();
+         break;
+       case 'double':
+@@ -199,6 +203,7 @@ export class VirtualScroll {
+           if (this.gridMode) {
+             this.layoutUniformGrid(viewportWidth, columns);
+           } else {
++            this.applyCrops(zoom);
+             this.layoutSingleColumn();
+           }
+         }
+@@ -208,6 +213,25 @@ export class VirtualScroll {
+     this.rebuildVisibilityIndex();
+   }
+ 
++  setPageCrops(crops: { top: number; bottom: number }[] | null): void {
++    this.cropSource = crops;
++  }
++
++  getPageCrop(pageIdx: number): { top: number; bottom: number } {
++    return this.pageCrops[pageIdx] ?? { top: 0, bottom: 0 };
++  }
++
++  private applyCrops(zoom: number): void {
++    const src = this.cropSource;
++    this.pageCrops = src
++      ? this.pageHeights.map((h, i) => {
++        const top = Math.max(0, (src[i]?.top ?? 0) * zoom);
++        const bottom = Math.max(0, (src[i]?.bottom ?? 0) * zoom);
++        return top + bottom < h ? { top, bottom } : { top: 0, bottom: 0 };
++      })
++      : [];
++  }
++
+   /** 문서 교체 시 이전 문서의 자동 열 commit이 새 문서 경계 판단에 섞이지 않게 한다. */
+   resetAutoColumnCommit(): void {
+     this.committedAutoColumns = undefined;
+@@ -274,12 +298,13 @@ export class VirtualScroll {
+     this.rowPages = [];
+     let offset = this.pageGap;
+     for (let i = 0; i < this.pageHeights.length; i++) {
+-      this.pageOffsets.push(offset);
++      const crop = this.getPageCrop(i);
++      this.pageOffsets.push(offset - crop.top);
+       this.pageLefts.push(-1); // -1 = CSS 중앙 정렬 사용
+       this.pageRows.push(i);
+       this.pageColumns.push(0);
+       this.rowPages.push([i]);
+-      offset += this.pageHeights[i] + this.pageGap;
++      offset += this.pageHeights[i] - crop.top - crop.bottom + this.pageGap;
+     }
+     this.totalHeight = offset;
+     this.totalWidth = this.maxPageWidth + 40;
+@@ -406,9 +431,10 @@ export class VirtualScroll {
+       let top = Infinity;
+       let bottom = -Infinity;
+       for (const pageIdx of pages) {
+-        const pageTop = this.pageOffsets[pageIdx] ?? 0;
++        const crop = this.getPageCrop(pageIdx);
++        const pageTop = (this.pageOffsets[pageIdx] ?? 0) + crop.top;
+         top = Math.min(top, pageTop);
+-        bottom = Math.max(bottom, pageTop + (this.pageHeights[pageIdx] ?? 0));
++        bottom = Math.max(bottom, pageTop - crop.top + (this.pageHeights[pageIdx] ?? 0) - crop.bottom);
+       }
+       this.rowTops[row] = top === Infinity ? 0 : top;
+       this.rowBottoms[row] = bottom === -Infinity ? 0 : bottom;
+diff --git a/rhwp-studio/tests/canvas-view-surface-cache.test.ts b/rhwp-studio/tests/canvas-view-surface-cache.test.ts
+index 491b22f4..17ca764b 100644
+--- a/rhwp-studio/tests/canvas-view-surface-cache.test.ts
++++ b/rhwp-studio/tests/canvas-view-surface-cache.test.ts
+@@ -95,7 +95,7 @@ test('CanvasView는 장치 표본을 보존하고 축소 예산·줌 미리보
+     view.pages = [{ width: 793.7, height: 1122.5 }];
+     view.pageSurfaceElements = () => [main, overlay, domImagePlane];
+     view.viewportManager = { getZoom: () => 1 };
+-    view.virtualScroll = { getPageOffset: () => 140, getPageLeft: () => -1 };
++    view.virtualScroll = { getPageOffset: () => 140, getPageLeft: () => -1, getPageCrop: () => ({ top: 0, bottom: 0 }) }; // [docwork] 쪽 윤곽 끄기 자름 없음
+ 
+     // backend별 정수 축 반올림이 달라도 같은 장치 표본을 다시 흐리게 만들지 않는다.
+     main.width = 1191; main.height = 1684;
+diff --git a/rhwp-studio/tests/virtual-scroll-page-outline.test.ts b/rhwp-studio/tests/virtual-scroll-page-outline.test.ts
+new file mode 100644
+index 00000000..a2f9603e
+--- /dev/null
++++ b/rhwp-studio/tests/virtual-scroll-page-outline.test.ts
+@@ -0,0 +1,24 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { VirtualScroll } from '../src/view/virtual-scroll.ts';
++
++const pages = (n: number) => Array.from({ length: n }, () => ({ width: 800, height: 1000 })) as never;
++
++test('[docwork] 쪽 윤곽 끄기: 단일 열에서 위/아래 여백을 잘라 본문을 잇고, 점 찾기는 보이는 범위로', () => {
++  const scroll = new VirtualScroll(10);
++  scroll.setPageCrops([{ top: 100, bottom: 50 }, { top: 100, bottom: 50 }]);
++  scroll.setPageDimensions(pages(2), 1, 1200, { kind: 'single' });
++  assert.equal(scroll.getPageOffset(0) + 100, 10);
++  assert.equal(scroll.getPageOffset(1) + 100, 10 + 850 + 10);
++  assert.equal(scroll.getTotalHeight(), 10 + 850 + 10 + 850 + 10);
++  assert.deepEqual(scroll.getPageCrop(1), { top: 100, bottom: 50 });
++  assert.equal(scroll.getPageAtY(855), 0);
++  assert.equal(scroll.getPageAtY(875), 1);
++  scroll.setPageDimensions(pages(2), 0.5, 1200, { kind: 'single' });
++  assert.deepEqual(scroll.getPageCrop(0), { top: 50, bottom: 25 });
++  scroll.setPageDimensions(pages(2), 1, 2000, { kind: 'double' });
++  assert.deepEqual(scroll.getPageCrop(0), { top: 0, bottom: 0 });
++  scroll.setPageCrops(null);
++  scroll.setPageDimensions(pages(2), 1, 1200, { kind: 'single' });
++  assert.equal(scroll.getPageOffset(1), 10 + 1000 + 10);
++});

@@ -1,0 +1,27 @@
+diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
+index 515d1c8f..2a3a0c3f 100644
+--- a/rhwp-studio/src/main.ts
++++ b/rhwp-studio/src/main.ts
+@@ -190,6 +190,13 @@ function setHostCloseHandler(fn: unknown): void {
+   if (hostCloseHandler && shortcut) shortcut.textContent = formatShortcutLabel('Ctrl+W');
+ }
+ 
++function setHostDiagnostics(fn: unknown): void {
++  if (typeof fn !== 'function' || registry.has('tool:host-diagnostics')) return;
++  registry.register({ id: 'tool:host-diagnostics', label: '진단 실행', execute: () => { void (fn as () => unknown)(); } });
++  document.querySelector('.menu-item[data-menu="tool"] .menu-dropdown')?.insertAdjacentHTML('beforeend',
++    '<div class="md-sep"></div><div class="md-item" data-cmd="tool:host-diagnostics"><span class="md-icon"></span><span class="md-label">진단 실행</span></div>');
++}
++
+ async function completeHostSave(
+   fileName?: string,
+   saved?: { size?: number; sha256?: string },
+@@ -228,6 +235,8 @@ async function completeHostSave(
+   close: { setHandler: setHostCloseHandler },
+   // [docwork] 앱이 연 파일에 앱이 직접 저장한다(macOS Finder 열기). 쓰지 않았으면 false.
+   files: { setWriter: setHostFileWriter },
++  // [docwork] 앱(iPad)의 진단 실행을 도구 메뉴 끝에 넣는다.
++  tools: { setDiagnostics: setHostDiagnostics },
+ };
+ 
+ // E2E 테스트용 전역 노출 (개발 모드 전용)

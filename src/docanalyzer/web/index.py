@@ -1,0 +1,512 @@
+from contextlib import contextmanager
+from hashlib import sha256
+from pathlib import Path
+import json
+import multiprocessing
+import os
+import re
+
+import regex as rx
+import sqlite3
+import time
+import traceback
+import unicodedata
+
+from ..parsers.registry import supported_extensions
+
+MAX_BYTES = 100 * 1024 * 1024
+# ponytail: one fixed limit for every file; make it configurable if large legitimate files time out on the NAS.
+PARSE_TIMEOUT = 120
+# Large or slow files wait in a queue that runs only while nobody is using the server.
+LARGE_BYTES = 50 * 1024 * 1024
+DEFERRED_BYTES = 1024 * 1024 * 1024
+DEFERRED_TIMEOUT = 1800
+DEFERRED_NOTE = "대용량·장시간 문서: 서버 유휴 시 색인 예정"
+# An unchanged file in one of these states is not parsed again.
+SETTLED = frozenset({"ready", "empty", "error", "deferred"})
+MAX_RESULTS = 200
+ADVANCED_TIMEOUT = 60
+SORTS = {"name": "d.name COLLATE NOCASE", "path": "d.path", "size": "d.size", "mtime": "d.mtime"}
+# In-Python order for regex/word/case results, matching SORTS.
+RESULT_KEYS = {"name": lambda r: (r["name"].casefold(), r["path"]), "path": lambda r: r["path"],
+               "size": lambda r: (r["size"], r["path"]), "mtime": lambda r: (r["mtime"], r["path"])}
+# Synology recycle bin, thumbnail and snapshot folders are not user documents.
+SKIP_DIRS = frozenset({".git", ".venv", "__pycache__", "#recycle", "@eaDir", "#snapshot"})
+
+
+def normalized(text: str) -> str:
+    return " ".join(unicodedata.normalize("NFC", text).casefold().split())
+
+
+def document_id(path: str) -> str:
+    return sha256(path.encode("utf-8")).hexdigest()
+
+
+class Index:
+    def __init__(self, data_dir: Path):
+        data_dir.mkdir(parents=True, exist_ok=True)
+        self.path = data_dir / "index.sqlite3"
+        with self.connection() as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS documents (
+                    id TEXT PRIMARY KEY, path TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
+                    hash TEXT NOT NULL DEFAULT '', size INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'pending', text TEXT NOT NULL DEFAULT '',
+                    search_text TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '',
+                    indexed_at REAL NOT NULL DEFAULT 0
+                );
+                CREATE VIRTUAL TABLE IF NOT EXISTS document_fts
+                    USING fts5(id UNINDEXED, body, tokenize='trigram');
+                CREATE TABLE IF NOT EXISTS sessions (
+                    token TEXT PRIMARY KEY, csrf TEXT NOT NULL, expires REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS jobs (
+                    id TEXT PRIMARY KEY, state TEXT NOT NULL, progress TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS law_cache (
+                    key TEXT PRIMARY KEY, fetched_at REAL NOT NULL, body TEXT NOT NULL
+                );
+            """)
+            # Additive column for sorting by modification time; older databases gain it in place.
+            columns = {row[1] for row in db.execute("PRAGMA table_info(documents)")}
+            if "mtime" not in columns:
+                db.execute("ALTER TABLE documents ADD COLUMN mtime REAL NOT NULL DEFAULT 0")
+            # The full-text row of each document, so it is deleted by rowid: the FTS id column is UNINDEXED and
+            # deleting by it scanned every body (28 s per save over 22,756 NAS documents, 2026-10-14). One scan maps
+            # the existing rows; full-text rows no document points to are dropped.
+            if "fts_rowid" not in columns:
+                db.execute("ALTER TABLE documents ADD COLUMN fts_rowid INTEGER")
+                db.execute("UPDATE documents SET fts_rowid=f.rowid FROM (SELECT rowid, id FROM document_fts) f WHERE f.id=documents.id")
+                db.execute("DELETE FROM document_fts WHERE rowid NOT IN (SELECT fts_rowid FROM documents WHERE fts_rowid IS NOT NULL)")
+            # Older versions marked slow files 'timeout'; they now wait in the idle queue.
+            db.execute(f"UPDATE documents SET status='deferred', error='{DEFERRED_NOTE}' WHERE status='timeout'")
+
+    @contextmanager
+    def connection(self):
+        db = sqlite3.connect(self.path, timeout=30)
+        db.row_factory = sqlite3.Row
+        db.create_function("docwork_norm", 1, normalized, deterministic=True)
+        try:
+            yield db
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def register(self, path: str, size: int = 0, mtime: float = 0, db=None) -> dict:
+        # size·mtime are the index basis (a file is re-indexed only when they change), so an existing
+        # row keeps them; only an unset value is filled. Listings show the file's current values themselves.
+        if db is None:
+            with self.connection() as connection:
+                return self.register(path, size, mtime, connection)
+        row = db.execute("SELECT * FROM documents WHERE path=?", (path,)).fetchone()
+        if row and (row["size"] or not size) and (row["mtime"] or not mtime):
+            return dict(row)  # nothing to fill: no write
+        db.execute("""INSERT INTO documents(id,path,name,size,mtime) VALUES(?,?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET size=CASE WHEN size=0 THEN excluded.size ELSE size END,
+            mtime=CASE WHEN mtime=0 THEN excluded.mtime ELSE mtime END""",
+                   (document_id(path), path, Path(path).name, size, mtime))
+        return dict(db.execute("SELECT * FROM documents WHERE path=?", (path,)).fetchone())
+
+    def get(self, id: str) -> dict | None:
+        with self.connection() as db:
+            row = db.execute("SELECT * FROM documents WHERE id=?", (id,)).fetchone()
+            return dict(row) if row else None
+
+    def upsert(self, path: str, digest: str, size: int, text: str,
+               status: str = "ready", error: str = "", db=None, mtime: float = 0):
+        if db is None:
+            with self.connection() as connection:
+                return self.upsert(path, digest, size, text, status, error, connection, mtime)
+        id = document_id(path)
+        search_text = normalized(text) if status == "ready" else ""
+        db.execute("""INSERT INTO documents(id,path,name,hash,size,status,text,search_text,error,indexed_at,mtime)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+            hash=excluded.hash,size=excluded.size,status=excluded.status,text=excluded.text,
+            search_text=excluded.search_text,error=excluded.error,indexed_at=excluded.indexed_at,
+            mtime=CASE WHEN excluded.mtime>0 THEN excluded.mtime ELSE documents.mtime END""",
+            (id, path, Path(path).name, digest, size, status, text, search_text, error, time.time(), mtime))
+        self.drop_text(db, id)
+        if status == "ready":
+            db.execute("INSERT INTO document_fts(id,body) VALUES(?,?)", (id, search_text))
+            db.execute("UPDATE documents SET fts_rowid=last_insert_rowid() WHERE id=?", (id,))
+
+    @staticmethod
+    def drop_text(db, id: str):
+        db.execute("DELETE FROM document_fts WHERE rowid=(SELECT fts_rowid FROM documents WHERE id=?)", (id,))
+        db.execute("UPDATE documents SET fts_rowid=NULL WHERE id=?", (id,))
+
+    def search(self, query: str, folder: str = ".", *, regex: bool = False, word: bool = False,
+               case: bool = False, path: bool = False, sort: str = "name", desc: bool = False,
+               content: bool = True) -> dict:
+        if sort not in SORTS:
+            raise ValueError("정렬 기준을 확인하세요")
+        if not content:
+            return self._names(query, folder, regex, word, case, path, sort, desc)
+        if regex or word or case:
+            return self._advanced(query, folder, regex, word, case, path, sort, desc)
+        terms = list(dict.fromkeys(normalized(query).split()))
+        if not terms:
+            return {"total": 0, "results": [], "limited": False}
+        where, args = self._literal_filter(terms, folder, path)
+        order = f"{SORTS[sort]} {'DESC' if desc else 'ASC'}, d.path"
+        fields = "d.id,d.path,d.name,d.size,d.status,d.indexed_at,d.mtime"
+        # One pass over the FTS content only (not documents.text), counting with a window function.
+        sql = f"""SELECT {fields}, f.rowid AS body_row, count(*) OVER () AS total
+            FROM document_fts f CROSS JOIN documents d ON d.id = f.id WHERE {where}"""
+        if path:  # documents without extracted text can still match on their path
+            path_only = " AND ".join("instr(docwork_norm(d.path),?)>0" for _ in terms)
+            sql = f"""SELECT *, count(*) OVER () AS total FROM (
+                SELECT {fields}, f.rowid AS body_row FROM document_fts f CROSS JOIN documents d ON d.id = f.id WHERE {where}
+                UNION ALL SELECT {fields}, NULL FROM documents d
+                WHERE d.status!='ready' AND {path_only}{self._folder_sql(folder)}) d"""
+            args = args + terms + self._folder_args(folder)
+        with self.connection() as db:
+            rows = db.execute(f"{sql} ORDER BY {order} LIMIT {MAX_RESULTS}", args).fetchall()
+            ids = [row["body_row"] for row in rows if row["body_row"] is not None]
+            bodies = dict(db.execute(f"SELECT rowid, body FROM document_fts WHERE rowid IN ({','.join('?' * len(ids))})",
+                                     ids).fetchall()) if ids else {}
+        total = rows[0]["total"] if rows else 0
+        results = []
+        for row in rows:
+            text = bodies.get(row["body_row"], "")
+            contexts = []
+            for term in terms:
+                position = text.find(term)
+                if position >= 0:
+                    contexts.append(text[max(0, position - 80):position + len(term) + 120])
+            results.append(self._result(row, contexts))
+        return {"total": total, "results": results, "limited": total > len(results)}
+
+    def _names(self, query, folder, regex, word, case, path, sort, desc) -> dict:
+        """File-name search (or full path with `path`): reads no document text, so it stays fast."""
+        column = "d.path" if path else "d.name"
+        fields = "d.id,d.path,d.name,d.size,d.status,d.indexed_at,d.mtime"
+        if not (regex or word or case):
+            terms = list(dict.fromkeys(normalized(query).split()))
+            if not terms:
+                return {"total": 0, "results": [], "limited": False}
+            where = " AND ".join(f"instr(docwork_norm({column}),?)>0" for _ in terms)
+            order = f"{SORTS[sort]} {'DESC' if desc else 'ASC'}, d.path"
+            with self.connection() as db:
+                rows = db.execute(f"""SELECT {fields}, count(*) OVER () AS total FROM documents d
+                    WHERE {where}{self._folder_sql(folder)} ORDER BY {order} LIMIT {MAX_RESULTS}""",
+                                  terms + self._folder_args(folder)).fetchall()
+            total = rows[0]["total"] if rows else 0
+            return {"total": total, "results": [self._result(row, []) for row in rows], "limited": total > len(rows)}
+        flags = 0 if case else rx.IGNORECASE
+        if regex:
+            if not query.strip() or len(query) > 300:
+                raise ValueError("정규식은 1~300자로 입력하세요")
+            sources = [query]
+        else:
+            sources = [re.escape(term) for term in dict.fromkeys(unicodedata.normalize("NFC", query).split())]
+            if not sources:
+                return {"total": 0, "results": [], "limited": False}
+        try:
+            patterns = [rx.compile(rf"\b(?:{source})\b" if word else source, flags) for source in sources]
+        except rx.error as error:
+            raise ValueError(f"정규식 오류: {error}") from error
+        deadline = time.monotonic() + ADVANCED_TIMEOUT
+        matches = []
+        with self.connection() as db:
+            for row in db.execute(f"SELECT {fields} FROM documents d WHERE 1{self._folder_sql(folder)}",
+                                  self._folder_args(folder)):
+                left = deadline - time.monotonic()
+                try:
+                    if left <= 0:
+                        raise TimeoutError
+                    name = unicodedata.normalize("NFC", row["path"] if path else row["name"])
+                    found = all(pattern.search(name, timeout=left, concurrent=True) for pattern in patterns)
+                except TimeoutError as error:
+                    raise TimeoutError("검색 시간이 초과되었습니다. 검색 범위나 조건을 좁히세요") from error
+                if found:
+                    matches.append(self._result(row, []))
+        matches.sort(key=RESULT_KEYS[sort], reverse=desc)
+        return {"total": len(matches), "results": matches[:MAX_RESULTS], "limited": len(matches) > MAX_RESULTS}
+
+    @staticmethod
+    def _folder_sql(folder: str) -> str:
+        return "" if folder == "." else " AND substr(d.path,1,?)=?"
+
+    @staticmethod
+    def _folder_args(folder: str) -> list:
+        prefix = folder.rstrip("/") + "/"
+        return [] if folder == "." else [len(prefix), prefix]
+
+    def _literal_filter(self, terms: list[str], folder: str, path: bool) -> tuple[str, list]:
+        where, args = [], []
+        for term in terms:
+            body = "instr(f.body,?)>0"
+            term_args = [term]
+            if len(term) >= 3:  # the trigram index narrows candidates before the literal check
+                body = "f.rowid IN (SELECT rowid FROM document_fts WHERE document_fts MATCH ?) AND " + body
+                term_args.insert(0, '"' + term.replace('"', '""') + '"')
+            if path:
+                body = f"(({body}) OR instr(docwork_norm(d.path),?)>0)"
+                term_args.append(term)
+            where.append(body)
+            args += term_args
+        return " AND ".join(where) + self._folder_sql(folder), args + self._folder_args(folder)
+
+    @staticmethod
+    def _result(row, contexts: list[str]) -> dict:
+        result = {key: row[key] for key in ("id", "path", "name", "size", "status", "indexed_at", "mtime")}
+        result["contexts"] = contexts
+        return result
+
+    def _advanced(self, query, folder, regex, word, case, path, sort, desc) -> dict:
+        flags = 0 if case else rx.IGNORECASE
+        # Whole-word literal search without case sensitivity can check the casefolded FTS body,
+        # which avoids reading every candidate's original text.
+        light = word and not case and not regex
+        if regex:
+            if not query.strip() or len(query) > 300:
+                raise ValueError("정규식은 1~300자로 입력하세요")
+            sources = [query]
+        else:
+            words = normalized(query) if light else unicodedata.normalize("NFC", query)
+            sources = [re.escape(term) for term in dict.fromkeys(words.split())]
+            if not sources:
+                return {"total": 0, "results": [], "limited": False}
+        try:
+            patterns = [rx.compile(rf"\b(?:{source})\b" if word else source, flags) for source in sources]
+        except rx.error as error:
+            raise ValueError(f"정규식 오류: {error}") from error
+        fields = "d.id,d.path,d.name,d.size,d.status,d.indexed_at,d.mtime,d.text"
+        if regex:
+            status = "1" if path else "d.status='ready'"
+            sql = f"SELECT {fields} FROM documents d WHERE {status}{self._folder_sql(folder)}"
+            args = self._folder_args(folder)
+        else:
+            # Case-insensitive literal prefilter, then exact verification on the original text.
+            terms = list(dict.fromkeys(normalized(query).split()))
+            where, args = self._literal_filter(terms, folder, path)
+            body_fields = fields.replace("d.text", "f.body AS text") if light else fields
+            sql = f"SELECT {body_fields} FROM document_fts f CROSS JOIN documents d ON d.id = f.id WHERE {where}"
+            if path:
+                path_fields = fields.replace("d.text", "'' AS text")  # unindexed documents match on path only
+                sql += f" UNION ALL SELECT {path_fields} FROM documents d WHERE d.status!='ready'{self._folder_sql(folder)}"
+                args = args + self._folder_args(folder)
+        deadline = time.monotonic() + ADVANCED_TIMEOUT
+        matches = []
+        with self.connection() as db:
+            for row in db.execute(sql, args):
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError("검색 시간이 초과되었습니다. 검색 범위나 조건을 좁히세요")
+                text = row["text"] if light else unicodedata.normalize("NFC", row["text"])
+                text = text if row["status"] == "ready" else ""
+                name = normalized(row["path"]) if light else unicodedata.normalize("NFC", row["path"])
+                haystack = text + "\n" + name if path else text
+                # The time limit also stops a single backtracking match, and concurrent=True releases the GIL
+                # so other requests keep being served meanwhile.
+                try:
+                    found = [pattern.search(haystack, timeout=left, concurrent=True) for pattern in patterns]
+                except TimeoutError as error:
+                    raise TimeoutError("검색 시간이 초과되었습니다. 검색 범위나 조건을 좁히세요") from error
+                if all(found):
+                    contexts = [" ".join(haystack[max(0, m.start() - 80):m.end() + 120].split()) for m in found]
+                    matches.append(self._result(row, contexts))
+        matches.sort(key=RESULT_KEYS[sort], reverse=desc)
+        return {"total": len(matches), "results": matches[:MAX_RESULTS], "limited": len(matches) > MAX_RESULTS}
+
+    def set_job(self, id: str, state: str, progress: dict):
+        with self.connection() as db:
+            db.execute("INSERT INTO jobs VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state,progress=excluded.progress",
+                       (id, state, json.dumps(progress, ensure_ascii=False)))
+
+    def job(self, id: str) -> dict | None:
+        with self.connection() as db:
+            row = db.execute("SELECT * FROM jobs WHERE id=?", (id,)).fetchone()
+        return {"id": id, "state": row["state"], **json.loads(row["progress"])} if row else None
+
+
+class ParseTimeout(Exception):
+    pass
+
+
+class Cancelled(Exception):
+    pass
+
+
+class TimedParser:
+    """Parses in one reusable child process that is killed when a file exceeds the limit."""
+
+    def __init__(self, function, timeout, cancel=None):
+        self.function, self.timeout, self.cancel, self.pool = function, timeout, cancel, None
+
+    def text(self, path: Path) -> str:
+        if self.pool is None:
+            self.pool = multiprocessing.get_context("spawn").Pool(1)
+        result = self.pool.apply_async(self.function, (str(path),))
+        deadline = time.monotonic() + self.timeout
+        while True:
+            try:
+                return result.get(timeout=1)
+            except multiprocessing.TimeoutError:
+                if self.cancel is not None and self.cancel.is_set():
+                    self.close()
+                    raise Cancelled
+                if time.monotonic() > deadline:
+                    self.close()
+                    raise ParseTimeout
+
+    def close(self):
+        if self.pool is not None:
+            self.pool.terminate()
+            self.pool.join()
+            self.pool = None
+
+
+def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout=PARSE_TIMEOUT, parser=None,
+            deferred: bool = False):
+    """Index every document, or with deferred=True only the queued large and slow ones."""
+    from .storage import Storage, StorageError, validated_text
+    parse = TimedParser(parser or validated_text, timeout, cancel)
+    storage = Storage(Path(documents_dir), Path(data_dir))
+    index = storage.index
+    progress = {"processed": 0, "updated": 0, "skipped": 0, "errors": 0, "deferred": 0, "kind": "deferred" if deferred else "full"}
+    limit = DEFERRED_BYTES if deferred else MAX_BYTES
+    seen = set()
+    enumeration_errors = []
+
+    def index_file(relative: str, old: dict | None):
+        size, digest, mtime = 0, "", 0
+
+        def failed(status: str, note: str, counter: str):
+            # A save that finished while this version was parsing already indexed the newer file; keep it.
+            with index.connection() as db:
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    now = storage.hash_path(relative, limit)[1]
+                except Exception:
+                    now = None
+                row = db.execute("SELECT hash FROM documents WHERE id=?", (document_id(relative),)).fetchone()
+                if now is not None and now != digest and row and row[0] == now:
+                    progress["skipped"] += 1
+                    return
+                index.upsert(relative, digest, size, "", status, note, db=db, mtime=mtime)
+                progress[counter] += 1
+
+        try:
+            mtime = (storage.root / relative).stat().st_mtime
+            size, digest = storage.hash_path(relative, limit)
+            if not deferred and old and old["hash"] == digest and old["status"] in SETTLED:
+                progress["skipped"] += 1
+                return
+            text = parse.text(storage.root / relative)
+            # External edits while parsing must not produce a mixed snapshot.
+            with index.connection() as db:
+                db.execute("BEGIN IMMEDIATE")
+                current_hash = storage.hash_path(relative, limit)[1]
+                if current_hash != digest:
+                    current = db.execute("SELECT hash FROM documents WHERE id=?", (document_id(relative),)).fetchone()
+                    if not current or current[0] != current_hash:
+                        index.upsert(relative, "", 0, "", "pending", "색인 도중 외부 변경·새로고침 필요", db=db)
+                    progress["skipped"] += 1
+                else:
+                    index.upsert(relative, digest, size, text,
+                                 "ready" if text.strip() else "empty",
+                                 "" if text.strip() or not relative.lower().endswith(".pdf") else "추출 본문 없음(스캔 이미지 문서일 수 있음)·OCR 확인 필요", db=db, mtime=mtime)
+                    progress["updated"] += 1
+        except ParseTimeout:
+            # Keep the hash so the unchanged file is not parsed again by the next full refresh.
+            if deferred:
+                failed("error", f"본문 추출 시간 초과({timeout // 60}분)·한/글에서 확인 필요", "errors")
+            else:
+                failed("deferred", DEFERRED_NOTE, "deferred")
+        except StorageError as error:
+            failed("error", str(error), "errors")
+        except Cancelled:
+            raise
+        except Exception:
+            failed("error", "읽기 실패(파일 잠금·권한·저장 장치 확인 필요)", "errors")
+
+    index.set_job(job_id, "running", progress)
+    current = ""
+    try:
+        # Also remove hidden entries indexed before the exclusion rule, including queued files.
+        with index.connection() as db:
+            for row in db.execute("SELECT id,path FROM documents").fetchall():
+                if any(part.startswith(".") for part in Path(row["path"]).parts):
+                    index.drop_text(db, row["id"])
+                    db.execute("DELETE FROM documents WHERE id=?", (row["id"],))
+        if deferred:
+            with index.connection() as db:
+                queued = [row["path"] for row in db.execute("SELECT path FROM documents WHERE status='deferred' ORDER BY size")]
+            for relative in queued:
+                if cancel is not None and cancel.is_set():
+                    raise Cancelled
+                current = relative
+                index_file(relative, None)
+                progress["processed"] += 1
+                index.set_job(job_id, "running", progress)
+            index.set_job(job_id, "completed", progress)
+            return
+        # One read of the index basis for the whole pass, and progress written at most once a second: a row lookup
+        # (with its text) and a commit per file took about 8 ms each on the NAS, minutes over 21,000 unchanged files.
+        with index.connection() as db:
+            known = {row["path"]: dict(row) for row in db.execute("SELECT path,hash,size,mtime,status FROM documents")}
+        reported = time.monotonic()
+        for directory, dirs, files in os.walk(storage.root, followlinks=False, onerror=enumeration_errors.append):
+            dirs[:] = [name for name in dirs if name not in SKIP_DIRS and not name.startswith(".")
+                       and not (Path(directory) / name).is_symlink()]
+            for name in sorted(files):
+                if cancel is not None and cancel.is_set():
+                    raise Cancelled
+                path = Path(directory) / name
+                if path.suffix.lower() not in supported_extensions() or name.startswith("."):
+                    continue
+                relative = path.relative_to(storage.root).as_posix()
+                if path.is_symlink():
+                    continue
+                current = relative
+                seen.add(relative)
+                info = path.stat()
+                old = known.get(relative)
+                if info.st_size > LARGE_BYTES:
+                    # Size and time stand in for the hash so a large file is not read during the full pass.
+                    if old and old["size"] == info.st_size and old["mtime"] == info.st_mtime and old["status"] in SETTLED:
+                        progress["skipped"] += 1
+                    else:
+                        index.upsert(relative, "", info.st_size, "", "deferred", DEFERRED_NOTE, mtime=info.st_mtime)
+                        progress["deferred"] += 1
+                elif old and old["hash"] and old["size"] == info.st_size and old["mtime"] == info.st_mtime and old["status"] in SETTLED:
+                    # Same size and time as the indexed version: skipped without reading (an edit that keeps both is
+                    # missed until the file changes again). A row without a hash was never read, so it is retried.
+                    progress["skipped"] += 1
+                else:
+                    index.register(relative, info.st_size, info.st_mtime)
+                    index_file(relative, old)
+                progress["processed"] += 1
+                if time.monotonic() - reported >= 1:
+                    index.set_job(job_id, "running", progress)
+                    reported = time.monotonic()
+        progress["errors"] += len(enumeration_errors)
+        if not enumeration_errors:
+            with index.connection() as db:
+                for row in db.execute("SELECT id,path FROM documents").fetchall():
+                    if row["path"] not in seen:
+                        try:
+                            if storage.resolve(row["path"]).is_file():
+                                continue  # A file can be created after os.walk captured this folder's entries.
+                        except Exception:
+                            pass
+                        index.drop_text(db, row["id"])
+                        db.execute("DELETE FROM documents WHERE id=?", (row["id"],))
+        index.set_job(job_id, "completed", progress)
+    except Cancelled:
+        index.set_job(job_id, "cancelled", progress)
+    except Exception as error:
+        # The job record shows the exception type and the document being indexed (relative, as the list shows it);
+        # the full trace goes to the container log.
+        progress["errors"] += 1
+        progress["message"] = type(error).__name__ + (f" · {current}" if current else "")
+        traceback.print_exc()
+        index.set_job(job_id, "failed", progress)
+    finally:
+        parse.close()

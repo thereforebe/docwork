@@ -1,0 +1,138 @@
+diff --git a/rhwp-studio/src/core/host-font-requests.ts b/rhwp-studio/src/core/host-font-requests.ts
+index 327abcb3..c6e05bf7 100644
+--- a/rhwp-studio/src/core/host-font-requests.ts
++++ b/rhwp-studio/src/core/host-font-requests.ts
+@@ -137,6 +137,10 @@ export function hftCompatJamoFace(family: string | undefined, text: string): str
+     : null;
+ }
+ 
++// [docwork] 한/글 2022 참조 H: 폭을 한컴바탕으로 잰 글자(textRun `hancomBatangChars`)는 한컴바탕으로 그린다
++// (보충 블록 대체·휴먼명조 영문·HY 빈 grave, 검증 문서 5.51). 공급되지 않으면 종전 대체 순서를 따른다.
++export const HANCOM_BATANG_FACE = '한컴바탕';
++
+ /** 실제 text/수식 face 소비자를 준비한다. glyph ID나 자원 내용은 다시 쓰지 않는다. */
+ export function collectHostFontRequests(tree: PageLayerTree): LocalFontRecord[] {
+   const selected = new Map<string, LocalFontRecord>();
+@@ -198,6 +202,9 @@ export function collectHostFontRequests(tree: PageLayerTree): LocalFontRecord[]
+       const jamoFace = op.type === 'textRun' ? hftCompatJamoFace(op.style?.fontFamily, op.text) : null;
+       const jamo = jamoFace ? resolveRendererLocalFont(jamoFace, hostFontStyle()) : null;
+       if (jamo?.hostReference) selected.set(localFontFaceKey(jamo), jamo);
++      const batang = op.type === 'textRun' && op.hancomBatangChars?.length
++        ? resolveRendererLocalFont(HANCOM_BATANG_FACE, hostFontStyle(op.style)) : null;
++      if (batang?.hostReference) selected.set(localFontFaceKey(batang), batang);
+     }
+   }
+   return [...selected.values()];
+diff --git a/rhwp-studio/src/core/types.ts b/rhwp-studio/src/core/types.ts
+index d5d6a8e6..a2f75784 100644
+--- a/rhwp-studio/src/core/types.ts
++++ b/rhwp-studio/src/core/types.ts
+@@ -1285,6 +1285,8 @@ export interface LayerTextRunOp {
+   placement?: { runToPage?: LayerAffineTransform; baselineY?: number };
+   positions?: number[];
+   displayPositions?: number[];
++  /** [docwork] 한/글 2022가 한컴바탕으로 그리는 글자 순번(폭도 한컴바탕으로 잼). */
++  hancomBatangChars?: number[];
+   legacyVisuals?: LayerTextLegacyVisuals;
+   controlMarks?: LayerTextControlMark[];
+   controlMarksComplete?: boolean;
+diff --git a/rhwp-studio/src/view/canvaskit-renderer.ts b/rhwp-studio/src/view/canvaskit-renderer.ts
+index 6b570294..c53c818e 100644
+--- a/rhwp-studio/src/view/canvaskit-renderer.ts
++++ b/rhwp-studio/src/view/canvaskit-renderer.ts
+@@ -144,7 +144,7 @@ import {
+ } from './static-svg-path-layers';
+ import { getLocalFontRecords, loadLocalFontBytesFor, localFontFaceKey, resolveLocalFont, resolveRendererLocalFont, resolveRendererLocalFontCandidates,
+   hasHostFontProvider, loadRendererLocalFont, getHostFontState, type LocalFontRecord } from '@/core/local-fonts';
+-import { hftCompatJamoFace, hostFontStyle, isHftCompatJamo } from '@/core/host-font-requests';
++import { HANCOM_BATANG_FACE, hftCompatJamoFace, hostFontStyle, isHftCompatJamo } from '@/core/host-font-requests';
+ import { canvasKitFontFaceData } from './canvaskit/sfnt-face';
+ import { projectedSubstituteTargets } from '@/core/font-rule-runtime';
+ import type { CanvasKitBundledFontSource } from '@/core/font-loader';
+@@ -335,7 +335,7 @@ export interface CanvasKitFontSubstitutionDiagnostic {
+   opId?: string;
+   requestedFamily: string;
+   resolvedFamily: string;
+-  source: 'unregisteredDefault' | 'missingGlyphFamily' | 'missingGlyphDefault' | 'missingGlyphSymbol' | 'oldHangul' | 'equationDeclaredFallback' | 'hftCompatJamo';
++  source: 'unregisteredDefault' | 'missingGlyphFamily' | 'missingGlyphDefault' | 'missingGlyphSymbol' | 'oldHangul' | 'equationDeclaredFallback' | 'hftCompatJamo' | 'hancomBatang';
+   kind: 'unregisteredFallback' | 'glyphCoverageFallback';
+ }
+ 
+@@ -1516,7 +1516,11 @@ export class CanvasKitLayerRenderer {
+       }
+     };
+     const jamoFace = hftCompatJamoFace(requestedFamily, character);
+-    const selected = observe(primary?.typeface ?? null, primary?.fontFamily ?? requestedFamily, primarySource ?? 'default')
++    const batangPaint = (record.layoutMetric as { hancomBatangPaint?: boolean } | undefined)?.hancomBatangPaint === true;
++    const selected = (batangPaint
++      ? observe(this.findPreparedTypeface(HANCOM_BATANG_FACE)?.typeface ?? null, HANCOM_BATANG_FACE, 'local')
++      : null)
++      ?? observe(primary?.typeface ?? null, primary?.fontFamily ?? requestedFamily, primarySource ?? 'default')
+       ?? (jamoFace ? observe(this.findPreparedTypeface(jamoFace, {})?.typeface ?? null, jamoFace, 'local') : null)
+       ?? familyTypefaces.map(candidate => observe(candidate.typeface, candidate.fontFamily ?? requestedFamily,
+         candidate.record ? 'local' : candidate.typeface === this.defaultTypeface ? 'default' : 'bundled'))
+@@ -3581,6 +3585,22 @@ export class CanvasKitLayerRenderer {
+             candidateGlyphIds.push(jamoFont.getGlyphIDs(glyphReplayText, codePoints.length)
+               .map((glyphId, index) => isHftCompatJamo(codePoints[index]) ? glyphId : 0));
+           }
++          const batangChars = new Set(op.displayText === undefined && verticalPresentationText === undefined
++            ? op.hancomBatangChars ?? [] : []);
++          const batangTypeface = batangChars.size
++            ? this.findPreparedTypeface(HANCOM_BATANG_FACE, style)?.typeface ?? null : null;
++          let batangIndex = -1;
++          if (batangTypeface && batangTypeface !== typeface) {
++            const batangFont = this.makeFont(batangTypeface, fontSize);
++            adjustFont(batangFont, null);
++            fallbackFonts.push(batangFont);
++            batangIndex = candidateFonts.length;
++            candidateFonts.push(batangFont);
++            candidateFontSources.push('hancomBatang');
++            candidateFontFamilies.push(HANCOM_BATANG_FACE);
++            candidateGlyphIds.push(batangFont.getGlyphIDs(glyphReplayText, codePoints.length)
++              .map((glyphId, index) => batangChars.has(index) ? glyphId : 0));
++          }
+           for (const candidate of this.ordinaryTextTypefaces(style.fontFamily, style)) {
+             if (candidate.typeface === typeface || !candidate.typeface) continue;
+             if (!codePoints.some((_, index) => candidateGlyphIds.every(ids => (ids[index] ?? 0) === 0))) break;
+@@ -3645,6 +3665,7 @@ export class CanvasKitLayerRenderer {
+               || (code >= 0xd7b0 && code <= 0xd7ff))) {
+               return -2;
+             }
++            if (batangIndex >= 0 && (candidateGlyphIds[batangIndex][index] ?? 0) !== 0) return batangIndex;
+             const candidateIndex = candidateGlyphIds.findIndex(ids => (ids[index] ?? 0) !== 0);
+             if (candidateIndex >= 0) return candidateIndex;
+             return enclosedPua(code) ? -1 : 0;
+diff --git a/rhwp-studio/tests/host-font-provider.test.ts b/rhwp-studio/tests/host-font-provider.test.ts
+index 980dd478..e06cc18b 100644
+--- a/rhwp-studio/tests/host-font-provider.test.ts
++++ b/rhwp-studio/tests/host-font-provider.test.ts
+@@ -524,3 +524,29 @@ test('HFT compatibility jamo also request the Batang face Hangul 2022 draws them
+     assert.deepEqual(faces(page(run('Host Only', 'ㅇㅏ'))), []);
+   } finally { await setHostFontProvider(null); }
+ });
++
++test('missing faces request the document substitute face Hangul 2022 draws them with', async () => {
++  const bounds = { x: 0, y: 0, width: 200, height: 100 };
++  const run = (fontFamily: string, text: string) =>
++    ({ type: 'textRun' as const, text, bbox: bounds, style: { fontFamily, bold: false } });
++  const faces = (tree: PageLayerTree) => collectHostFontRequests(tree).map(record => record.hostReference?.face.id).sort();
++  const page = (...ops: ReturnType<typeof run>[]): PageLayerTree =>
++    ({ pageWidth: 200, pageHeight: 100, root: { kind: 'leaf', bounds, ops } });
++  const provider: HostFontProvider = {
++    getSnapshot: async () => ({ revision: 'subst', faces: [
++      { id: 'hcr', family: 'HCR Batang', fullName: 'HCR Batang', postscriptName: 'HCRBatang',
++        style: 'Regular', weight: 400, slant: 'normal', aliases: ['HCR Batang', '함초롬바탕', '한컴바탕'] },
++      { id: 'batang', family: 'Batang', fullName: 'Batang', postscriptName: 'Batang',
++        style: 'Regular', weight: 400, slant: 'normal', aliases: ['Batang', '바탕'] },
++    ] }),
++    readFace: async () => ({ bytes: Uint8Array.of(1).buffer }),
++    subscribe: () => () => {},
++  };
++  try {
++    await setHostFontProvider(provider);
++    assert.deepEqual(faces(page(run('없는글꼴,한컴바탕', 'Aa가'))), ['hcr'], '없는 글꼴은 문서 대체 글꼴');
++    assert.deepEqual(faces(page(run('바탕,한컴바탕', 'Aa가'))), ['batang', 'hcr']);
++    assert.deepEqual(faces(page(run('없는글꼴', 'Aa가'))), ['hcr']);
++    assert.deepEqual(faces(page({ ...run('바탕', 'Ω가'), hancomBatangChars: [0] })), ['batang', 'hcr']);
++  } finally { await setHostFontProvider(null); }
++});

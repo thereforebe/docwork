@@ -1,0 +1,273 @@
+diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
+index bb63ecd7..c819af7c 100644
+--- a/src/document_core/commands/footnote_ops.rs
++++ b/src/document_core/commands/footnote_ops.rs
+@@ -1274,6 +1274,39 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn outline_numbering_shape_applies_to_section() {
++        use crate::model::style::{Numbering, NumberingHead};
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "가").unwrap();
++        core.split_paragraph_native(0, 0, 1, None).unwrap();
++        core.insert_text_native(0, 1, 0, "나").unwrap();
++        let style = |core: &DocumentCore, name: &str| core.document.doc_info.styles.iter().position(|s| s.local_name == name).unwrap();
++        let (s1, s2) = (style(&core, "개요 1"), style(&core, "개요 2"));
++        core.apply_style_native(0, 0, s1).unwrap();
++        core.apply_style_native(0, 1, s2).unwrap();
++        let mut n = Numbering::default();
++        for (i, f) in ["A^1.", "B^1.^2", "C^1.^2.^3", "^4)", "(^5)", "(^6)", "^7"].iter().enumerate() {
++            n.level_formats[i] = f.to_string();
++            n.heads[i] = NumberingHead { number_format: 0, attr: 1 << 3, ..Default::default() };
++        }
++        n.start_number = 1;
++        n.level_start_numbers = [1; 10];
++        core.document.doc_info.numberings.push(n);
++        core.document.doc_info.raw_stream_dirty = true; // createNumbering과 같은 표식
++        let id = core.document.doc_info.numberings.len() as u16;
++        core.set_section_def_all_native(&format!("{{\"outlineNumberingId\":{id}}}")).unwrap();
++        let svg = core.render_page_svg_native(0).unwrap();
++        let text: String = svg.split('>').filter_map(|t| t.split('<').next()).collect::<String>().split_whitespace().collect();
++        assert!(text.contains("A1.가") && text.contains("B1.1나"), "개요 번호 모양: {text}");
++        for bytes in [core.export_hwp_native().unwrap(), core.export_hwpx_native().unwrap()] {
++            let back = DocumentCore::from_bytes(&bytes).unwrap();
++            let sd = &back.document.sections[0].section_def;
++            assert_eq!(back.document.doc_info.numberings[sd.outline_numbering_id as usize - 1].level_formats[1], "B^1.^2");
++        }
++    }
++
+     /// [docwork] 현재 문서 책갈피 하이퍼링크: 한컴 실물과 같은 Command(`?이름;0;0;0;`)·HWPX 인자.
+     #[test]
+     fn bookmark_hyperlink_insert_and_update() {
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+index 9750f2c6..b3d550cb 100644
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -2682,6 +2682,19 @@ impl DocumentCore {
+             _ => None,
+         };
+ 
++        if let Some(NumberingRestart::NewStart(start)) = restart {
++            let sections = self.split_numbering_list(section_idx, para_idx, start);
++            if !sections.is_empty() {
++                self.document.sections[section_idx].paragraphs[para_idx].numbering_restart = None;
++                for s in sections {
++                    self.document.sections[s].raw_stream = None;
++                    self.recompose_section(s);
++                }
++                self.paginate_if_needed();
++                return Ok(crate::document_core::helpers::json_ok());
++            }
++        }
++
+         self.document.sections[section_idx].paragraphs[para_idx].numbering_restart = restart;
+         self.document.sections[section_idx].raw_stream = None;
+ 
+@@ -2691,6 +2704,65 @@ impl DocumentCore {
+         Ok(crate::document_core::helpers::json_ok())
+     }
+ 
++    fn split_numbering_list(&mut self, section_idx: usize, para_idx: usize, start: u32) -> Vec<usize> {
++        use crate::model::style::{HeadType, ParaShapeMods};
++
++        let doc = &mut self.document;
++        let shape_id = doc.sections[section_idx].paragraphs[para_idx].para_shape_id;
++        let Some(shape) = doc.doc_info.para_shapes.get(shape_id as usize) else {
++            return Vec::new();
++        };
++        if shape.head_type != HeadType::Number {
++            return Vec::new();
++        }
++        let (old_id, level) = (shape.numbering_id, (shape.para_level as usize).min(6));
++        let Some(base) = old_id.checked_sub(1).and_then(|i| doc.doc_info.numberings.get(i as usize)) else {
++            return Vec::new();
++        };
++
++        let mut numbering = base.clone();
++        numbering.raw_data = None;
++        numbering.start_number = start.min(u16::MAX as u32) as u16;
++        numbering.level_start_numbers[level] = start;
++        if let Some(raw) = numbering.raw_para_heads.take() {
++            numbering.raw_para_heads = Some(set_para_head_start(&raw, level + 1, start));
++        }
++        doc.doc_info.numberings.push(numbering);
++        doc.doc_info.raw_stream_dirty = true;
++        let new_id = doc.doc_info.numberings.len() as u16;
++
++        let mut moved: std::collections::HashMap<u16, u16> = std::collections::HashMap::new();
++        let mut sections = Vec::new();
++        for s in section_idx..doc.sections.len() {
++            let from = if s == section_idx { para_idx } else { 0 };
++            let mut hit = false;
++            for p in from..doc.sections[s].paragraphs.len() {
++                let id = doc.sections[s].paragraphs[p].para_shape_id;
++                let same_list = doc.doc_info.para_shapes.get(id as usize).is_some_and(|ps| {
++                    ps.head_type == HeadType::Number && ps.numbering_id == old_id
++                });
++                if !same_list {
++                    continue;
++                }
++                let new_shape = match moved.get(&id) {
++                    Some(&v) => v,
++                    None => {
++                        let mods = ParaShapeMods { numbering_id: Some(new_id), ..Default::default() };
++                        let v = doc.find_or_create_para_shape(id, &mods);
++                        moved.insert(id, v);
++                        v
++                    }
++                };
++                doc.sections[s].paragraphs[p].para_shape_id = new_shape;
++                hit = true;
++            }
++            if hit {
++                sections.push(s);
++            }
++        }
++        sections
++    }
++
+     /// 감추기(PageHide) 컨트롤을 현재 문단에 삽입 또는 갱신한다.
+     /// flags: { hideHeader, hideFooter, hideMasterPage, hideBorder, hideFill, hidePageNum }
+     pub fn set_page_hide_native(
+@@ -2971,6 +3043,30 @@ fn last_page_number_position(
+     })
+ }
+ 
++fn set_para_head_start(raw: &str, level: usize, start: u32) -> String {
++    let level_attr = format!(" level=\"{level}\"");
++    let mut out = String::with_capacity(raw.len());
++    let mut rest = raw;
++    while let Some(i) = rest.find("paraHead ") {
++        let Some(len) = rest[i..].find('>') else { break };
++        let tag = &rest[i..i + len];
++        out.push_str(&rest[..i]);
++        match tag.find(" start=\"").filter(|_| tag.contains(&level_attr)) {
++            Some(a) => {
++                let v = a + " start=\"".len();
++                let q = tag[v..].find('"').map_or(tag.len(), |q| v + q);
++                out.push_str(&tag[..v]);
++                out.push_str(&start.to_string());
++                out.push_str(&tag[q..]);
++            }
++            None => out.push_str(tag),
++        }
++        rest = &rest[i + len..];
++    }
++    out.push_str(rest);
++    out
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::{
+@@ -3227,6 +3323,67 @@ mod tests {
+             "복원 전에는 안쪽 셀만 새 ID여야 한다"
+         );
+     }
++    fn shown_numbers(core: &DocumentCore) -> Vec<String> {
++        use crate::renderer::layout::{expand_numbering_format, NumberingState};
++        let doc = &core.document;
++        let mut state = NumberingState::default();
++        doc.sections[0]
++            .paragraphs
++            .iter()
++            .map(|p| {
++                let ps = &doc.doc_info.para_shapes[p.para_shape_id as usize];
++                let n = &doc.doc_info.numberings[ps.numbering_id as usize - 1];
++                let c = state.advance(ps.numbering_id, ps.para_level, p.numbering_restart);
++                expand_numbering_format(&n.level_formats[0], &c, n, &n.level_start_numbers, 0)
++            })
++            .collect()
++    }
++
++    #[test]
++    fn numbering_restart_survives_hwp_and_hwpx_save() {
++        use crate::model::style::{HeadType, Numbering};
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "번호 하나번호 둘번호 셋번호 넷").unwrap();
++        for (i, at) in [5, 4, 4].into_iter().enumerate() {
++            core.split_paragraph_native(0, i, at, None).unwrap();
++        }
++        let mut n = Numbering::default();
++        n.level_formats[0] = "^1.".into();
++        n.start_number = 1;
++        n.level_start_numbers = [1; 10];
++        core.document.doc_info.numberings.push(n);
++        let base = core.document.sections[0].paragraphs[0].para_shape_id;
++        let mods = ParaShapeMods {
++            head_type: Some(HeadType::Number),
++            numbering_id: Some(1),
++            ..Default::default()
++        };
++        let numbered = core.document.find_or_create_para_shape(base, &mods);
++        for p in &mut core.document.sections[0].paragraphs {
++            p.para_shape_id = numbered;
++        }
++        assert_eq!(shown_numbers(&core), ["1.", "2.", "3.", "4."]);
++
++        core.set_numbering_restart_native(0, 2, 2, 5).unwrap();
++        assert_eq!(shown_numbers(&core), ["1.", "2.", "5.", "6."]);
++
++        let hwp = DocumentCore::from_bytes(&core.export_hwp_native().unwrap()).unwrap();
++        assert_eq!(shown_numbers(&hwp), ["1.", "2.", "5.", "6."]);
++        let hwpx = DocumentCore::from_bytes(&core.export_hwpx_native().unwrap()).unwrap();
++        assert_eq!(shown_numbers(&hwpx), ["1.", "2.", "5.", "6."]);
++        let ids: Vec<u16> = hwpx.document.sections[0].paragraphs.iter().map(|p| p.para_shape_id).collect();
++        assert!(ids[0] == ids[1] && ids[1] != ids[2] && ids[2] == ids[3], "{ids:?}");
++    }
++
++    #[test]
++    fn para_head_start_changes_only_the_named_level() {
++        let raw = r#"<hh:paraHead start="1" level="1" align="LEFT">^1.</hh:paraHead><hh:paraHead start="1" level="2">^2.</hh:paraHead>"#;
++        assert_eq!(
++            super::set_para_head_start(raw, 1, 5),
++            r#"<hh:paraHead start="5" level="1" align="LEFT">^1.</hh:paraHead><hh:paraHead start="1" level="2">^2.</hh:paraHead>"#
++        );
++    }
+ }
+ 
+ #[cfg(test)]
+@@ -3640,4 +3797,5 @@ mod cell_reflow_width_tests {
+             "깊이 2 안쪽 셀 폭(200)으로 재래핑되면 40자가 여러 줄이어야 함 (실제 {line_count}줄)"
+         );
+     }
++
+ }
+diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
+index 9328c58c..b0fac215 100644
+--- a/src/document_core/queries/rendering.rs
++++ b/src/document_core/queries/rendering.rs
+@@ -3463,6 +3463,9 @@ impl DocumentCore {
+         if let Some(v) = json_bool(json, "wonggojiFormat") {
+             sd.set_wonggoji_format(v);
+         }
++        if let Some(v) = json_u16(json, "outlineNumberingId") {
++            sd.outline_numbering_id = v;
++        }
+ 
+         // flags 비트플래그 재구성 (파서와 동일한 비트 위치)
+         let flags = &mut sd.flags;
+@@ -3539,6 +3542,9 @@ impl DocumentCore {
+         // 구역 기본 탭은 composition/측정/배치가 현재 SectionDef에서 읽는다.
+         // 공통 문단·글꼴 스타일을 다시 해소할 필요가 없다.
+         self.refit_cell_grid(section_idx, grid_before);
++        if json.contains("\"outlineNumberingId\"") {
++            self.rebuild_resolved_styles();
++        }
+         let page_count = self.recompose_and_paginate();
+         Ok(format!("{{\"ok\":true,\"pageCount\":{}}}", page_count))
+     }
+@@ -3584,6 +3590,9 @@ impl DocumentCore {
+         for (idx, grid_before) in grids_before.into_iter().enumerate() {
+             self.refit_cell_grid(idx, grid_before);
+         }
++        if json.contains("\"outlineNumberingId\"") {
++            self.rebuild_resolved_styles();
++        }
+         let page_count = self.recompose_and_paginate();
+         Ok(format!("{{\"ok\":true,\"pageCount\":{}}}", page_count))
+     }

@@ -1,0 +1,120 @@
+diff --git a/rhwp-studio/src/command/commands/format.ts b/rhwp-studio/src/command/commands/format.ts
+index 12f73164..8dfefc93 100644
+--- a/rhwp-studio/src/command/commands/format.ts
++++ b/rhwp-studio/src/command/commands/format.ts
+@@ -297,7 +297,7 @@ export const formatCommands: CommandDef[] = [
+       dialog.onApply = (mods) => {
+         // fontName → 언어별 fontIds 변환 (WASM parse_char_shape_mods는 글꼴 ID만 인식)
+         if (mods.fontName) {
+-          mods.fontIds = services.wasm.findOrCreateFontIds(mods.fontName);
++          mods.fontIds = services.wasm.findOrCreateMenuFontIds(mods.fontName);
+           delete mods.fontName;
+         }
+         ih.applyCharPropsToRange(savedSel.start, savedSel.end, mods);
+diff --git a/rhwp-studio/src/core/mutation-method-registry.ts b/rhwp-studio/src/core/mutation-method-registry.ts
+index 07a78e0d..d327a6d8 100755
+--- a/rhwp-studio/src/core/mutation-method-registry.ts
++++ b/rhwp-studio/src/core/mutation-method-registry.ts
+@@ -67,7 +67,7 @@ export const MUTATING_METHODS: readonly string[] = [
+   // 스타일/번호 정의 (DocInfo 변이 포함)
+   'setLineNumberSetting', 'beginMasterPageEdit', 'endMasterPageEdit', 'deleteMasterPage', 'replaceMasterPageFromSection', 'updateStyle', 'updateStyleShapes', 'createStyle', 'deleteStyle', 'applyStyle',
+   'applyCellStyle', 'createNumbering', 'ensureDefaultNumbering', 'ensureDefaultBullet',
+-  'findOrCreateFontId', 'findOrCreateFontIds', 'findOrCreateFontIdForLang',
++  'findOrCreateFontId', 'findOrCreateFontIds', 'findOrCreateMenuFontIds', 'findOrCreateFontIdForLang',
+   // 머리말/꼬리말
+   'createHeaderFooter', 'deleteHeaderFooter', 'toggleHideHeaderFooter',
+   'insertTextInHeaderFooter', 'deleteTextInHeaderFooter', 'replaceRangeInHeaderFooter',
+diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
+index 99204301..f53ce956 100644
+--- a/rhwp-studio/src/core/wasm-bridge.ts
++++ b/rhwp-studio/src/core/wasm-bridge.ts
+@@ -3968,6 +3968,12 @@ export class WasmBridge {
+     return Array.from((this.doc as any).findOrCreateFontIds(name) as Uint16Array);
+   }
+ 
++  findOrCreateMenuFontIds(name: string): number[] {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    const ids = Array.from((this.doc as any).findOrCreateMenuFontIds(name) as Uint16Array);
++    return ids.length === 7 ? ids : this.findOrCreateFontIds(name);
++  }
++
+   findOrCreateFontIdForLang(lang: number, name: string): number {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+     return (this.doc as any).findOrCreateFontIdForLang(lang, name) as number;
+diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
+index 767eec13..d56ada1b 100755
+--- a/rhwp-studio/src/engine/input-handler-keyboard.ts
++++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
+@@ -2845,7 +2845,7 @@ function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
+     if (!fonts.length) return;
+     const index = Math.max(0, fonts.indexOf(this.getCharProperties().fontFamily ?? ''));
+     const name = fonts[(index + (action === 'next-font' ? 1 : fonts.length - 1)) % fonts.length];
+-    this.applyCharFormat({ fontIds: this.wasm.findOrCreateFontIds(name) }); return;
++    this.applyCharFormat({ fontIds: this.wasm.findOrCreateMenuFontIds(name) }); return;
+   }
+   if (/^(margin|indent)/.test(action)) {
+     const p = this.getParaProperties(), delta = action.endsWith('increase') ? 200 : -200;
+diff --git a/rhwp-studio/src/ui/style-edit-dialog.ts b/rhwp-studio/src/ui/style-edit-dialog.ts
+index 030d0946..0a7dae9f 100644
+--- a/rhwp-studio/src/ui/style-edit-dialog.ts
++++ b/rhwp-studio/src/ui/style-edit-dialog.ts
+@@ -255,7 +255,7 @@ export class StyleEditDialog extends ModalDialog {
+       const dialog = new CharShapeDialog(this.wasm, this.eventBus);
+       dialog.onApply = (mods) => {
+         if (mods.fontName) {
+-          mods.fontIds = this.wasm.findOrCreateFontIds(mods.fontName);
++          mods.fontIds = this.wasm.findOrCreateMenuFontIds(mods.fontName);
+           delete mods.fontName;
+         }
+         this.charModsJson = JSON.stringify(mods);
+@@ -268,7 +268,7 @@ export class StyleEditDialog extends ModalDialog {
+       const dialog = new CharShapeDialog(this.wasm, this.eventBus);
+       dialog.onApply = (mods) => {
+         if (mods.fontName) {
+-          mods.fontIds = this.wasm.findOrCreateFontIds(mods.fontName);
++          mods.fontIds = this.wasm.findOrCreateMenuFontIds(mods.fontName);
+           delete mods.fontName;
+         }
+         this.charModsJson = JSON.stringify(mods);
+diff --git a/rhwp-studio/src/ui/toolbar.ts b/rhwp-studio/src/ui/toolbar.ts
+index d848f3f1..4fe87724 100644
+--- a/rhwp-studio/src/ui/toolbar.ts
++++ b/rhwp-studio/src/ui/toolbar.ts
+@@ -284,8 +284,7 @@ export class Toolbar {
+ 
+       const langVal = this.fontLang.value;
+       if (langVal === 'all') {
+-        // 전체 언어 일괄 적용
+-        this.eventBus.emit('format-char', { fontIds: this.wasm.findOrCreateFontIds(name) } as CharProperties);
++        this.eventBus.emit('format-char', { fontIds: this.wasm.findOrCreateMenuFontIds(name) } as CharProperties);
+       } else {
+         // 특정 언어만 적용 (fontIds 배열)
+         const langIdx = parseInt(langVal, 10);
+diff --git a/rhwp-studio/tests/docwork-menu-font-paths.test.ts b/rhwp-studio/tests/docwork-menu-font-paths.test.ts
+new file mode 100644
+index 00000000..75b296bd
+--- /dev/null
++++ b/rhwp-studio/tests/docwork-menu-font-paths.test.ts
+@@ -0,0 +1,22 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { readFileSync } from 'node:fs';
++import { dirname, join } from 'node:path';
++import { fileURLToPath } from 'node:url';
++
++const rootDir = dirname(dirname(fileURLToPath(import.meta.url)));
++const src = (path: string) => readFileSync(join(rootDir, path), 'utf8');
++
++test('글꼴을 고르는 경로는 메뉴 face 조합(findOrCreateMenuFontIds)을 쓴다', () => {
++  assert.match(src('src/ui/toolbar.ts'), /findOrCreateMenuFontIds\(name\)/);
++  const format = src('src/command/commands/format.ts');
++  const charShape = format.slice(format.indexOf("id: 'format:char-shape'"), format.indexOf("id: 'format:char-shape'") + 1500);
++  assert.match(charShape, /mods\.fontIds = services\.wasm\.findOrCreateMenuFontIds\(mods\.fontName\)/);
++  assert.equal(src('src/ui/style-edit-dialog.ts').match(/mods\.fontIds = this\.wasm\.findOrCreateMenuFontIds\(mods\.fontName\)/g)?.length, 2);
++  const keyboard = src('src/engine/input-handler-keyboard.ts');
++  const at = keyboard.indexOf("action === 'next-font'");
++  assert.notEqual(at, -1);
++  const block = keyboard.slice(at, at + 800);
++  assert.match(block, /fontIds: this\.wasm\.findOrCreateMenuFontIds\(name\)/);
++  assert.doesNotMatch(block, /findOrCreateFontIds\(name\)/);
++});

@@ -1,0 +1,67 @@
+diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
+index ec98a249..d45535b2 100644
+--- a/rhwp-studio/src/command/commands/file.ts
++++ b/rhwp-studio/src/command/commands/file.ts
+@@ -207,6 +207,12 @@ function getHmlSaveContext(services: CommandServices) {
+   );
+ }
+ 
++type HostFileWriter = (blob: Blob, fileName: string) => Promise<boolean>;
++let hostFileWriter: HostFileWriter | null = null;
++export function setHostFileWriter(fn: unknown): void {
++  hostFileWriter = typeof fn === 'function' ? fn as HostFileWriter : null;
++}
++
+ async function tryFileSystemSave(
+   services: CommandServices,
+   format: SaveFormat,
+@@ -216,6 +222,9 @@ async function tryFileSystemSave(
+   currentHandle: FileSystemFileHandleLike | null,
+ ): Promise<SaveDocumentResult | 'cancelled'> {
+   try {
++    if (!currentHandle && !forceSaveAs && hostFileWriter && await hostFileWriter(blob, suggestedName)) {
++      return { method: 'current-handle', handle: null, fileName: suggestedName };
++    }
+     return await saveDocumentToFileSystem({
+       blob,
+       suggestedName,
+diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
+index 7a912c32..515d1c8f 100644
+--- a/rhwp-studio/src/main.ts
++++ b/rhwp-studio/src/main.ts
+@@ -38,7 +38,7 @@ import { CommandDispatcher } from '@/command/dispatcher';
+ import type { EditorContext, CommandServices, EditorEditMode } from '@/command/types';
+ import { defaultShortcuts, matchShortcut } from '@/command/shortcut-map';
+ import { handleDocumentSelectAllShortcut, isTextEditingTarget } from '@/command/document-shortcut-guard';
+-import { confirmSaveBeforeReplacingDocument, fileCommands } from '@/command/commands/file';
++import { confirmSaveBeforeReplacingDocument, fileCommands, setHostFileWriter } from '@/command/commands/file';
+ import { editCommands } from '@/command/commands/edit';
+ import { syncClipMenu, syncTextMarkMenu, syncToolboxMenu, viewCommands } from '@/command/commands/view';
+ import { formatCommands } from '@/command/commands/format';
+@@ -226,6 +226,8 @@ async function completeHostSave(
+   recent: { setReopener: setHostRecentReopener },
+   // [docwork] 문서 닫기를 앱이 마무리한다(macOS는 창 닫기, iPad는 빈 화면). 등록하지 않으면 빈 새 문서만 남는다.
+   close: { setHandler: setHostCloseHandler },
++  // [docwork] 앱이 연 파일에 앱이 직접 저장한다(macOS Finder 열기). 쓰지 않았으면 false.
++  files: { setWriter: setHostFileWriter },
+ };
+ 
+ // E2E 테스트용 전역 노출 (개발 모드 전용)
+diff --git a/rhwp-studio/tests/host-file-save.test.ts b/rhwp-studio/tests/host-file-save.test.ts
+new file mode 100644
+index 00000000..d7672ba7
+--- /dev/null
++++ b/rhwp-studio/tests/host-file-save.test.ts
+@@ -0,0 +1,12 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { readFileSync } from 'node:fs';
++import { codeOnly, functionBodyFrom } from './support/source-guard.ts';
++
++const fileSource = readFileSync(new URL('../src/command/commands/file.ts', import.meta.url), 'utf8');
++
++test('앱 쓰기 함수는 핸들이 없고 다른 이름 저장이 아닐 때만 쓴다', () => {
++  const body = codeOnly(functionBodyFrom(fileSource, 'async function tryFileSystemSave'));
++  assert.match(body, /if \(!currentHandle && !forceSaveAs && hostFileWriter && await hostFileWriter\(blob, suggestedName\)\)/);
++  assert.ok(body.indexOf('hostFileWriter(') < body.indexOf('saveDocumentToFileSystem('), '파일 시스템 저장보다 먼저 확인해야 합니다');
++});

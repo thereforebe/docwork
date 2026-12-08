@@ -1,0 +1,53 @@
+diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
+index b204e1ac..fe4856f3 100644
+--- a/rhwp-studio/src/main.ts
++++ b/rhwp-studio/src/main.ts
+@@ -27,6 +27,7 @@ import {
+ import { MenuBar } from '@/ui/menu-bar';
+ import { loadWebFonts, resolveCanvasKitFontPlan } from '@/core/font-loader';
+ import { withCanvasKitSurfaceBlockers } from '@/core/canvaskit-document-preflight';
++import { skipIncompleteExplicitPreparation } from '@/view/canvaskit-explicit-preflight';
+ import { loadExtensionViewerSettings, type ExtensionViewerSettings } from '@/core/extension-settings';
+ import { CommandRegistry } from '@/command/registry';
+ import { AutomationHost } from '@/automation/host';
+@@ -783,6 +784,7 @@ async function initialize(): Promise<void> {
+             canvaskitModeRequest.mode,
+             renderProfile,
+           );
++          if (skipIncompleteExplicitPreparation(report, fontRequirements)) return;
+           if (!fontRequirements.complete) {
+             throw new Error('CanvasKit 문서 글꼴 요구 목록이 완전하지 않습니다');
+           }
+diff --git a/rhwp-studio/src/view/canvaskit-explicit-preflight.ts b/rhwp-studio/src/view/canvaskit-explicit-preflight.ts
+new file mode 100644
+index 00000000..39e53173
+--- /dev/null
++++ b/rhwp-studio/src/view/canvaskit-explicit-preflight.ts
+@@ -0,0 +1,6 @@
++export function skipIncompleteExplicitPreparation(
++  autoReport: object | null,
++  requirements: { readonly complete: boolean },
++): boolean {
++  return autoReport === null && !requirements.complete;
++}
+diff --git a/rhwp-studio/tests/canvaskit-explicit-preflight.test.ts b/rhwp-studio/tests/canvaskit-explicit-preflight.test.ts
+new file mode 100644
+index 00000000..2c3a5614
+--- /dev/null
++++ b/rhwp-studio/tests/canvaskit-explicit-preflight.test.ts
+@@ -0,0 +1,15 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { skipIncompleteExplicitPreparation } from '../src/view/canvaskit-explicit-preflight.ts';
++
++test('직접 지정에서 끊긴 점검만 문서 전체 준비를 건너뛴다', () => {
++  assert.equal(skipIncompleteExplicitPreparation(null, { complete: false }), true);
++});
++
++test('직접 지정이라도 점검이 완전하면 원본처럼 준비한다', () => {
++  assert.equal(skipIncompleteExplicitPreparation(null, { complete: true }), false);
++});
++
++test('자동 선택은 끊긴 점검이어도 원본 처리(canvas2d 전환)를 따른다', () => {
++  assert.equal(skipIncompleteExplicitPreparation({ complete: false }, { complete: false }), false);
++});

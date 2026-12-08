@@ -1,0 +1,1226 @@
+diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
+index b732ea54..17c6b662 100644
+--- a/rhwp-studio/index.html
++++ b/rhwp-studio/index.html
+@@ -509,6 +509,7 @@
+           <div class="md-item disabled" data-cmd="tool:mail-merge"><span class="md-icon"></span><span class="md-label">메일 머지 만들기</span><span class="md-shortcut">Alt+M</span></div>
+           <div class="md-sep"></div>
+           <div class="md-item disabled" data-cmd="tool:sort"><span class="md-icon"></span><span class="md-label" data-i18n="command.tool.sort.label">정렬</span></div>
++          <div class="md-item disabled" data-cmd="tool:spelling"><span class="md-icon"></span><span class="md-label">맞춤법</span><span class="md-shortcut">F8</span></div>
+           <div class="md-item active" data-cmd="tool:quick-correct"><span class="md-icon"></span><span class="md-label">빠른 교정 동작</span></div>
+           <div class="md-item" data-cmd="tool:quick-correct-edit"><span class="md-icon"></span><span class="md-label">빠른 교정 내용</span></div>
+           <div class="md-item" data-cmd="tool:options"><span class="md-icon"></span><span class="md-label" data-i18n="command.tool.options.label">환경 설정</span></div>
+diff --git a/rhwp-studio/src/command/commands/tool.ts b/rhwp-studio/src/command/commands/tool.ts
+index 15b3a861..4dff5371 100644
+--- a/rhwp-studio/src/command/commands/tool.ts
++++ b/rhwp-studio/src/command/commands/tool.ts
+@@ -10,8 +10,29 @@ import { QuickCorrectDialog } from '../../ui/quick-correct-dialog';
+ import { PersonalInfoDialog } from '../../ui/personal-info-dialog';
+ import { MailMergeMarkDialog } from '../../ui/mail-merge-dialog';
+ import { decodeMailMergeText, mailMergeRecordsFromText } from '../../ui/mail-merge-records';
++import { SpellingDialog } from '../../ui/spelling-dialog';
++import { setUserSpellWords, sessionIgnoredWords, userSpellWords, userWordOf } from '@/engine/spelling';
++import { replaceSpellIssue } from '@/engine/spelling-doc';
++import { spellMenuIssue } from '@/view/spell-overlay';
+ 
+ let personalInfoDialog: PersonalInfoDialog | null = null;
++let spellingDialog: SpellingDialog | null = null;
++
++function spellPickCommand(n: number): CommandDef {
++  return {
++    id: `tool:spell-pick-${n}`,
++    label: '대치어',
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode && !!spellMenuIssue()?.suggestions[n],
++    execute(services) {
++      const issue = spellMenuIssue();
++      const ih = services.getInputHandler();
++      const text = issue?.suggestions[n];
++      if (!issue || !ih || text === undefined) return;
++      if (issue.target.cellPath) { showToast({ message: '표 안 표의 글은 직접 고치세요' }); return; }
++      ih.executeOperation({ kind: 'snapshot', operationType: 'spellReplace', operation: (wasm: WasmBridge) => { replaceSpellIssue(wasm, issue, text); return ih.getCursorPosition(); } });
++    },
++  };
++}
+ import { quickCorrectEnabled, setQuickCorrectEnabled, setUserQuickCorrections, userQuickCorrections } from '@/engine/quick-correct';
+ 
+ import { t } from '../../i18n/index.ts';
+@@ -221,6 +242,42 @@ export const toolCommands: CommandDef[] = [
+       input.click();
+     },
+   },
++  {
++    id: 'tool:spelling',
++    opensDialog: true,
++    label: '맞춤법',
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode,
++    execute(services) {
++      if (spellingDialog?.isOpen()) return;
++      spellingDialog = new SpellingDialog(services);
++      spellingDialog.show();
++    },
++  },
++  spellPickCommand(0),
++  spellPickCommand(1),
++  spellPickCommand(2),
++  {
++    id: 'tool:spell-ignore',
++    label: '계속 지나가기',
++    canExecute: () => !!spellMenuIssue(),
++    execute(services) {
++      const issue = spellMenuIssue();
++      if (!issue) return;
++      sessionIgnoredWords.add(issue.wrong.trim());
++      services.eventBus.emit('spell-helper-changed');
++    },
++  },
++  {
++    id: 'tool:spell-add-user',
++    label: '사용자 사전에 추가',
++    canExecute: () => !!spellMenuIssue(),
++    execute(services) {
++      const word = userWordOf(spellMenuIssue()?.wrong ?? '');
++      if (!word) { showToast({ message: '사용자 사전에는 기호를 뺀 12자 이내 한글·한자·영문만 넣을 수 있습니다' }); return; }
++      setUserSpellWords([...userSpellWords(), word]);
++      services.eventBus.emit('spell-helper-changed');
++    },
++  },
+   {
+     id: 'tool:quick-correct-edit',
+     opensDialog: true,
+diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
+index 1c82081f..d5802832 100644
+--- a/rhwp-studio/src/core/wasm-bridge.ts
++++ b/rhwp-studio/src/core/wasm-bridge.ts
+@@ -4699,6 +4699,10 @@ export class WasmBridge {
+   }
+ 
+   /** [docwork] 한글 2022 개인 정보 찾기 — 종류는 `ssn,foreigner,phone,email,account,card,ip,birth`, custom은 '기타' 글자. */
++  spellTargets(): import('@/engine/spelling-doc').SpellTarget[] {
++    return JSON.parse((this.doc as any).spellTargets());
++  }
++
+   findPersonalInfo(kinds: string, custom: string): Array<import('./types').SearchHit & { kind: string }> {
+     return JSON.parse((this.doc as any).findPersonalInfo(kinds, custom));
+   }
+diff --git a/rhwp-studio/src/engine/input-handler-mouse.ts b/rhwp-studio/src/engine/input-handler-mouse.ts
+index fa2127fe..d1d2c051 100644
+--- a/rhwp-studio/src/engine/input-handler-mouse.ts
++++ b/rhwp-studio/src/engine/input-handler-mouse.ts
+@@ -11,6 +11,8 @@ import { emitHeaderFooterModeChanged } from './header-footer-mode';
+ import { cacheTableCellBboxes, ensureTableCellBboxCache } from './table-bbox-cache';
+ import { shouldStartPersistentTableResize } from './table-resize-updates';
+ import { isPointNearCellsCorner } from './table-border-hit';
++import { spellIssueAt } from './spelling-doc.ts';
++import { currentSpellIssues, setSpellMenuIssue } from '@/view/spell-overlay';
+ 
+ function protectedCellKey(hit: any): string | null {
+   if (!hit || hit.isTextBox) return null;
+@@ -1541,14 +1543,26 @@ export function onContextMenu(this: any, e: MouseEvent): void {
+   const pageY = (contentY - pageOffset) / zoom;
+ 
+   let inTable = false;
++  let spellIssue: ReturnType<typeof spellIssueAt> = null;
+   try {
+     const hit = this.wasm.hitTest(pageIdx, pageX, pageY);
+     inTable = hit.parentParaIndex !== undefined && !hit.isTextBox;
++    spellIssue = spellIssueAt(currentSpellIssues(this.wasm), hit);
+   } catch { /* hitTest 실패 시 표 밖으로 처리 */ }
++  setSpellMenuIssue(spellIssue);
+ 
+   let items: ContextMenuItem[] = inTable
+     ? this.getTableContextMenuItems()
+     : this.getDefaultContextMenuItems();
++  if (spellIssue) {
++    items = [
++      ...spellIssue.suggestions.slice(0, 3).map((label, n): ContextMenuItem => ({ type: 'command', commandId: `tool:spell-pick-${n}`, label })),
++      { type: 'command', commandId: 'tool:spell-ignore', label: '계속 지나가기' },
++      { type: 'command', commandId: 'tool:spell-add-user', label: '사용자 사전에 추가' },
++      { type: 'separator' },
++      ...items,
++    ];
++  }
+ 
+   const hyperlinkHit = hyperlinkAtPointer(this, e);
+   if (hyperlinkHit) {
+diff --git a/rhwp-studio/src/engine/spelling-doc.ts b/rhwp-studio/src/engine/spelling-doc.ts
+new file mode 100644
+index 00000000..3890b155
+--- /dev/null
++++ b/rhwp-studio/src/engine/spelling-doc.ts
+@@ -0,0 +1,76 @@
++import type { WasmBridge } from '@/core/wasm-bridge';
++import type { SearchResult, SelectionRect } from '@/core/types';
++import { checkText, spellPunctuationEnabled, spellSkipSet, type SpellIssue } from './spelling.ts';
++
++export interface SpellTarget {
++  sec: number;
++  para: number;
++  isTextBox: boolean;
++  text: string;
++  gaps?: number[];
++  cellContext?: { parentPara: number; ctrlIdx: number; cellIdx: number; cellPara: number };
++  cellPath?: unknown[];
++}
++
++export interface DocSpellIssue extends SpellIssue {
++  target: SpellTarget;
++  index: number;
++}
++
++export function documentSpellIssues(wasm: WasmBridge): DocSpellIssue[] {
++  let targets: SpellTarget[];
++  try { targets = wasm.spellTargets(); } catch { return []; }
++  const options = { punctuation: spellPunctuationEnabled(), skip: spellSkipSet() };
++  return targets.flatMap((target, index) => checkText(target.text, options)
++    .filter((issue) => !target.gaps?.some((g) => issue.start <= g && g <= issue.end))
++    .map((issue) => ({ ...issue, target, index })));
++}
++
++export function issueSearchHit(issue: DocSpellIssue): SearchResult {
++  const { sec, para, cellContext } = issue.target;
++  return { found: true, sec, para, charOffset: issue.start, length: issue.end - issue.start, cellContext } as SearchResult;
++}
++
++export function replaceSpellIssue(wasm: WasmBridge, issue: DocSpellIssue, text: string): boolean {
++  const t = issue.target;
++  if (t.cellPath) return false;
++  const length = issue.end - issue.start;
++  if (t.cellContext) {
++    const c = t.cellContext;
++    return wasm.replaceTextInCellDeferredPagination(t.sec, c.parentPara, c.ctrlIdx, c.cellIdx, c.cellPara, issue.start, length, text).ok;
++  }
++  return wasm.replaceText(t.sec, t.para, issue.start, length, text).ok;
++}
++
++export function spellIssueRects(wasm: WasmBridge, issue: DocSpellIssue): SelectionRect[] {
++  const t = issue.target;
++  try {
++    if (t.cellPath) return [];
++    if (t.cellContext) {
++      const c = t.cellContext;
++      return wasm.getSelectionRectsInCell(t.sec, c.parentPara, c.ctrlIdx, c.cellIdx, c.cellPara, issue.start, c.cellPara, issue.end);
++    }
++    return wasm.getSelectionRects(t.sec, t.para, issue.start, t.para, issue.end);
++  } catch { return []; }
++}
++
++export interface SpellPosition {
++  sectionIndex: number;
++  paragraphIndex: number;
++  charOffset: number;
++  parentParaIndex?: number;
++  controlIndex?: number;
++  cellIndex?: number;
++  cellParaIndex?: number;
++}
++
++export function samePlace(t: SpellTarget, pos: SpellPosition): boolean {
++  if (t.cellPath || t.sec !== pos.sectionIndex) return false;
++  if (!t.cellContext) return pos.parentParaIndex === undefined && t.para === pos.paragraphIndex;
++  const c = t.cellContext;
++  return pos.parentParaIndex === c.parentPara && pos.controlIndex === c.ctrlIdx && pos.cellIndex === c.cellIdx && pos.cellParaIndex === c.cellPara;
++}
++
++export function spellIssueAt(issues: readonly DocSpellIssue[], pos: SpellPosition): DocSpellIssue | null {
++  return issues.find((i) => samePlace(i.target, pos) && i.start <= pos.charOffset && pos.charOffset <= i.end) ?? null;
++}
+diff --git a/rhwp-studio/src/engine/spelling-rules.ts b/rhwp-studio/src/engine/spelling-rules.ts
+new file mode 100644
+index 00000000..7ab1fb56
+--- /dev/null
++++ b/rhwp-studio/src/engine/spelling-rules.ts
+@@ -0,0 +1,134 @@
++export type WordKind = 'n' | 'x' | 'a' | 'p' | 'h';
++
++export interface WordRule {
++  wrong: string;
++  right: string;
++  kind: WordKind;
++  rule: string;
++  note: string;
++}
++
++function g(rule: string, note: string, kind: WordKind, pairs: string): WordRule[] {
++  return pairs.trim().split(/\s+/).map((pair) => {
++    const [wrong, right] = pair.split('>');
++    return { wrong, right, kind, rule, note };
++  });
++}
++
++const STD = '표준어 규정';
++const SP = '한글 맞춤법';
++
++export const WORD_RULES: readonly WordRule[] = [
++  ...g(`${STD} 제3항`, '거센소리를 가진 형태가 표준어다.', 'n', '끄나불>끄나풀 나발꽃>나팔꽃 녁>녘 부억>부엌 삵괭이>살쾡이'),
++  ...g(`${STD} 제4항`, '거센소리로 나지 않는 형태가 표준어다.', 'n', '가을카리>가을갈이 거시키>거시기 푼침>분침'),
++  ...g(`${STD} 제5항`, '어원에서 멀어져 굳어진 형태가 표준어다.', 'n', '강남콩>강낭콩 삭월세>사글세 위력성당>울력성당 구젓>굴젓 말겻>말곁 물수랄>물수란'),
++  ...g(`${STD} 제5항`, '어원에 가까운 형태가 표준어다.', 'p', '미뜨리>밀뜨리'),
++  ...g(`${STD} 제5항`, '어원에 가까운 형태가 표준어다.', 'a', '저으기>적이'),
++  ...g(`${STD} 제6항`, '의미 구별 없이 한 형태만 표준어로 삼는다.', 'n', '돐>돌 두째>둘째 세째>셋째 네째>넷째'),
++  ...g(`${STD} 제7항`, "수컷을 이르는 접두사는 '수-'로 통일하고, 일부는 뒤의 거센소리를 인정한다.", 'n',
++    '숫놈>수놈 숫소>수소 숫나사>수나사 숫사돈>수사돈 숫은행나무>수은행나무 숫강아지>수캉아지 숫개>수캐 숫것>수컷 '
++    + '숫기와>수키와 숫닭>수탉 수닭>수탉 숫당나귀>수탕나귀 숫돌쩌귀>수톨쩌귀 숫돼지>수퇘지 숫병아리>수평아리 수퀑>수꿩 숫꿩>수꿩 수염소>숫염소 수쥐>숫쥐 '
++    + '암닭>암탉 암돼지>암퇘지 암강아지>암캉아지 암개>암캐 암것>암컷 암기와>암키와 암당나귀>암탕나귀 암병아리>암평아리'),
++  ...g(`${STD} 제8항`, '음성 모음으로 바뀌어 굳어진 형태가 표준어다(어원 의식이 강한 말은 양성 모음).', 'n',
++    '발가송이>발가숭이 뻗장다리>뻗정다리 오똑이>오뚝이 사둔>사돈 삼춘>삼촌'),
++  ...g(`${STD} 제8항`, '음성 모음으로 바뀌어 굳어진 형태가 표준어다.', 'a', '깡총깡총>깡충깡충'),
++  ...g(`${STD} 제9항`, "'ㅣ' 역행 동화가 일어나지 않은 형태가 표준어이고, 기술자는 '-장이', 그 외는 '-쟁이'다.", 'n',
++    '남비>냄비 아지랭이>아지랑이 미쟁이>미장이 유기쟁이>유기장이 멋장이>멋쟁이 소금장이>소금쟁이 담장이덩굴>담쟁이덩굴 '
++    + '골목장이>골목쟁이 발목장이>발목쟁이 개구장이>개구쟁이 욕심장이>욕심쟁이 겁장이>겁쟁이 빚장이>빚쟁이'),
++  ...g(`${STD} 제9항`, "'ㅣ' 역행 동화가 일어나지 않은 형태가 표준어다.", 'p', '동당이치>동댕이치'),
++  ...g(`${STD} 제10항`, '모음이 단순화한 형태가 표준어다.', 'n', '미류나무>미루나무 여늬>여느 왼달>온달 허위대>허우대'),
++  ...g(`${STD} 제10항`, '모음이 단순화한 형태가 표준어다.', 'x', '허위적허위적>허우적허우적'),
++  ...g(`${STD} 제10항`, '모음이 단순화한 형태가 표준어다.', 'a', '으례>으레'),
++  ...g(`${STD} 제10항`, '모음이 단순화한 형태가 표준어다.', 'h', '괴퍅>괴팍 괴팩>괴팍'),
++  ...g(`${STD} 제10항`, '모음이 단순화한 형태가 표준어다.', 'p', '켸켸묵>케케묵'),
++  ...g(`${STD} 제11항`, '발음이 바뀌어 굳어진 형태가 표준어다.', 'n', '주착>주책 허드래>허드레 호루루기>호루라기'),
++  ...g(`${STD} 제11항`, '발음이 바뀌어 굳어진 형태가 표준어다.', 'p', '나무래>나무라 나무랬>나무랐'),
++  ...g(`${STD} 제11항`, '발음이 바뀌어 굳어진 형태가 표준어다.', 'h', '지리>지루'),
++  ...g(`${STD} 제12항`, "'웃-'·'윗-'은 명사 '위'에 맞추어 '윗-'으로 통일한다.", 'n',
++    '웃넓이>윗넓이 웃눈썹>윗눈썹 웃니>윗니 웃당줄>윗당줄 웃덧줄>윗덧줄 웃도리>윗도리 웃동아리>윗동아리 웃막이>윗막이 웃머리>윗머리 '
++    + '웃목>윗목 웃몸>윗몸 웃바람>윗바람 웃배>윗배 웃벌>윗벌 웃변>윗변 웃사랑>윗사랑 웃세장>윗세장 웃수염>윗수염 웃입술>윗입술 '
++    + '웃잇몸>윗잇몸 웃자리>윗자리 웃중방>윗중방'),
++  ...g(`${STD} 제12항 다만 1`, "된소리나 거센소리 앞에서는 '위-'로 한다.", 'n',
++    '웃짝>위짝 윗짝>위짝 웃쪽>위쪽 윗쪽>위쪽 웃채>위채 윗채>위채 웃층>위층 윗층>위층 웃치마>위치마 윗치마>위치마 웃턱>위턱 윗턱>위턱 웃팔>위팔 윗팔>위팔'),
++  ...g(`${STD} 제12항 다만 2`, "'아래, 위'의 대립이 없는 단어는 '웃-'으로 한다.", 'n', '윗국>웃국 윗돈>웃돈 윗비>웃비 윗어른>웃어른'),
++  ...g(`${STD} 제13항`, "한자 '구(句)'가 붙은 단어는 '구'로 적는다('귀글·글귀'만 '귀').", 'n',
++    '귀절>구절 결귀>결구 경귀>경구 경인귀>경인구 난귀>난구 단귀>단구 대귀>대구 문귀>문구 성귀>성구 시귀>시구 인용귀>인용구 글구>글귀'),
++  ...g(`${STD} 제14항`, '준말만 표준어로 삼는다.', 'n', '또아리>똬리 무우>무 배암>뱀 배암장어>뱀장어 새앙쥐>생쥐 소리개>솔개 온가지>온갖 장사아치>장사치'),
++  ...g(`${STD} 제14항`, '준말만 표준어로 삼는다.', 'p', '귀치않>귀찮'),
++  ...g(`${STD} 제15항`, '본말이 널리 쓰이면 본말을 표준어로 삼는다.', 'n', '귀개>귀이개 냉꾼>내왕꾼 뒝박>뒤웅박 뒷대야>뒷물대야 막잡이>마구잡이'),
++  ...g(`${STD} 제15항`, '본말이 널리 쓰이면 본말을 표준어로 삼는다.', 'p', '경없>경황없 궁떨>궁상떨 퇴맞>퇴박맞'),
++  ...g(`${STD} 제15항`, '본말이 널리 쓰이면 본말을 표준어로 삼는다.', 'h', '수둑>수두룩'),
++  ...g(`${STD} 제17항`, '비슷한 발음의 형태 가운데 하나만 표준어로 삼는다.', 'n',
++    '귀엣고리>귀고리 귀틤>귀띔 귀에지>귀지 꼭둑각시>꼭두각시 나색>내색 대싸리>댑싸리 며루치>멸치 메리치>멸치 반비아치>반빗아치 '
++    + '보십>보습 보섭>보습 뽄새>본새 봉숭화>봉숭아 뺌따귀>뺨따귀 뺨따구니>뺨따귀 쌍판대기>상판대기 아궁지>아궁이 어지중간>어중간 '
++    + '오금탱이>오금팽이 우두머니>우두커니 잠투세>잠투정 잠주정>잠투정 자봉틀>재봉틀 짚북세기>짚북데기 코맹녕이>코맹맹이'),
++  ...g(`${STD} 제17항`, '비슷한 발음의 형태 가운데 하나만 표준어로 삼는다.', 'x', '까땍하면>까딱하면 시늠시늠>시름시름 썸벅썸벅>씀벅씀벅 도래도래>오래오래'),
++  ...g(`${STD} 제17항`, '비슷한 발음의 형태 가운데 하나만 표준어로 삼는다.', 'p', '거둥그리>거든그리 다닫>다다르 망그뜨리>망가뜨리 공골차>옹골차 흉헙>흉업 얌냠거리>냠냠거리'),
++  ...g(`${STD} 제17항`, '비슷한 발음의 형태 가운데 하나만 표준어로 삼는다.', 'h', '더뿌룩>더부룩 듬뿌룩>더부룩'),
++  ...g(`${STD} 제17항`, '비슷한 발음의 형태 가운데 하나만 표준어로 삼는다.', 'p', '내흉스럽>내숭스럽'),
++  ...g(`${STD} 제20항`, '사어가 된 말 대신 현재 널리 쓰이는 말을 표준어로 삼는다.', 'p', '설겆>설거지하'),
++  ...g(`${STD} 제20항`, '사어가 된 말 대신 현재 널리 쓰이는 말을 표준어로 삼는다.', 'x', '애닯다>애달프다 애닯은>애달픈 애닯아>애달파'),
++  ...g(`${STD} 제20항`, '사어가 된 말 대신 현재 널리 쓰이는 말을 표준어로 삼는다.', 'n', '설겆이>설거지'),
++  ...g(`${STD} 제21항`, '고유어 계열이 널리 쓰이면 그것을 표준어로 삼는다.', 'n',
++    '말약>가루약 맹눈>까막눈 노닥다리>늙다리 병암죽>떡암죽 건갈이>마른갈이 건빨래>마른빨래 반찰떡>메찰떡 배달나무>박달나무 '
++    + '식소라>밥소라 화곽>성냥 잔전>잔돈 조당죽>조당수 푼전>푼돈 백죽>흰죽'),
++  ...g(`${STD} 제22항`, '한자어 계열이 널리 쓰이면 그것을 표준어로 삼는다.', 'n',
++    '개다리밥상>개다리소반 맞상>겸상 높은밥>고봉밥 홑벌>단벌 마바리집>마방집 구들고래>방고래 뜸단지>부항단지 멧누에>산누에 멧줄기>산줄기 '
++    + '무삼>수삼 불돋우개>심돋우개 둥근파>양파 어질머리>어질병 군달>윤달 젯돗>제석 알타리무>총각무 잇솔>칫솔 총댕이>포수'),
++  ...g(`${STD} 제22항`, '한자어 계열이 널리 쓰이면 그것을 표준어로 삼는다.', 'p', '민주스럽>민망스럽 장성세>장력세'),
++  ...g(`${STD} 제24항`, '널리 쓰이게 된 방언을 표준어로 삼는다.', 'n', '귓머리>귀밑머리 빈자떡>빈대떡 생안손>생인손 코보>코주부'),
++  ...g(`${STD} 제24항`, '널리 쓰이게 된 방언을 표준어로 삼는다.', 'p', '까무느>까뭉개 역스럽>역겹'),
++  ...g(`${STD} 제25항`, '뜻이 같은 형태 가운데 압도적으로 널리 쓰이는 하나를 표준어로 삼는다.', 'n',
++    '참감자>고구마 골목자기>골목쟁이 광우리>광주리 멀국>국물 말국>국물 말뚝모>꼬창모 민도리>납도리 기롱지거리>농지거리 담배꼬투리>담배꽁초 '
++    + '담배꽁치>담배꽁초 담배꽁추>담배꽁초 등떠리>등때기 등경걸이>등잔걸이 떡충이>떡보 딸꼭단추>똑딱단추 먼발치기>먼발치 보릿짚모자>밀짚모자 '
++    + '바람고다리>바람꼭지 나절가웃>반나절 부스럭지>부스러기 부지팽이>부지깽이 부항항아리>부항단지 옆사리미>비켜덩이 빙충맞이>빙충이 '
++    + '살막이>살풀이 상투꼬부랑이>상투쟁이 생강손이>새앙손이 풋머슴>선머슴 속소리>속말 팔목시계>손목시계 팔뚝시계>손목시계 손구루마>손수레 '
++    + '고랑쇠>쇠고랑 수도고동>수도꼭지 술꾸러기>술고래 술부대>술고래 술푸대>술고래 쪽밤>쌍동밤 안낚시>안걸이 앉은저울>앉은뱅이저울 곁땀내>암내 '
++    + '물탄꾀>얕은꾀 워라말>얼룩말 너벅지>자배기 전선대>전봇대 지어땡>짓고땡 짓고땡이>짓고땡 짜른작>짧은작 이찹쌀>찹쌀'),
++  ...g(`${STD} 제25항`, '뜻이 같은 형태 가운데 압도적으로 널리 쓰이는 하나를 표준어로 삼는다.', 'x',
++    '겸지겸지>겸사겸사 겸두겸두>겸사겸사 펀뜻>언뜻 열심으로>열심히 쏜살로>쏜살같이 푸르락붉으락>붉으락푸르락 펴락쥐락>쥐락펴락'),
++  ...g(`${STD} 제25항`, '뜻이 같은 형태 가운데 압도적으로 널리 쓰이는 하나를 표준어로 삼는다.', 'p',
++    '낫우>고치 뒤어내>뒤져내 뒤꼭지치>뒤통수치 목맺히>목메 법받>본받 부끄리>부끄러워하 빠치>빠뜨리 사로채우>사로잠그 '
++    + '신기스럽>신기롭 안다미시키>안다미씌우 애운하>섭섭하'),
++  ...g(`${STD} 제25항`, '뜻이 같은 형태 가운데 압도적으로 널리 쓰이는 하나를 표준어로 삼는다.', 'h', '안절부절>안절부절못'),
++  ...g(`${STD} 제25항`, '뜻이 같은 형태 가운데 압도적으로 널리 쓰이는 하나를 표준어로 삼는다.', 'a', '뉘연히>버젓이'),
++  ...g(`${SP} 제6항`, "'ㄷ, ㅌ' 받침 뒤의 '-이'는 'ㅈ, ㅊ'으로 소리 나더라도 'ㄷ, ㅌ'으로 적는다.", 'n', '해도지>해돋이'),
++  ...g(`${SP} 제6항`, "'ㄷ, ㅌ' 받침 뒤의 '-이'는 'ㅈ, ㅊ'으로 소리 나더라도 'ㄷ, ㅌ'으로 적는다.", 'a', '구지>굳이'),
++  ...g(`${SP} 제8항`, "'계, 례, 몌, 폐, 혜'의 'ㅖ'는 'ㅔ'로 소리 나더라도 'ㅖ'로 적는다.", 'n', '헤택>혜택 게집>계집 핑게>핑계 페품>폐품'),
++  ...g(`${SP} 제8항`, "'계, 례, 몌, 폐, 혜'의 'ㅖ'는 'ㅔ'로 소리 나더라도 'ㅖ'로 적는다.", 'p', '게셨>계셨 게십>계십 게세>계세'),
++  ...g(`${SP} 제9항`, "'의'나 자음 뒤의 'ㅢ'는 'ㅣ'로 소리 나더라도 'ㅢ'로 적는다.", 'n', '띠어쓰기>띄어쓰기 히망>희망 하니바람>하늬바람 닐리리>늴리리'),
++  ...g(`${SP} 제9항`, "'의'나 자음 뒤의 'ㅢ'는 'ㅣ'로 소리 나더라도 'ㅢ'로 적는다.", 'a', '닝큼>닁큼'),
++  ...g(`${SP} 제10항`, "한자음 '녀, 뇨, 뉴, 니'가 단어 첫머리에 오면 '여, 요, 유, 이'로 적는다.", 'n', '녀자>여자 년세>연세 닉명>익명 뉴대>유대 뇨소>요소'),
++  ...g(`${SP} 제11항`, "한자음 '랴, 려, 례, 료, 류, 리'가 단어 첫머리에 오면 '야, 여, 예, 요, 유, 이'로 적는다.", 'n',
++    '량심>양심 력사>역사 류행>유행 례의>예의 리발>이발 룡궁>용궁'),
++  ...g(`${SP} 제11항 다만`, "모음이나 'ㄴ' 받침 뒤의 '렬, 률'은 '열, 율'로 적는다.", 'n',
++    '나렬>나열 분렬>분열 치렬>치열 선렬>선열 비렬>비열 진렬>진열 규률>규율 선률>선율 비률>비율 전률>전율 실패률>실패율 백분률>백분율 '
++    + '운률>운율 환률>환율 할인률>할인율 증가률>증가율 감소률>감소율 투표률>투표율 점유률>점유율 이자률>이자율 출산률>출산율'),
++  ...g(`${SP} 제11항 [붙임 1]`, "단어 첫머리 이외의 '렬, 률'은 본음대로 적는다(모음·'ㄴ' 받침 뒤 제외).", 'n',
++    '합격율>합격률 경쟁율>경쟁률 성공율>성공률 취업율>취업률 출석율>출석률 참석율>참석률 실업율>실업률 출생율>출생률 사망율>사망률 '
++    + '발생율>발생률 이용율>이용률 사용율>사용률 적중율>적중률 달성율>달성률 성장율>성장률 '
++    + '확율>확률 능율>능률 법율>법률 응답율>응답률 가입율>가입률 진학율>진학률'),
++  ...g(`${SP} 제12항`, "한자음 '라, 래, 로, 뢰, 루, 르'가 단어 첫머리에 오면 '나, 내, 노, 뇌, 누, 느'로 적는다.", 'n',
++    '락원>낙원 래일>내일 루각>누각 로인>노인 릉묘>능묘'),
++  ...g(`${SP} 제13항`, '한 단어 안에서 겹쳐 나는 같거나 비슷한 음절은 같은 글자로 적는다.', 'x',
++    '딱닥>딱딱 쌕색>쌕쌕 씩식>씩씩 똑닥똑닥>똑딱똑딱 쓱삭쓱삭>쓱싹쓱싹 연련불망>연연불망 유류상종>유유상종 누루이>누누이'),
++  ...g(`${SP} 제13항`, '한 단어 안에서 겹쳐 나는 같거나 비슷한 음절은 같은 글자로 적는다.', 'h',
++    '꼿곳>꼿꼿 놀롤>놀놀 눙눅>눅눅 민밋>밋밋 싹삭>싹싹 쌉살>쌉쌀 씁슬>씁쓸 짭잘>짭짤'),
++  ...g(`${SP} 제23항`, "'-하다'·'-거리다'가 붙는 어근에 '-이'가 붙어 된 명사는 원형을 밝혀 적는다.", 'n',
++    '깔쭈기>깔쭉이 꿀꾸리>꿀꿀이 쌕쌔기>쌕쌕이 눈깜짜기>눈깜짝이 더퍼리>더펄이 코납자기>코납작이 배불뚜기>배불뚝이 푸서기>푸석이 삐주기>삐죽이 홀쭈기>홀쭉이'),
++  ...g(`${SP} 제24항`, "'-거리다'가 붙는 시늉말 어근에 '-이다'가 붙은 용언은 어근을 밝혀 적는다.", 'p',
++    '지꺼리>지껄이 지꺼려>지껄여 망서리>망설이 망서려>망설여 움지기>움직이 움지겨>움직여 끄더기>끄덕이'),
++  ...g(`${SP} 제51항`, "끝음절이 '이'로만 나는 부사는 '-이'로 적는다.", 'a',
++    '깨끗히>깨끗이 따뜻히>따뜻이 느긋히>느긋이 버젓히>버젓이 산뜻히>산뜻이 의젓히>의젓이 반듯히>반듯이 가까히>가까이 많히>많이 '
++    + '번번히>번번이 일일히>일일이 틈틈히>틈틈이 겹겹히>겹겹이 집집히>집집이 헛되히>헛되이 날카로히>날카로이 번거로히>번거로이'),
++  ...g(`${SP} 제51항`, "끝음절이 '히'로 나거나 '이, 히'로 나는 부사는 '-히'로 적는다.", 'a',
++    '솔직이>솔직히 꼼꼼이>꼼꼼히 정확이>정확히 엄격이>엄격히 각별이>각별히 소홀이>소홀히 간편이>간편히 과감이>과감히 조용이>조용히 '
++    + '쓸쓸이>쓸쓸히 나른이>나른히 무단이>무단히 도저이>도저히 고요이>고요히'),
++  ...g(`${SP} 제54항`, "'-꾼, -때기, -꿈치, -빼기, -깔, -쩍다' 같은 접미사는 된소리로 적는다.", 'n',
++    '심부름군>심부름꾼 익살군>익살꾼 장난군>장난꾼 지겟군>지게꾼 사기군>사기꾼 나무군>나무꾼 낚시군>낚시꾼 노름군>노름꾼 구경군>구경꾼 '
++    + '사냥군>사냥꾼 장사군>장사꾼 농사군>농사꾼 투기군>투기꾼 소리군>소리꾼 살림군>살림꾼 '
++    + '귓대기>귀때기 볼대기>볼때기 판잣대기>판자때기 뒷굼치>뒤꿈치 팔굼치>팔꿈치 이맛배기>이마빼기 콧배기>코빼기 땟갈>때깔 빛갈>빛깔'),
++  ...g(`${SP} 제54항`, "'-쩍다' 같은 접미사는 된소리로 적는다.", 'p', '객적>객쩍 겸연적>겸연쩍'),
++  ...g(`${SP} 제55항`, '구별하여 적던 말을 한 가지로 적는다.', 'p', '마춰>맞춰 마췄>맞췄 뻐치>뻗치 뻐쳐>뻗쳐 뻐쳤>뻗쳤'),
++  ...g(`${SP} 제55항`, '구별하여 적던 말을 한 가지로 적는다.', 'x', '마추다>맞추다'),
++];
+diff --git a/rhwp-studio/src/engine/spelling.ts b/rhwp-studio/src/engine/spelling.ts
+new file mode 100644
+index 00000000..ef9ba128
+--- /dev/null
++++ b/rhwp-studio/src/engine/spelling.ts
+@@ -0,0 +1,255 @@
++import { WORD_RULES, type WordRule } from './spelling-rules.ts';
++
++export type SpellColor = 'red' | 'yellow' | 'blue';
++
++export interface SpellIssue {
++  start: number;
++  end: number;
++  wrong: string;
++  suggestions: string[];
++  rule: string;
++  note: string;
++  color: SpellColor;
++}
++
++export interface SpellOptions {
++  punctuation?: boolean;
++  skip?: ReadonlySet<string>;
++}
++
++const SP = '한글 맞춤법';
++const STD = '표준어 규정';
++const PUNCT = '한글 맞춤법 부록 문장 부호';
++
++const BY_WRONG = new Map<string, WordRule>(WORD_RULES.map((r) => [r.wrong, r]));
++const MAX_WRONG = Math.max(...WORD_RULES.map((r) => [...r.wrong].length));
++
++const JOSA_RE = /^(들)?(이|가|은|는|을|를|의|에|에서|에게|께|와|과|도|만|로|으로|부터|까지|처럼|보다|이나|나|이다|입니다|이고|하고|조차|마저|밖에|뿐|에는|에서는|으로는|로는|에도|에서도|이라|라|이며|며|이랑|랑|이에요|예요|이야|야|만큼|마다|대로|이라고|라고|이란|란)?(은|는|도|만|을|를|이|가|의|요|에|와|과)?$/;
++const ADVERB_TAIL = new Set(['', '도', '는', '은', '요', '만']);
++const HA_SYLLABLES = new Set(['하', '한', '할', '함', '합', '해', '했', '히']);
++const EDGE = /[^0-9A-Za-zÀ-ɏㄱ-ㆎ가-힣㐀-䶿一-鿿豈-﫿]/u;
++
++function isHangul(c: string): boolean {
++  const code = c.codePointAt(0) ?? 0;
++  return code >= 0xac00 && code <= 0xd7a3;
++}
++function jong(c: string): number {
++  return isHangul(c) ? ((c.codePointAt(0)! - 0xac00) % 28) : -1;
++}
++function withoutJong(c: string): string {
++  return isHangul(c) ? String.fromCodePoint(c.codePointAt(0)! - jong(c)) : c;
++}
++const JONG_RIEUL = 8;
++
++const JOSA_SWAPS: ReadonlyArray<[string, string]> = [
++  ['이에요', '예요'], ['이나', '나'], ['이랑', '랑'], ['이라', '라'], ['이며', '며'], ['이야', '야'], ['이란', '란'],
++  ['이', '가'], ['을', '를'], ['은', '는'], ['과', '와'],
++];
++
++function attachJosa(word: string, josa: string): string {
++  if (!josa) return word;
++  const last = [...word].pop() ?? '';
++  const batchim = jong(last) > 0;
++  const rieul = jong(last) === JONG_RIEUL;
++  if (josa.startsWith('으로') || (josa.startsWith('로') && !josa.startsWith('로서'))) {
++    const tail = josa.startsWith('으로') ? josa.slice(2) : josa.slice(1);
++    return word + (batchim && !rieul ? '으로' : '로') + tail;
++  }
++  for (const [withB, withoutB] of JOSA_SWAPS) {
++    if (josa.startsWith(withB) || josa.startsWith(withoutB)) {
++      const tail = josa.startsWith(withB) ? josa.slice(withB.length) : josa.slice(withoutB.length);
++      return word + (batchim ? withB : withoutB) + tail;
++    }
++  }
++  return word + josa;
++}
++
++function wordIssue(core: string): { suggestion: string; rule: WordRule } | null {
++  const cs = [...core];
++  for (let len = Math.min(cs.length, MAX_WRONG); len >= 1; len--) {
++    const head = cs.slice(0, len).join('');
++    const rule = BY_WRONG.get(head);
++    if (!rule) continue;
++    const rest = cs.slice(len).join('');
++    switch (rule.kind) {
++      case 'x': if (!rest) return { suggestion: rule.right, rule }; break;
++      case 'n': if (JOSA_RE.test(rest)) return { suggestion: attachJosa(rule.right, rest), rule }; break;
++      case 'a': if (ADVERB_TAIL.has(rest)) return { suggestion: rule.right + rest, rule }; break;
++      case 'p': return { suggestion: rule.right + rest, rule };
++      case 'h': if (HA_SYLLABLES.has(rest[0] ?? '')) return { suggestion: rule.right + rest, rule }; break;
++    }
++  }
++  return null;
++}
++
++const VERB_RIEUL = new Set(['할', '갈', '볼', '올', '될', '줄', '살', '알', '쓸', '울', '놀', '팔', '걸', '잘', '낼', '뺄', '을']);
++function verbRieulAt(cs: string[], i: number): boolean {
++  return i >= 0 && (VERB_RIEUL.has(cs[i]) || (cs[i] === '을' && i > 0));
++}
++const ADNOMINAL = new Set(['는', '던', '은', '을', '한', '된', '간', '본', '온', '준', '쓴', '런', '떤', ...VERB_RIEUL]);
++const UNIT_NUM = '(한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|스무|몇)';
++const UNIT_RE = new RegExp(`^${UNIT_NUM}(개|마리|명|권|켤레|그루|송이|자루|살|가지|군데|벌|채)(.*)$`);
++const UNIT_NOUNS = new Set(['한가지', '한군데', '한벌', '한살이']);
++const FREE_JOSA = new Set(['을', '를', '에서', '에게', '에게서', '께서', '으로써', '으로부터']);
++
++function endsWithGwaWa(core: string): boolean {
++  const cs = [...core];
++  const last = cs[cs.length - 1];
++  if (cs.length < 2 || (last !== '과' && last !== '와')) return false;
++  return (jong(cs[cs.length - 2]) > 0) === (last === '과');
++}
++
++type CoreHit = { start: number; end: number; suggestion: string; rule: string; note: string; color: SpellColor };
++
++function shapeIssue(core: string, next: string): Omit<CoreHit, 'start' | 'end'> | null {
++  const cs = [...core];
++  if (core.includes('됬')) return { suggestion: core.replace(/됬/g, '됐'), rule: `${SP} 제35항 [붙임 2]`, note: "'되었-'이 줄면 '됐-'으로 적는다.", color: 'red' };
++  const doe = core.match(/^(.*)되(요|서|서는|서도|야|야지|야만|야죠)$/);
++  if (doe) return { suggestion: `${doe[1]}돼${doe[2]}`, rule: `${SP} 제35항 [붙임 2]`, note: "'되어'가 줄면 '돼'로 적는다('되요·되서'는 틀린 말).", color: 'red' };
++  const eup = core.match(/^(.+)읍니(다|까)$/);
++  if (eup && jong([...eup[1]].pop() ?? '') > 0) return { suggestion: `${eup[1]}습니${eup[2]}`, rule: `${STD} 제17항`, note: "'-습니다'가 표준어다('-읍니다'는 버림).", color: 'red' };
++  if (/.올습니다$/.test(core)) return { suggestion: core.replace(/올습니다$/, '올시다'), rule: `${STD} 제17항`, note: "'-올시다'가 표준어다.", color: 'red' };
++  const tail53 = core.match(/^(.*?)(께|께요|껄|껄요|쑤록|찌|찌라도|찌언정|찌니라|찌어다|찐대|꺼나)$/);
++  if (tail53) {
++    const head = [...tail53[1]];
++    const at = head.length - 1;
++    const isZzi = tail53[2].startsWith('찌') || tail53[2] === '찐대';
++    if (verbRieulAt(head, at) && !(isZzi && head[at] === '살')) {
++      const fixed = tail53[2].replace(/^께/, '게').replace(/^껄/, '걸').replace(/^쑤/, '수').replace(/^찌/, '지').replace(/^찐/, '진').replace(/^꺼/, '거');
++      return { suggestion: tail53[1] + fixed, rule: `${SP} 제53항`, note: "'-(으)ㄹ게, -(으)ㄹ걸, -(으)ㄹ수록, -(으)ㄹ지' 같은 어미는 예사소리로 적는다.", color: 'red' };
++    }
++  }
++  const ryeogo = core.match(/^(.*?)(할|갈|볼|올|될|을)(려고|라고|래야)(요)?$/);
++  if (ryeogo && !(ryeogo[2] === '올' && ryeogo[3] === '라고') && (ryeogo[2] !== '을' || ryeogo[1])) {
++    const syl = ryeogo[2] === '을' ? '으' : withoutJong(ryeogo[2]);
++    return { suggestion: `${ryeogo[1]}${syl}${ryeogo[3] === '래야' ? '려야' : '려고'}${ryeogo[4] ?? ''}`, rule: `${STD} 제17항`, note: "'-(으)려고, -(으)려야'가 표준어다('-(으)ㄹ려고, -(으)ㄹ라고, -(으)ㄹ래야'는 버림).", color: 'red' };
++  }
++  const ending: Array<[RegExp, string, string, string]> = [
++    [/^(.+)게시리$/, '$1게끔', `${STD} 제25항`, "'-게끔'이 표준어다."],
++    [/^(.+)지만서도$/, '$1지만', `${STD} 제25항`, "'-지만'이 표준어다."],
++    [/^(.*(?:했|었|았|겠|렇|좋|많|있|없|하))구면$/, '$1구먼', `${STD} 제10항`, "'-구먼'이 표준어다."],
++    [/^(.*(?:했|었|았|겠|렇|좋|많|있|없|하))구료$/, '$1구려', `${STD} 제11항`, "'-구려'가 표준어다."],
++    [/^(.*(?:었|았|였|했|겠))드라$/, '$1더라', `${SP} 제56항`, "지난 일을 나타내는 어미는 '-더라, -던'으로 적는다."],
++  ];
++  for (const [re, to, rule, note] of ending) if (re.test(core)) return { suggestion: core.replace(re, to), rule, note, color: 'red' };
++  const geo = core.match(/^(.*?)(꺼|거)(야|예요|에요|다|지|라고|니까|면|래|요|든지|든)$/);
++  if (geo) {
++    const head = [...geo[1]];
++    if (verbRieulAt(head, head.length - 1) && head[head.length - 1] !== '열') {
++      return { suggestion: `${geo[1]} 거${geo[3]}`, rule: `${SP} 제42항`, note: "의존 명사는 띄어 쓴다('거'는 '것'의 구어형이며 '꺼'로 적지 않는다).", color: 'yellow' };
++    }
++  }
++  const su = core.match(/^(.+?)수(있|없)(.*)$/);
++  if (su && verbRieulAt([...su[1]], [...su[1]].length - 1)) {
++    return { suggestion: `${su[1]} 수 ${su[2]}${su[3]}`, rule: `${SP} 제42항`, note: '의존 명사 \'수\'는 띄어 쓴다.', color: 'yellow' };
++  }
++  const suAlone = core.match(/^(.+?)수(도|는|가|밖에|조차|만)?$/);
++  if (suAlone && /^(있|없)/.test(next) && verbRieulAt([...suAlone[1]], [...suAlone[1]].length - 1)) {
++    return { suggestion: `${suAlone[1]} 수${suAlone[2] ?? ''}`, rule: `${SP} 제42항`, note: '의존 명사 \'수\'는 띄어 쓴다.', color: 'yellow' };
++  }
++  const geot = core.match(/^(.+?)것(이|을|은|도|만|이다|입니다|이에요|같다|같은|같이|처럼|으로|에|과|이고|이라|이며)?$/);
++  if (geot) {
++    const head = [...geot[1]];
++    const tail = head[head.length - 1];
++    const lexical = /^(날|탈|들|별|겉|속|산|헌|새)$/.test(geot[1]);
++    if (!lexical && ADNOMINAL.has(tail) && head.length >= 1 && isHangul(tail)) {
++      return { suggestion: `${geot[1]} 것${geot[2] ?? ''}`, rule: `${SP} 제42항`, note: '의존 명사 \'것\'은 띄어 쓴다.', color: 'yellow' };
++    }
++  }
++  const unit = core.match(UNIT_RE);
++  if (unit && ![...UNIT_NOUNS].some((n) => core.startsWith(n)) && JOSA_RE.test(unit[3])) {
++    return { suggestion: `${unit[1]} ${unit[2]}${unit[3]}`, rule: `${SP} 제43항`, note: '단위를 나타내는 명사는 띄어 쓴다.', color: 'yellow' };
++  }
++  return null;
++}
++
++function punctuationIssues(cs: string[]): SpellIssue[] {
++  const out: SpellIssue[] = [];
++  for (let i = 0; i < cs.length; i++) {
++    if (!isHangul(cs[i - 1] ?? '')) continue;
++    if (cs[i] === '.' && cs[i + 1] === '.' && cs[i + 2] !== '.') {
++      out.push({ start: i, end: i + 2, wrong: '..', suggestions: ['.', '...'], rule: `${PUNCT} 21. 줄임표 [붙임 2]`, note: '줄임표는 여섯 점 또는 세 점으로 찍는다.', color: 'blue' });
++    }
++    if (cs[i] === ',' && cs[i + 1] === ',') {
++      let j = i + 1;
++      while (cs[j + 1] === ',') j++;
++      out.push({ start: i, end: j + 1, wrong: cs.slice(i, j + 1).join(''), suggestions: [','], rule: `${PUNCT} 4. 쉼표`, note: '쉼표는 하나만 쓴다.', color: 'blue' });
++    }
++  }
++  return out;
++}
++
++export function checkText(text: string, options: SpellOptions = {}): SpellIssue[] {
++  const cs = Array.from(text);
++  const issues: SpellIssue[] = [];
++  const skip = options.skip ?? new Set<string>();
++  const words: Array<{ start: number; end: number; core: string; coreStart: number; coreEnd: number }> = [];
++  for (let i = 0; i < cs.length;) {
++    if (/[\s\u0000-\u001f￼]/u.test(cs[i])) { i++; continue; }
++    let j = i;
++    while (j < cs.length && !/[\s\u0000-\u001f￼]/u.test(cs[j])) j++;
++    let a = i;
++    let b = j;
++    while (a < b && EDGE.test(cs[a])) a++;
++    while (b > a && EDGE.test(cs[b - 1])) b--;
++    words.push({ start: i, end: j, core: cs.slice(a, b).join(''), coreStart: a, coreEnd: b });
++    i = j;
++  }
++  words.forEach((w, k) => {
++    if (!w.core || skip.has(w.core)) return;
++    const prev = words[k - 1];
++    if (FREE_JOSA.has(w.core) && prev && w.coreStart === w.start && w.coreEnd === w.end && prev.coreEnd === prev.end
++      && isHangul(cs[prev.end - 1]) && !endsWithGwaWa(prev.core)) {
++      issues.push({ start: prev.end, end: w.coreEnd, wrong: cs.slice(prev.end, w.coreEnd).join(''), suggestions: [w.core], rule: `${SP} 제41항`, note: '조사는 그 앞말에 붙여 쓴다.', color: 'yellow' });
++      return;
++    }
++    const hit = wordIssue(w.core);
++    if (hit) {
++      issues.push({ start: w.coreStart, end: w.coreEnd, wrong: w.core, suggestions: [hit.suggestion], rule: hit.rule.rule, note: hit.rule.note, color: 'red' });
++      return;
++    }
++    const shape = shapeIssue(w.core, words[k + 1]?.core ?? '');
++    if (shape && shape.suggestion !== w.core) {
++      issues.push({ start: w.coreStart, end: w.coreEnd, wrong: w.core, suggestions: [shape.suggestion], rule: shape.rule, note: shape.note, color: shape.color });
++    }
++  });
++  if (options.punctuation !== false) issues.push(...punctuationIssues(cs));
++  return issues.filter((x) => !skip.has(x.wrong)).sort((a, b) => a.start - b.start);
++}
++
++const USER_KEY = 'rhwp-studio.spelling.user';
++const HELPER_KEY = 'rhwp-studio.spelling.helper';
++const PUNCT_KEY = 'rhwp-studio.spelling.punctuation';
++export const USER_WORD_RE = /^[가-힣㐀-䶿一-鿿A-Za-z]{1,12}$/u;
++
++export function userSpellWords(): string[] {
++  try {
++    const v = JSON.parse(localStorage.getItem(USER_KEY) ?? '[]');
++    return Array.isArray(v) ? v.filter((w) => typeof w === 'string' && USER_WORD_RE.test(w)) : [];
++  } catch { return []; }
++}
++export function setUserSpellWords(words: string[]): void {
++  try { localStorage.setItem(USER_KEY, JSON.stringify([...new Set(words.filter((w) => USER_WORD_RE.test(w)))])); } catch { /* 이번 실행만 */ }
++}
++export function userWordOf(wrong: string): string | null {
++  const w = wrong.replace(/[^가-힣㐀-䶿一-鿿A-Za-z]/gu, '');
++  return USER_WORD_RE.test(w) ? w : null;
++}
++function flag(key: string, fallback: boolean): boolean {
++  try { const v = localStorage.getItem(key); return v === null ? fallback : v === '1'; } catch { return fallback; }
++}
++function setFlag(key: string, on: boolean): void {
++  try { localStorage.setItem(key, on ? '1' : '0'); } catch { /* 이번 실행만 */ }
++}
++export const spellHelperEnabled = (): boolean => flag(HELPER_KEY, true);
++export const setSpellHelperEnabled = (on: boolean): void => setFlag(HELPER_KEY, on);
++export const spellPunctuationEnabled = (): boolean => flag(PUNCT_KEY, true);
++export const setSpellPunctuationEnabled = (on: boolean): void => setFlag(PUNCT_KEY, on);
++
++export const sessionIgnoredWords = new Set<string>();
++
++export function spellSkipSet(): Set<string> {
++  return new Set([...userSpellWords(), ...sessionIgnoredWords]);
++}
++
++export const SPELL_RULE_COUNT = WORD_RULES.length;
+diff --git a/rhwp-studio/src/ui/options-dialog.ts b/rhwp-studio/src/ui/options-dialog.ts
+index 749a60bd..da13484d 100644
+--- a/rhwp-studio/src/ui/options-dialog.ts
++++ b/rhwp-studio/src/ui/options-dialog.ts
+@@ -19,6 +19,7 @@ import {
+ } from '@/core/local-fonts';
+ import type { EventBus } from '@/core/event-bus';
+ import type { PdfImportLayout } from '@/core/pdf-import-layout';
++import { setSpellHelperEnabled, spellHelperEnabled } from '@/engine/spelling';
+ 
+ import { t as i18nText } from '../i18n/index.ts';
+ export class OptionsDialog extends ModalDialog {
+@@ -30,6 +31,7 @@ export class OptionsDialog extends ModalDialog {
+   private idleDelayInput!: HTMLInputElement;
+   private pdfPrintGuidanceCheck!: HTMLInputElement;
+   private pdfImportEditableRadio!: HTMLInputElement;
++  private spellHelperCheck!: HTMLInputElement;
+ 
+   constructor(private readonly eventBus?: EventBus, private readonly documentFontCandidates?: () => string[]) {
+     super(i18nText('dialog.options.title'), 480);
+@@ -55,6 +57,12 @@ export class OptionsDialog extends ModalDialog {
+     fileTab.dataset.tab = 'file';
+     tabs.appendChild(fileTab);
+ 
++    const editTab = document.createElement('button');
++    editTab.className = 'dialog-tab';
++    editTab.textContent = '편집';
++    editTab.dataset.tab = 'edit';
++    tabs.appendChild(editTab);
++
+     body.appendChild(tabs);
+ 
+     // 글꼴 탭 패널
+@@ -68,6 +76,28 @@ export class OptionsDialog extends ModalDialog {
+     filePanel.dataset.tab = 'file';
+     body.appendChild(filePanel);
+ 
++    const editPanel = document.createElement('div');
++    editPanel.className = 'dialog-tab-panel opt-tab-panel';
++    editPanel.dataset.tab = 'edit';
++    const editSection = document.createElement('div');
++    editSection.className = 'dialog-section';
++    const editTitle = document.createElement('div');
++    editTitle.className = 'dialog-section-title';
++    editTitle.textContent = '맞춤법';
++    const spellRow = document.createElement('div');
++    spellRow.className = 'dialog-row opt-row';
++    this.spellHelperCheck = document.createElement('input');
++    this.spellHelperCheck.type = 'checkbox';
++    this.spellHelperCheck.id = 'opt-spell-helper';
++    this.spellHelperCheck.checked = spellHelperEnabled();
++    const spellLabel = document.createElement('label');
++    spellLabel.htmlFor = 'opt-spell-helper';
++    spellLabel.textContent = '맞춤법 도우미 작동';
++    spellRow.append(this.spellHelperCheck, spellLabel);
++    editSection.append(editTitle, spellRow);
++    editPanel.appendChild(editSection);
++    body.appendChild(editPanel);
++
+     // 탭 클릭 이벤트 (향후 탭 추가 대비)
+     tabs.addEventListener('click', (e) => {
+       const btn = (e.target as HTMLElement).closest('.dialog-tab') as HTMLElement | null;
+@@ -405,6 +435,10 @@ export class OptionsDialog extends ModalDialog {
+     userSettings.setShowPdfPrintGuidance(this.pdfPrintGuidanceCheck.checked);
+     userSettings.setPdfImportLayout(this.pdfImportEditableRadio.checked ? 'editable' : 'fidelity');
+     this.eventBus?.emit('autosave-settings-changed', { source: 'options-dialog' });
++    if (this.spellHelperCheck.checked !== spellHelperEnabled()) {
++      setSpellHelperEnabled(this.spellHelperCheck.checked);
++      this.eventBus?.emit('spell-helper-changed');
++    }
+   }
+ }
+ 
+diff --git a/rhwp-studio/src/ui/spelling-dialog.ts b/rhwp-studio/src/ui/spelling-dialog.ts
+new file mode 100644
+index 00000000..e53a8748
+--- /dev/null
++++ b/rhwp-studio/src/ui/spelling-dialog.ts
+@@ -0,0 +1,301 @@
++import type { CommandServices } from '@/command/types';
++import { ModalDialog } from './dialog';
++import { navigateToSearchHit } from './find-dialog';
++import {
++  sessionIgnoredWords, setSpellPunctuationEnabled, setUserSpellWords, spellPunctuationEnabled, userSpellWords, userWordOf, USER_WORD_RE,
++} from '@/engine/spelling';
++import { documentSpellIssues, issueSearchHit, replaceSpellIssue, samePlace, type DocSpellIssue } from '@/engine/spelling-doc';
++
++type Key = [number, number];
++const before = (a: Key, b: Key) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
++const LIGHT: Record<string, string> = { red: '#e02020', yellow: '#e0b000', blue: '#2060e0', none: '#999' };
++
++export class SpellingDialog {
++  private wrap!: HTMLDivElement;
++  private light!: HTMLSpanElement;
++  private wrongLabel!: HTMLSpanElement;
++  private input!: HTMLInputElement;
++  private list!: HTMLSelectElement;
++  private explain!: HTMLDivElement;
++  private status!: HTMLDivElement;
++  private mainBtn!: HTMLButtonElement;
++  private open = false;
++  private offs: Array<() => void> = [];
++  private from: Key = [0, 0];
++  private origin: Key = [0, 0];
++  private wrapped = false;
++  private askWrap = false;
++  private range: { from: Key; to: Key } | null = null;
++  private current: DocSpellIssue | null = null;
++  private editing = false;
++  private selfEdit = false;
++
++  constructor(private services: CommandServices) {}
++
++  isOpen(): boolean { return this.open; }
++
++  show(): void {
++    if (this.open) return;
++    this.open = true;
++    this.build();
++    document.body.appendChild(this.wrap);
++    const changed = () => { if (!this.selfEdit && this.current) { this.editing = true; this.mainBtn.textContent = '재시작'; } };
++    this.offs = ['document-mutated', 'history-jumped'].map((e) => this.services.eventBus.on(e, changed));
++    this.reset();
++  }
++
++  hide(): void {
++    this.open = false;
++    this.offs.forEach((off) => off());
++    this.offs = [];
++    this.wrap?.remove();
++  }
++
++  private reset(): void {
++    const ih = this.services.getInputHandler() as any;
++    const issues = documentSpellIssues(this.services.wasm);
++    const targets = this.services.wasm.spellTargets();
++    const keyOf = (pos: any): Key | null => {
++      const i = targets.findIndex((t) => samePlace(t, pos));
++      return i < 0 ? null : [i, pos.charOffset];
++    };
++    this.range = null;
++    this.from = [0, 0];
++    if (ih?.hasSelection?.()) {
++      const sel = ih.getSelection?.() ?? ih.cursor?.getSelectionOrdered?.();
++      const a = sel?.start && keyOf(sel.start);
++      const b = sel?.end && keyOf(sel.end);
++      if (a && b) { this.range = { from: a, to: b }; this.from = a; }
++    } else if (ih) {
++      this.from = keyOf(ih.getCursorPosition()) ?? [0, 0];
++    }
++    this.origin = this.from;
++    this.wrapped = this.from[0] === 0 && this.from[1] === 0;
++    this.askWrap = false;
++    this.current = null;
++    this.editing = false;
++    this.mainBtn.textContent = '시작';
++    this.show_(null);
++    this.status.textContent = issues.length ? '' : '맞춤법에 어긋난 말을 찾지 못했습니다.';
++  }
++
++  private nextIssue(): DocSpellIssue | null {
++    const issues = documentSpellIssues(this.services.wasm);
++    const limit = this.range?.to ?? (this.wrapped && !(this.origin[0] === 0 && this.origin[1] === 0) ? this.origin : null);
++    return issues.find((i) => !before([i.index, i.start], this.from) && (!limit || before([i.index, i.start], limit))) ?? null;
++  }
++
++  private step(): void {
++    if (this.askWrap) { this.askWrap = false; this.wrapped = true; this.from = [0, 0]; }
++    const issue = this.nextIssue();
++    this.editing = false;
++    if (!issue) {
++      this.current = null;
++      this.show_(null);
++      if (!this.range && !this.wrapped) {
++        this.askWrap = true;
++        this.mainBtn.textContent = '처음부터';
++        this.status.textContent = '문서 끝까지 검사했습니다. 처음부터 계속하려면 [처음부터]를 누르세요.';
++      } else {
++        this.mainBtn.textContent = '시작';
++        this.status.textContent = '맞춤법 검사를 마쳤습니다.';
++        this.from = this.origin;
++        this.wrapped = this.origin[0] === 0 && this.origin[1] === 0;
++      }
++      return;
++    }
++    this.current = issue;
++    this.mainBtn.textContent = '지나가기';
++    this.status.textContent = '';
++    this.show_(issue);
++    if (!issue.target.cellPath) navigateToSearchHit(this.services.getInputHandler(), issueSearchHit(issue));
++    else this.status.textContent = '표 안 표의 글이라 본문에서 직접 고치세요.';
++  }
++
++  private show_(issue: DocSpellIssue | null): void {
++    this.light.style.background = LIGHT[issue?.color ?? 'none'];
++    this.wrongLabel.textContent = issue?.wrong.trim() ?? '';
++    this.input.value = issue?.suggestions[0] ?? '';
++    this.list.replaceChildren(...(issue?.suggestions ?? []).map((s) => new Option(s, s)));
++    if (issue?.suggestions.length) this.list.selectedIndex = 0;
++    this.explain.textContent = issue ? `${issue.rule}\n${issue.note}` : '';
++  }
++
++  private main(): void {
++    if (this.current && !this.editing) this.from = [this.current.index, this.current.end];
++    else if (this.current) this.from = [this.current.index, this.current.start];
++    this.step();
++  }
++
++  private ignoreAll(): void {
++    if (!this.current) { this.step(); return; }
++    sessionIgnoredWords.add(this.current.wrong.trim());
++    this.services.eventBus.emit('spell-helper-changed');
++    this.from = [this.current.index, this.current.end];
++    this.step();
++  }
++
++  private replace(all: boolean): void {
++    const cur = this.current;
++    if (!cur) { this.step(); return; }
++    if (cur.target.cellPath) { this.status.textContent = '표 안 표의 글은 본문에서 직접 고치세요.'; return; }
++    const text = this.input.value;
++    const issues = all
++      ? documentSpellIssues(this.services.wasm).filter((i) => i.wrong === cur.wrong && !i.target.cellPath && !before([i.index, i.start], [cur.index, cur.start])
++        && (!this.range || before([i.index, i.start], this.range.to)))
++      : [cur];
++    const ih = this.services.getInputHandler();
++    const run = (wasm: CommandServices['wasm']) => {
++      for (const i of [...issues].reverse()) replaceSpellIssue(wasm, i, text);
++    };
++    this.selfEdit = true;
++    try {
++      if (ih) ih.executeOperation({ kind: 'snapshot', operationType: 'spellReplace', operation: (wasm) => { run(wasm); return ih.getCursorPosition(); } });
++      else { run(this.services.wasm); this.services.eventBus.emit('document-changed'); }
++    } finally { this.selfEdit = false; }
++    const delta = [...text].length - (cur.end - cur.start);
++    if (this.range && this.range.to[0] === cur.index) this.range.to = [cur.index, this.range.to[1] + delta * issues.filter((i) => i.index === cur.index).length];
++    this.from = [cur.index, cur.start + [...text].length];
++    if (all) this.status.textContent = `${issues.length}곳을 바꾸었습니다.`;
++    this.step();
++  }
++
++  private addUser(): void {
++    const word = this.current && userWordOf(this.current.wrong);
++    if (!word) { this.status.textContent = '사용자 사전에는 기호를 뺀 12자 이내 한글·한자·영문만 넣을 수 있습니다.'; return; }
++    setUserSpellWords([...userSpellWords(), word]);
++    this.services.eventBus.emit('spell-helper-changed');
++    this.status.textContent = `'${word}'을(를) 사용자 사전에 넣었습니다.`;
++    this.from = [this.current!.index, this.current!.end];
++    this.step();
++  }
++
++  private build(): void {
++    const stop = (el: HTMLElement) => ['keydown', 'keyup', 'keypress'].forEach((t) => el.addEventListener(t, (e) => e.stopPropagation()));
++    this.wrap = document.createElement('div');
++    this.wrap.className = 'find-dialog spelling-dialog';
++    const title = document.createElement('div');
++    title.className = 'find-dialog-title';
++    const label = document.createElement('span');
++    label.textContent = '맞춤법 검사/교정';
++    const close = document.createElement('button');
++    close.className = 'dialog-close';
++    close.textContent = '×';
++    close.addEventListener('click', () => this.hide());
++    title.append(label, close);
++
++    const body = document.createElement('div');
++    body.className = 'find-dialog-body';
++    body.style.cssText = 'display:grid;grid-template-columns:1fr auto;gap:8px';
++    const left = document.createElement('div');
++    left.style.cssText = 'display:grid;gap:6px;min-width:220px';
++    const wrongRow = document.createElement('div');
++    this.light = document.createElement('span');
++    this.light.style.cssText = 'display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle';
++    this.wrongLabel = document.createElement('span');
++    this.wrongLabel.className = 'spelling-wrong';
++    this.wrongLabel.style.fontWeight = 'bold';
++    wrongRow.append(this.light, '틀린 말: ', this.wrongLabel);
++    const inputRow = document.createElement('label');
++    inputRow.textContent = '입력 내용 ';
++    this.input = document.createElement('input');
++    this.input.className = 'find-dialog-input';
++    this.input.name = 'spelling-input';
++    stop(this.input);
++    inputRow.appendChild(this.input);
++    const listRow = document.createElement('label');
++    listRow.textContent = '대치어';
++    listRow.style.display = 'grid';
++    this.list = document.createElement('select');
++    this.list.name = 'spelling-suggestions';
++    this.list.size = 4;
++    this.list.addEventListener('change', () => { this.input.value = this.list.value; });
++    this.list.addEventListener('dblclick', () => this.replace(false));
++    listRow.appendChild(this.list);
++    this.explain = document.createElement('div');
++    this.explain.className = 'spelling-explain';
++    this.explain.style.cssText = 'white-space:pre-wrap;font-size:12px;min-height:3.2em;border:1px solid #ccc;padding:4px';
++    this.status = document.createElement('div');
++    this.status.className = 'find-dialog-status';
++    left.append(wrongRow, inputRow, listRow, this.explain, this.status);
++
++    const buttons = document.createElement('div');
++    buttons.style.cssText = 'display:grid;gap:4px;align-content:start';
++    const button = (text: string, action: string, onClick: () => void) => {
++      const b = document.createElement('button');
++      b.className = 'dialog-btn';
++      b.textContent = text;
++      b.dataset.action = action;
++      b.addEventListener('click', onClick);
++      buttons.appendChild(b);
++      return b;
++    };
++    this.mainBtn = button('시작', 'main', () => this.main());
++    button('계속 지나가기', 'ignore-all', () => this.ignoreAll());
++    button('바꾸기', 'replace', () => this.replace(false));
++    button('모두 바꾸기', 'replace-all', () => this.replace(true));
++    button('사용자 사전에 추가', 'add-user', () => this.addUser());
++    button('설정', 'settings', () => new SpellingSettingsDialog(() => this.services.eventBus.emit('spell-helper-changed')).show());
++    button('닫기', 'close', () => this.hide());
++    body.append(left, buttons);
++    this.wrap.append(title, body);
++  }
++}
++
++export class SpellingSettingsDialog extends ModalDialog {
++  private punct!: HTMLInputElement;
++  private words: string[] = userSpellWords();
++  constructor(private onSaved: () => void) { super('맞춤법 검사/교정 설정', 360); }
++
++  protected createBody(): HTMLElement {
++    const body = document.createElement('div');
++    body.style.cssText = 'padding:12px 16px;display:grid;gap:8px';
++    const opt = document.createElement('fieldset');
++    opt.innerHTML = '<legend>선택 사항</legend>';
++    const l = document.createElement('label');
++    this.punct = document.createElement('input');
++    this.punct.type = 'checkbox';
++    this.punct.name = 'spelling-punctuation';
++    this.punct.checked = spellPunctuationEnabled();
++    l.append(this.punct, ' 문장부호 검사');
++    opt.appendChild(l);
++    const dict = document.createElement('fieldset');
++    dict.innerHTML = '<legend>사용자 사전</legend>';
++    const word = document.createElement('input');
++    word.name = 'spelling-user-word';
++    word.maxLength = 12;
++    word.placeholder = '으뜸꼴(12자 이내)';
++    const list = document.createElement('select');
++    list.name = 'spelling-user-words';
++    list.size = 6;
++    list.style.cssText = 'width:100%;margin-top:4px';
++    const render = () => list.replaceChildren(...this.words.map((w) => new Option(w, w)));
++    const add = document.createElement('button');
++    add.type = 'button';
++    add.className = 'dialog-btn';
++    add.textContent = '추가';
++    add.addEventListener('click', () => {
++      const w = word.value.trim();
++      if (!USER_WORD_RE.test(w)) { word.setCustomValidity('기호 없이 12자 이내 한글·한자·영문'); word.reportValidity(); return; }
++      word.setCustomValidity('');
++      if (!this.words.includes(w)) this.words.push(w);
++      word.value = '';
++      render();
++    });
++    const del = document.createElement('button');
++    del.type = 'button';
++    del.className = 'dialog-btn';
++    del.textContent = '지우기';
++    del.addEventListener('click', () => { this.words = this.words.filter((w) => w !== list.value); render(); });
++    render();
++    dict.append(word, add, del, list);
++    body.append(opt, dict);
++    return body;
++  }
++
++  protected onConfirm(): void {
++    setSpellPunctuationEnabled(this.punct.checked);
++    setUserSpellWords(this.words);
++    this.onSaved();
++  }
++}
+diff --git a/rhwp-studio/src/view/canvas-view.ts b/rhwp-studio/src/view/canvas-view.ts
+index 4cc156ec..b3979635 100644
+--- a/rhwp-studio/src/view/canvas-view.ts
++++ b/rhwp-studio/src/view/canvas-view.ts
+@@ -19,6 +19,7 @@ import {
+ } from './renderer-session';
+ import { applyGridOverlayBox, createGridClipCornerOverlay, createGridOverlay } from './grid-overlay';
+ import { renderMemoOverlay } from './memo-overlay';
++import { renderSpellOverlay } from './spell-overlay';
+ import { renderHanjaPronounceOverlay } from './hanja-pronounce-overlay';
+ import { getGridViewSettings } from './grid-settings';
+ import { userSettings } from '@/core/user-settings';
+@@ -2356,6 +2357,7 @@ export class CanvasView {
+     // [docwork] 메모 상자도 쪽 오버레이와 같이 그리고 지운다.
+     renderMemoOverlay(this.scrollContent, pageIdx, canvas, this.viewportManager.getZoom(), this.wasm, this.eventBus);
+     renderHanjaPronounceOverlay(this.scrollContent, pageIdx, canvas, this.viewportManager.getZoom(), this.wasm);
++    renderSpellOverlay(this.scrollContent, pageIdx, canvas, this.viewportManager.getZoom(), this.wasm, this.eventBus);
+     const settings = getGridViewSettings();
+     if (!settings.visible) return;
+ 
+diff --git a/rhwp-studio/src/view/spell-overlay.ts b/rhwp-studio/src/view/spell-overlay.ts
+new file mode 100644
+index 00000000..0e5b33e1
+--- /dev/null
++++ b/rhwp-studio/src/view/spell-overlay.ts
+@@ -0,0 +1,81 @@
++import type { WasmBridge } from '@/core/wasm-bridge';
++import type { EventBus } from '@/core/event-bus';
++import type { SelectionRect } from '@/core/types';
++import { applyGridOverlayBox } from './grid-overlay';
++import { spellHelperEnabled } from '@/engine/spelling';
++import { documentSpellIssues, spellIssueRects, type DocSpellIssue } from '@/engine/spelling-doc';
++
++const WAVE = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='3'%3E%3Cpath d='M0 2.5 1.5 .5 3 2.5 4.5 .5 6 2.5' fill='none' stroke='%23e02020' stroke-width='.8'/%3E%3C/svg%3E") repeat-x left bottom`;
++
++interface PageSlot { scrollContent: HTMLElement; canvas: HTMLCanvasElement; zoom: number }
++const pages = new Map<number, PageSlot>();
++let issues: DocSpellIssue[] | null = null;
++let rects: Array<{ issue: DocSpellIssue; rects: SelectionRect[] }> = [];
++let timer: ReturnType<typeof setTimeout> | null = null;
++let installedBus: EventBus | null = null;
++let lastWasm: WasmBridge | null = null;
++
++function removeLayer(slot: PageSlot | undefined, pageIdx: number): void {
++  slot?.scrollContent.querySelectorAll(`[data-rhwp-spell-page="${pageIdx}"]`).forEach((el) => el.remove());
++}
++
++function draw(pageIdx: number): void {
++  const slot = pages.get(pageIdx);
++  removeLayer(slot, pageIdx);
++  if (!slot) return;
++  if (!slot.canvas.isConnected) { pages.delete(pageIdx); return; }
++  if (!spellHelperEnabled() || !issues) return;
++  const here = rects.flatMap((r) => r.rects.filter((x) => x.pageIndex === pageIdx));
++  if (here.length === 0) return;
++  const layer = document.createElement('div');
++  layer.className = 'spell-layer';
++  layer.dataset.rhwpSpellPage = String(pageIdx);
++  applyGridOverlayBox(layer, slot.canvas);
++  layer.style.pointerEvents = 'none';
++  layer.style.zIndex = '4';
++  for (const r of here) {
++    const line = document.createElement('div');
++    line.style.cssText = `position:absolute;left:${r.x * slot.zoom}px;top:${(r.y + r.height) * slot.zoom - 2}px;`
++      + `width:${r.width * slot.zoom}px;height:3px;background:${WAVE};`;
++    layer.appendChild(line);
++  }
++  slot.scrollContent.appendChild(layer);
++}
++
++function recheckSoon(): void {
++  issues = null;
++  rects = [];
++  for (const [idx, slot] of pages) removeLayer(slot, idx);
++  if (timer) clearTimeout(timer);
++  if (!spellHelperEnabled()) return;
++  timer = setTimeout(() => {
++    timer = null;
++    if (!lastWasm) return;
++    issues = documentSpellIssues(lastWasm);
++    rects = issues.map((issue) => ({ issue, rects: spellIssueRects(lastWasm!, issue) }));
++    for (const idx of [...pages.keys()]) draw(idx);
++  }, 500);
++}
++
++export function renderSpellOverlay(scrollContent: HTMLElement, pageIdx: number, canvas: HTMLCanvasElement, zoom: number, wasm: WasmBridge, eventBus: EventBus): void {
++  lastWasm = wasm;
++  if (installedBus !== eventBus) {
++    installedBus = eventBus;
++    for (const name of ['document-mutated', 'document-changed', 'history-jumped', 'document-swapped', 'document-view-loaded', 'spell-helper-changed']) {
++      eventBus.on(name, () => recheckSoon());
++    }
++    recheckSoon();
++  }
++  pages.set(pageIdx, { scrollContent, canvas, zoom });
++  if (issues === null && !timer) recheckSoon();
++  else draw(pageIdx);
++}
++
++export function currentSpellIssues(wasm: WasmBridge): DocSpellIssue[] {
++  if (!spellHelperEnabled()) return [];
++  return issues ?? documentSpellIssues(wasm);
++}
++
++let menuIssue: DocSpellIssue | null = null;
++export const spellMenuIssue = (): DocSpellIssue | null => menuIssue;
++export function setSpellMenuIssue(issue: DocSpellIssue | null): void { menuIssue = issue; }
+diff --git a/rhwp-studio/tests/spelling.test.ts b/rhwp-studio/tests/spelling.test.ts
+new file mode 100644
+index 00000000..0c394ad2
+--- /dev/null
++++ b/rhwp-studio/tests/spelling.test.ts
+@@ -0,0 +1,106 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { checkText, userWordOf } from '../src/engine/spelling.ts';
++import { WORD_RULES } from '../src/engine/spelling-rules.ts';
++
++const fix = (text: string) => checkText(text)[0]?.suggestions[0] ?? null;
++
++test('규칙 표: 근거 조항 필수, 틀린 말은 겹치지 않고 바른 말과 다르다', () => {
++  const seen = new Set<string>();
++  for (const r of WORD_RULES) {
++    assert.match(r.rule, /^(한글 맞춤법|표준어 규정) 제\d+항/, r.wrong);
++    assert.notEqual(r.wrong, r.right, r.wrong);
++    assert.ok(!seen.has(r.wrong), `겹침: ${r.wrong}`);
++    seen.add(r.wrong);
++  }
++  assert.ok(WORD_RULES.length >= 300, `규칙 ${WORD_RULES.length}개`);
++});
++
++test('규범 표의 틀린 말: 명사는 조사가 붙어도, 받침이 바뀌면 조사도 맞춘다', () => {
++  assert.equal(fix('부억'), '부엌');
++  assert.equal(fix('부억을'), '부엌을');
++  assert.equal(fix('무우를'), '무를');
++  assert.equal(fix('윗층에서'), '위층에서');
++  assert.equal(fix('숫닭이'), '수탉이');
++  assert.equal(fix('경쟁율이'), '경쟁률이');
++  assert.equal(fix('할인률은'), '할인율은');
++  assert.equal(fix('생존율이'), null, 'ㄴ 받침 뒤는 율');
++  assert.equal(fix('깨끗히'), '깨끗이');
++  assert.equal(fix('씁슬한'), '씁쓸한');
++  assert.equal(fix('설겆이'), '설거지');
++  assert.equal(fix('설겆이를'), '설거지를', '한글 2022 비교에서 나온 설거지하이를 회귀');
++  assert.equal(fix('사기군들이'), '사기꾼들이');
++  assert.equal(fix('(웃어른께'), null, '웃어른은 바른 말');
++});
++
++test('렬/률 표: 모음·ㄴ 받침 뒤는 열·율, 그 밖은 렬·률(제11항 다만·[붙임 1])', () => {
++  for (const r of WORD_RULES.filter((x) => /제11항 (다만|\[붙임 1\])/.test(x.rule))) {
++    const cs = [...r.right];
++    const k = cs.findIndex((c, i) => i > 0 && /[열율렬률]/.test(c));
++    const before = cs[k - 1].charCodeAt(0) - 0xac00;
++    const jong = before % 28;
++    assert.equal(/[열율]/.test(cs[k]), jong === 0 || jong === 4, r.right);
++  }
++});
++
++test('맞는 말은 건드리지 않는다(다른 뜻의 바른 말과 헷갈리는 짝은 표에 없음)', () => {
++  for (const ok of ['가치', '다치다', '간', '수지', '보통이다', '바래다', '부주의', '오뚜기', '보통', '저녁', '열두째', '구면이다',
++    '날것', '탈것을', '별것', '그것', '이것이', '먹을거리', '볼거리', '할수록', '말수가', '사람들께', '살찌는', '만들려고', '놀려고',
++    '되도록', '역세권', '한가지', '한군데', '한살이', '생존율', '신뢰성', '자율', '법률', '합격률', '출산율', '되어요', '돼요', '됐다', '열거를', '선거는', '근거를']) {
++    assert.deepEqual(checkText(ok), [], ok);
++  }
++});
++
++test('어미: 되/돼, -습니다, -ㄹ게·-ㄹ걸·-ㄹ지, -(으)려고', () => {
++  assert.equal(fix('되요'), '돼요');
++  assert.equal(fix('안되서'), '안돼서');
++  assert.equal(fix('됬다'), '됐다');
++  assert.equal(fix('했읍니다'), '했습니다');
++  assert.equal(fix('할께요'), '할게요');
++  assert.equal(fix('먹을께'), '먹을게');
++  assert.equal(fix('할껄'), '할걸');
++  assert.equal(fix('할찌라도'), '할지라도');
++  assert.equal(fix('할려고'), '하려고');
++  assert.equal(fix('먹을려고'), '먹으려고');
++  assert.equal(fix('갈래야'), '가려야');
++  assert.equal(fix('춥었드라'), '춥었더라');
++});
++
++test('띄어쓰기: 의존 명사·단위 명사·떨어진 조사', () => {
++  assert.equal(fix('할수있다'), '할 수 있다');
++  assert.equal(fix('할수 있다'), '할 수');
++  assert.equal(fix('할꺼야'), '할 거야');
++  assert.equal(fix('하는것이'), '하는 것이');
++  assert.equal(fix('그런것'), '그런 것');
++  assert.equal(fix('한개'), '한 개');
++  assert.equal(fix('몇명이'), '몇 명이');
++  assert.deepEqual(checkText('갑과 을 모두, 갑과 달리 을, 병이'), []);
++  assert.equal(fix('한살이를'), null);
++  const [josa] = checkText('사과 를 먹다');
++  assert.deepEqual([josa.start, josa.end, josa.wrong, josa.suggestions[0]], [2, 4, ' 를', '를']);
++});
++
++test('문장 부호: 한글 뒤 두 점·겹 쉼표, 끄면 보지 않는다', () => {
++  const issues = checkText('그래서.. 그러니,, (괄호 “인용”');
++  assert.deepEqual(issues.map((i) => i.wrong), ['..', ',,']);
++  assert.equal(issues[0].suggestions[0], '.', '한글 2022 첫 대치어');
++  assert.deepEqual(checkText('그래서... 그러니…… (괄호) 1.5..2 2.. -..-.. a,,d ‘21년 1) 2)'), []);
++  assert.deepEqual(checkText('그래서..', { punctuation: false }), []);
++});
++
++test('위치는 코드 포인트 단위, 사용자 사전·지나가기는 건너뛴다', () => {
++  const [hit] = checkText('𠀀 부억');
++  assert.deepEqual([hit.start, hit.end], [2, 4]);
++  assert.deepEqual(checkText('부억', { skip: new Set(['부억']) }), []);
++  assert.equal(userWordOf('“부억”'), '부억');
++  assert.equal(userWordOf('가나다라마바사아자차카타파'), null);
++});
++
++test('문서 검사: 컨트롤이 빠진 자리(gaps)에 걸친 지적은 버린다', async () => {
++  const { documentSpellIssues } = await import('../src/engine/spelling-doc.ts');
++  const wasm = { spellTargets: () => [
++    { sec: 0, para: 0, isTextBox: false, text: '점 를 지나는 부억', gaps: [2] },
++    { sec: 0, para: 1, isTextBox: false, text: '사과 를 먹다' },
++  ] } as never;
++  assert.deepEqual(documentSpellIssues(wasm).map((i) => [i.target.para, i.wrong]), [[0, '부억'], [1, ' 를']]);
++});

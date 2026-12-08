@@ -1,0 +1,878 @@
+diff --git a/rhwp-studio/src/command/commands/edit.ts b/rhwp-studio/src/command/commands/edit.ts
+index 1f54a501..ddccb532 100644
+--- a/rhwp-studio/src/command/commands/edit.ts
++++ b/rhwp-studio/src/command/commands/edit.ts
+@@ -145,9 +145,10 @@ export const editCommands: CommandDef[] = [
+     label: t('command.edit.findAgain.label'),
+     shortcutLabel: 'Ctrl+L',
+     canExecute: (ctx) => ctx.hasDocument,
+-    execute(services) {
++    execute(services, params) {
++      const backward = params?.backward === true;
+       if (findDialogInstance && findDialogInstance.isOpen()) {
+-        findDialogInstance.findNext();
++        if (backward) findDialogInstance.findPrev(); else findDialogInstance.findNext();
+       } else if (FindDialog.lastQuery) {
+         // 대화상자 없이 WASM 직접 검색
+         const ih = services.getInputHandler();
+@@ -155,7 +156,7 @@ export const editCommands: CommandDef[] = [
+         const pos = ih.getCursorPosition();
+         const result = services.wasm.searchText(
+           FindDialog.lastQuery, pos.sectionIndex, pos.paragraphIndex,
+-          pos.charOffset, true, FindDialog.lastCaseSensitive,
++          pos.charOffset, !backward, FindDialog.lastCaseSensitive,
+           // [#3865] 대화상자와 같은 범위를 본다 — 한쪽만 셀을 다루면 같은 문서에서
+           // Ctrl+F 는 표 안을 찾는데 F3 는 못 찾는 상태가 된다.
+           true,
+diff --git a/rhwp-studio/src/command/hancom-shortcuts.ts b/rhwp-studio/src/command/hancom-shortcuts.ts
+new file mode 100644
+index 00000000..443f7cce
+--- /dev/null
++++ b/rhwp-studio/src/command/hancom-shortcuts.ts
+@@ -0,0 +1,108 @@
++export type HancomTarget = { command: string; params?: Record<string, unknown> } | { action: string };
++const cmd = (command: string): HancomTarget => ({ command });
++const action = (action: string): HancomTarget => ({ action });
++export const hancomSingles: Record<string, HancomTarget> = {
++  'A+n': cmd('file:new-doc'), 'A+o': cmd('file:open'), 'A+s': cmd('file:save'),
++  'A+v': cmd('file:save-as'), 'A+p': cmd('file:print'),
++  'f2': cmd('edit:find'), 'C+h': cmd('edit:find-replace'),
++  'C+f10': cmd('insert:symbols'), 'A+insert': cmd('table:insert-row-col'),
++  'C+j': cmd('page:break'),
++  'C+S+r': cmd('format:align-right'), 'C+S+c': cmd('format:align-center'), 'C+S+t': cmd('format:align-distribute'),
++  'C+S+w': cmd('format:line-spacing-increase'), 'C+S+q': cmd('format:line-spacing-decrease'),
++  'A+S+b': cmd('format:bold'), 'A+S+i': cmd('format:italic'), 'A+S+u': cmd('format:underline'),
++  'A+S+p': cmd('format:superscript'), 'A+S+s': cmd('format:subscript'),
++  'C+S+insert': cmd('format:toggle-numbering'), 'C+S+delete': cmd('format:toggle-bullet'),
++  'C+num-': cmd('format:level-increase'), 'C+num+': cmd('format:level-decrease'),
++  'S+num+': cmd('view:zoom-in'), 'S+num-': cmd('view:zoom-out'),
++  'C+y': action('delete-line'), 'A+y': action('delete-line-end'),
++  'C+t': action('delete-word'), 'C+delete': action('delete-word'), 'C+backspace': action('delete-word-backward'),
++  'C+arrowleft': action('word-backward'), 'C+arrowright': action('word-forward'),
++  'C+arrowup': action('paragraph-backward'), 'C+arrowdown': action('paragraph-forward'),
++  'A+home': action('paragraph-start'), 'A+end': action('paragraph-end'),
++  'C+home': action('screen-start'), 'C+end': action('screen-end'),
++  'C+pageup': action('document-start'), 'C+pagedown': action('document-end'),
++  'A+pageup': action('page-backward'), 'A+pagedown': action('page-forward'),
++  'A+S+arrowleft': action('word-backward'), 'A+S+arrowright': action('word-forward'),
++  'C+S+e': action('margin-left-decrease'), 'C+A+f5': action('margin-left-decrease'),
++  'C+S+g': action('margin-left-increase'), 'C+A+f6': action('margin-left-increase'),
++  'C+S+d': action('margin-right-increase'), 'C+A+f7': action('margin-right-increase'),
++  'C+S+f': action('margin-right-decrease'), 'C+A+f8': action('margin-right-decrease'),
++  'C+f5': action('indent-decrease'), 'C+S+o': action('indent-decrease'),
++  'C+f6': action('indent-increase'), 'C+S+i': action('indent-increase'),
++  'C+f7': action('margins-decrease'), 'C+f8': action('margins-increase'),
++  'A+S+c': action('normal-format'), 'C+A+a': action('script-cycle'),
++  'A+S+f': action('next-font'), 'A+S+g': action('previous-font'),
++  'C+-': action('clear-char-style'), 'C+S+-': action('insert-soft-hyphen'),
++  'A+ ': action('insert-fixed-space'), 'C+A+ ': action('insert-nonbreaking-space'),
++  'C+o': action('insert-document'), 'C+S+tab': action('hanging-indent'), 'S+tab': action('hanging-indent'),
++};
++export const hancomChords: Record<string, Record<string, HancomTarget>> = {
++  n: { t: cmd('table:create'), a: cmd('table:split'), z: cmd('table:attach'), f: cmd('table:formula'),
++    n: cmd('insert:footnote'), e: cmd('insert:endnote'), i: cmd('insert:image'), b: cmd('insert:textbox'),
++    m: cmd('insert:equation'), c: cmd('insert:caption-toggle'), h: cmd('page:header-create'),
++    s: cmd('page:hide'), g: cmd('page:section-settings'), k: cmd('format:object-properties') },
++  k: { h: cmd('insert:hyperlink'), b: cmd('insert:bookmark'), n: cmd('format:para-num-shape'),
++    e: cmd('insert:field'), d: action('date-text') },
++  g: { c: cmd('view:ctrl-mark'), t: cmd('view:para-mark'), p: cmd('view:zoom-fit-page'),
++    w: cmd('view:zoom-fit-width'), q: cmd('view:zoom-100'), l: cmd('view:toggle-clip'), z: action('fullscreen') },
++  q: { f: cmd('edit:find'), a: cmd('edit:find-replace'), l: { command: 'edit:find-again', params: { backward: true } },
++    i: action('document-info'), d: action('document-info') },
++  m: Object.fromEntries(Object.entries({ k: '#000000', r: '#ff0000', b: '#0000ff', d: '#ff00ff',
++    g: '#008000', y: '#ffff00', c: '#00ffff', w: '#ffffff' }).map(([key, color]) => [key, { action: `color:${color}` }])),
++};
++
++export function hancomEnabled(): boolean {
++  return typeof location !== 'undefined' && new URLSearchParams(location.search).get('keyboard') === 'hancom';
++}
++export function hancomKey(e: Pick<KeyboardEvent, 'code' | 'key'>): string {
++  if (/^Key[A-Z]$/.test(e.code)) return e.code.slice(3).toLowerCase();
++  if (/^Digit\d$/.test(e.code)) return e.code.slice(5);
++  if (e.code === 'NumpadAdd') return 'num+';
++  if (e.code === 'NumpadSubtract') return 'num-';
++  return e.key.toLowerCase();
++}
++export function resolveHancomShortcut(
++  e: Pick<KeyboardEvent, 'code' | 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>,
++  pending: string | null,
++  context: { inCell: boolean; cellBlock: boolean; object: boolean },
++): { target?: HancomTarget; prefix?: string } | null {
++  const key = hancomKey(e), control = e.ctrlKey || e.metaKey;
++  if (['Shift', 'Control', 'Meta', 'Alt'].includes(e.key)) return null;
++  if (pending) {
++    const target = hancomChords[pending]?.[key];
++    if (target) return { target };
++    return { target: action(e.key === 'Escape' ? 'cancel-chord' : `unsupported:${pending},${key}`) };
++  }
++  if (control && !e.altKey && !e.shiftKey && key in hancomChords) return { prefix: key };
++  const stroke = `${control ? 'C+' : ''}${e.altKey ? 'A+' : ''}${e.shiftKey ? 'S+' : ''}${key}`;
++  if (context.inCell && stroke === 'C+enter') return { target: cmd('table:insert-row-below') };
++  if (context.inCell && stroke === 'C+backspace') return { target: cmd('table:delete-row') };
++  if (context.inCell && stroke === 'C+tab') return { target: action('insert-tab') };
++  if (context.cellBlock && !control && !e.altKey && !e.shiftKey) {
++    const command = ({ l: 'table:border-each', c: 'table:border-each', b: 'table:border-one', f: 'table:border-one',
++      h: 'table:cell-height-equal', w: 'table:cell-width-equal', m: 'table:cell-merge', s: 'table:cell-split' } as Record<string, string>)[key];
++    if (command) return { target: cmd(command) };
++  }
++  if (context.object && !control && !e.altKey) {
++    const command = ({ g: 'insert:group-shapes', u: 'insert:ungroup-shapes',
++      'S+pageup': 'insert:arrange-front', 'S+pagedown': 'insert:arrange-back' } as Record<string, string>)[stroke];
++    if (command) return { target: cmd(command) };
++  }
++  if (control && !e.shiftKey && !e.altKey && /^\d$/.test(key)) return { target: { command: 'format:apply-style', params: { styleId: key === '0' ? 9 : Number(key) - 1 } } };
++  if (control && e.altKey && !e.shiftKey && /^\d$/.test(key)) return { target: { command: 'format:apply-style', params: { styleId: key === '0' ? 9 : Number(key) - 1 } } };
++  if (context.inCell && stroke === 'S+tab') return null;
++  const target = hancomSingles[stroke] ?? (e.shiftKey && /^(arrow|home|end|page)/.test(key)
++    ? hancomSingles[stroke.replace('S+', '')] : undefined);
++  return target ? { target } : null;
++}
++
++
++export function hancomCommandLabel(command: string): string | undefined {
++  const stroke = Object.entries(hancomSingles).find(([, target]) => 'command' in target && target.command === command && !target.params)?.[0];
++  if (stroke) return stroke.replace('C+', 'Ctrl+').replace('A+', 'Alt+').replace('S+', 'Shift+').replace(/([a-z0-9-]+)$/, s => s.toUpperCase());
++  for (const [prefix, values] of Object.entries(hancomChords)) {
++    const key = Object.entries(values).find(([, target]) => 'command' in target && target.command === command && !target.params)?.[0];
++    if (key) return `Ctrl+${prefix.toUpperCase()},${key.toUpperCase()}`;
++  }
++  return undefined;
++}
+diff --git a/rhwp-studio/src/core/new-document-page.ts b/rhwp-studio/src/core/new-document-page.ts
+new file mode 100644
+index 00000000..16a3d1ca
+--- /dev/null
++++ b/rhwp-studio/src/core/new-document-page.ts
+@@ -0,0 +1,17 @@
++import type { PageDef } from './types';
++import { pageBodyViolation } from './page-body-limits.ts';
++
++const dimensions = ['width', 'height', 'marginLeft', 'marginRight', 'marginTop', 'marginBottom',
++  'marginHeader', 'marginFooter', 'marginGutter'] as const;
++
++export function normalizeNewDocumentPage(value: unknown): PageDef | null {
++  if (!value || typeof value !== 'object') return null;
++  const input = value as Record<string, unknown>;
++  if (dimensions.some(k => typeof input[k] !== 'number' || !Number.isInteger(input[k])
++    || (input[k] as number) < 0 || (input[k] as number) > 0x7fffffff)
++    || typeof input.landscape !== 'boolean' || ![0, 1, 2].includes(input.binding as number)) return null;
++  const def = Object.fromEntries(dimensions.map(k => [k, input[k]])) as unknown as PageDef;
++  def.landscape = input.landscape;
++  def.binding = input.binding as number;
++  return pageBodyViolation(def) ? null : def;
++}
+diff --git a/rhwp-studio/src/core/user-settings.ts b/rhwp-studio/src/core/user-settings.ts
+index 19fba4ad..396e6e4d 100644
+--- a/rhwp-studio/src/core/user-settings.ts
++++ b/rhwp-studio/src/core/user-settings.ts
+@@ -1,3 +1,5 @@
++import type { PageDef } from './types';
++import { normalizeNewDocumentPage } from './new-document-page.ts';
+ /**
+  * 사용자 환경설정 저장/로드 서비스
+  *
+@@ -104,6 +106,7 @@ export interface ImportSettings {
+ /** 전체 설정 구조 */
+ export interface AppSettings {
+   version: number;
++  newDocumentPage: PageDef | null;
+   font: FontSettings;
+   theme: ThemeSettings;
+   dialog: DialogSettings;
+@@ -160,6 +163,7 @@ const STORAGE_KEY = 'rhwp-settings';
+ function defaultSettings(): AppSettings {
+   return {
+     version: 1,
++    newDocumentPage: null,
+     font: {
+       fontSets: [],
+       showRecentFonts: true,
+@@ -263,6 +267,7 @@ class UserSettingsService {
+       );
+       return {
+         version: parsed.version ?? defaults.version,
++        newDocumentPage: normalizeNewDocumentPage(parsed.newDocumentPage),
+         font: {
+           ...defaults.font,
+           ...(parsed.font ?? {}),
+@@ -344,6 +349,19 @@ class UserSettingsService {
+     localStorage.setItem(STORAGE_KEY, JSON.stringify(this.data));
+   }
+ 
++  getNewDocumentPage(): PageDef | null {
++    return this.data.newDocumentPage ? { ...this.data.newDocumentPage } : null;
++  }
++
++  setNewDocumentPage(value: PageDef | null): void {
++    const next = normalizeNewDocumentPage(value);
++    if (value !== null && !next) throw new Error('새 문서 기본 편집 용지가 올바르지 않습니다.');
++    const previous = this.data.newDocumentPage;
++    this.data.newDocumentPage = next;
++    try { this.save(); }
++    catch (error) { this.data.newDocumentPage = previous; throw error; }
++  }
++
+   /** 전체 설정 반환 */
+   getAll(): AppSettings {
+     return this.data;
+diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
+index c67bc540..1b968725 100644
+--- a/rhwp-studio/src/core/wasm-bridge.ts
++++ b/rhwp-studio/src/core/wasm-bridge.ts
+@@ -1,5 +1,6 @@
+ import { publishPreparedPdf } from './pdf-open';
+ import { RecoveryCipher } from '../recovery/recovery-crypto';
++import { userSettings } from './user-settings';
+ import init, { HwpDocument, version } from '@wasm/rhwp.js';
+ import { CanvasMetricSession, withPortableMetrics } from './canvas-metric-session';
+ import { HostCanvasFontSession, scopedHostCanvasFont, withHostCanvasFonts } from './host-canvas-fonts';
+@@ -18,7 +19,6 @@ import * as wasmExports from '@wasm/rhwp.js';
+ import { inspectFontSymbols } from './wasm-font-symbol-coverage';
+ import { hasPdfImportCapability } from './pdf-import-capability';
+ import { createDocumentForBytes } from './pdf-import-layout';
+-import { userSettings } from './user-settings';
+ import { blake3 } from '@noble/hashes/blake3.js';
+ import { bytesToHex } from '@noble/hashes/utils.js';
+ import type { DocumentInfo, PageInfo, PageDef, SectionDef, PageBorderFillSettings, EndnoteShapeSettings, NoteEditInfo, CursorRect, HitTestResult, BodyFootnoteMarkerHit, FootnoteAtCursorResult, DeleteFootnoteResult, LineInfo, TableDimensions, CellInfo, CellBbox, CellProperties, TableProperties, DocumentPosition, MoveVerticalResult, SelectionRect, CharProperties, ParaProperties, CellPathEntry, CellPathLike, NavContextEntry, FieldInfoResult, BookmarkInfo, LayerRenderProfile, PageLayerTree, CanvasKitDocumentPreflight } from './types';
+@@ -709,6 +709,11 @@ export class WasmBridge {
+       this.doc = HwpDocument.createEmpty();
+     }
+     this.doc.createBlankDocument();
++    const defaultPage = userSettings.getNewDocumentPage();
++    if (defaultPage) {
++      const result = this.setPageDef(0, defaultPage);
++      if (!result.ok) throw new Error('새 문서 기본 편집 용지를 적용할 수 없습니다.');
++    }
+     this.applyHostFontEnvironment(this.doc);
+     const info = this.getDocumentInfo();
+     this.ensureParagraphStableIds();
+@@ -3221,7 +3226,10 @@ export class WasmBridge {
+   /** 다른 HWP·HWPX 문서의 본문을 서식·표째 넣는다(본문 상용구). */
+   pasteDocument(sec: number, para: number, charOffset: number, data: Uint8Array): string {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    return this.doc.pasteDocument(sec, para, charOffset, data);
++    const page = this.doc.getPageDef(sec);
++    const result = this.doc.pasteDocument(sec, para, charOffset, data);
++    if (this.doc.getPageDef(sec) !== page) this.doc.setPageDef(sec, page);
++    return result;
+   }
+ 
+   /** 선택 범위를 서식·표째 담은 HWPX 바이트(본문 상용구 등록). 내부 클립보드는 바꾸지 않는다. */
+diff --git a/rhwp-studio/src/engine/command.ts b/rhwp-studio/src/engine/command.ts
+index c09e1d7b..ba20c0b6 100644
+--- a/rhwp-studio/src/engine/command.ts
++++ b/rhwp-studio/src/engine/command.ts
+@@ -1322,13 +1322,13 @@ export class ApplyCharFormatCommand implements EditCommand {
+     for (let p = first; p <= last; p++) {
+       const cellPathJson = cell ? cellPathJsonForPara(start, p) : undefined;
+       const from = p === first ? start.charOffset : 0;
+-      let to = end.charOffset;
+-      if (p !== last) {
+-        to = cellPathJson !== undefined
+-          ? wasm.getCellParagraphLengthByPath(start.sectionIndex, start.parentParaIndex!, cellPathJson)
+-          : wasm.getParagraphLength(start.sectionIndex, p);
+-      }
+-      if (to <= from) continue;
++      const length = cellPathJson !== undefined
++        ? wasm.getCellParagraphLengthByPath(start.sectionIndex, start.parentParaIndex!, cellPathJson)
++        : wasm.getParagraphLength(start.sectionIndex, p);
++      const to = p !== last ? length : end.charOffset;
++      // [docwork] 블록 안 빈 줄도 한 글자처럼 서식을 받는다(한컴과 같음). 건너뛰면 그 줄의 글자 크기가
++      // 그대로 남아, 커서가 빈 줄에 있을 때 ⌘]/⌘[가 같은 크기만 되풀이해 적용된다.
++      if (to <= from && length > 0) continue;
+       this.entries.push({
+         paraIndex: p, cellPathJson, startOffset: from, endOffset: to,
+         beforeRuns: this.readRuns(wasm, p, from, to, cellPathJson),
+@@ -1387,6 +1387,12 @@ export class ApplyCharFormatCommand implements EditCommand {
+ 
+   private readRuns(wasm: WasmBridge, para: number, from: number, to: number, path?: string): CharShapeRun[] {
+     const { start } = this;
++    if (from === to) {
++      const props = path !== undefined
++        ? wasm.getCellCharPropertiesAtByPath(start.sectionIndex, start.parentParaIndex!, path, 0)
++        : wasm.getCharPropertiesAt(start.sectionIndex, para, 0);
++      return [{ startOffset: 0, endOffset: 0, charShapeId: props.charShapeId! }];
++    }
+     return path !== undefined
+       ? wasm.getCharShapeRunsInCellByPath(start.sectionIndex, start.parentParaIndex!, path, from, to)
+       : wasm.getCharShapeRuns(start.sectionIndex, para, from, to);
+@@ -1394,6 +1400,12 @@ export class ApplyCharFormatCommand implements EditCommand {
+ 
+   private writeRuns(wasm: WasmBridge, entry: ParaFormatEntry, runs: CharShapeRun[]): void {
+     const { start } = this;
++    if (entry.startOffset === entry.endOffset) {
++      const id = runs[0].charShapeId;
++      if (isCell(start)) wasm.setCharShapeIdInCellByPath(start.sectionIndex, start.parentParaIndex!, entry.cellPathJson!, 0, 0, id);
++      else wasm.setCharShapeId(start.sectionIndex, entry.paraIndex, 0, 0, id);
++      return;
++    }
+     if (isCell(start)) {
+       wasm.setCharShapeRunsInCellByPath(start.sectionIndex, start.parentParaIndex!,
+         entry.cellPathJson!, entry.startOffset, entry.endOffset, runs);
+diff --git a/rhwp-studio/src/engine/cursor.ts b/rhwp-studio/src/engine/cursor.ts
+index b2eb731e..f7079648 100644
+--- a/rhwp-studio/src/engine/cursor.ts
++++ b/rhwp-studio/src/engine/cursor.ts
+@@ -900,6 +900,12 @@ export class CursorState {
+         );
+       }
+ 
++      if (queryPos.cellPath?.length === 1 && !queryPos.isTextBox && result.charOffset === queryPos.charOffset
++        && JSON.stringify(result.cellPath) === JSON.stringify(queryPos.cellPath)) {
++        this.exitTable(delta);
++        return;
++      }
++
+       // 위치 갱신
+       this.position = {
+         sectionIndex: result.sectionIndex,
+@@ -1425,9 +1431,21 @@ export class CursorState {
+     }
+   }
+ 
+-  /** 표 밖으로 나가기 (delta: +1=다음 위치, -1=이전 위치) — Tab/Shift+Tab 전용 */
+   private exitTable(delta: number): void {
+-    const { sectionIndex: sec, parentParaIndex: ppi } = this.position;
++    const { sectionIndex: sec, parentParaIndex: ppi, controlIndex: ci, cellPath } = this.position;
++    if ((cellPath?.length ?? 0) <= 1 && ci !== undefined) {
++      let inline = false;
++      try { inline = !!this.wasm.getTableProperties(sec, ppi!, ci).treatAsChar; } catch { /* 표가 아니면 기존 동작 */ }
++      const textPos = inline ? this.wasm.getControlTextPositions(sec, ppi!)[ci] : undefined;
++      if (textPos !== undefined) {
++        const charOffset = delta > 0
++          ? this.wasm.textToLogicalOffset(sec, ppi!, textPos + 1) - 1
++          : this.wasm.textToLogicalOffset(sec, ppi!, textPos);
++        this.position = { sectionIndex: sec, paragraphIndex: ppi!, charOffset };
++        this.updateRect();
++        return;
++      }
++    }
+     if (delta > 0) {
+       const paraCount = this.wasm.getParagraphCount(sec);
+       if (ppi! + 1 < paraCount) {
+diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
+index 2283d732..08333054 100755
+--- a/rhwp-studio/src/engine/input-handler-keyboard.ts
++++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
+@@ -1,3 +1,6 @@
++import { hancomEnabled, resolveHancomShortcut } from '../command/hancom-shortcuts.ts';
++import { REGISTERED_FONTS } from '../core/font-loader';
++import { getLocalFonts } from '../core/local-fonts';
+ import { isBodyControl } from './picture-hit-policy';
+ /** input-handler keyboard methods — extracted from InputHandler class */
+ /* eslint-disable @typescript-eslint/no-explicit-any */
+@@ -716,6 +719,8 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+   // 예약된 Option+I 상용구(아래 조합 분기)는 다음 키보다 먼저 실행한다. 첫 그리기 등으로 타이머가 밀려도
+   // 바로 뒤의 ⌘Z가 상용구보다 먼저 처리되지 않게 한다.
+   this._autotextAfterIme?.();
++  this._hancomAfterIme?.();
++  if (hancomEnabled() && handleHancomKey.call(this, e)) return;
+ 
+   if (['Delete', 'Backspace', 'Enter', 'Tab'].includes(e.key)
+     && !(e.key === 'Tab' && this.isFormMode?.())
+@@ -2540,3 +2545,171 @@ export function handleShiftF11(this: any): void {
+     console.warn('[Shift+F11] error:', err);
+   }
+ }
++
++
++function hancomLineEdge(self: any, edge: -1 | 1): void {
++  const c = self.cursor;
++  if (c.isInHeaderFooter()) c.moveToParagraphEdgeInHf(edge);
++  else if (c.isInFootnote()) c.moveToParagraphEdgeInFn(edge);
++  else if (edge < 0) c.moveToLineStart();
++  else c.moveToLineEnd();
++}
++function hancomAnchor(c: any): void {
++  if (c.isInHeaderFooter()) c.setHfAnchor();
++  else if (c.isInFootnote()) c.setFnAnchor();
++  else c.setAnchor();
++}
++function hancomWord(c: any, direction: -1 | 1): void {
++  if (c.isInHeaderFooter()) c.moveToWordBoundaryInHf(direction);
++  else if (c.isInFootnote()) c.moveToWordBoundaryInFn(direction);
++  else c.moveToWordBoundary(direction);
++}
++
++function handleHancomKey(this: any, e: KeyboardEvent): boolean {
++  const c = this.cursor;
++  const modifier = ['Shift', 'Control', 'Meta', 'Alt'].includes(e.key);
++  const pending = Date.now() - (this._hancomChordAt ?? 0) < 2000 ? this._hancomChord : null;
++  const resolved = resolveHancomShortcut(e, pending, {
++    inCell: c.isInCell() && !c.isInTextBox(), cellBlock: c.isInCellSelectionMode(),
++    object: c.isInPictureObjectSelection() || c.isInTableObjectSelection(),
++  });
++  if (!modifier) this._hancomChord = null;
++  if (!resolved) return false;
++  e.preventDefault();
++  if (resolved.prefix) {
++    this._hancomChord = resolved.prefix; this._hancomChordAt = Date.now();
++    return true;
++  }
++  const target = resolved.target!;
++  const run = () => {
++    this.endIosInputSession();
++    this.flushDeferredPaginationIfNeeded('before-hancom-shortcut', false);
++    if ('command' in target) this.dispatcher?.dispatch(target.command, target.params);
++    else runHancomAction.call(this, target.action, e);
++  };
++  if (this.isComposing || e.isComposing || e.keyCode === 229) {
++    const afterIme = () => {
++      if (this._hancomAfterIme !== afterIme) return;
++      this._hancomAfterIme = null;
++      if (this.isComposing) { this.textarea.blur(); this.focus(); }
++      run();
++    };
++    this._hancomAfterIme = afterIme;
++    setTimeout(afterIme, 50);
++  } else run();
++  return true;
++}
++
++function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
++  const c = this.cursor;
++  if (action === 'cancel-chord') return;
++  if (action.startsWith('unsupported:')) {
++    alert(`지원하지 않는 겹글쇠 단축키: ${action.slice(12).toUpperCase()}`); return;
++  }
++  const isMovement = /^(word-|paragraph-|screen-|document-|page-)/.test(action);
++  if (!isMovement && this.isFormMode?.()) return;
++  if (action === 'fullscreen') { document.documentElement.requestFullscreen?.(); return; }
++  if (action === 'document-info') {
++    alert(`${this.wasm.fileName}\n${this.wasm.pageCount}쪽`); return;
++  }
++  if (action === 'hanging-indent') { this.applyHangingIndentAtCursor(); return; }
++  if (action.startsWith('delete-')) {
++    if (c.isInPictureObjectSelection() || c.isInTableObjectSelection() || c.isInCellSelectionMode()) return;
++    c.clearSelection();
++    if (action === 'delete-line') hancomLineEdge(this, -1);
++    hancomAnchor(c);
++    if (action === 'delete-word' || action === 'delete-word-backward') hancomWord(c, action === 'delete-word' ? 1 : -1);
++    else {
++      hancomLineEdge(this, 1);
++      const pos = c.getPosition();
++      if (action === 'delete-line' && !c.isInCell() && !c.isInHeaderFooter() && !c.isInFootnote()
++        && pos.charOffset === this.wasm.getParagraphLength(pos.sectionIndex, pos.paragraphIndex)) c.moveHorizontal(1);
++    }
++    if (c.hasSelection()) this.deleteSelection();
++    this.updateCaret(); return;
++  }
++  if (isMovement) {
++    if (c.isInPictureObjectSelection() || c.isInTableObjectSelection() || c.isInCellSelectionMode()) return;
++    const extend = e.shiftKey && (e.metaKey || e.ctrlKey);
++    if (extend) hancomAnchor(c); else c.clearSelection();
++    const direction = /backward|start/.test(action) ? -1 : 1;
++    if (action.startsWith('word-')) hancomWord(c, direction);
++    else if (action.startsWith('paragraph-')) {
++      if (c.isInHeaderFooter()) c.moveToParagraphEdgeInHf(direction);
++      else if (c.isInFootnote()) c.moveToParagraphEdgeInFn(direction);
++      else if (action.endsWith('start') || action.endsWith('end')) {
++        const p = c.getPosition();
++        const length = p.parentParaIndex === undefined
++          ? this.wasm.getParagraphLength(p.sectionIndex, p.paragraphIndex)
++          : p.cellPath?.length ? this.wasm.getCellParagraphLengthByPath(p.sectionIndex, p.parentParaIndex, JSON.stringify(p.cellPath))
++          : this.wasm.getCellParagraphLength(p.sectionIndex, p.parentParaIndex, p.controlIndex, p.cellIndex, p.cellParaIndex);
++        c.moveTo({ ...p, charOffset: direction < 0 ? 0 : length });
++      } else c.moveToParagraphBoundary(direction);
++    } else if (action.startsWith('document-')) {
++      if (direction < 0) c.moveToDocumentStart(); else c.moveToDocumentEnd();
++      this.updateCaret(); snapViewToDocumentEdge.call(this, direction);
++    } else if (action.startsWith('page-')) {
++      scrollByPageKey.call(this, direction, extend);
++    } else {
++      const rect = this.container.getBoundingClientRect();
++      const caret = this.container.querySelector('.caret')?.getBoundingClientRect();
++      const hit = this.hitTestFromClientPoint(caret?.left ?? rect.left + rect.width / 2,
++        direction < 0 ? rect.top + 5 : rect.bottom - 5);
++      if (hit) c.moveToHit(hit);
++    }
++    this.updateCaret(); if (extend) this.updateSelection(); return;
++  }
++  if (action.startsWith('color:')) { this.applyCharFormat({ textColor: action.slice(6) }); return; }
++  if (action === 'normal-format') {
++    this.applyCharFormat({ bold: false, italic: false, underline: false, underlineType: 'None',
++      strikethrough: false, emboss: false, engrave: false, outline: false, shadowType: 0, superscript: false, subscript: false }); return;
++  }
++  if (action === 'script-cycle') {
++    const p = this.getCharProperties();
++    this.applyCharFormat({ superscript: !p.superscript && !p.subscript, subscript: !!p.superscript }); return;
++  }
++  if (action === 'clear-char-style') { this.applyStyle(0); return; }
++  if (action === 'next-font' || action === 'previous-font') {
++    const fonts = [...new Set([...REGISTERED_FONTS, ...getLocalFonts()])].sort((a, b) => a.localeCompare(b, 'ko'));
++    if (!fonts.length) return;
++    const index = Math.max(0, fonts.indexOf(this.getCharProperties().fontFamily ?? ''));
++    const name = fonts[(index + (action === 'next-font' ? 1 : fonts.length - 1)) % fonts.length];
++    this.applyCharFormat({ fontIds: this.wasm.findOrCreateFontIds(name) }); return;
++  }
++  if (/^(margin|indent)/.test(action)) {
++    const p = this.getParaProperties(), delta = action.endsWith('increase') ? 200 : -200;
++    const mods: Record<string, number> = {};
++    if (action.startsWith('margin-left') || action.startsWith('margins')) mods.marginLeft = Math.max(0, Math.round((p.marginLeft ?? 0) * 150) + delta);
++    if (action.startsWith('margin-right') || action.startsWith('margins')) mods.marginRight = Math.max(0, Math.round((p.marginRight ?? 0) * 150) + delta);
++    if (action.startsWith('indent')) mods.indent = Math.round((p.indent ?? 0) * 150) + delta;
++    this.applyParaFormat(mods); return;
++  }
++  const texts: Record<string, string> = { 'insert-tab': '\t', 'insert-soft-hyphen': '\u00ad',
++    'insert-fixed-space': '\u2007', 'insert-nonbreaking-space': '\u00a0', 'date-text': new Date().toLocaleDateString('sv-SE') }; // 로컬 날짜 YYYY-MM-DD(ISO는 UTC라 오전 9시 전 전날)
++  if (action in texts) {
++    if (c.isInHeaderFooter()) this.replaceHeaderFooterSelection(texts[action], { operationType: 'hancomText', allowCollapsed: true });
++    else pastePlainText.call(this, texts[action], c.hasSelection());
++    return;
++  }
++  if (action === 'insert-document') {
++    if (c.isInCell() || c.isInHeaderFooter() || c.isInFootnote()) { alert('문서 끼워 넣기는 본문에서 지원합니다.'); return; }
++    const generation = this.wasm.documentGeneration;
++    const input = document.createElement('input'); input.type = 'file'; input.accept = '.hwp,.hwpx';
++    input.onchange = async () => {
++      const file = input.files?.[0]; if (!file) return;
++      try {
++        const bytes = new Uint8Array(await file.arrayBuffer());
++        if (generation !== this.wasm.documentGeneration) { alert('문서가 바뀌어 끼워 넣기를 취소했습니다.'); return; }
++        this.executeOperation({ kind: 'snapshot', operationType: 'insertDocument', operation: (wasm: WasmBridge) => {
++          if (c.hasSelection()) this.deleteSelection({ deferRecord: true });
++          const p = c.getPosition();
++          const result = JSON.parse(wasm.pasteDocument(p.sectionIndex, p.paragraphIndex, p.charOffset, bytes));
++          if (!result.ok) throw new Error(result.error ?? '문서를 끼워 넣지 못했습니다.');
++          return { sectionIndex: p.sectionIndex, paragraphIndex: result.paraIdx, charOffset: result.charOffset };
++        } });
++        this.focus();
++      } catch (error) { alert(`문서 끼워 넣기 실패: ${error}`); }
++    };
++    input.click();
++  }
++}
+diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
+index f923f075..dec41af0 100644
+--- a/rhwp-studio/src/engine/input-handler.ts
++++ b/rhwp-studio/src/engine/input-handler.ts
+@@ -565,6 +565,9 @@ export class InputHandler {
+   private headerFooterSelectionComposition = false;
+   private _pendingNavAfterIME: NavigationKeyInput | null = null;
+   private _imeNavigationGuard = new ImeNavigationGuard();
++  private _hancomChord: string | null = null;
++  private _hancomChordAt = 0;
++  private _hancomAfterIme: (() => void) | null = null;
+   private _pendingShortcutAfterIME: string | null = null;
+   private _cellBlockLetterImeGuard = new CellBlockLetterImeGuard();
+   // iOS 폴백: composition 이벤트 없이 input만으로 한글 조합 처리
+@@ -4664,6 +4667,8 @@ export class InputHandler {
+     this._pendingNavAfterIME = null;
+     this._imeNavigationGuard.reset();
+     this._pendingShortcutAfterIME = null;
++    this._hancomChord = null;
++    this._hancomAfterIme = null;
+     this._cellBlockLetterImeGuard.reset();
+     if (this._iosInputTimer) {
+       clearTimeout(this._iosInputTimer);
+@@ -4724,6 +4729,8 @@ export class InputHandler {
+     this._pendingNavAfterIME = null;
+     this._imeNavigationGuard.reset();
+     this._pendingShortcutAfterIME = null;
++    this._hancomChord = null;
++    this._hancomAfterIme = null;
+     this._cellBlockLetterImeGuard.reset();
+     if (this._iosInputTimer) {
+       clearTimeout(this._iosInputTimer);
+diff --git a/rhwp-studio/src/ui/menu-bar.ts b/rhwp-studio/src/ui/menu-bar.ts
+index 705c2999..a136583b 100644
+--- a/rhwp-studio/src/ui/menu-bar.ts
++++ b/rhwp-studio/src/ui/menu-bar.ts
+@@ -45,7 +45,7 @@ export class MenuBar {
+     for (const item of this.menuItems) {
+       const title = item.querySelector('.menu-title') as HTMLElement;
+       if (!title) continue;
+-      title.addEventListener('mousedown', (e) => {
++      title.addEventListener('pointerdown', (e) => {
+         e.preventDefault();
+         if (this.openMenu === item) {
+           this.closeAll();
+@@ -65,7 +65,8 @@ export class MenuBar {
+     for (const item of this.menuItems) {
+       const title = item.querySelector('.menu-title') as HTMLElement;
+       if (!title) continue;
+-      title.addEventListener('mouseenter', () => {
++      title.addEventListener('pointerenter', (e) => {
++        if (e.pointerType !== 'mouse') return;
+         if (this.openMenu && this.openMenu !== item) {
+           this.openMenu.classList.remove('open');
+           item.classList.add('open');
+@@ -101,7 +102,7 @@ export class MenuBar {
+ 
+   /** 바깥 클릭 → 닫기 */
+   private setupOutsideClose(): void {
+-    document.addEventListener('mousedown', (e) => {
++    document.addEventListener('pointerdown', (e) => {
+       if (!this.openMenu) return;
+       if (!this.container.contains(e.target as Node)) {
+         this.closeAll();
+diff --git a/rhwp-studio/src/ui/menu-shortcut-labels.ts b/rhwp-studio/src/ui/menu-shortcut-labels.ts
+index fdf85a9d..09ddc155 100644
+--- a/rhwp-studio/src/ui/menu-shortcut-labels.ts
++++ b/rhwp-studio/src/ui/menu-shortcut-labels.ts
+@@ -1,3 +1,4 @@
++import { hancomEnabled, hancomCommandLabel } from '../command/hancom-shortcuts.ts';
+ import type { CommandRegistry } from '../command/registry';
+ import { formatShortcutLabel } from '../engine/navigation-keymap.ts';
+ 
+@@ -8,7 +9,7 @@ export function syncMenuShortcutLabels(container: HTMLElement, registry: Command
+     const cmdId = el.dataset.cmd;
+     if (!cmdId) continue;
+ 
+-    const shortcutLabel = registry.get(cmdId)?.shortcutLabel;
++    const shortcutLabel = (hancomEnabled() ? hancomCommandLabel(cmdId) : undefined) ?? registry.get(cmdId)?.shortcutLabel;
+     if (!shortcutLabel) continue;
+ 
+     let shortcut = el.querySelector('.md-shortcut') as HTMLElement | null;
+diff --git a/rhwp-studio/src/ui/page-setup-dialog.ts b/rhwp-studio/src/ui/page-setup-dialog.ts
+index cd600169..1c98dd24 100644
+--- a/rhwp-studio/src/ui/page-setup-dialog.ts
++++ b/rhwp-studio/src/ui/page-setup-dialog.ts
+@@ -1,3 +1,4 @@
++import { userSettings } from '../core/user-settings';
+ import { ModalDialog } from './dialog';
+ import { appendSvgMarkup } from './dom-utils';
+ import type { WasmBridge } from '@/core/wasm-bridge';
+@@ -70,6 +71,7 @@ export class PageSetupDialog extends ModalDialog {
+   private landscapeRadios!: HTMLInputElement[];
+   private bindingRadios!: HTMLInputElement[];
+   private marginInputs!: Record<string, HTMLInputElement>;
++  private saveAsDefault!: HTMLInputElement;
+   private scopeSelect!: HTMLSelectElement;
+ 
+   constructor(wasm: WasmBridge, eventBus: EventBus, sectionIdx: number, private services?: CommandServices) {
+@@ -204,6 +206,22 @@ export class PageSetupDialog extends ModalDialog {
+     scopeRow.style.marginTop = '4px';
+     body.appendChild(scopeRow);
+ 
++    const defaultRow = this.row();
++    const defaultLabel = document.createElement('label');
++    this.saveAsDefault = document.createElement('input');
++    this.saveAsDefault.type = 'checkbox';
++    defaultLabel.append(this.saveAsDefault, document.createTextNode(' 이 설정을 새 문서의 기본값으로 저장'));
++    defaultRow.append(defaultLabel);
++    body.append(defaultRow);
++    const reset = document.createElement('button');
++    reset.type = 'button';
++    reset.className = 'dialog-btn';
++    reset.textContent = '새 문서 기본값 초기화';
++    reset.addEventListener('click', () => {
++      try { userSettings.setNewDocumentPage(null); this.saveAsDefault.checked = false; }
++      catch { alert('기본 편집 용지를 저장할 수 없습니다. 저장 공간을 확인해 주세요.'); }
++    });
++    body.append(reset);
+     return body;
+   }
+ 
+@@ -241,7 +259,15 @@ export class PageSetupDialog extends ModalDialog {
+ 
+     // [편집 용지 이관] 쪽 정의 변경을 snapshot 으로 라우팅해 undo 가능(#2077 수식 속성 동형).
+     // services 미주입 환경(구 호출부)에서만 직접 적용 fallback.
+-    const apply = () => this.wasm.setPageDef(this.sectionIdx, newDef);
++    const apply = () => {
++      const result = this.wasm.setPageDef(this.sectionIdx, newDef);
++      if (!result.ok) throw new Error('편집 용지를 적용할 수 없습니다.');
++      if (this.saveAsDefault.checked) {
++        try { userSettings.setNewDocumentPage(newDef); }
++        catch { alert('현재 문서에는 적용했지만 새 문서 기본값은 저장하지 못했습니다. 저장 공간을 확인해 주세요.'); }
++      }
++      return result;
++    };
+     return applyThroughRouter({
+       services: this.services,
+       label: 'PageSetupDialog',
+diff --git a/rhwp-studio/tests/hancom-shortcuts.test.ts b/rhwp-studio/tests/hancom-shortcuts.test.ts
+new file mode 100644
+index 00000000..ddd9f9f3
+--- /dev/null
++++ b/rhwp-studio/tests/hancom-shortcuts.test.ts
+@@ -0,0 +1,50 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { resolveHancomShortcut, hancomCommandLabel, hancomSingles, hancomChords } from '../src/command/hancom-shortcuts.ts';
++const context = { inCell: false, cellBlock: false, object: false };
++const key = (key: string, mods: any = {}, prefix: string | null = null, ctx = context) => resolveHancomShortcut({
++  key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key, ctrlKey: false, metaKey: false,
++  altKey: false, shiftKey: false, ...mods,
++}, prefix, ctx);
++
++test('한컴 우선 슬롯은 macOS 기존 바인딩 대신 같은 기능을 Ctrl·Command에 연결한다', () => {
++  for (const mod of ['ctrlKey', 'metaKey']) {
++    assert.deepEqual(key('y', { [mod]: true }), { target: { action: 'delete-line' } });
++    assert.deepEqual(key('o', { [mod]: true }), { target: { action: 'insert-document' } });
++    assert.deepEqual(key('h', { [mod]: true }), { target: { command: 'edit:find-replace' } });
++    assert.deepEqual(key('c', { [mod]: true, shiftKey: true }), { target: { command: 'format:align-center' } });
++    assert.deepEqual(key('ArrowLeft', { [mod]: true, shiftKey: true }), { target: { action: 'word-backward' } });
++  }
++  assert.deepEqual(key('c', { altKey: true, shiftKey: true }), { target: { action: 'normal-format' } });
++  assert.deepEqual(key('v', { altKey: true }), { target: { command: 'file:save-as' } });
++});
++
++test('겹글쇠는 한글 IME의 물리 code·취소·지원되지 않는 둘째 키를 구분한다', () => {
++  assert.deepEqual(key('n', { metaKey: true }), { prefix: 'n' });
++  assert.deepEqual(key('Process', { code: 'KeyT' }, 'n'), { target: { command: 'table:create' } });
++  assert.equal(key('Shift', {}, 'n'), null);
++  assert.deepEqual(key('Escape', {}, 'n'), { target: { action: 'cancel-chord' } });
++  assert.deepEqual(key('p', {}, 'n'), { target: { action: 'unsupported:n,p' } });
++  assert.deepEqual(key('r', {}, 'm'), { target: { action: 'color:#ff0000' } });
++  assert.deepEqual(key('l', {}, 'q'), { target: { command: 'edit:find-again', params: { backward: true } } });
++});
++
++test('표 안의 줄 추가·삭제와 셀 블록·개체 선택 명령은 본문과 구별한다', () => {
++  assert.deepEqual(key('Enter', { metaKey: true }, null, { ...context, inCell: true }), { target: { command: 'table:insert-row-below' } });
++  assert.deepEqual(key('Backspace', { metaKey: true }, null, { ...context, inCell: true }), { target: { command: 'table:delete-row' } });
++  assert.deepEqual(key('m', {}, null, { ...context, cellBlock: true }), { target: { command: 'table:cell-merge' } });
++  assert.deepEqual(key('g', {}, null, { ...context, object: true }), { target: { command: 'insert:group-shapes' } });
++  assert.equal(key('Tab', { shiftKey: true }, null, { ...context, inCell: true }), null);
++  assert.deepEqual(key('Tab', { metaKey: true, shiftKey: true }, null, { ...context, inCell: true }), { target: { action: 'hanging-indent' } });
++});
++
++test('메뉴에는 실제 한컴 단축키를 표시하고 정의가 없는 명령은 덮어쓰지 않는다', () => {
++  assert.equal(hancomCommandLabel('table:create'), 'Ctrl+N,T');
++  assert.equal(hancomCommandLabel('file:open'), 'Alt+O');
++  assert.equal(hancomCommandLabel('edit:find-again'), undefined);
++  const commands = new Set<string>();
++  for (const target of [...Object.values(hancomSingles), ...Object.values(hancomChords).flatMap(Object.values)]) {
++    if ('command' in target) commands.add(target.command);
++  }
++  assert.ok(commands.size > 35);
++});
+diff --git a/rhwp-studio/tests/menu-bar-touch.test.ts b/rhwp-studio/tests/menu-bar-touch.test.ts
+new file mode 100644
+index 00000000..d462f383
+--- /dev/null
++++ b/rhwp-studio/tests/menu-bar-touch.test.ts
+@@ -0,0 +1,37 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { readFileSync } from 'node:fs';
++import { stripTypeScriptTypes } from 'node:module';
++
++const source = readFileSync(new URL('../src/ui/menu-bar.ts', import.meta.url), 'utf8')
++  .replace(/^import .*;\n/gm, '').replace('export interface MenuBarOptions', 'interface MenuBarOptions')
++  .replace('export class MenuBar', 'class MenuBar');
++const MenuBar = new Function('syncMenuShortcutLabels', stripTypeScriptTypes(source, { mode: 'transform' }) + '\nreturn MenuBar;')(() => {});
++
++test('터치의 호환 hover가 발생해도 다음 메뉴는 열린 상태로 전환하고 같은 메뉴는 닫힌다', t => {
++  const previous = globalThis.document;
++  const doc = new EventTarget();
++  globalThis.document = doc as any;
++  t.after(() => { globalThis.document = previous; });
++  const items = ['edit', 'insert'].map(menu => {
++    const title = new EventTarget(); const classes = new Set<string>();
++    return { title, dataset: { menu }, classList: { add: (c: string) => classes.add(c), remove: (c: string) => classes.delete(c), contains: (c: string) => classes.has(c) },
++      querySelector: () => title, querySelectorAll: () => [] };
++  });
++  const container = Object.assign(new EventTarget(), { querySelectorAll: () => items, contains: () => true });
++  new MenuBar(container, {}, { isEnabled: () => true }, {});
++  const tap = (i: number) => {
++    const title = items[i].title;
++    title.dispatchEvent(Object.assign(new Event('pointerenter'), { pointerType: 'touch' }));
++    title.dispatchEvent(Object.assign(new Event('pointerdown', { cancelable: true }), { pointerType: 'touch' }));
++    title.dispatchEvent(new Event('mouseenter'));
++    title.dispatchEvent(new Event('mousedown', { cancelable: true }));
++  };
++  tap(0); assert.equal(items[0].classList.contains('open'), true);
++  tap(1); assert.equal(items[1].classList.contains('open'), true);
++  assert.equal(items[0].classList.contains('open'), false);
++  tap(1); assert.equal(items[1].classList.contains('open'), false);
++  tap(0);
++  items[1].title.dispatchEvent(Object.assign(new Event('pointerenter'), { pointerType: 'mouse' }));
++  assert.equal(items[1].classList.contains('open'), true);
++});
+diff --git a/rhwp-studio/tests/new-document-page.test.ts b/rhwp-studio/tests/new-document-page.test.ts
+new file mode 100644
+index 00000000..209435cf
+--- /dev/null
++++ b/rhwp-studio/tests/new-document-page.test.ts
+@@ -0,0 +1,33 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { normalizeNewDocumentPage } from '../src/core/new-document-page.ts';
++import { userSettings } from '../src/core/user-settings.ts';
++
++const page = { width: 59528, height: 84188, marginLeft: 5669, marginRight: 5669, marginTop: 5669,
++  marginBottom: 5669, marginHeader: 2835, marginFooter: 2835, marginGutter: 0, landscape: false, binding: 0 };
++
++test('기본 용지는 허용 필드만 보존하고 잘못된 크기·여백·방향·제본은 거부한다', () => {
++  assert.deepEqual(normalizeNewDocumentPage({ ...page, privateDocumentData: 'ignored' }), page);
++  for (const value of [null, {}, { ...page, width: 0 }, { ...page, width: Infinity }, { ...page, width: 2 ** 32 },
++    { ...page, marginLeft: -1 }, { ...page, marginLeft: page.width }, { ...page, binding: 3 }, { ...page, landscape: 'false' }]) {
++    assert.equal(normalizeNewDocumentPage(value), null);
++  }
++});
++
++test('재시작 뒤 기본 용지를 읽고 저장 실패는 기존 기본값을 유지하며 초기화할 수 있다', t => {
++  const old = globalThis.localStorage;
++  const storage = new Map<string, string>(); let fail = false;
++  globalThis.localStorage = { getItem: (k: string) => storage.get(k) ?? null,
++    setItem: (k: string, v: string) => { if (fail) throw new Error('quota'); storage.set(k, v); } } as any;
++  t.after(() => { globalThis.localStorage = old; });
++  const Settings = userSettings.constructor as any;
++  const first = new Settings(); first.setNewDocumentPage(page);
++  assert.deepEqual(new Settings().getNewDocumentPage(), page);
++  const copy = first.getNewDocumentPage(); copy.width = 1;
++  assert.deepEqual(first.getNewDocumentPage(), page);
++  fail = true;
++  assert.throws(() => first.setNewDocumentPage({ ...page, landscape: true }));
++  assert.deepEqual(first.getNewDocumentPage(), page);
++  fail = false; first.setNewDocumentPage(null);
++  assert.equal(new Settings().getNewDocumentPage(), null);
++});
+diff --git a/rhwp-studio/tests/support/mixed-char-format.runner.mjs b/rhwp-studio/tests/support/mixed-char-format.runner.mjs
+index 77c94999..a7a56f4d 100644
+--- a/rhwp-studio/tests/support/mixed-char-format.runner.mjs
++++ b/rhwp-studio/tests/support/mixed-char-format.runner.mjs
+@@ -198,21 +198,49 @@ for (const isHeader of [true, false]) {
+   scenarios++;
+ }
+ 
+-// 빈 선택은 history를 소비하지 않는다.
+ {
+   const doc = blank();
++  doc.insertText(0, 0, 0, text);
+   const wasm = bridge(doc);
++  const before = bodyState(wasm);
+   const history = new CommandHistory();
+-  history.execute(new ApplyCharFormatCommand(pos(0, 0), pos(0, 0), yellow), wasm);
++  history.execute(new ApplyCharFormatCommand(pos(0, 3), pos(0, 3), yellow), wasm);
++  assert.deepEqual(bodyState(wasm), before);
+   assert.equal(history.undo(wasm), null);
+   doc.free();
+   scenarios++;
+ }
+ 
++{
++  const doc = blank();
++  const wasm = bridge(doc);
++  const state = () => wasm.getCharPropertiesAt(0, 0, 0);
++  const before = state();
++  const history = new CommandHistory();
++  history.execute(new ApplyCharFormatCommand(pos(0, 0), pos(0, 0), yellow), wasm);
++  const after = state();
++  assert.equal(after.shadeColor, '#ffff00');
++  assert.notEqual(after.charShapeId, before.charShapeId);
++  for (let cycle = 0; cycle < 3; cycle++) {
++    assert.deepEqual(history.undo(wasm), pos(0, 0));
++    assert.deepEqual(state(), before, '빈 문단 Undo');
++    assert.deepEqual(history.redo(wasm), pos(0, 0));
++    assert.deepEqual(state(), after, '빈 문단 Redo');
++  }
++  for (const exportName of ['exportHwp', 'exportHwpx']) {
++    const reopened = new HwpDocument(doc[exportName]());
++    assert.equal(bridge(reopened).getCharPropertiesAt(0, 0, 0).shadeColor, '#ffff00', exportName);
++    reopened.free();
++  }
++  history.clear(wasm);
++  doc.free();
++  scenarios++;
++}
++
+ // 누락 binding/비정상 구간 응답은 mutation 전에 거절한다.
+ {
+   let mutations = 0;
+-  const fake = { applyCharFormat() { mutations++; }, getCharShapeRuns() { return '[]'; } };
++  const fake = { applyCharFormat() { mutations++; }, getCharShapeRuns() { return '[]'; }, getParagraphLength() { return 6; }, logicalToTextOffset: (_s, _p, offset) => offset };
+   const history = new CommandHistory();
+   assert.throws(() => history.execute(new ApplyCharFormatCommand(pos(0, 0), pos(0, 6), yellow), bridge(fake)), /최신 WASM/);
+   assert.equal(mutations, 0);

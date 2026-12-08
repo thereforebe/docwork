@@ -1,0 +1,366 @@
+diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
+index 197f11ce..efacfe6a 100644
+--- a/src/document_core/commands/footnote_ops.rs
++++ b/src/document_core/commands/footnote_ops.rs
+@@ -1081,6 +1081,29 @@ mod tests {
+         assert_eq!(core.document.sections[1].paragraphs[0].text, "Xcd");
+     }
+ 
++    #[test]
++    fn multicolumn_break_starts_own_zone() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "abcd").unwrap();
++        assert!(core.insert_multicolumn_break_native(0, 0, 2).unwrap().contains("\"paraIdx\":1"));
++        let cols = |core: &DocumentCore, p| core.get_column_def_at_native(0, p);
++        assert!(cols(&core, 0).starts_with("{\"columnCount\":1,"), "{}", cols(&core, 0));
++        assert!(cols(&core, 1).starts_with("{\"columnCount\":2,"), "{}", cols(&core, 1));
++        let texts = |core: &DocumentCore| core.document.sections[0].paragraphs.iter().map(|p| p.text.clone()).collect::<Vec<_>>();
++        assert_eq!(texts(&core), vec!["ab", "cd"]);
++        // 첫 구간 단 설정은 구역 단 설정과 같고 둘째 구간은 그대로다.
++        assert!(cols(&core, 0).starts_with("{\"columnCount\":3,"));
++        assert!(cols(&core, 1).starts_with("{\"columnCount\":2,"));
++        for bytes in [core.export_hwp_native().unwrap(), core.export_hwpx_native().unwrap()] {
++            let back = DocumentCore::from_bytes(&bytes).unwrap();
++            assert_eq!(texts(&back), vec!["ab", "cd"]);
++            assert!(back.get_column_def_at_native(0, 0).starts_with("{\"columnCount\":3,"));
++            assert!(back.get_column_def_at_native(0, 1).starts_with("{\"columnCount\":2,"), "{}", back.get_column_def_at_native(0, 1));
++        }
++        assert!(core.render_page_svg_native(0).is_ok());
++    }
++
+     /// [docwork] 조판 부호 지우기: 표 셀(중첩 표 포함) 안 책갈피도 세고 지운다. 표를 함께 지우면 안쪽은 따로 세지 않는다.
+     #[test]
+     fn erase_controls_inside_table_cells() {
+diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core/commands/object_ops/common.rs
+index c7b8af9e..d04fb99a 100644
+--- a/src/document_core/commands/object_ops/common.rs
++++ b/src/document_core/commands/object_ops/common.rs
+@@ -717,6 +717,140 @@ impl crate::document_core::DocumentCore {
+     }
+ }
+ 
++impl crate::document_core::DocumentCore {
++    fn column_zone_para(&self, section_idx: usize, para_idx: usize) -> Option<usize> {
++        use crate::model::control::Control;
++        let paragraphs = &self.document.sections.get(section_idx)?.paragraphs;
++        (0..=para_idx.min(paragraphs.len().saturating_sub(1)))
++            .rev()
++            .find(|&i| paragraphs[i].controls.iter().any(|c| matches!(c, Control::ColumnDef(_))))
++    }
++
++    pub fn insert_multicolumn_break_native(
++        &mut self,
++        section_idx: usize,
++        para_idx: usize,
++        char_offset: usize,
++    ) -> Result<String, crate::error::HwpError> {
++        use crate::error::HwpError;
++        use crate::model::control::Control;
++        use crate::model::paragraph::ColumnBreakType;
++
++        if section_idx >= self.document.sections.len()
++            || para_idx >= self.document.sections[section_idx].paragraphs.len()
++        {
++            return Err(HwpError::RenderError("다단 설정 나누기 위치 범위 초과".into()));
++        }
++        let mut column_def = crate::document_core::DocumentCore::find_column_def_for_paragraph(
++            &self.document.sections[section_idx].paragraphs,
++            para_idx,
++        );
++        if column_def.column_count == 0 {
++            column_def.column_count = 1;
++            column_def.same_width = true;
++        }
++        self.split_paragraph_native(section_idx, para_idx, char_offset, None)?;
++        let section = &mut self.document.sections[section_idx];
++        section.raw_stream = None;
++        let new_para = para_idx + 1;
++        let para = &mut section.paragraphs[new_para];
++        para.align_ctrl_data_records();
++        para.controls.insert(0, Control::ColumnDef(column_def));
++        para.ctrl_data_records.insert(0, None);
++        para.reserve_leading_extended_control_slots(1);
++        para.char_count += 8;
++        para.control_mask |= 1u32 << 0x0002;
++        para.has_para_text = true;
++        para.column_type = ColumnBreakType::MultiColumn;
++        para.raw_break_type = 0;
++        para.stored_text_partition_dirty = true;
++        self.rebuild_section(section_idx);
++        Ok(crate::document_core::helpers::json_ok_with(&format!("\"paraIdx\":{}", new_para)))
++    }
++
++    pub fn get_column_def_at_native(&self, section_idx: usize, para_idx: usize) -> String {
++        use crate::model::page::ColumnType;
++        let Some(section) = self.document.sections.get(section_idx) else { return "null".into() };
++        let cd = crate::document_core::DocumentCore::find_column_def_for_paragraph(&section.paragraphs, para_idx);
++        let column_type = match cd.column_type {
++            ColumnType::Normal => 0,
++            ColumnType::Distribute => 1,
++            ColumnType::Parallel => 2,
++        };
++        format!(
++        )
++    }
++
++    /// 문단이 속한 다단 구간의 단 정의를 바꾼다. 구역 첫 구간이면 기존 단 설정과 같다.
++    pub fn set_column_def_at_native(
++        &mut self,
++        section_idx: usize,
++        para_idx: usize,
++        column_count: u16,
++        column_type: u8,
++        same_width: bool,
++        spacing_hu: i16,
++    ) -> Result<String, crate::error::HwpError> {
++        use crate::model::control::Control;
++        let first = self.document.sections.get(section_idx).and_then(|s| {
++            s.paragraphs.iter().position(|p| p.controls.iter().any(|c| matches!(c, Control::ColumnDef(_))))
++        });
++        let zone = self.column_zone_para(section_idx, para_idx);
++        let Some(zone) = zone.filter(|&z| Some(z) != first) else {
++        };
++        let section = &mut self.document.sections[section_idx];
++        if let Some(Control::ColumnDef(cd)) = section.paragraphs[zone]
++            .controls
++            .iter_mut()
++            .find(|c| matches!(c, Control::ColumnDef(_)))
++        {
++            cd.column_count = column_count;
++            cd.column_type = match column_type {
++                1 => ColumnType::Distribute,
++                2 => ColumnType::Parallel,
++                _ => ColumnType::Normal,
++            };
++            cd.same_width = same_width;
++            cd.spacing = spacing_hu;
++            cd.raw_attr = 0;
++            if same_width || cd.widths.len() != column_count as usize {
++                cd.widths.clear();
++                cd.gaps.clear();
++            }
++        }
++        section.raw_stream = None;
++        self.reflow_body_paragraphs_in_section(section_idx);
++        self.rebuild_section(section_idx);
++        Ok("{\"ok\":true}".to_string())
++    }
++}
++    /// 범위 안 표의 셀(중첩 표 포함) 안 컨트롤도 센다. 표 자체를 지우면 그 안쪽은 따로 지우지 않는다.
++    /// ponytail: 글상자 안은 보지 않는다.
++        let mut cell_targets: Vec<(usize, usize, String, usize)> = Vec::new();
++            path: &mut Vec<(usize, usize, usize)>,
++            kinds: &[String],
++            out: &mut Vec<(String, usize)>,
++        ) {
++                for (ci, control) in para.controls.iter().enumerate() {
++                    let Some(kind) = crate::document_core::DocumentCore::erasable_control_kind(control) else { continue };
++                    *counts.entry(kind).or_default() += 1;
++                        let json = path.iter().map(|(t, c, p)| format!("{{\"controlIndex\":{t},\"cellIndex\":{c},\"cellParaIndex\":{p}}}"))
++                            .collect::<Vec<_>>().join(",");
++                        out.push((format!("[{json}]"), ci));
++                    }
++                }
++                path.pop();
++            }
++        }
++                    let erase = kinds.iter().any(|k| k == kind);
++                    if erase {
++                        let mut inner = Vec::new();
++                        cell_targets.extend(inner.into_iter().map(|(path, ci)| (si, pi, path, ci)));
++                    }
++        for (si, pi, path, ci) in cell_targets.iter().rev() {
++            self.delete_cell_control_by_path_native(*si, *pi, path, *ci, |c| Self::erasable_control_kind(c).is_some(), "조판 부호가")?;
++        Ok(serde_json::json!({ "counts": counts, "deleted": targets.len() + cell_targets.len() }).to_string())
++
+ impl crate::document_core::DocumentCore {
+     /// [docwork] 한글 2022 정렬(셀 안): cell_path_json 이 가리키는 셀의 문단 first.. 을 order 순서로 바꾼다.
+     /// 경로 마지막 칸의 cellParaIndex 는 보지 않는다. 결과 `{"ok":true}`.
+diff --git a/src/document_core/commands/table_ops.rs b/src/document_core/commands/table_ops.rs
+index d56cfb84..398861d5 100644
+--- a/src/document_core/commands/table_ops.rs
++++ b/src/document_core/commands/table_ops.rs
+@@ -900,6 +900,19 @@ impl DocumentCore {
+         )))
+     }
+ 
++    pub fn flip_table_native(&mut self, section_idx: usize, parent_para_idx: usize, control_idx: usize, kind: u8, swap_padding: bool) -> Result<String, HwpError> {
++        let changed_cells = self
++            .get_table_mut(section_idx, parent_para_idx, control_idx)?
++            .flip_table_in_place(kind, swap_padding)
++            .map_err(HwpError::RenderError)?;
++        self.document.sections[section_idx].raw_stream = None;
++        self.reflow_table_cell_paragraphs(section_idx, parent_para_idx, control_idx, &changed_cells);
++        self.mark_section_dirty(section_idx);
++        self.paginate_if_needed();
++        self.event_log.push(DocumentEvent::TableCellsTransposed { section: section_idx, para: parent_para_idx, ctrl: control_idx });
++        Ok(r#"{"ok":true}"#.to_string())
++    }
++
+     /// 선택된 전체 표의 행/열을 제자리에서 바꾼다.
+     pub fn transpose_table_cells_in_place_native(
+         &mut self,
+diff --git a/src/model/table.rs b/src/model/table.rs
+index 9030dc27..6f19dbda 100644
+--- a/src/model/table.rs
++++ b/src/model/table.rs
+@@ -1357,6 +1357,60 @@ impl Table {
+         Ok(changed)
+     }
+ 
++    pub fn flip_table_in_place(&mut self, kind: u8, swap_padding: bool) -> Result<Vec<(usize, usize)>, String> {
++        if self.row_count == 0 || self.col_count == 0 {
++            return Err("뒤집을 표가 비어 있습니다".to_string());
++        }
++        let (diag, flip_rows, flip_cols) = match kind {
++            0 => (false, true, false),
++            1 => (false, false, true),
++            2 => (true, false, false),
++            3 => (true, true, false),
++            4 => (false, true, true),
++            5 => (true, false, true),
++            _ => return Err(format!("알 수 없는 표 뒤집기 종류 {kind}")),
++        };
++        let (rows, cols) = if diag { (self.col_count, self.row_count) } else { (self.row_count, self.col_count) };
++        let widths = if diag {
++            distribute_hwp_units(self.get_column_widths().iter().sum::<HwpUnit>().max(1800), cols)
++        } else {
++            Vec::new()
++        };
++        let row_height = self.get_row_heights().into_iter().max().unwrap_or(400).max(400);
++        for cell in &mut self.cells {
++            let (mut r, mut c) = (cell.row, cell.col);
++            let (mut rs, mut cs) = (cell.row_span.max(1), cell.col_span.max(1));
++            let p = &mut cell.padding;
++            if diag {
++                (r, c, rs, cs) = (c, r, cs, rs);
++                if swap_padding {
++                    (p.left, p.top, p.right, p.bottom) = (p.top, p.left, p.bottom, p.right);
++                }
++            }
++            if flip_rows {
++                r = rows.saturating_sub(r + rs);
++                if swap_padding { std::mem::swap(&mut p.top, &mut p.bottom); }
++            }
++            if flip_cols {
++                c = cols.saturating_sub(c + cs);
++                if swap_padding { std::mem::swap(&mut p.left, &mut p.right); }
++            }
++            (cell.row, cell.col, cell.row_span, cell.col_span) = (r, c, rs, cs);
++            if diag {
++                cell.width = widths[c as usize..(c + cs).min(cols) as usize].iter().sum();
++                cell.height = row_height * rs as HwpUnit;
++            }
++        }
++        self.cells.sort_by_key(|cell| (cell.row, cell.col));
++        self.row_count = rows;
++        self.col_count = cols;
++        self.row_sizes = (0..rows).map(|r| self.cells.iter().filter(|cell| cell.row == r).count() as HwpUnit16).collect();
++        self.zones.clear();
++        self.update_ctrl_dimensions();
++        self.rebuild_grid();
++        Ok(self.cells.iter().enumerate().map(|(idx, cell)| (idx, cell.paragraphs.len())).collect())
++    }
++
+     /// 병합 없는 전체 표를 제자리에서 전치한다.
+     pub fn transpose_unmerged_table_in_place(&mut self) -> Result<Vec<(usize, usize)>, String> {
+         if self.row_count == 0 || self.col_count == 0 {
+diff --git a/src/model/table/tests.rs b/src/model/table/tests.rs
+index 58183dc7..e1e40bca 100644
+--- a/src/model/table/tests.rs
++++ b/src/model/table/tests.rs
+@@ -1417,3 +1417,38 @@ fn insert_column_inherits_shape_when_row_has_only_merged_cells() {
+         assert_inherited(cell, "insert_column");
+     }
+ }
++
++#[test]
++fn test_flip_table_kinds_and_merged_cells() {
++    let grid = |t: &Table| (0..t.row_count).map(|r| (0..t.col_count).map(|c| cell_text(t, r, c)).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join("|");
++    let fresh = || {
++        let mut t = make_table(2, 3);
++        for r in 0..2u16 { for c in 0..3u16 { set_cell_text(&mut t, r, c, &format!("{}", (b'a' + (r * 3 + c) as u8) as char)); } }
++        t
++    };
++    let expect = ["d,e,f|a,b,c", "c,b,a|f,e,d", "a,d|b,e|c,f", "c,f|b,e|a,d", "f,e,d|c,b,a", "d,a|e,b|f,c"];
++    for (kind, want) in expect.iter().enumerate() {
++        let mut t = fresh();
++        let changed = t.flip_table_in_place(kind as u8, false).unwrap();
++        assert_eq!(changed.len(), 6);
++        assert_eq!(&grid(&t), want, "kind {kind}");
++        assert_eq!(t.row_sizes.iter().map(|n| *n as usize).sum::<usize>(), 6);
++    }
++    let mut t = fresh();
++    t.merge_cells(0, 0, 0, 1).unwrap();
++    t.flip_table_in_place(1, false).unwrap();
++    let merged = t.cells.iter().find(|c| c.col_span == 2).unwrap();
++    assert_eq!((merged.row, merged.col), (0, 1));
++    assert_eq!(cell_text(&t, 0, 0), "c");
++    let mut t = fresh();
++    t.merge_cells(0, 0, 0, 1).unwrap();
++    t.flip_table_in_place(5, false).unwrap();
++    let merged = t.cells.iter().find(|c| c.row_span == 2).unwrap();
++    assert_eq!((merged.row, merged.col, merged.col_span), (0, 1, 1));
++    let mut t = fresh();
++    t.cells[0].padding = Padding { left: 10, right: 20, top: 30, bottom: 40 };
++    t.flip_table_in_place(1, true).unwrap();
++    let p = &t.cells.iter().find(|c| c.row == 0 && c.col == 2).unwrap().padding;
++    assert_eq!((p.left, p.right, p.top, p.bottom), (20, 10, 30, 40));
++    assert!(t.flip_table_in_place(9, false).is_err());
++}
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index 016fe713..e57a1489 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -3028,6 +3028,11 @@ impl HwpDocument {
+         .map_err(|e| e.into())
+     }
+ 
++    #[wasm_bindgen(js_name = flipTable)]
++    pub fn flip_table(&mut self, sec: u32, para: u32, ci: u32, kind: u8, swap_padding: bool) -> Result<String, JsValue> {
++        self.flip_table_native(sec as usize, para as usize, ci as usize, kind, swap_padding).map_err(|e| e.into())
++    }
++
+     /// 선택된 전체 표를 제자리에서 전치한다.
+     ///
+     /// 반환값: JSON `{"ok":true,"sourceRows":N,"sourceCols":N,"targetRows":N,"targetCols":N}`
+@@ -3130,6 +3135,38 @@ impl HwpDocument {
+         self.reorder_cell_paragraphs_native(section_idx as usize, parent_para_idx as usize, cell_path_json, first as usize, &order).map_err(|e| e.into())
+     }
+ 
++    #[wasm_bindgen(js_name = insertMulticolumnBreak)]
++    pub fn insert_multicolumn_break(&mut self, section_idx: u32, para_idx: u32, char_offset: u32) -> Result<String, JsValue> {
++        self.insert_multicolumn_break_native(section_idx as usize, para_idx as usize, char_offset as usize)
++            .map_err(|e| e.into())
++    }
++
++    #[wasm_bindgen(js_name = getColumnDefAt)]
++    pub fn get_column_def_at(&self, section_idx: u32, para_idx: u32) -> String {
++        self.get_column_def_at_native(section_idx as usize, para_idx as usize)
++    }
++
++    #[wasm_bindgen(js_name = setColumnDefAt)]
++    pub fn set_column_def_at(
++        &mut self,
++        section_idx: u32,
++        para_idx: u32,
++        column_count: u32,
++        column_type: u32,
++        same_width: u32,
++        spacing_hu: i32,
++    ) -> Result<String, JsValue> {
++        self.set_column_def_at_native(
++            section_idx as usize,
++            para_idx as usize,
++            column_count.clamp(1, 255) as u16,
++            column_type as u8,
++            same_width != 0,
++            spacing_hu.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
++        )
++        .map_err(|e| e.into())
++    }
++
+     #[wasm_bindgen(js_name = setPageNumberPos)]
+     pub fn set_page_number_pos(
+         &mut self,

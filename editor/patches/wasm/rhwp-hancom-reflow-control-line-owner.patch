@@ -1,0 +1,29 @@
+diff --git a/src/renderer/composer/frame_geometry.rs b/src/renderer/composer/frame_geometry.rs
+index d0da1c57..803c119a 100644
+--- a/src/renderer/composer/frame_geometry.rs
++++ b/src/renderer/composer/frame_geometry.rs
+@@ -58,11 +58,24 @@ impl ComposedParagraph {
+             // (`try_identify_inline_controls`). 그 값을 그대로 쓰면 둘째 줄의 표도 첫 줄
+             // 글자 뒤 펜을 받아 쪽 밖으로 밀린다. 개체의 글자 위치가 시작한 마지막 줄이 소유자다.
+             let positions = para.control_text_positions();
++            let slot_axis = !self.lines.is_empty()
++                && para.line_segs.len() == self.lines.len()
++                && para
++                    .line_segs
++                    .iter()
++                    .all(|seg| seg.tag & crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0);
+             (0..para.controls.len())
+                 .map(|index| {
+                     self.inline_controls
+                         .iter()
+                         .find(|owner| owner.control_index == index)?;
++                    if slot_axis {
++                        return super::control_slot_line_index_with_starts(
++                            para,
++                            index,
++                            (0..para.line_segs.len()).map(|line| para.line_seg_text_start(line)),
++                        );
++                    }
+                     let position = *positions.get(index)?;
+                     Some(
+                         self.lines

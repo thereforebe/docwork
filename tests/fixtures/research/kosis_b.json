@@ -1,0 +1,1 @@
+[{"ORG_ID":"998","TBL_ID":"DT_VIRTUAL_B","TBL_NM":"가상 연구비","C1_NM":"전국","ITM_NM":"연구비","UNIT_NM":"백만원","PRD_SE":"Q","PRD_DE":"202402","DT":"=SUM(A1)","LST_CHN_DE":"2025-01-15"}]

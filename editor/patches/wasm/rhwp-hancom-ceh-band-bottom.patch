@@ -1,0 +1,15 @@
+diff --git a/src/renderer/typeset/table/block/computed_host_frame.rs b/src/renderer/typeset/table/block/computed_host_frame.rs
+index 2d7a0ce7..271fcf7d 100644
+--- a/src/renderer/typeset/table/block/computed_host_frame.rs
++++ b/src/renderer/typeset/table/block/computed_host_frame.rs
+@@ -28,7 +28,9 @@ pub(super) fn resolve(
+     let table_top = origin
+         + ft.host_spacing.before
+         + hwpunit_to_px(signed_hwpunit(table.common.vertical_offset), dpi);
+-    let table_end = table_top + ft.effective_height + ft.host_spacing.after;
++    let table_end = table_top
++        + ft.effective_height
++        + hwpunit_to_px(i32::from(table.outer_margin_bottom), dpi);
+     let outer_box_top = table_top - hwpunit_to_px(i32::from(table.outer_margin_top), dpi);
+     let line_end = origin + fmt.total_height;
+     if ![origin, table_top, outer_box_top, table_end, line_end]

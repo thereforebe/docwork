@@ -1,0 +1,76 @@
+diff --git a/src/renderer/equation/layout.rs b/src/renderer/equation/layout.rs
+index 77826d89..9cb6a8e9 100644
+--- a/src/renderer/equation/layout.rs
++++ b/src/renderer/equation/layout.rs
+@@ -1246,6 +1246,47 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn docwork_all_caps_greek_lays_out_like_title_case() {
++        let title = parse_and_layout("Gamma Delta Theta Sigma Omega", 10.0);
++        let caps = parse_and_layout("GAMMA DELTA THETA SIGMA OMEGA", 10.0);
++        assert_eq!(format!("{title:?}"), format!("{caps:?}"));
++    }
++
++    #[test]
++    fn docwork_cdot_is_u22c5_without_operator_spacing() {
++        let fs = 1000.0 / 75.0;
++        let equation = crate::model::control::Equation {
++            script: "a cdot b".to_string(),
++            font_name: "HYhwpEQ".to_string(),
++            version_info: "Equation Version 60".to_string(),
++            font_size: 1000,
++            ..Default::default()
++        };
++        let tokens = tokenize("a cdot b");
++        let ast = EqParser::new(tokens).parse();
++        let lb = EqLayout::for_equation(&equation, crate::renderer::DEFAULT_DPI).layout(&ast);
++        assert!((lb.font_size - fs).abs() < 1e-9);
++        let mut row = &lb;
++        while let LayoutKind::Row(ch) = &row.kind {
++            if ch.len() != 1 {
++                break;
++            }
++            row = &ch[0];
++        }
++        let LayoutKind::Row(ch) = &row.kind else { panic!("{lb:?}") };
++        fn glyph_text(b: &LayoutBox) -> Option<&str> {
++            match &b.kind {
++                LayoutKind::FontGlyph { text, .. } => Some(text),
++                LayoutKind::Row(ch) if ch.len() == 1 => glyph_text(&ch[0]),
++                _ => None,
++            }
++        }
++        assert_eq!(glyph_text(&ch[1]), Some("\u{22C5}"), "{lb:?}");
++        let b = (ch[2].x - ch[0].x) * 75.0;
++        assert!((b - 1572.0).abs() < 60.0, "b at {b} HU: {lb:?}");
++    }
++
+     #[test]
+     fn test_korean_text_width_not_italic() {
+         // 한글 텍스트는 이탤릭 보정 없이 폭 산출
+diff --git a/src/renderer/equation/symbols.rs b/src/renderer/equation/symbols.rs
+index f4655178..d407bcd4 100644
+--- a/src/renderer/equation/symbols.rs
++++ b/src/renderer/equation/symbols.rs
+@@ -770,6 +770,19 @@ mod tests {
+         assert_eq!(lookup_symbol("INF"), Some("∞"));
+     }
+ 
++    #[test]
++    fn docwork_all_caps_greek_and_cdot() {
++        for (caps, title) in [("GAMMA", "Gamma"), ("DELTA", "Delta"), ("THETA", "Theta"), ("SIGMA", "Sigma"), ("OMEGA", "Omega"), ("PI", "Pi")] {
++            assert_eq!(lookup_symbol(caps), lookup_symbol(title), "{caps}");
++            assert!(lookup_symbol(caps).is_some(), "{caps}");
++        }
++        assert_eq!(lookup_symbol("gamma"), Some("γ"));
++        assert_eq!(lookup_symbol("G"), None);
++        assert_eq!(lookup_symbol("cdot"), Some("\u{22C5}"));
++        assert_eq!(lookup_symbol("CDOT"), Some("\u{22C5}"));
++        assert_eq!(lookup_symbol("CDOTS"), Some("⋯"));
++    }
++
+     #[test]
+     fn test_case_insensitive_operators() {
+         // 소문자로 입력해도 대문자 연산자/기호 매핑

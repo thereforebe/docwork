@@ -1,0 +1,61 @@
+diff --git a/src/renderer/layout_frame.rs b/src/renderer/layout_frame.rs
+index ee000d4c..d121b922 100644
+--- a/src/renderer/layout_frame.rs
++++ b/src/renderer/layout_frame.rs
+@@ -30,6 +30,16 @@ const MINIMUM_USABLE_INTERVAL_HWP: i32 = 1_440;
+ ///
+ pub(crate) const COLUMN_WIDTH_QUANTUM_HWP: i32 = 4;
+ 
++fn box_px_to_hwpunit(px: f64, dpi: f64) -> i32 {
++    let hwp = px * crate::renderer::HWPUNIT_PER_INCH / dpi;
++    let nearest = hwp.round();
++    if (hwp - nearest).abs() < 1e-6 {
++        nearest as i32
++    } else {
++        hwp as i32
++    }
++}
++
+ /// Snap a base edge down to `pitch`.
+ ///
+ /// `pitch <= 0` is the identity, which is what §2.5's gated arm produces.
+@@ -252,7 +262,7 @@ impl ParagraphBox {
+     pub fn content_width_px(width_px: f64, dpi: f64) -> Self {
+         Self::content(
+             0..snap_base_right(
+-                crate::renderer::px_to_hwpunit(width_px, dpi),
++                box_px_to_hwpunit(width_px, dpi),
+                 COLUMN_WIDTH_QUANTUM_HWP,
+             ),
+         )
+@@ -291,11 +301,11 @@ impl ParagraphBox {
+         let margin_right = style.map(|s| s.margin_right).unwrap_or(0.0);
+         let head_type = style.map(|s| s.head_type).unwrap_or(HeadType::None);
+         let width_hwp = snap_base_right(
+-            crate::renderer::px_to_hwpunit(content_width_px, dpi),
++            box_px_to_hwpunit(content_width_px, dpi),
+             COLUMN_WIDTH_QUANTUM_HWP,
+         );
+-        let margin_left_hwp = crate::renderer::px_to_hwpunit(margin_left, dpi);
+-        let margin_right_hwp = crate::renderer::px_to_hwpunit(margin_right, dpi);
++        let margin_left_hwp = box_px_to_hwpunit(margin_left, dpi);
++        let margin_right_hwp = box_px_to_hwpunit(margin_right, dpi);
+         Self::content(margin_left_hwp..width_hwp.saturating_sub(margin_right_hwp))
+             .with_derivable_origin(matches!(head_type, HeadType::None | HeadType::Outline))
+     }
+@@ -1160,6 +1170,15 @@ impl LayoutFrame {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn cell_content_box_keeps_exact_hwpunit_after_px_round_trip() {
++        let width = 19020.0 / 75.0 - 510.0 / 75.0 - 510.0 / 75.0;
++        assert_eq!(crate::renderer::px_to_hwpunit(width, 96.0), 17999);
++        assert_eq!(box_px_to_hwpunit(width, 96.0), 18000);
++        assert_eq!(box_px_to_hwpunit(239.999, 96.0), 17999);
++        assert_eq!(ParagraphBox::content_for_style(width, None, 96.0).width_hwp(), 18000);
++    }
++
+     fn metrics(line_height: i32, line_spacing: i32) -> FrameRowMetrics {
+         FrameRowMetrics {
+             vertical_pos: -1,

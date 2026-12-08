@@ -1,0 +1,450 @@
+diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
+index a02369b8..35eaf72f 100644
+--- a/rhwp-studio/index.html
++++ b/rhwp-studio/index.html
+@@ -71,6 +71,7 @@
+           <div class="md-item" data-cmd="edit:find-replace"><span class="md-icon icon-find-replace"></span><span class="md-label" data-i18n="command.edit.findReplace.label">찾아 바꾸기(E)</span><span class="md-shortcut">Ctrl+F2</span></div>
+           <div class="md-item" data-cmd="edit:find-again"><span class="md-icon"></span><span class="md-label" data-i18n="command.edit.findAgain.label">다시 찾기(X)</span><span class="md-shortcut">Ctrl+L</span></div>
+           <div class="md-item" data-cmd="edit:goto"><span class="md-icon"></span><span class="md-label" data-i18n="command.edit.goto.label">찾아가기(G)</span><span class="md-shortcut">Alt+G</span></div>
++          <div class="md-item disabled" data-cmd="edit:modify"><span class="md-icon"></span><span class="md-label" data-i18n="command.edit.modify.label">고치기</span><span class="md-shortcut">Ctrl+N,K</span></div>
+           <div class="md-sep"></div>
+           <div class="md-item disabled" data-cmd="edit:change-case"><span class="md-icon"></span><span class="md-label" data-i18n="command.edit.changeCase.label">대문자/소문자 바꾸기</span></div>
+           <div class="md-item disabled" data-cmd="edit:change-width"><span class="md-icon"></span><span class="md-label" data-i18n="command.edit.changeWidth.label">전각/반각 바꾸기</span></div>
+@@ -161,13 +162,16 @@
+               <div class="md-item disabled" data-cmd="insert:caption-none"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.captionNone.label">캡션 없음</span></div>
+             </div>
+           </div>
+-          <div class="md-item disabled" data-cmd="insert:para-band"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.paraBand.label">문단 띠</span></div>
++          <div class="md-item disabled" data-cmd="insert:para-band"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.paraBand.label">문단 띠</span><span class="md-shortcut">Ctrl+N,L</span></div>
++          <div class="md-item disabled" data-cmd="insert:ruby"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.ruby.label">덧말 넣기</span></div>
++          <div class="md-item disabled" data-cmd="insert:char-overlap"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.charOverlap.label">글자 겹치기</span></div>
+           <div class="md-sep"></div>
+           <div class="md-item disabled" data-cmd="insert:comment"><span class="md-icon icon-comment"></span><span class="md-label" data-i18n="command.insert.comment.label">주석</span></div>
+           <div class="md-item" data-cmd="insert:footnote"><span class="md-icon icon-footnote"></span><span class="md-label" data-i18n="command.insert.footnote.label">각주</span></div>
+           <div class="md-item" data-cmd="insert:endnote"><span class="md-icon icon-endnote"></span><span class="md-label" data-i18n="command.insert.endnote.label">미주</span></div>
+           <div class="md-item" data-cmd="insert:endnote-shape"><span class="md-icon icon-endnote"></span><span class="md-label" data-i18n="command.insert.endnoteShape.label">미주 모양</span></div>
+           <div class="md-item disabled" data-cmd="insert:note-convert"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.noteConvert.label">각주↔미주</span></div>
++          <div class="md-item disabled" data-cmd="insert:hidden-comment"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.hiddenComment.label">숨은 설명</span></div>
+           <div class="md-sep"></div>
+           <div class="md-item" data-cmd="insert:symbols"><span class="md-icon icon-symbols"></span><span class="md-label" data-i18n="command.insert.symbols.label">문자표</span><span class="md-shortcut">Alt+F10</span></div>
+           <div class="md-item disabled" data-cmd="insert:romanize"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.romanize.label">로마자로 바꾸기</span></div>
+diff --git a/rhwp-studio/src/command/commands/edit.ts b/rhwp-studio/src/command/commands/edit.ts
+index e8301eb1..449b5905 100644
+--- a/rhwp-studio/src/command/commands/edit.ts
++++ b/rhwp-studio/src/command/commands/edit.ts
+@@ -4,6 +4,9 @@ import { FindDialog, navigateToSearchHit } from '@/ui/find-dialog';
+ import { GotoDialog } from '@/ui/goto-dialog';
+ import { CharConvertDialog } from '@/ui/char-convert-dialog';
+ import { EraseCodeDialog } from '@/ui/erase-code-dialog';
++import { HiddenCommentDialog } from '@/ui/hidden-comment-dialog';
++import { RubyDialog } from '@/ui/ruby-dialog';
++import { formatCommands } from './format';
+ import { CASE_MODES, WIDTH_TARGETS, convertCase, convertKana, convertWidth, type CaseMode, type WidthTarget } from '@/engine/char-convert';
+ import { convertChina } from '@/engine/china-convert';
+ import { hangulOf, hanjaCandidates, hanjaReplacement, isHangulSyllable, isHanja, toHangul } from '@/engine/hanja';
+@@ -309,6 +312,45 @@ export const editCommands: CommandDef[] = [
+       new EraseCodeDialog(counts, (kinds) => { ih.eraseControls(kinds); }).show();
+     },
+   },
++  {
++    id: 'edit:modify',
++    opensDialog: true,
++    label: t('command.edit.modify.label'),
++    shortcutLabel: 'Ctrl+N,K',
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (!ih) return;
++      if (ih.isInPictureObjectSelection() || ih.isInTableObjectSelection()) {
++        formatCommands.find((c) => c.id === 'format:object-properties')?.execute(services);
++        return;
++      }
++      const pos = ih.getCursorPosition();
++      const cursor = (ih as any).cursor;
++      const inBody = pos.parentParaIndex === undefined && !cursor?.isInHeaderFooter?.() && !cursor?.isInFootnote?.();
++      const ruby = inBody ? services.wasm.rubyAt(pos.sectionIndex, pos.paragraphIndex, pos.charOffset) : { controlIdx: -1 };
++      if (ruby.controlIdx >= 0) {
++        const at = { sec: pos.sectionIndex, para: pos.paragraphIndex, ci: ruby.controlIdx };
++        new RubyDialog({ main: ruby.main ?? '', ruby: ruby.ruby ?? '', pos: ruby.pos ?? 0 }, (v) => {
++          ih.executeOperation({ kind: 'snapshot', operationType: 'setRuby',
++            operation: (wasm) => { wasm.setRuby(at.sec, at.para, at.ci, v.main, v.ruby, v.pos); return pos; } });
++        }, () => {
++          ih.executeOperation({ kind: 'snapshot', operationType: 'removeRubyKeepMain',
++            operation: (wasm) => { wasm.removeRubyKeepMain(at.sec, at.para, at.ci); return pos; } });
++        }).show();
++        return;
++      }
++      const found = inBody ? services.wasm.hiddenCommentAt(pos.sectionIndex, pos.paragraphIndex, pos.charOffset) : { controlIdx: -1 };
++      if (found.controlIdx < 0) { showToast({ message: '고칠 개체·덧말·숨은 설명이 없습니다' }); return; }
++      new HiddenCommentDialog((text) => {
++        ih.executeOperation({
++          kind: 'snapshot',
++          operationType: 'setHiddenComment',
++          operation: (wasm) => { wasm.setHiddenComment(pos.sectionIndex, pos.paragraphIndex, found.controlIdx, text); return pos; },
++        });
++      }, found.text ?? '').show();
++    },
++  },
+   {
+     id: 'edit:goto',
+     opensDialog: true,
+diff --git a/rhwp-studio/src/command/commands/insert.ts b/rhwp-studio/src/command/commands/insert.ts
+index f8c09834..1c48afce 100644
+--- a/rhwp-studio/src/command/commands/insert.ts
++++ b/rhwp-studio/src/command/commands/insert.ts
+@@ -10,6 +10,9 @@ import { AutotextListDialog, runAutotext } from '@/ui/autotext-dialog';
+ import { BookmarkDialog } from '@/ui/bookmark-dialog';
+ import { EndnoteShapeDialog } from '@/ui/endnote-shape-dialog';
+ import { NoteConvertDialog } from '@/ui/note-convert-dialog';
++import { HiddenCommentDialog } from '@/ui/hidden-comment-dialog';
++import { RubyDialog } from '@/ui/ruby-dialog';
++import { CharOverlapDialog } from '@/ui/char-overlap-dialog';
+ import { FieldInsertDialog } from '@/ui/field-insert-dialog';
+ import {
+   MAX_FIELD_GUIDE_LEN,
+@@ -395,6 +398,95 @@ export const insertCommands: CommandDef[] = [
+       (ih as any).textarea?.focus();
+     },
+   },
++  {
++    id: 'insert:char-overlap',
++    opensDialog: true,
++    label: t('command.insert.charOverlap.label'),
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode && !ctx.inTable,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (!ih) return;
++      const pos = ih.getCursorPosition();
++      if (pos.parentParaIndex !== undefined || (ih as any).cursor?.isInHeaderFooter?.() || (ih as any).cursor?.isInFootnote?.()) {
++        showToast({ message: '본문에서만 글자 겹치기를 넣을 수 있습니다' });
++        return;
++      }
++      new CharOverlapDialog((chars, border, size) => {
++        ih.executeOperation({
++          kind: 'snapshot',
++          operationType: 'insertCharOverlap',
++          operation: (wasm) => {
++            const r = wasm.insertCharOverlap(pos.sectionIndex, pos.paragraphIndex, pos.charOffset, chars, border, size);
++            return r.ok ? { ...pos, charOffset: pos.charOffset + 1 } : null;
++          },
++        });
++      }).show();
++    },
++  },
++  {
++    id: 'insert:ruby',
++    opensDialog: true,
++    label: t('command.insert.ruby.label'),
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode && !ctx.inTable,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (!ih) return;
++      const sel = ih.getOrderedSelection();
++      const pos = sel ? sel.start : ih.getCursorPosition();
++      const cursor = (ih as any).cursor;
++      if (pos.parentParaIndex !== undefined || cursor?.isInHeaderFooter?.() || cursor?.isInFootnote?.()) {
++        showToast({ message: '본문에서만 덧말을 넣을 수 있습니다' });
++        return;
++      }
++      let range: { t0: number; count: number } | null = null;
++      let main = '';
++      if (sel) {
++        if (sel.end.paragraphIndex !== pos.paragraphIndex || sel.end.parentParaIndex !== undefined) {
++          showToast({ message: '덧말은 한 문단 안 글자에만 넣을 수 있습니다' });
++          return;
++        }
++        const t0 = services.wasm.logicalToTextOffset(pos.sectionIndex, pos.paragraphIndex, pos.charOffset);
++        const t1 = services.wasm.logicalToTextOffset(pos.sectionIndex, pos.paragraphIndex, sel.end.charOffset);
++        if (t1 - t0 !== sel.end.charOffset - pos.charOffset) { showToast({ message: '개체가 섞인 블록에는 덧말을 넣을 수 없습니다' }); return; }
++        main = services.wasm.getTextRange(pos.sectionIndex, pos.paragraphIndex, t0, t1 - t0);
++        range = { t0, count: t1 - t0 };
++      }
++      new RubyDialog({ main, ruby: '', pos: 0 }, (v) => {
++        ih.executeOperation({
++          kind: 'snapshot',
++          operationType: 'insertRuby',
++          operation: (wasm) => {
++            if (range && range.count) wasm.deleteText(pos.sectionIndex, pos.paragraphIndex, range.t0, range.count);
++            const r = wasm.insertRuby(pos.sectionIndex, pos.paragraphIndex, pos.charOffset, v.main, v.ruby, v.pos);
++            return r.ok ? { ...pos, charOffset: pos.charOffset + 1 } : null;
++          },
++        });
++      }).show();
++    },
++  },
++  {
++    // [docwork] 한글 2022 입력-주석-숨은 설명: 커서 자리에 늘 새 숨은 설명을 넣는다(본문만).
++    id: 'insert:hidden-comment',
++    opensDialog: true,
++    label: t('command.insert.hiddenComment.label'),
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode && !ctx.inTable,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (!ih) return;
++      const pos = ih.getCursorPosition();
++      if (pos.parentParaIndex !== undefined || (ih as any).cursor?.isInHeaderFooter?.() || (ih as any).cursor?.isInFootnote?.()) {
++        showToast({ message: '본문에서만 숨은 설명을 넣을 수 있습니다' });
++        return;
++      }
++      new HiddenCommentDialog((text) => {
++        ih.executeOperation({
++          kind: 'snapshot',
++          operationType: 'insertHiddenComment',
++          operation: (wasm) => { wasm.insertHiddenComment(pos.sectionIndex, pos.paragraphIndex, pos.charOffset, text); return pos; },
++        });
++      }).show();
++    },
++  },
+   {
+     // [docwork] 한글 2022 입력-주석-각주↔미주: 파일 전체를 바꾼다.
+     id: 'insert:note-convert',
+diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
+index 3f4eb161..8aa56fe8 100644
+--- a/rhwp-studio/src/core/wasm-bridge.ts
++++ b/rhwp-studio/src/core/wasm-bridge.ts
+@@ -3039,6 +3039,62 @@ export class WasmBridge {
+     return (this.doc as any).overwriteChars(sec, para, cellPathJson, logicalStart, text);
+   }
+ 
++  /**
++   * [docwork] 글자 겹치기 넣기(본문 논리 위치). border 0~6, size는 대화상자의 HWPX charSz(0=100%, 10%마다 1).
++   * 원본 `insertCharOverlap`(원문 축 글자 자리, `{text,shape,innerSize,overlap}`)의 innerSize는 HWP 내부 값이라
++   * 100%가 -3이므로 3을 뺀다. 한컴 기본처럼 모양 안에 포갠다(overlap).
++   */
++  insertCharOverlap(sec: number, para: number, logicalOffset: number, chars: string, border: number, size: number): { ok: boolean } {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse(this.doc.insertCharOverlap(sec, para, this.logicalToTextOffset(sec, para, logicalOffset),
++      JSON.stringify({ text: chars, shape: border, innerSize: size - 3, overlap: true })));
++  }
++
++  insertHiddenComment(sec: number, para: number, logicalOffset: number, text: string): { ok: boolean; controlIdx: number } {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse((this.doc as any).insertHiddenComment(sec, para, logicalOffset, text));
++  }
++
++  insertRuby(sec: number, para: number, logicalOffset: number, main: string, ruby: string, pos: number): { ok: boolean; controlIdx: number } {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse(this.doc.insertRuby(sec, para, this.logicalToTextOffset(sec, para, logicalOffset),
++      JSON.stringify({ mainText: main, rubyText: ruby, below: pos === 1 })));
++  }
++
++  /**
++   * [docwork] 논리 위치 바로 뒤(없으면 앞)의 덧말(도움말 `addsummary(modify).htm`). 없으면 controlIdx -1.
++   * 개체 바로 앞·뒤 논리 위치는 같은 원문 글자 자리라 그 자리 컨트롤 중 덧말을 원본 `getComposeControl`로 읽는다.
++   */
++  rubyAt(sec: number, para: number, logicalOffset: number): { controlIdx: number; main?: string; ruby?: string; pos?: number } {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    const at = this.logicalToTextOffset(sec, para, logicalOffset);
++    const positions = this.getControlTextPositions(sec, para);
++    for (let ci = 0; ci < positions.length; ci++) {
++      if (positions[ci] !== at) continue;
++      let value: { kind?: string; mainText?: string; rubyText?: string; below?: boolean };
++      try { value = JSON.parse(this.doc.getComposeControl(sec, para, ci)); } catch { continue; }
++      if (value.kind === 'ruby') return { controlIdx: ci, main: value.mainText, ruby: value.rubyText, pos: value.below ? 1 : 0 };
++    }
++    return { controlIdx: -1 };
++  }
++
++  setRuby(sec: number, para: number, controlIdx: number, main: string, ruby: string, pos: number): { ok: boolean } {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse(this.doc.setComposeControl(sec, para, controlIdx,
++      JSON.stringify({ mainText: main, rubyText: ruby, below: pos === 1 })));
++  }
++
++  removeRubyKeepMain(sec: number, para: number, controlIdx: number): { ok: boolean } {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse(this.doc.deleteComposeControl(sec, para, controlIdx, true));
++  }
++
++  /** [docwork] 숨은 설명 고치기: 본문 논리 위치 바로 뒤(없으면 앞)의 숨은 설명. 없으면 controlIdx -1. */
++  hiddenCommentAt(sec: number, para: number, logicalOffset: number): { controlIdx: number; text?: string } {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse((this.doc as any).hiddenCommentAt(sec, para, logicalOffset));
++  }
++
+   /** [docwork] 한글 2022 표 뒤집기. kind: 0 줄 기준, 1 칸 기준, 2 줄/칸, 3 반시계 90도, 4 180도, 5 시계 90도. */
+   flipTable(sec: number, para: number, ci: number, kind: number, swapPadding: boolean): { ok: boolean } {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+@@ -3046,6 +3102,12 @@ export class WasmBridge {
+   }
+ 
+   /** [docwork] 차례 만들기(asField: 필드로 넣기, 아니면 문자열로 넣기, 글자 위치). 모을 항목이 없으면 throw. end = 넣은 차례 뒤 커서. */
++  /** [docwork] 숨은 설명 내용 바꾸기(줄마다 문단). */
++  setHiddenComment(sec: number, para: number, controlIdx: number, text: string): { ok: boolean } {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse((this.doc as any).setHiddenComment(sec, para, controlIdx, text));
++  }
++
+   /** [docwork] 각주↔미주. mode toEndnote·toFootnote·swap. */
+   convertNotes(mode: string): { changed: number } {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
+index 301bb044..12c85780 100644
+--- a/rhwp-studio/src/i18n/locales/en.ts
++++ b/rhwp-studio/src/i18n/locales/en.ts
+@@ -51,6 +51,7 @@ const catalog = {
+   "command.edit.toHanja.label": "Convert to Hanja",
+   "command.edit.toHangul.label": "Convert to Hangul",
+   "command.edit.eraseCode.label": "Erase Control Codes",
++  "command.edit.modify.label": "Modify",
+   "command.edit.goto.label": "Go To(G)",
+   "command.edit.goto.splitLabel": "Go To(G)",
+   "command.edit.paste.label": "Paste",
+@@ -182,6 +183,9 @@ const catalog = {
+   "command.insert.endnote.tooltip.x25a949": "Endnote",
+   "command.insert.endnoteShape.label": "Endnote Styles",
+   "command.insert.noteConvert.label": "Convert Footnotes/Endnotes",
++  "command.insert.hiddenComment.label": "Hidden Comment",
++  "command.insert.charOverlap.label": "Overlap Characters",
++  "command.insert.ruby.label": "Ruby Text",
+   "command.insert.romanize.label": "Romanize",
+   "command.insert.endnoteShape.toolbarLabel": "Footnote/Endnote\nStyles",
+   "command.insert.endnoteShape.tooltip": "Footnote/Endnote Styles",
+diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
+index 753099ec..7d79f2bd 100644
+--- a/rhwp-studio/src/i18n/locales/ko.ts
++++ b/rhwp-studio/src/i18n/locales/ko.ts
+@@ -51,6 +51,7 @@ const catalog = {
+   "command.edit.toHanja.label": "한자로 바꾸기",
+   "command.edit.toHangul.label": "한글로 바꾸기",
+   "command.edit.eraseCode.label": "조판 부호 지우기",
++  "command.edit.modify.label": "고치기",
+   "command.edit.goto.label": "찾아가기(G)",
+   "command.edit.goto.splitLabel": "찾아가기(G) ",
+   "command.edit.paste.label": "붙이기",
+@@ -182,6 +183,9 @@ const catalog = {
+   "command.insert.endnote.tooltip.x25a949": "미주",
+   "command.insert.endnoteShape.label": "미주 모양",
+   "command.insert.noteConvert.label": "각주↔미주",
++  "command.insert.hiddenComment.label": "숨은 설명",
++  "command.insert.charOverlap.label": "글자 겹치기",
++  "command.insert.ruby.label": "덧말 넣기",
+   "command.insert.romanize.label": "로마자로 바꾸기",
+   "command.insert.endnoteShape.toolbarLabel": "각주/미주\n모양",
+   "command.insert.endnoteShape.tooltip": "각주/미주 모양",
+diff --git a/rhwp-studio/src/ui/char-overlap-dialog.ts b/rhwp-studio/src/ui/char-overlap-dialog.ts
+new file mode 100644
+index 00000000..48a42dbe
+--- /dev/null
++++ b/rhwp-studio/src/ui/char-overlap-dialog.ts
+@@ -0,0 +1,32 @@
++import { ModalDialog } from './dialog';
++
++const SHAPES: [number, string][] = [[0, '글자끼리 겹치기'], [1, '원'], [2, '반전 원'], [3, '사각형'], [4, '반전 사각형'], [5, '삼각형'], [6, '반전 삼각형']];
++
++export class CharOverlapDialog extends ModalDialog {
++  private chars!: HTMLInputElement;
++  private shape!: HTMLSelectElement;
++  private size!: HTMLInputElement;
++  constructor(private onInsert: (chars: string, border: number, size: number) => void) { super('글자 겹치기', 320); }
++
++  protected createBody(): HTMLElement {
++    const body = document.createElement('div');
++    body.style.cssText = 'padding:8px 16px;display:grid;grid-template-columns:auto 1fr;gap:6px;align-items:center';
++    this.chars = document.createElement('input');
++    this.chars.name = 'char-overlap-chars'; this.chars.maxLength = 9;
++    this.shape = document.createElement('select');
++    this.shape.name = 'char-overlap-shape';
++    for (const [v, label] of SHAPES) this.shape.add(new Option(label, String(v)));
++    this.size = document.createElement('input');
++    this.size.type = 'number'; this.size.name = 'char-overlap-size'; this.size.min = '50'; this.size.max = '100'; this.size.step = '10'; this.size.value = '100';
++    body.append('겹쳐 쓸 글자', this.chars, '겹치기 종류', this.shape, '글자 크기(%)', this.size);
++    setTimeout(() => this.chars.focus(), 0);
++    return body;
++  }
++
++  protected onConfirm(): void {
++    const chars = this.chars.value.replace(/\s/g, '');
++    if (!chars) return;
++    const pct = Math.min(100, Math.max(50, Math.round((Number(this.size.value) || 100) / 10) * 10));
++    this.onInsert(chars, Number(this.shape.value), (pct - 100) / 10);
++  }
++}
+diff --git a/rhwp-studio/src/ui/hidden-comment-dialog.ts b/rhwp-studio/src/ui/hidden-comment-dialog.ts
+new file mode 100644
+index 00000000..8f617091
+--- /dev/null
++++ b/rhwp-studio/src/ui/hidden-comment-dialog.ts
+@@ -0,0 +1,23 @@
++import { ModalDialog } from './dialog';
++
++/** 한글 2022 숨은 설명 입력·고치기(initial). ponytail: 한컴의 별도 편집 화면 대신 여러 줄 입력란을 쓴다(글자 모양 없음). */
++export class HiddenCommentDialog extends ModalDialog {
++  private area!: HTMLTextAreaElement;
++
++  protected createBody(): HTMLElement {
++    const body = document.createElement('div');
++    body.style.padding = '8px 16px';
++    this.area = document.createElement('textarea');
++    this.area.name = 'hidden-comment-text'; this.area.rows = 6;
++    this.area.style.cssText = 'width:100%;box-sizing:border-box;resize:vertical';
++    this.area.value = this.initial;
++    body.appendChild(this.area);
++    setTimeout(() => this.area.focus(), 0);
++    return body;
++  }
++
++  protected onConfirm(): void {
++    const text = this.area.value.replace(/\r\n?/g, '\n');
++    if (text.trim()) this.onSave(text);
++  }
++}
+diff --git a/rhwp-studio/src/ui/ruby-dialog.ts b/rhwp-studio/src/ui/ruby-dialog.ts
+new file mode 100644
+index 00000000..0a19d1dd
+--- /dev/null
++++ b/rhwp-studio/src/ui/ruby-dialog.ts
+@@ -0,0 +1,41 @@
++import { ModalDialog } from './dialog';
++
++export interface RubyValue { main: string; ruby: string; pos: number }
++
++export class RubyDialog extends ModalDialog {
++  private main!: HTMLInputElement;
++  private ruby!: HTMLInputElement;
++  private pos!: HTMLSelectElement;
++  constructor(private initial: RubyValue, private onSave: (v: RubyValue) => void, private onRemove?: () => void) {
++    super(onRemove ? '덧말 편집' : '덧말 넣기', 340);
++  }
++
++  protected createBody(): HTMLElement {
++    const body = document.createElement('div');
++    body.style.cssText = 'padding:8px 16px;display:grid;grid-template-columns:auto 1fr;gap:6px;align-items:center';
++    this.main = document.createElement('input');
++    this.main.name = 'ruby-main'; this.main.value = this.initial.main;
++    this.ruby = document.createElement('input');
++    this.ruby.name = 'ruby-text'; this.ruby.value = this.initial.ruby;
++    this.pos = document.createElement('select');
++    this.pos.name = 'ruby-pos';
++    this.pos.add(new Option('위', '0')); this.pos.add(new Option('아래', '1'));
++    this.pos.value = String(this.initial.pos);
++    body.append('본말', this.main, '덧말', this.ruby, '덧말 위치', this.pos);
++    if (this.onRemove) {
++      const remove = document.createElement('button');
++      remove.type = 'button'; remove.className = 'dialog-btn'; remove.name = 'ruby-remove'; remove.textContent = '덧말 지움';
++      remove.style.gridColumn = '2'; remove.style.justifySelf = 'start';
++      remove.addEventListener('click', () => { this.hide(); this.onRemove!(); });
++      body.append(remove);
++    }
++    setTimeout(() => (this.initial.main ? this.ruby : this.main).focus(), 0);
++    return body;
++  }
++
++  protected onConfirm(): void | boolean {
++    const main = this.main.value.replace(/[\r\n]+/g, ' ');
++    if (!main) return false;
++    this.onSave({ main, ruby: this.ruby.value.replace(/[\r\n]+/g, ' '), pos: Number(this.pos.value) });
++  }
++}
+diff --git a/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts b/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts
+index e00002dd..1788a2f4 100644
+--- a/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts
++++ b/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts
+@@ -24,6 +24,7 @@ test('쉬운 계산식: 표 안에서만 Ctrl+Shift+H/V/J/B/K/N', () => {
+ test('쪽 번호 매기기: Ctrl+N,P와 메뉴 표시', () => {
+   assert.deepEqual(chord('n', 'p'), { command: 'page:page-number' });
+   assert.deepEqual(chord('n', 'l'), { command: 'insert:para-band' });
++  assert.deepEqual(chord('n', 'k'), { command: 'edit:modify' }); // 편집-고치기
+   assert.equal(hancomCommandLabel('page:page-number'), 'Ctrl+N,P');
+ });
+ 

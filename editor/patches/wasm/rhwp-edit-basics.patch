@@ -1,0 +1,524 @@
+diff --git a/src/document_core/commands/clipboard.rs b/src/document_core/commands/clipboard.rs
+index 7f8af2e1..dc04afc1 100644
+--- a/src/document_core/commands/clipboard.rs
++++ b/src/document_core/commands/clipboard.rs
+@@ -1785,12 +1785,15 @@ impl DocumentCore {
+         let chars: Vec<char> = para.text.chars().collect();
+         let start_idx = start_offset.unwrap_or(0).min(chars.len());
+         let end_idx = end_offset.unwrap_or(chars.len()).min(chars.len());
++        let para_css = self.para_style_to_css(para.para_shape_id);
++        let para_css = format!("{para_css}white-space:pre-wrap;");
+         if start_idx >= end_idx {
++            if chars.is_empty() && end_offset.is_none() {
++                return format!("<p style=\"margin:0;{}\"><br></p>\n", para_css);
++            }
+             return String::new();
+         }
+ 
+-        // 문단 스타일 CSS
+-        let para_css = self.para_style_to_css(para.para_shape_id);
+         let mut html = format!("<p style=\"margin:0;{}\">", para_css);
+ 
+         // CharShapeRef 경계에서 스타일이 바뀌는 지점을 찾아 span 분할
+diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
+index d8f93609..197f11ce 100644
+--- a/src/document_core/commands/footnote_ops.rs
++++ b/src/document_core/commands/footnote_ops.rs
+@@ -146,6 +146,31 @@ impl DocumentCore {
+         })
+     }
+ 
++    pub fn move_paragraph_native(&mut self, section_idx: usize, para_idx: usize, up: bool) -> Result<String, HwpError> {
++        let paragraphs = &self
++            .document
++            .sections
++            .get(section_idx)
++            .ok_or_else(|| HwpError::RenderError(format!("구역 {} 범위 초과", section_idx)))?
++            .paragraphs;
++        if para_idx >= paragraphs.len() || (up && para_idx == 0) || (!up && para_idx + 1 >= paragraphs.len()) {
++            return Ok("{\"ok\":false,\"reason\":\"edge\"}".to_string());
++        }
++        let other = if up { para_idx - 1 } else { para_idx + 1 };
++        let structural = |p: &crate::model::paragraph::Paragraph| {
++            p.controls.iter().any(|c| matches!(c, Control::SectionDef(_) | Control::ColumnDef(_)))
++        };
++        if structural(&paragraphs[para_idx]) || structural(&paragraphs[other]) {
++            return Ok("{\"ok\":false,\"reason\":\"section-head\"}".to_string());
++        }
++        let section = &mut self.document.sections[section_idx];
++        section.paragraphs.swap(para_idx, other);
++        section.raw_stream = None;
++        self.mark_section_dirty(section_idx);
++        self.rebuild_section(section_idx);
++        Ok(format!("{{\"ok\":true,\"paraIdx\":{}}}", other))
++    }
++
+     /// [docwork] 논리 오프셋 `[from, to)` 안의 글자처럼 취급 개체를 컨트롤 순서로 돌려준다(선택 영역 삭제용).
+     /// 반환: `[{"controlIndex":N,"kind":"..","charOffset":N}, ...]`.
+     pub fn get_inline_objects_in_range_native(
+@@ -957,6 +982,166 @@ mod tests {
+         assert_eq!((text.as_str(), n), ("aYZXb", before - 1));
+     }
+ 
++    #[test]
++    fn selection_html_keeps_empty_paragraphs() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "a").unwrap();
++        core.split_paragraph_native(0, 0, 1, None).unwrap();
++        core.split_paragraph_native(0, 1, 0, None).unwrap();
++        core.insert_text_native(0, 2, 0, "b").unwrap();
++        let html = core.export_selection_html_native(0, 0, 0, 2, 1).unwrap();
++        assert_eq!(html.matches("<p ").count(), 3, "{html}");
++        assert!(html.contains("><br></p>"), "{html}");
++        let html = core.export_selection_html_native(0, 0, 0, 1, 0).unwrap();
++        assert_eq!(html.matches("<p ").count(), 1, "{html}");
++        let full = core.export_selection_html_native(0, 0, 0, 2, 1).unwrap();
++        let mut other = DocumentCore::new_empty();
++        other.create_blank_document_native().unwrap();
++        other.paste_html_native(0, 0, 0, &full).unwrap();
++        let texts: Vec<String> = other.document.sections[0].paragraphs.iter().map(|p| p.text.clone()).collect();
++        assert_eq!(texts, vec!["a", "", "b"]);
++    }
++
++    #[test]
++    fn move_paragraph_swaps_with_neighbour() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "a").unwrap();
++        core.split_paragraph_native(0, 0, 1, None).unwrap();
++        core.insert_text_native(0, 1, 0, "b").unwrap();
++        core.split_paragraph_native(0, 1, 1, None).unwrap();
++        core.insert_text_native(0, 2, 0, "c").unwrap();
++        let texts = |core: &DocumentCore| core.document.sections[0].paragraphs.iter().map(|p| p.text.clone()).collect::<Vec<_>>();
++        assert_eq!(core.move_paragraph_native(0, 2, true).unwrap(), "{\"ok\":true,\"paraIdx\":1}");
++        assert_eq!(texts(&core), vec!["a", "c", "b"]);
++        assert_eq!(core.move_paragraph_native(0, 1, false).unwrap(), "{\"ok\":true,\"paraIdx\":2}");
++        assert_eq!(texts(&core), vec!["a", "b", "c"]);
++        assert!(core.move_paragraph_native(0, 2, false).unwrap().contains("edge"));
++        assert!(core.move_paragraph_native(0, 1, true).unwrap().contains("section-head"));
++        assert!(core.move_paragraph_native(0, 0, false).unwrap().contains("section-head"));
++        assert_eq!(texts(&core), vec!["a", "b", "c"]);
++    }
++
++    #[test]
++    fn page_number_pos_inserts_then_updates() {
++        use crate::model::control::Control;
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "ab").unwrap();
++        assert_eq!(core.get_page_number_pos_native(0), "null");
++        core.set_page_number_pos_native(0, 0, 2, 0, 5).unwrap();
++        core.set_page_number_pos_native(0, 0, 0, 2, 6).unwrap();
++        let count = core.document.sections[0].paragraphs.iter()
++            .flat_map(|p| p.controls.iter()).filter(|c| matches!(c, Control::PageNumberPos(_))).count();
++        assert_eq!(count, 1);
++        assert_eq!(core.get_page_number_pos_native(0), "{\"format\":2,\"position\":6}");
++        assert_eq!(core.document.sections[0].paragraphs[0].text, "ab");
++        let hwp = DocumentCore::from_bytes(&core.export_hwp_native().unwrap()).unwrap();
++        assert_eq!(hwp.get_page_number_pos_native(0), "{\"format\":2,\"position\":6}");
++        let hwpx = DocumentCore::from_bytes(&core.export_hwpx_native().unwrap()).unwrap();
++        assert_eq!(hwpx.get_page_number_pos_native(0), "{\"format\":2,\"position\":6}");
++        assert!(core.render_page_svg_native(0).unwrap().contains('I'));
++        assert!(core.set_page_number_pos_native(0, 0, 0, 0, 11).is_err());
++    }
++
++    #[test]
++    fn split_section_moves_tail_to_new_section() {
++        use crate::model::control::Control;
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "abcd").unwrap();
++        let pages = core.page_count();
++        assert!(core.split_section_native(0, 0, 2).unwrap().contains("\"section\":1"));
++        let doc = &core.document;
++        assert_eq!(doc.sections.len(), 2);
++        assert_eq!(doc.sections[0].paragraphs.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), vec!["ab"]);
++        assert_eq!(doc.sections[1].paragraphs.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), vec!["cd"]);
++        assert_eq!(doc.sections[1].section_def.page_def.width, doc.sections[0].section_def.page_def.width);
++        assert!(matches!(doc.sections[1].paragraphs[0].controls.first(), Some(Control::SectionDef(_))));
++        assert_eq!(core.page_count(), pages + 1);
++        for bytes in [core.export_hwp_native().unwrap(), core.export_hwpx_native().unwrap()] {
++            let back = DocumentCore::from_bytes(&bytes).unwrap();
++            assert_eq!(back.document.sections.len(), 2);
++            assert_eq!(back.document.sections[1].paragraphs[0].text, "cd");
++            assert_eq!(back.page_count(), pages + 1);
++        }
++        core.insert_text_native(1, 0, 0, "X").unwrap();
++        assert_eq!(core.document.sections[1].paragraphs[0].text, "Xcd");
++    }
++
++    /// [docwork] 조판 부호 지우기: 표 셀(중첩 표 포함) 안 책갈피도 세고 지운다. 표를 함께 지우면 안쪽은 따로 세지 않는다.
++    #[test]
++    fn erase_controls_inside_table_cells() {
++        use crate::model::control::Control;
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.create_table_native(0, 0, 0, 1, 2).unwrap();
++        let (ppi, ti) = core.document.sections[0].paragraphs.iter().enumerate()
++            .find_map(|(pi, p)| p.controls.iter().position(|c| matches!(c, Control::Table(_))).map(|ci| (pi, ci))).unwrap();
++        core.insert_text_in_cell_native(0, ppi, ti, 0, 0, 0, "ab").unwrap();
++        let bookmark = || Control::Bookmark(crate::model::control::Bookmark { name: "x".into() });
++        if let Control::Table(t) = &mut core.document.sections[0].paragraphs[ppi].controls[ti] {
++            let p = &mut t.cells[0].paragraphs[0];
++            p.controls.push(bookmark());
++            p.ctrl_data_records.push(None);
++            p.char_count += 8;
++            p.char_offsets.iter_mut().for_each(|o| *o += 8);
++        }
++        let max = (usize::MAX, usize::MAX, usize::MAX);
++        let counted = core.erase_controls_native((0, 0, 0), max, &[]).unwrap();
++        assert!(counted.contains("\"bookmark\":1") && counted.contains("\"table\":1"), "{counted}");
++        let r = core.erase_controls_native((0, 0, 0), max, &["bookmark".into()]).unwrap();
++        assert!(r.contains("\"deleted\":1"), "{r}");
++        let cell = |core: &DocumentCore| match &core.document.sections[0].paragraphs[ppi].controls[ti] {
++            Control::Table(t) => (t.cells[0].paragraphs[0].controls.len(), t.cells[0].paragraphs[0].text.clone()),
++            _ => unreachable!(),
++        };
++        assert_eq!(cell(&core), (0, "ab".to_string()));
++        for bytes in [core.export_hwp_native().unwrap(), core.export_hwpx_native().unwrap()] {
++            let back = DocumentCore::from_bytes(&bytes).unwrap();
++            let Some(Control::Table(t)) = back.document.sections[0].paragraphs.iter().flat_map(|p| p.controls.iter()).find(|c| matches!(c, Control::Table(_))) else { panic!() };
++            assert_eq!(t.cells[0].paragraphs[0].text, "ab");
++            assert!(t.cells[0].paragraphs[0].controls.is_empty());
++        }
++    }
++
++        // 셀 안 문단 정렬: (0,0) 셀에 문단 셋.
++        let c00 = cell_of(&core, 0, 0);
++        core.split_paragraph_in_cell_native(0, ppi, ti, c00, 0, 2, None).unwrap();
++        core.insert_text_in_cell_native(0, ppi, ti, c00, 1, 0, "다").unwrap();
++        core.split_paragraph_in_cell_native(0, ppi, ti, c00, 1, 1, None).unwrap();
++        core.insert_text_in_cell_native(0, ppi, ti, c00, 2, 0, "가").unwrap();
++        let path = format!("[{{\"controlIndex\":{ti},\"cellIndex\":{c00},\"cellParaIndex\":0}}]");
++        core.reorder_cell_paragraphs_native(0, ppi, &path, 0, &[2, 0, 1]).unwrap();
++        let cell_paras = |core: &DocumentCore| match &core.document.sections[0].paragraphs[ppi].controls[ti] {
++            Control::Table(t) => t.cells[c00].paragraphs.iter().map(|p| p.text.clone()).collect::<Vec<_>>().join("|"),
++            _ => unreachable!(),
++        };
++        assert_eq!(cell_paras(&core), "가|이름|다");
++        core.reorder_cell_paragraphs_native(0, ppi, &path, 0, &[1, 0, 2]).unwrap();
++        assert_eq!(cell_paras(&core), "이름|가|다");
++        core.reorder_cell_paragraphs_native(0, ppi, &path, 1, &[1, 0]).unwrap();
++        assert_eq!(cell_paras(&core), "이름|다|가");
++        core.reorder_cell_paragraphs_native(0, ppi, &path, 1, &[1, 0]).unwrap();
++    /// [docwork] HTML 붙여넣기 공백: white-space normal 은 접고 앞뒤를 빼며, pre-wrap 은 그대로 둔다.
++    #[test]
++    fn html_paste_collapses_source_whitespace() {
++        let paste = |html: &str| {
++            let mut core = DocumentCore::new_empty();
++            core.create_blank_document_native().unwrap();
++            core.paste_html_native(0, 0, 0, html).unwrap();
++            core.document.sections[0].paragraphs.iter().map(|p| p.text.clone()).collect::<Vec<_>>()
++        };
++        assert_eq!(paste("<p>\n<span>a</span></p>\n<p>\n<span>b</span></p>"), vec!["a", "b"]);
++        assert_eq!(paste("<p> a  b\n\t c </p>"), vec!["a b c"]);
++        assert_eq!(paste("<p><b>a</b> <i>b</i></p>"), vec!["a b"]);
++        assert_eq!(paste("<p>a &nbsp;b</p>"), vec!["a  b"]);
++        assert_eq!(paste("<p><br></p><p>a<br></p>"), vec!["", "a"]);
++        assert_eq!(paste("<p>a <br> b</p>"), vec!["a\nb"]);
++        assert_eq!(paste("<p style=\"white-space:pre-wrap\">a  b\tc</p>"), vec!["a  b\tc"]);
++    }
++
+     /// [docwork] 선택 영역 [from, to) 안의 글자처럼 취급 개체만 고른다.
+     #[test]
+     fn inline_objects_in_range_selects_only_objects_inside() {
+diff --git a/src/document_core/commands/html_import.rs b/src/document_core/commands/html_import.rs
+index 672ee84d..f29471cb 100644
+--- a/src/document_core/commands/html_import.rs
++++ b/src/document_core/commands/html_import.rs
+@@ -859,7 +859,8 @@ impl DocumentCore {
+ 
+                     let mut para = Paragraph::default();
+                     para.para_shape_id = para_shape_id;
+-                    self.parse_inline_content(&mut para, p_inner, &para_style);
++                    let ws = parse_css_value(&para_style.to_lowercase(), "white-space").unwrap_or_default();
++                    self.parse_inline_content_ws(&mut para, p_inner, &para_style, ws.starts_with("pre") || ws.starts_with("break-spaces"));
+                     paragraphs.push(para);
+ 
+                     pos = p_end;
+diff --git a/src/document_core/commands/html_import/inline_content.rs b/src/document_core/commands/html_import/inline_content.rs
+index 40af9694..7156a2b8 100644
+--- a/src/document_core/commands/html_import/inline_content.rs
++++ b/src/document_core/commands/html_import/inline_content.rs
+@@ -5,11 +5,16 @@ use super::*;
+ impl DocumentCore {
+     /// <p> 태그 내부의 인라인 콘텐츠를 파싱하여 Paragraph에 채운다.
+     /// `block_style` 은 감싼 블록(`<p>`·`<li>`)의 style 이다. 그 글자 속성도 안쪽 글에 이어진다.
+-    pub(crate) fn parse_inline_content(
++    pub(crate) fn parse_inline_content(&mut self, para: &mut Paragraph, html: &str, block_style: &str) {
++        self.parse_inline_content_ws(para, html, block_style, false);
++    }
++
++    pub(crate) fn parse_inline_content_ws(
+         &mut self,
+         para: &mut Paragraph,
+         html: &str,
+         block_style: &str,
++        preserve_ws: bool,
+     ) {
+         let mut full_text = String::new();
+         // (char_start, char_end, char_shape_id) 형태의 스타일 범위
+@@ -21,6 +26,7 @@ impl DocumentCore {
+         let len = chars.len();
+         let mut pos = 0;
+ 
++        let mut ends_with_br = false;
+         // 열린 서식 요소(span·b·i·u 등)의 이름과 style. 서식은 닫힐 때까지 안쪽 글에 이어진다.
+         // 블록 style 은 맨 바깥에 둔다. 이름이 비어 있어 어느 닫는 태그와도 짝지어지지 않는다.
+         let mut open_styles: Vec<(String, String)> = Vec::new();
+@@ -65,7 +71,11 @@ impl DocumentCore {
+                     pos = tag_end + 1;
+                     continue;
+                 } else if tag_lower.starts_with("<br") {
++                    if !preserve_ws && full_text.ends_with(' ') {
++                        full_text.pop();
++                    }
+                     full_text.push('\n');
++                    ends_with_br = true;
+                     pos = tag_end + 1;
+                     continue;
+                 } else if tag_lower.starts_with("<img") {
+@@ -91,9 +101,24 @@ impl DocumentCore {
+                 while pos < len && chars[pos] != '<' {
+                     pos += 1;
+                 }
+-                let raw: String = chars[text_start..pos].iter().collect();
++                let mut raw: String = chars[text_start..pos].iter().collect();
++                if !preserve_ws {
++                    let mut collapsed = String::with_capacity(raw.len());
++                    for c in raw.chars() {
++                        if matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{c}') {
++                            let at_line_start = collapsed.is_empty() && (full_text.is_empty() || full_text.ends_with('\n'));
++                            if !at_line_start && !collapsed.ends_with(' ') && !(collapsed.is_empty() && full_text.ends_with(' ')) {
++                                collapsed.push(' ');
++                            }
++                        } else {
++                            collapsed.push(c);
++                        }
++                    }
++                    raw = collapsed;
++                }
+                 let decoded = decode_html_entities(&raw);
+                 if !decoded.is_empty() {
++                    ends_with_br = false;
+                     // 서식 구간 뒤의 평문도 구간을 새로 연다.
+                     // 안 열면 앞 구간의 굵게 등이 문단 끝까지 이어진다.
+                     if !open_styles.is_empty() || !style_runs.is_empty() {
+@@ -116,6 +141,22 @@ impl DocumentCore {
+             }
+         }
+ 
++        if ends_with_br {
++            full_text.pop();
++        }
++        if !preserve_ws && full_text.ends_with(' ') {
++            full_text.pop();
++        }
++        {
++            let n = full_text.chars().count();
++            style_runs.retain(|(start, _, _)| *start < n);
++            for (_, end, _) in style_runs.iter_mut() {
++                *end = (*end).min(n);
++            }
++            for (at, _) in pictures.iter_mut() {
++                *at = (*at).min(n);
++            }
++        }
+         para.text = full_text;
+         // [#3494] char_count 는 문단 종결자를 포함한다 (model/paragraph.rs:1042).
+         para.char_count = para.text.encode_utf16().count() as u32 + 1;
+diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core/commands/object_ops/common.rs
+index d5f26176..c7b8af9e 100644
+--- a/src/document_core/commands/object_ops/common.rs
++++ b/src/document_core/commands/object_ops/common.rs
+@@ -631,3 +631,136 @@ impl crate::document_core::DocumentCore {
+         )))
+     }
+ }
++
++impl crate::document_core::DocumentCore {
++    pub fn set_page_number_pos_native(
++        &mut self,
++        section_idx: usize,
++        para_idx: usize,
++        char_offset: usize,
++        format: u8,
++        position: u8,
++    ) -> Result<String, crate::error::HwpError> {
++        use crate::error::HwpError;
++        use crate::model::control::{Control, PageNumberPos};
++
++        let section = self
++            .document
++            .sections
++            .get_mut(section_idx)
++            .ok_or_else(|| HwpError::RenderError("구역 범위 초과".into()))?;
++        if para_idx >= section.paragraphs.len() || position > 10 || format > 8 {
++            return Err(HwpError::RenderError("쪽 번호 인자 범위 초과".into()));
++        }
++        section.raw_stream = None;
++        let existing = section.paragraphs.iter_mut().rev().find_map(|p| {
++            p.controls.iter_mut().rev().find_map(|c| match c {
++                Control::PageNumberPos(pnp) => Some(pnp),
++                _ => None,
++            })
++        });
++        if let Some(pnp) = existing {
++            pnp.format = format;
++            pnp.position = position;
++            pnp.dash_char = '-';
++        } else {
++            let paragraph = &mut section.paragraphs[para_idx];
++            let positions = crate::document_core::helpers::find_control_text_positions(paragraph);
++            let insert_idx = positions
++                .iter()
++                .position(|&pos| pos > char_offset)
++                .unwrap_or(paragraph.controls.len());
++            paragraph.align_ctrl_data_records();
++            paragraph.controls.insert(
++                insert_idx,
++                Control::PageNumberPos(PageNumberPos {
++                    format,
++                    position,
++                    dash_char: '-',
++                    ..Default::default()
++                }),
++            );
++            paragraph.ctrl_data_records.insert(insert_idx, None);
++            paragraph.shift_for_inline_control_insert(insert_idx, char_offset);
++            paragraph.char_count += 8;
++            paragraph.control_mask |= 1u32 << 0x0015;
++            paragraph.has_para_text = true;
++            self.shift_active_field_for_control_insert(section_idx, para_idx, insert_idx);
++            self.reflow_paragraph(section_idx, para_idx);
++        }
++        self.recompose_section(section_idx);
++        self.paginate_if_needed();
++        self.invalidate_page_tree_cache();
++        Ok(crate::document_core::helpers::json_ok_with("\"set\":true"))
++    }
++
++    pub fn get_page_number_pos_native(&self, section_idx: usize) -> String {
++        use crate::model::control::Control;
++        self.document
++            .sections
++            .get(section_idx)
++            .and_then(|s| {
++                s.paragraphs.iter().rev().find_map(|p| {
++                    p.controls.iter().rev().find_map(|c| match c {
++                        Control::PageNumberPos(pnp) => Some(format!(
++                            "{{\"format\":{},\"position\":{}}}",
++                            pnp.format, pnp.position
++                        )),
++                        _ => None,
++                    })
++                })
++            })
++            .unwrap_or_else(|| "null".to_string())
++    }
++}
++
++impl crate::document_core::DocumentCore {
++    /// [docwork] 한글 2022 정렬(셀 안): cell_path_json 이 가리키는 셀의 문단 first.. 을 order 순서로 바꾼다.
++    /// 경로 마지막 칸의 cellParaIndex 는 보지 않는다. 결과 `{"ok":true}`.
++    pub fn reorder_cell_paragraphs_native(
++        &mut self,
++        section_idx: usize,
++        parent_para_idx: usize,
++        cell_path_json: &str,
++        first: usize,
++        order: &[usize],
++    ) -> Result<String, crate::error::HwpError> {
++        use crate::error::HwpError;
++        use crate::model::control::Control;
++        let n = order.len();
++        let mut seen = vec![false; n];
++        if n < 2 || order.iter().any(|&i| i >= n || std::mem::replace(&mut seen[i], true)) {
++            return Err(HwpError::RenderError("정렬 순서가 올바르지 않음".into()));
++        }
++        let path = Self::parse_cell_path(cell_path_json)?;
++        let outer_ci = path.first().map(|e| e.0).ok_or_else(|| HwpError::RenderError("셀 경로가 비었음".into()))?;
++        let mut paras = &mut self
++            .document
++            .sections
++            .get_mut(section_idx)
++            .and_then(|s| s.paragraphs.get_mut(parent_para_idx))
++            .ok_or_else(|| HwpError::RenderError("문단 범위 초과".into()))?
++            .controls;
++        let mut cell_paras: Option<&mut Vec<crate::model::paragraph::Paragraph>> = None;
++        for (depth, &(ci, cell_idx, cpi)) in path.iter().enumerate() {
++            let Some(Control::Table(t)) = paras.get_mut(ci) else { return Err(HwpError::RenderError("표 컨트롤이 아님".into())) };
++            let cell = t.cells.get_mut(cell_idx).ok_or_else(|| HwpError::RenderError("셀 범위 초과".into()))?;
++            if depth + 1 == path.len() {
++                cell_paras = Some(&mut cell.paragraphs);
++                break;
++            }
++            paras = &mut cell.paragraphs.get_mut(cpi).ok_or_else(|| HwpError::RenderError("셀 문단 범위 초과".into()))?.controls;
++        }
++        let list = cell_paras.ok_or_else(|| HwpError::RenderError("셀을 찾지 못함".into()))?;
++        if first + n > list.len() {
++            return Err(HwpError::RenderError("셀 문단 범위 초과".into()));
++        }
++        let mut block: Vec<Option<_>> = list.drain(first..first + n).map(Some).collect();
++        let sorted: Vec<_> = order.iter().map(|&i| block[i].take().unwrap()).collect();
++        list.splice(first..first, sorted);
++        self.mark_cell_control_dirty(section_idx, parent_para_idx, outer_ci);
++        self.document.sections[section_idx].raw_stream = None;
++        self.rebuild_section(section_idx);
++        Ok("{\"ok\":true}".to_string())
++    }
++}
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index 8c4ea642..016fe713 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -3124,6 +3124,36 @@ impl HwpDocument {
+     }
+ 
+     /// 새 번호 지정 컨트롤 삽입 (쪽 > 새 번호로 시작)
++    #[wasm_bindgen(js_name = reorderCellParagraphs)]
++    pub fn reorder_cell_paragraphs(&mut self, section_idx: u32, parent_para_idx: u32, cell_path_json: &str, first: u32, order_json: &str) -> Result<String, JsValue> {
++        let order: Vec<usize> = serde_json::from_str(order_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
++        self.reorder_cell_paragraphs_native(section_idx as usize, parent_para_idx as usize, cell_path_json, first as usize, &order).map_err(|e| e.into())
++    }
++
++    #[wasm_bindgen(js_name = setPageNumberPos)]
++    pub fn set_page_number_pos(
++        &mut self,
++        section_idx: u32,
++        para_idx: u32,
++        char_offset: u32,
++        format: u32,
++        position: u32,
++    ) -> Result<String, JsValue> {
++        self.set_page_number_pos_native(
++            section_idx as usize,
++            para_idx as usize,
++            char_offset as usize,
++            format as u8,
++            position as u8,
++        )
++        .map_err(|e| e.into())
++    }
++
++    #[wasm_bindgen(js_name = getPageNumberPos)]
++    pub fn get_page_number_pos(&self, section_idx: u32) -> String {
++        self.get_page_number_pos_native(section_idx as usize)
++    }
++
+     #[wasm_bindgen(js_name = insertNewNumber)]
+     pub fn insert_new_number(
+         &mut self,
+@@ -5795,6 +5825,11 @@ impl HwpDocument {
+         .map_err(|e| e.into())
+     }
+ 
++    #[wasm_bindgen(js_name = moveParagraph)]
++    pub fn move_paragraph(&mut self, section_idx: u32, para_idx: u32, up: bool) -> Result<String, JsValue> {
++        self.move_paragraph_native(section_idx as usize, para_idx as usize, up).map_err(|e| e.into())
++    }
++
+     /// 본문 각주 컨트롤을 삭제한다.
+     #[wasm_bindgen(js_name = deleteFootnote)]
+     pub fn delete_footnote(

@@ -1,0 +1,49 @@
+diff --git a/src/renderer/typeset/controls/paragraph_flow.rs b/src/renderer/typeset/controls/paragraph_flow.rs
+index 26a71222..e226f497 100644
+--- a/src/renderer/typeset/controls/paragraph_flow.rs
++++ b/src/renderer/typeset/controls/paragraph_flow.rs
+@@ -376,6 +376,7 @@ pub(in crate::renderer::typeset) fn place_with_storage<S: crate::storage::Storag
+     // 같은 문단의 글 위아래(비-TAC) 표가 실제로 전진시킨 흐름 끝. TAC 줄 높이 상한은
+     // TAC 줄의 과전진만 되돌린다 — 측정 높이로 자란 블록 표가 이미 차지한 공간은 회수하지 않는다.
+     let mut block_table_flow_bottom: Option<f64> = None;
++    let mut flow_table_before_tac = false;
+     let para_start_height = height_before;
+     // 머리 표 아래에 저장된 host 줄의 글자처럼 취급한 표는 표 상자 뒤에서 시작한다. 줄 높이 상한도
+     // 문단 시작이 아니라 그 줄 위끝에서 잰다.
+@@ -422,6 +423,10 @@ pub(in crate::renderer::typeset) fn place_with_storage<S: crate::storage::Storag
+                         }
+                         height_before = st.current_height;
+                     }
++                    if flow_table_before_tac {
++                        flow_table_before_tac = false;
++                        height_before = st.current_height;
++                    }
+                 }
+                 if controls::prepare_table_control_with_storage(
+                     st,
+@@ -512,6 +517,12 @@ pub(in crate::renderer::typeset) fn place_with_storage<S: crate::storage::Storag
+                     },
+                     &mut para_float_lanes,
+                 );
++                if !table.common.treat_as_char
++                    && st.flow_table_page_count() == page_count_before
++                    && st.current_height > flow_before_table
++                {
++                    flow_table_before_tac = true;
++                }
+                 if !table.common.treat_as_char
+                     && st.flow_table_page_count() == page_count_before
+                     && st.current_height > flow_before_table
+diff --git a/src/renderer/typeset/table/host_spacing.rs b/src/renderer/typeset/table/host_spacing.rs
+index 35846120..c27338e8 100644
+--- a/src/renderer/typeset/table/host_spacing.rs
++++ b/src/renderer/typeset/table/host_spacing.rs
+@@ -210,7 +210,7 @@ pub(super) fn resolve(
+     let has_following_host_float = is_empty_host_float
+         && para.controls.iter().skip(ctrl_idx + 1).any(|control| {
+             matches!(control, crate::model::control::Control::Table(following)
+-                if is_para_topbottom_float(&following.common))
++                if is_para_topbottom_float(&following.common) || following.common.treat_as_char)
+         });
+     let reflow_host_tail = crate::renderer::reflow_float_host_line::trailing_advance(
+         para, table, composed, styles, dpi,

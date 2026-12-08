@@ -1,0 +1,160 @@
+diff --git a/rhwp-studio/src/core/local-fonts.ts b/rhwp-studio/src/core/local-fonts.ts
+index f70c42ee..9f904585 100644
+--- a/rhwp-studio/src/core/local-fonts.ts
++++ b/rhwp-studio/src/core/local-fonts.ts
+@@ -1304,6 +1304,15 @@ export function releaseHostLayoutPrograms(): void { hostFontSource.releaseLayout
+ export function hostFontLayoutEnabled(): boolean { return hostFontSource.layoutEnabled; }
+ export function hasHostFontProvider(): boolean { return hostFontSource.active; }
+ export function prepareHostFontCatalog(): Promise<void> { return hostFontSource.ready(); }
++
++/** HCI/BT 공급 글꼴만 원래 이름으로 표시한다. 한글 HFT 치환·폭 정책은 그대로 둔다. */
++export function getHostFontEnvironment(): string | null {
++  const names = [...new Set(hostFontSource.references().flatMap(({ face }) =>
++    [face.family, ...(face.aliases ?? [])]))]
++    .filter(name => name.startsWith('HCI ') || name.endsWith(' BT')).sort();
++  return names.length ? JSON.stringify({ id: `host-hft-${hostFontSource.generation}`,
++    substitutions: Object.fromEntries(names.map(name => [name, name])) }) : null;
++}
+ export function getHostFontState(): { active: boolean; generation: number; count: number; lastError: string | null } {
+   return { active: hostFontSource.active, generation: hostFontSource.generation,
+     count: hostFontSource.references().length, lastError: hostFontSource.lastError };
+diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
+index 9c713c46..a16bf8dd 100644
+--- a/rhwp-studio/src/core/wasm-bridge.ts
++++ b/rhwp-studio/src/core/wasm-bridge.ts
+@@ -7,7 +7,7 @@ import { ordinaryTextFontFaceData, type OrdinaryTextFontSource } from './ordinar
+ import { NativePuaFontSession, type NativePuaFontDocument } from './native-pua-font-session';
+ import { CanvasFontResolutionScope } from './canvas-font-resolution-scope';
+ import { MetafileFontSession, type MetafileFontDocument } from './metafile-font-session';
+-import { releaseHostLayoutPrograms, hostFontLayoutEnabled, hasHostFontProvider, prepareHostFontCatalog, getHostFontState, getLocalFontState, localFontFaceKey, resolveRendererLocalFontCandidates, type LocalFontRecord } from './local-fonts';
++import { releaseHostLayoutPrograms, hostFontLayoutEnabled, hasHostFontProvider, prepareHostFontCatalog, getHostFontState, getHostFontEnvironment, getLocalFontState, localFontFaceKey, resolveRendererLocalFontCandidates, type LocalFontRecord } from './local-fonts';
+ import { collectHostFontRequests } from './host-font-requests';
+ import type { CanvasMetricDocument } from './canvas-metric-session';
+ import { requireCharShapeRunsDocument, parseCharShapeRuns, validateCharShapeRuns } from './char-shape-runs';
+@@ -56,6 +56,10 @@ interface ReportedWasmDocument {
+   exportHwpxWithPasswordAndReport(password: string): WasmDocumentExport;
+ }
+ 
++interface FontEnvironmentWasmDocument {
++  setFontEnvironment(json: string | null): boolean;
++}
++
+ interface FontDecisionTraceWasmDocument {
+   getFontDecisionTrace(page: number, optionsJson: string): string;
+ }
+@@ -292,6 +296,22 @@ export class WasmBridge {
+       .every(key => typeof doc[key as keyof CanvasMetricDocument] === 'function') ? doc as CanvasMetricDocument : null;
+   }
+ 
++  private applyHostFontEnvironment(doc: HwpDocument): boolean {
++    if (!hasHostFontProvider() || this.hasHostFontLayoutEnvironment) return false;
++    return (doc as unknown as FontEnvironmentWasmDocument).setFontEnvironment(getHostFontEnvironment());
++  }
++
++  async prepareHostFontEnvironment(): Promise<boolean> {
++    const doc = this.doc;
++    if (!doc) return false;
++    const documentGeneration = this._documentGeneration;
++    const generation = getHostFontState().generation;
++    await prepareHostFontCatalog();
++    if (this.doc !== doc || documentGeneration !== this._documentGeneration
++      || generation !== getHostFontState().generation) return false;
++    return this.applyHostFontEnvironment(doc);
++  }
++
+   invalidateCanvasMetricFonts(): void {
+     for (const family of this.hostLayoutFamilies) {
+       this.doc?.clearTextFontFamily?.(family);
+@@ -531,6 +551,7 @@ export class WasmBridge {
+     try {
+       nextDoc = createDocument();
+       if (!prepared) nextDoc.convertToEditable();
++      if (!prepared) this.applyHostFontEnvironment(nextDoc);
+       validate?.(nextDoc);
+       if (!prepared) this.ensureParagraphStableIdsFor(nextDoc);
+       nextDoc.setFileName(nextFileName);
+@@ -685,7 +706,9 @@ export class WasmBridge {
+       // 아직 WASM 객체가 없으면 더미로 생성 (createEmpty → 즉시 교체)
+       this.doc = HwpDocument.createEmpty();
+     }
+-    const info: DocumentInfo = JSON.parse(this.doc.createBlankDocument());
++    this.doc.createBlankDocument();
++    this.applyHostFontEnvironment(this.doc);
++    const info = this.getDocumentInfo();
+     this.ensureParagraphStableIds();
+     this._fileName = '새 문서.hwp';
+     this._currentFileHandle = null;
+diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
+index 743aae62..2f49f804 100644
+--- a/rhwp-studio/src/main.ts
++++ b/rhwp-studio/src/main.ts
+@@ -1321,7 +1321,10 @@ function setupEventListeners(): void {
+     const prepare = hostFontLayoutEnabled() || wasm.hasHostFontLayoutEnvironment
+       ? wasm.prepareDeclaredFontEnvironment(canvasView.getRenderBackend())
+       : Promise.resolve(false);
+-    void prepare.then(changed => {
++    void prepare.then(async declared => {
++      const hostChanged = await wasm.prepareHostFontEnvironment();
++      if (hostChanged) wasm.invalidateCanvasMetricFonts();
++      const changed = declared || hostChanged;
+       if (!canvasView || wasm.documentGeneration !== documentGeneration
+         || getHostFontState().generation !== hostGeneration) return;
+       if (changed) {
+@@ -1546,6 +1549,8 @@ async function initializeDocument(
+     // 실제 프로그램을 먼저 확정한 뒤 같은 문서 정보로 공급과 view를 준비한다.
+     await wasm.prepareDeclaredFontEnvironment(canvasView?.getRenderBackend());
+     signal.throwIfAborted();
++    await wasm.prepareHostFontEnvironment();
++    signal.throwIfAborted();
+     docInfo = wasm.getDocumentInfo();
+     setDocumentFontSubstitutions(docInfo.fontSubstitutions);
+     currentDocumentFonts = [...new Set([
+diff --git a/rhwp-studio/tests/host-font-provider.test.ts b/rhwp-studio/tests/host-font-provider.test.ts
+index 8877c2e2..d6cd7879 100644
+--- a/rhwp-studio/tests/host-font-provider.test.ts
++++ b/rhwp-studio/tests/host-font-provider.test.ts
+@@ -2,7 +2,7 @@ import test from 'node:test';
+ import assert from 'node:assert/strict';
+ import { HostFontSource, type HostFontProvider, type HostFontSnapshot } from '../src/core/host-font-provider.ts';
+ import { setHostFontProvider, prepareHostFontCatalog, resolveRendererLocalFont, resolveRendererLocalFontCandidates, resolveLocalFont,
+-  loadRendererLocalFont, getLocalFontState } from '../src/core/local-fonts.ts';
++  loadRendererLocalFont, getLocalFontState, getHostFontEnvironment } from '../src/core/local-fonts.ts';
+ import { fontFamilyChainForDisplay } from '../src/core/font-substitution.ts';
+ import { collectHostFontRequests, collectDocumentCanvasKitFontUsage, resolveDocumentCanvasKitFontUsage, resolveDocumentCanvasKitFontFamilies } from '../src/core/host-font-requests.ts';
+ import type { LayerEquationLayoutBox, PageLayerTree } from '../src/core/types.ts';
+@@ -422,3 +422,35 @@ test('declared host programs keep file identity and reject results from a replac
+     else Reflect.deleteProperty(globalThis, 'FontFace');
+   }
+ });
++
++test('host HCI/BT identity environment follows catalog replacement and removal without reading bytes', async () => {
++  const f = fixture();
++  try {
++    await setHostFontProvider(null);
++    assert.equal(getHostFontEnvironment(), null);
++    const regular = f.snapshot().faces[0];
++    f.provider.getSnapshot = async () => ({ revision: 'legacy', faces: [
++      { ...regular, family: 'HCI Poppy', aliases: ['HCI Poppy', 'HCI Poppy Bold', '한양신명조'] },
++      { ...regular, id: 'bt', family: 'AmeriGarmnd BT', aliases: ['AmeriGarmnd BT', 'Palatino Linotype'] },
++    ] });
++    await setHostFontProvider(f.provider);
++    const before = JSON.parse(getHostFontEnvironment()!);
++    assert.deepEqual(before.substitutions, {
++      'AmeriGarmnd BT': 'AmeriGarmnd BT', 'HCI Poppy': 'HCI Poppy', 'HCI Poppy Bold': 'HCI Poppy Bold',
++    });
++    assert.equal(f.reads(), 0, 'font bytes stay lazy');
++    f.provider.getSnapshot = async () => ({ revision: 'next', faces: [
++      { ...regular, family: 'HCI Acacia', aliases: [] },
++    ] });
++    f.change();
++    assert.equal(getHostFontEnvironment(), null, 'old catalog is invalidated immediately');
++    await prepareHostFontCatalog();
++    const after = JSON.parse(getHostFontEnvironment()!);
++    assert.notEqual(after.id, before.id);
++    assert.deepEqual(after.substitutions, { 'HCI Acacia': 'HCI Acacia' });
++    await setHostFontProvider(fixture().provider);
++    assert.equal(getHostFontEnvironment(), null, 'unrelated catalog restores the portable environment');
++    await setHostFontProvider(null);
++    assert.equal(getHostFontEnvironment(), null);
++  } finally { await setHostFontProvider(null); }
++});

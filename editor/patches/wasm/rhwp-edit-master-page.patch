@@ -1,0 +1,777 @@
+diff --git a/src/document_core/commands/master_page.rs b/src/document_core/commands/master_page.rs
+new file mode 100644
+index 00000000..f4c1a36b
+--- /dev/null
++++ b/src/document_core/commands/master_page.rs
+@@ -0,0 +1,355 @@
++//! [docwork] 한글 2022 쪽-바탕쪽(도움말 `format/masterpages/`): 만들기·고치기·지우기. 고치는 동안 바탕쪽 문단을 구역
++//! 본문 자리에 두어 본문 편집 기능을 그대로 쓴다(`model::master_edit`). 종류는 양쪽·짝수·홀수와 구역 마지막 쪽·임의 쪽.
++
++use crate::document_core::{header_footer_apply_from_u8, DocumentCore};
++use crate::error::HwpError;
++use crate::model::master_edit::{self, MasterPageEdit};
++use crate::model::paragraph::Paragraph;
++
++impl DocumentCore {
++    fn hwp5_master_slots(&self) -> bool {
++        matches!(self.source_format, crate::parser::FileFormat::Hwp)
++    }
++
++    pub fn master_page_editing_section_native(&self) -> i32 {
++        self.document
++            .sections
++            .iter()
++            .position(|s| s.section_def.master_edit.is_some())
++            .map_or(-1, |i| i as i32)
++    }
++
++    pub fn master_page_info_native(&self, section_idx: usize) -> Result<String, HwpError> {
++        let sd = &self.section(section_idx)?.section_def;
++        let (pages, editing) = match &sd.master_edit {
++            Some(edit) => (&edit.master_pages, Some(edit)),
++            None => (&sd.master_pages, None),
++        };
++        let page_json = |m: &crate::model::header_footer::MasterPage| {
++            format!(
++                "{{\"applyTo\":{},\"extension\":{},\"page\":{},\"overlap\":{}}}",
++                master_edit::kind_of(m),
++                m.is_extension,
++                master_edit::optional_page(m).unwrap_or(0),
++                m.is_extension && !m.replace_base
++            )
++        };
++        let list: Vec<String> = pages.iter().map(page_json).collect();
++        Ok(format!(
++            "{{\"editing\":{},\"editingPage\":{},\"pages\":[{}],\"editable\":{}}}",
++            editing.map_or("null".to_string(), |e| e.kind.to_string()),
++            editing.and_then(|e| pages.get(e.index)).map_or(0, |m| master_edit::optional_page(m).unwrap_or(0)),
++            list.join(","),
++            master_edit::editable(sd).is_ok()
++        ))
++    }
++
++    fn section(&self, section_idx: usize) -> Result<&crate::model::document::Section, HwpError> {
++        self.document
++            .sections
++            .get(section_idx)
++            .ok_or_else(|| HwpError::RenderError(format!("구역 인덱스 {} 범위 초과", section_idx)))
++    }
++
++    pub fn begin_master_page_edit_native(
++        &mut self,
++        section_idx: usize,
++        kind: u8,
++        page: u32,
++        overlap: bool,
++    ) -> Result<String, HwpError> {
++        self.section(section_idx)?;
++        let hwp5 = self.hwp5_master_slots();
++        for section in &mut self.document.sections {
++            master_edit::close_master_page_edit(section, hwp5);
++        }
++        if kind == 4 && !(1..=u32::from(u16::MAX)).contains(&page) {
++            return Err(HwpError::RenderError("임의 쪽 바탕쪽은 쪽 번호(1 이상)가 필요합니다".to_string()));
++        }
++        let section = &mut self.document.sections[section_idx];
++        master_edit::editable(&section.section_def).map_err(|e| HwpError::RenderError(e.to_string()))?;
++        let mut pages = std::mem::take(&mut section.section_def.master_pages);
++        let index = match master_page_position(&pages, kind, page) {
++            Some(i) => i,
++            None => {
++                let sd = &section.section_def;
++                pages.push(match kind {
++                    3 => master_edit::new_extension_master_page(sd, None, overlap),
++                    4 => master_edit::new_extension_master_page(sd, Some(page as u16), overlap),
++                    _ => master_edit::new_master_page(sd, header_footer_apply_from_u8(kind)),
++                });
++                pages.len() - 1
++            }
++        };
++        if pages[index].is_extension {
++            pages[index].replace_base = !overlap;
++        }
++        let mut paragraphs = std::mem::take(&mut pages[index].paragraphs);
++        if paragraphs.is_empty() {
++            paragraphs.push(Paragraph::new_empty());
++        }
++        let body = std::mem::replace(&mut section.paragraphs, paragraphs);
++        section.section_def.master_edit = Some(Box::new(MasterPageEdit { kind, index, body, master_pages: pages }));
++        section.raw_stream = None;
++        section.raw_provenance = None;
++        self.document.doc_info.raw_stream_dirty = true;
++        self.rebuild_derived_state();
++        Ok(super::super::helpers::json_ok())
++    }
++
++    pub fn end_master_page_edit_native(&mut self) -> Result<String, HwpError> {
++        let hwp5 = self.hwp5_master_slots();
++        let mut closed = false;
++        for section in &mut self.document.sections {
++            closed |= master_edit::close_master_page_edit(section, hwp5);
++        }
++        if closed {
++            self.rebuild_derived_state();
++        }
++        Ok(super::super::helpers::json_ok())
++    }
++
++    pub fn replace_master_page_from_section_native(&mut self, from_section: usize) -> Result<String, HwpError> {
++        let section_idx = usize::try_from(self.master_page_editing_section_native())
++            .map_err(|_| HwpError::RenderError("바탕쪽을 고치는 중이 아닙니다".to_string()))?;
++        if from_section == section_idx {
++            return Err(HwpError::RenderError("다른 구역을 고르세요".to_string()));
++        }
++        let edit = self.document.sections[section_idx].section_def.master_edit.as_ref().expect("고치는 중");
++        let (kind, page) = (edit.kind, edit.master_pages.get(edit.index).and_then(master_edit::optional_page).unwrap_or(0));
++        let source = &self.section(from_section)?.section_def.master_pages;
++        let paragraphs = master_page_position(source, kind, page)
++            .or_else(|| if kind == 4 { source.iter().position(|m| master_edit::kind_of(m) == 4) } else { None })
++            .map(|i| source[i].paragraphs.clone())
++            .ok_or_else(|| HwpError::RenderError(format!("구역 {}에 같은 종류의 바탕쪽이 없습니다", from_section + 1)))?;
++        let section = &mut self.document.sections[section_idx];
++        section.paragraphs = paragraphs;
++        section.raw_stream = None;
++        section.raw_provenance = None;
++        self.document.doc_info.raw_stream_dirty = true;
++        self.rebuild_derived_state();
++        Ok(super::super::helpers::json_ok())
++    }
++
++    pub fn delete_master_page_kind_native(&mut self, section_idx: usize, kind: u8, page: u32) -> Result<String, HwpError> {
++        self.section(section_idx)?;
++        let hwp5 = self.hwp5_master_slots();
++        for section in &mut self.document.sections {
++            master_edit::close_master_page_edit(section, hwp5);
++        }
++        let section = &mut self.document.sections[section_idx];
++        master_edit::editable(&section.section_def).map_err(|e| HwpError::RenderError(e.to_string()))?;
++        if let Some(i) = master_page_position(&section.section_def.master_pages, kind, page) {
++            section.section_def.master_pages.remove(i);
++        }
++        master_edit::settle_master_pages(&mut section.section_def, hwp5);
++        section.raw_stream = None;
++        section.raw_provenance = None;
++        master_edit::sync_section_def_controls(section);
++        self.document.doc_info.raw_stream_dirty = true;
++        self.rebuild_derived_state();
++        Ok(super::super::helpers::json_ok())
++    }
++}
++
++fn master_page_position(pages: &[crate::model::header_footer::MasterPage], kind: u8, page: u32) -> Option<usize> {
++    pages
++        .iter()
++        .position(|m| master_edit::kind_of(m) == kind && (kind != 4 || master_edit::optional_page(m) == Some(page)))
++}
++
++#[cfg(test)]
++mod tests {
++    use crate::document_core::DocumentCore;
++    use crate::model::header_footer::HeaderFooterApply;
++    use crate::renderer::render_tree::{RenderNode, RenderNodeType};
++
++    fn texts(node: &RenderNode, inside_master: bool, out: &mut Vec<(bool, String)>) {
++        let inside = inside_master || matches!(node.node_type, RenderNodeType::MasterPage);
++        if let RenderNodeType::TextRun(run) = &node.node_type {
++            if !run.text.trim().is_empty() {
++                out.push((inside, run.text.clone()));
++            }
++        }
++        node.children.iter().for_each(|c| texts(c, inside, out));
++    }
++
++    fn page_texts(core: &DocumentCore, page: u32) -> Vec<(bool, String)> {
++        let mut out = Vec::new();
++        texts(&core.build_page_tree(page).unwrap().root, false, &mut out);
++        out
++    }
++
++    fn master_text(core: &DocumentCore, apply: HeaderFooterApply) -> String {
++        core.document.sections[0]
++            .section_def
++            .master_pages
++            .iter()
++            .filter(|m| m.apply_to == apply && !m.is_extension)
++            .flat_map(|m| m.paragraphs.iter().map(|p| p.text.clone()))
++            .collect()
++    }
++
++    #[test]
++    fn master_page_edit_swaps_body_and_round_trips() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "본문").unwrap();
++        core.begin_master_page_edit_native(0, 0, 0, false).unwrap();
++        assert_eq!(core.master_page_editing_section_native(), 0);
++        assert_eq!(core.document.sections[0].paragraphs[0].text, "", "본문 자리에 빈 바탕쪽");
++        core.insert_text_native(0, 0, 0, "바탕").unwrap();
++        for bytes in [core.export_hwpx_native().unwrap(), core.export_hwp_with_adapter().unwrap()] {
++            let back = DocumentCore::from_bytes(&bytes).unwrap();
++            assert_eq!(back.document.sections[0].paragraphs[0].text, "본문");
++            assert_eq!(master_text(&back, HeaderFooterApply::Both), "바탕");
++        }
++        core.end_master_page_edit_native().unwrap();
++        assert_eq!(core.master_page_editing_section_native(), -1);
++        assert_eq!(core.document.sections[0].paragraphs[0].text, "본문");
++        assert_eq!(master_text(&core, HeaderFooterApply::Both), "바탕");
++        let t = page_texts(&core, 0);
++        assert!(t.contains(&(true, "바탕".into())) && t.contains(&(false, "본문".into())), "{t:?}");
++        assert!(core.master_page_info_native(0).unwrap().contains(r#""editing":null,"editingPage":0,"pages":[{"applyTo":0"#));
++        core.begin_master_page_edit_native(0, 0, 0, false).unwrap();
++        assert_eq!(core.document.sections[0].paragraphs[0].text, "바탕");
++        core.delete_master_page_kind_native(0, 0, 0).unwrap();
++        assert!(core.document.sections[0].section_def.master_pages.is_empty());
++        assert_eq!(core.document.sections[0].paragraphs[0].text, "본문");
++    }
++
++    #[test]
++    fn master_page_odd_even_keep_their_kind_through_hwp() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.source_format = crate::parser::FileFormat::Hwp;
++        core.begin_master_page_edit_native(0, 2, 0, false).unwrap();
++        core.insert_text_native(0, 0, 0, "홀").unwrap();
++        core.end_master_page_edit_native().unwrap();
++        let back = DocumentCore::from_bytes(&core.export_hwp_with_adapter().unwrap()).unwrap();
++        assert_eq!(master_text(&back, HeaderFooterApply::Odd), "홀");
++        assert_eq!(back.document.sections[0].section_def.master_pages.len(), 1);
++        core.begin_master_page_edit_native(0, 1, 0, false).unwrap();
++        core.insert_text_native(0, 0, 0, "짝").unwrap();
++        core.end_master_page_edit_native().unwrap();
++        let back = DocumentCore::from_bytes(&core.export_hwp_with_adapter().unwrap()).unwrap();
++        assert_eq!(master_text(&back, HeaderFooterApply::Odd), "홀");
++        assert_eq!(master_text(&back, HeaderFooterApply::Even), "짝");
++        assert_eq!(master_text(&back, HeaderFooterApply::Both), "");
++        let back = DocumentCore::from_bytes(&core.export_hwpx_native().unwrap()).unwrap();
++        assert_eq!(master_text(&back, HeaderFooterApply::Even), "짝");
++    }
++
++    fn masters_on(core: &DocumentCore, page: u32) -> Vec<String> {
++        page_texts(core, page).into_iter().filter(|(m, _)| *m).map(|(_, t)| t).collect()
++    }
++
++    #[test]
++    fn last_and_optional_master_pages_pick_their_pages() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "가나다").unwrap();
++        core.insert_page_break_native(0, 0, 1).unwrap();
++        core.insert_page_break_native(0, 1, 1).unwrap();
++        assert_eq!(core.page_count(), 3);
++        for (kind, page, overlap, text) in [(0, 0, false, "기본"), (4, 2, false, "임의"), (3, 0, true, "끝")] {
++            core.begin_master_page_edit_native(0, kind, page, overlap).unwrap();
++            core.insert_text_native(0, 0, 0, text).unwrap();
++            core.end_master_page_edit_native().unwrap();
++        }
++        let expect = |core: &DocumentCore| {
++            assert_eq!(masters_on(core, 0), ["기본"]);
++            assert_eq!(masters_on(core, 1), ["임의"], "임의 쪽은 기본 바탕쪽을 대신함");
++            let last = masters_on(core, 2);
++            assert!(last.contains(&"기본".into()) && last.contains(&"끝".into()), "겹치게 하기: {last:?}");
++        };
++        expect(&core);
++        let info = core.master_page_info_native(0).unwrap();
++        assert!(info.contains(r#"{"applyTo":4,"extension":true,"page":2,"overlap":false}"#), "{info}");
++        assert!(info.contains(r#"{"applyTo":3,"extension":true,"page":0,"overlap":true}"#), "{info}");
++        let hwpx = DocumentCore::from_bytes(&core.export_hwpx_native().unwrap()).unwrap();
++        expect(&hwpx);
++        core.begin_master_page_edit_native(0, 4, 2, false).unwrap();
++        assert_eq!(core.document.sections[0].paragraphs[0].text, "임의");
++        core.delete_master_page_kind_native(0, 4, 2).unwrap();
++        assert_eq!(masters_on(&core, 1), ["기본"]);
++        core.source_format = crate::parser::FileFormat::Hwp;
++        core.begin_master_page_edit_native(0, 4, 2, false).unwrap();
++        core.end_master_page_edit_native().unwrap();
++        let hwp = DocumentCore::from_bytes(&core.export_hwp_with_adapter().unwrap()).unwrap();
++        let kinds: Vec<u8> = hwp.document.sections[0].section_def.master_pages.iter().map(crate::model::master_edit::kind_of).collect();
++        assert!(kinds.contains(&3) && kinds.contains(&4), "{kinds:?}");
++    }
++
++    #[test]
++    fn master_page_import_copies_other_section_kind() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "가나").unwrap();
++        core.split_section_native(0, 0, 1).unwrap();
++        assert_eq!(core.document.sections.len(), 2);
++        core.begin_master_page_edit_native(0, 0, 0, false).unwrap();
++        core.insert_text_native(0, 0, 0, "기본").unwrap();
++        core.end_master_page_edit_native().unwrap();
++        core.begin_master_page_edit_native(1, 0, 0, false).unwrap();
++        core.insert_text_native(1, 0, 0, "딴").unwrap();
++        core.replace_master_page_from_section_native(0).unwrap();
++        assert_eq!(core.document.sections[1].paragraphs[0].text, "기본");
++        assert!(core.replace_master_page_from_section_native(1).is_err(), "자기 구역");
++        core.end_master_page_edit_native().unwrap();
++        assert_eq!(core.document.sections[1].paragraphs[0].text, "나");
++        assert!(core.replace_master_page_from_section_native(0).is_err(), "고치는 중 아님");
++    }
++
++    #[test]
++    fn hwp_sample_master_pages_survive_edit_without_change() {
++        let mut checked = 0;
++        let mut files: Vec<_> = walk("samples");
++        files.sort();
++        for path in files {
++            let Ok(data) = std::fs::read(&path) else { continue };
++            let Ok(mut core) = DocumentCore::from_bytes(&data) else { continue };
++            if !matches!(core.source_format, crate::parser::FileFormat::Hwp) {
++                continue;
++            }
++            let sd = &core.document.sections[0].section_def;
++            if sd.master_pages.is_empty() || crate::model::master_edit::editable(sd).is_err() {
++                continue;
++            }
++            let before: Vec<(HeaderFooterApply, String)> = sd
++                .master_pages
++                .iter()
++                .map(|m| (m.apply_to, m.paragraphs.iter().map(|p| p.text.clone()).collect()))
++                .collect();
++            let apply = crate::document_core::header_footer_apply_to_u8(before[0].0);
++            core.begin_master_page_edit_native(0, apply, 0, false).unwrap();
++            core.end_master_page_edit_native().unwrap();
++            let back = DocumentCore::from_bytes(&core.export_hwp_with_adapter().unwrap()).unwrap();
++            for (apply, text) in &before {
++                assert_eq!(&master_text(&back, *apply), text, "{path:?} {apply:?}");
++            }
++            checked += 1;
++            if checked == 5 {
++                break;
++            }
++        }
++        assert!(checked > 0, "바탕쪽 있는 HWP 표본 없음");
++    }
++
++    fn walk(dir: &str) -> Vec<std::path::PathBuf> {
++        let mut out = Vec::new();
++        let mut stack = vec![std::path::PathBuf::from(dir)];
++        while let Some(d) = stack.pop() {
++            let Ok(rd) = std::fs::read_dir(&d) else { continue };
++            for e in rd.flatten() {
++                let p = e.path();
++                if p.is_dir() {
++                    stack.push(p);
++                } else if p.extension().is_some_and(|x| x == "hwp") {
++                    out.push(p);
++                }
++            }
++        }
++        out
++    }
++}
+diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
+index 960f9bac..eaf93664 100644
+--- a/src/document_core/commands/mod.rs
++++ b/src/document_core/commands/mod.rs
+@@ -23,6 +23,7 @@ mod drop_cap;
+ mod font_replace;
+ mod footnote_ops;
+ mod mail_merge;
++mod master_page;
+ mod foreign_paste;
+ mod formatting;
+ mod formatting_runs;
+diff --git a/src/model/document.rs b/src/model/document.rs
+index 85731454..679870b6 100644
+--- a/src/model/document.rs
++++ b/src/model/document.rs
+@@ -410,6 +410,8 @@ pub struct SectionDef {
+     /// [docwork] 쪽-줄 번호(HWPX `visibility@showLineNumber`·`lineNumberShape`). HWP5 저장 형식은
+     /// 공개 명세·표본이 없어 HWPX 경로 전용이다.
+     pub line_number: LineNumberSetting,
++    #[serde(skip)]
++    pub master_edit: Option<Box<crate::model::master_edit::MasterPageEdit>>,
+ }
+ 
+ /// [docwork] 한글 2022 쪽-줄 번호 설정(도움말 `view/line_number_setting.htm`).
+diff --git a/src/model/header_footer.rs b/src/model/header_footer.rs
+index f07a1834..9c6d19ec 100644
+--- a/src/model/header_footer.rs
++++ b/src/model/header_footer.rs
+@@ -109,6 +109,12 @@ pub struct MasterPage {
+     pub raw_list_header: Vec<u8>,
+ }
+ 
++impl MasterPage {
++    pub fn stored_after_body(&self) -> bool {
++        self.is_extension || self.ext_flags & !0x01 != 0
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/src/model/master_edit.rs b/src/model/master_edit.rs
+new file mode 100644
+index 00000000..7e0c6737
+--- /dev/null
++++ b/src/model/master_edit.rs
+@@ -0,0 +1,174 @@
++//! [docwork] 한글 2022 쪽-바탕쪽 편집(도움말 `format/masterpages/`): 편집하는 동안 구역 본문 자리에 바탕쪽 문단을 두어
++//! 본문 편집 기능(글자·표·그림·도형)을 그대로 쓴다. 맞바꾼 상태는 `SectionDef.master_edit`에 있어 되돌리기 스냅숏에 함께 담기고,
++//! 저장은 `closed_master_page_edits`로 되돌린 사본을 쓴다.
++
++use std::borrow::Cow;
++
++use crate::model::control::Control;
++use crate::model::document::{Document, Section, SectionDef};
++use crate::model::header_footer::{HeaderFooterApply, MasterPage};
++use crate::model::paragraph::Paragraph;
++use crate::parser::tags;
++
++#[derive(Debug, Clone)]
++pub struct MasterPageEdit {
++    pub kind: u8,
++    pub index: usize,
++    pub body: Vec<Paragraph>,
++    pub master_pages: Vec<MasterPage>,
++}
++
++const MASTER_PAGE_FLAGS_MASK: u32 = 0xe000_0000;
++
++fn slot(apply: HeaderFooterApply) -> usize {
++    match apply {
++        HeaderFooterApply::Both => 0,
++        HeaderFooterApply::Even => 1,
++        HeaderFooterApply::Odd => 2,
++    }
++}
++
++pub fn hwp_master_flags(sd: &SectionDef) -> (u32, u16) {
++    let bits = sd
++        .master_pages
++        .iter()
++        .filter(|m| !m.stored_after_body())
++        .fold(0, |f, m| f | 1 << (29 + slot(m.apply_to)));
++    let ext = sd.master_pages.iter().filter(|m| m.stored_after_body()).count();
++    (bits, ext.min(u16::MAX as usize) as u16)
++}
++
++pub fn hwp_master_order(sd: &SectionDef) -> Vec<&MasterPage> {
++    let mut base: Vec<&MasterPage> = sd.master_pages.iter().filter(|m| !m.stored_after_body()).collect();
++    base.sort_by_key(|m| slot(m.apply_to));
++    base
++}
++
++const EXT_OVERLAP: u16 = 0x01;
++const EXT_EXTENSION: u16 = 0x02;
++const EXT_OPTIONAL: u16 = 0x04;
++
++pub fn kind_of(m: &MasterPage) -> u8 {
++    if m.is_extension {
++        return if m.optional_page_number.is_some() || m.ext_flags & EXT_OPTIONAL != 0 { 4 } else { 3 };
++    }
++    match m.apply_to {
++        HeaderFooterApply::Both => 0,
++        HeaderFooterApply::Even => 1,
++        HeaderFooterApply::Odd => 2,
++    }
++}
++
++pub fn optional_page(m: &MasterPage) -> Option<u32> {
++    m.optional_page_number.map(u32::from).filter(|&n| n > 0)
++}
++
++pub fn new_extension_master_page(sd: &SectionDef, optional_page: Option<u16>, overlap: bool) -> MasterPage {
++    let mut mp = new_master_page(sd, HeaderFooterApply::Both);
++    mp.is_extension = true;
++    let page = optional_page.filter(|&n| n > 0);
++    mp.ext_flags = page.and_then(|n| n.checked_add(3)).unwrap_or(EXT_OVERLAP | EXT_EXTENSION);
++    mp.overlap = true;
++    mp.replace_base = !overlap;
++    mp.optional_page_number = page;
++    mp
++}
++
++pub fn new_master_page(sd: &SectionDef, apply_to: HeaderFooterApply) -> MasterPage {
++    let pd = &sd.page_def;
++    MasterPage {
++        apply_to,
++        paragraphs: vec![Paragraph::new_empty()],
++        text_width: pd.width.saturating_sub(pd.margin_left + pd.margin_right + pd.margin_gutter),
++        text_height: pd
++            .height
++            .saturating_sub(pd.margin_top + pd.margin_bottom + pd.margin_header + pd.margin_footer),
++        ..Default::default()
++    }
++}
++
++fn raw_master_start(sd: &SectionDef) -> Option<usize> {
++    let level = sd
++        .extra_child_records
++        .iter()
++        .filter(|r| r.tag_id == tags::HWPTAG_LIST_HEADER)
++        .map(|r| r.level)
++        .min()?;
++    sd.extra_child_records
++        .iter()
++        .position(|r| r.tag_id == tags::HWPTAG_LIST_HEADER && r.level == level)
++}
++
++pub fn editable(sd: &SectionDef) -> Result<(), &'static str> {
++    let Some(start) = raw_master_start(sd) else { return Ok(()) };
++    if sd.master_pages.iter().any(|m| m.is_extension) {
++        return Err("마지막 쪽·임의 쪽 바탕쪽이 있는 HWP 구역의 바탕쪽은 아직 고칠 수 없습니다");
++    }
++    let level = sd.extra_child_records[start].level;
++    let lists = sd
++        .extra_child_records
++        .iter()
++        .filter(|r| r.tag_id == tags::HWPTAG_LIST_HEADER && r.level == level)
++        .count();
++    if lists != sd.master_pages.len() {
++        return Err("바탕쪽이 아닌 목록이 섞인 HWP 구역의 바탕쪽은 아직 고칠 수 없습니다");
++    }
++    Ok(())
++}
++
++pub fn settle_master_pages(sd: &mut SectionDef, hwp5_slots: bool) {
++    if let Some(start) = raw_master_start(sd) {
++        sd.extra_child_records.truncate(start);
++    }
++    if !hwp5_slots {
++        return;
++    }
++    let (mut base, ext): (Vec<MasterPage>, Vec<MasterPage>) =
++        std::mem::take(&mut sd.master_pages).into_iter().partition(|m| !m.is_extension);
++    base.sort_by_key(|m| slot(m.apply_to));
++    base.dedup_by_key(|m| slot(m.apply_to));
++    base.extend(ext);
++    sd.master_pages = base;
++    sd.flags = (sd.flags & !MASTER_PAGE_FLAGS_MASK) | hwp_master_flags(sd).0;
++}
++
++pub fn sync_section_def_controls(section: &mut Section) {
++    let sd = section.section_def.clone();
++    for para in &mut section.paragraphs {
++        for control in &mut para.controls {
++            if let Control::SectionDef(s) = control {
++                **s = sd.clone();
++            }
++        }
++    }
++}
++
++pub fn close_master_page_edit(section: &mut Section, hwp5_slots: bool) -> bool {
++    let Some(edit) = section.section_def.master_edit.take() else { return false };
++    let MasterPageEdit { index, body, mut master_pages, .. } = *edit;
++    let mut edited = std::mem::replace(&mut section.paragraphs, body);
++    if edited.is_empty() {
++        edited.push(Paragraph::new_empty());
++    }
++    if let Some(mp) = master_pages.get_mut(index) {
++        mp.paragraphs = edited;
++        mp.raw_list_header.clear();
++    }
++    section.section_def.master_pages = master_pages;
++    settle_master_pages(&mut section.section_def, hwp5_slots);
++    section.raw_stream = None;
++    section.raw_provenance = None;
++    sync_section_def_controls(section);
++    true
++}
++
++pub fn closed_master_page_edits(doc: &Document, hwp5_slots: bool) -> Cow<'_, Document> {
++    if !doc.sections.iter().any(|s| s.section_def.master_edit.is_some()) {
++        return Cow::Borrowed(doc);
++    }
++    let mut copy = doc.clone();
++    for section in &mut copy.sections {
++        close_master_page_edit(section, hwp5_slots);
++    }
++    Cow::Owned(copy)
++}
+diff --git a/src/model/mod.rs b/src/model/mod.rs
+index a21ed1b6..bd1b6449 100644
+--- a/src/model/mod.rs
++++ b/src/model/mod.rs
+@@ -22,6 +22,7 @@ pub mod memo_extended;
+ pub mod memo_shape;
+ pub(crate) mod native_font_program;
+ pub(crate) mod owned_work;
++pub mod master_edit;
+ pub mod page;
+ pub mod paragraph;
+ pub mod path;
+diff --git a/src/serializer/body_text.rs b/src/serializer/body_text.rs
+index c77b2eae..30f62811 100644
+--- a/src/serializer/body_text.rs
++++ b/src/serializer/body_text.rs
+@@ -310,7 +310,7 @@ fn try_serialize_master_page_tail<S: crate::storage::Storage>(
+         .section_def
+         .master_pages
+         .iter()
+-        .filter(|master_page| master_page.is_extension)
++        .filter(|master_page| master_page.stored_after_body())
+     {
+         super::control::try_serialize_master_page(master_page, 1, records, storage)?;
+     }
+@@ -1822,8 +1822,7 @@ fn should_serialize_figure_space_as_hwp_fixed_blank(para: &Paragraph) -> bool {
+ ///   0x0011: 각주/미주 (fn, en)
+ ///   0x0012: 자동번호 (atno)
+ ///   0x0015: 페이지 컨트롤/새 번호 (pgnp, pghi, nwno)
+ ///   0x0016: 책갈피 (bokm)
+-///   0x0017: 덧말·글자겹침·숨은 설명 (tdut, tcps, tcmt) — [#5154] 실측
+ /// 이 컨트롤이 CTRL_HEADER 레코드를 만드는가.
+ ///
+ /// [#4424] `serialize_control` 의 catch-all arm(`Hyperlink | Ruby | Unknown`)은
+@@ -1855,13 +1854,7 @@ fn control_char_code_and_id(ctrl: &Control) -> (u16, u32) {
+         Control::Table(_) => (0x000B, tags::CTRL_TABLE),
+         Control::Shape(_) => (0x000B, tags::CTRL_GEN_SHAPE),
+         Control::Picture(_) => (0x000B, tags::CTRL_GEN_SHAPE),
+-        // [#5154] 숨은 설명은 한컴 원본에서 코드 **0x0017** 로 나간다. 0x000F 를 쓰면 한글이
+-        // 숨은 설명으로 인식하지 못해 텍스트 내보내기에서 `[숨은설명:시작]`/`[숨은설명:끝]`
+-        // 마커가 통째로 사라진다(`tcmt` CTRL_HEADER 개수는 그대로라 컨트롤 인구조사로는
+-        // 안 잡힌다). 한컴 정품 실측: `0x17` 출현 = `tcmt` CTRL_HEADER 수 × 2
+-        // (00464 1→2 · 03383 4→8 · 07505 2→4 · 08383 5→10 · 08382 36→72).
+-        // 확장 제어는 `[코드, id 2유닛, 예약 4유닛, 코드]` 라 코드가 두 번 나온다.
+-        Control::HiddenComment(_) => (0x0017, tags::CTRL_HIDDEN_COMMENT),
++        Control::HiddenComment(_) => (0x000F, tags::CTRL_HIDDEN_COMMENT),
+         Control::Header(_) => (0x0010, tags::CTRL_HEADER),
+         Control::Footer(_) => (0x0010, tags::CTRL_FOOTER),
+         Control::Footnote(_) => (0x0011, tags::CTRL_FOOTNOTE),
+@@ -2820,6 +2813,21 @@ mod tests {
+             control_char_code_and_id(&Control::NewNumber(NewNumber::default())).0,
+             0x0015
+         );
++        assert_eq!(
++            control_char_code_and_id(&Control::HiddenComment(Box::default())).0,
++            0x000F
++        );
++    }
++
++    #[test]
++    fn test_memo_field_begin_inline_id_is_memo() {
++        let memo = Control::Field(Field {
++            field_type: FieldType::Memo,
++            ctrl_id: tags::FIELD_UNKNOWN,
++            command: "MEMO/65535/1/0/0/x/\\;;".into(),
++            ..Default::default()
++        });
++        assert_eq!(control_char_code_and_id(&memo), (0x0003, tags::FIELD_MEMO));
+     }
+ 
+     #[test]
+@@ -3153,4 +3161,17 @@ mod tests {
+ 
+         assert_eq!(parsed.paragraphs[0].column_type, ColumnBreakType::Page);
+     }
++
++    #[test]
++    fn edited_section_keeps_tail_master_pages() {
++        let data = std::fs::read("samples/exam_math_8.hwp").expect("샘플 파일 읽기 실패");
++        let mut core = crate::document_core::DocumentCore::from_bytes(&data).unwrap();
++        let s = core.document.sections.len() - 1;
++        let before = core.document.sections[s].section_def.master_pages.len();
++        assert!(core.document.sections[s].section_def.master_pages.iter().any(|m| m.stored_after_body()));
++        let p = core.document.sections[s].paragraphs.len() - 1;
++        core.insert_text_native(s, p, 0, "가").unwrap();
++        let back = crate::document_core::DocumentCore::from_bytes(&core.export_hwp_native().unwrap()).unwrap();
++        assert_eq!(back.document.sections[s].section_def.master_pages.len(), before);
++    }
+ }
+diff --git a/src/serializer/cfb_writer.rs b/src/serializer/cfb_writer.rs
+index 722245d8..14377784 100644
+--- a/src/serializer/cfb_writer.rs
++++ b/src/serializer/cfb_writer.rs
+@@ -13,6 +13,7 @@ use std::io::Write;
+ use crate::model::bin_data::BinDataContent;
+ use crate::model::bin_data::{BinData, BinDataType, MAX_BIN_DATA_BYTES};
+ use crate::model::document::{Document, Preview};
++use crate::parser::tags;
+ use crate::password_crypto::{encrypt_hwp5_stream, HWP5_ENCRYPT_VERSION};
+ 
+ use super::body_text::serialize_section_for_version;
+@@ -105,6 +106,8 @@ fn serialize_hwp_inner_with_storage<S: crate::storage::Storage>(
+ where
+     S::Error: std::fmt::Display,
+ {
++    let closed = crate::model::master_edit::closed_master_page_edits(doc, true);
++    let doc: &Document = &closed;
+     crate::model::section_tail::validate_preservation(doc)
+         .map_err(SerializeError::UnsupportedInput)?;
+     let storage_error = |error| SerializeError::CfbError(format!("{error}"));
+diff --git a/src/serializer/control.rs b/src/serializer/control.rs
+index 7243dca3..d5f21335 100644
+--- a/src/serializer/control.rs
++++ b/src/serializer/control.rs
+@@ -568,14 +568,8 @@ fn try_serialize_section_def<S: crate::storage::Storage>(
+         .iter()
+         .any(|raw| raw.tag_id == tags::HWPTAG_LIST_HEADER && raw.level == level + 1);
+     if !has_raw_master_page_records {
+-        // 한컴은 기본 바탕쪽 목록을 양 쪽·짝수 쪽·홀수 쪽 차례로 저장한다(구역 정의 bit 29·30·31 차례).
+-        let mut base: Vec<_> = sd
+-            .master_pages
+-            .iter()
+-            .filter(|mp| !mp.is_extension)
+-            .collect();
+-        base.sort_by_key(|mp| master_page_kind_flag(mp.apply_to));
+-        for master_page in base {
++        // [docwork] 한글 2022 HWP 바탕쪽 순서(양쪽→짝수→홀수, 2026-10-24 참조 파일 B1).
++        for master_page in crate::model::master_edit::hwp_master_order(sd) {
+             try_serialize_master_page(master_page, level + 1, records, storage)?;
+         }
+     }
+@@ -611,7 +605,7 @@ fn write_section_def<W: std::io::Write>(
+         flags = (flags & !MASTER_PAGE_KIND_FLAGS)
+             | sd.master_pages
+                 .iter()
+-                .filter(|master| !master.is_extension)
++                .filter(|master| !master.stored_after_body())
+                 .fold(0, |bits, master| {
+                     bits | master_page_kind_flag(master.apply_to)
+                 });
+diff --git a/src/serializer/hwpx/mod.rs b/src/serializer/hwpx/mod.rs
+index ab470834..684245ea 100644
+--- a/src/serializer/hwpx/mod.rs
++++ b/src/serializer/hwpx/mod.rs
+@@ -126,6 +126,8 @@ where
+     S::Error: std::fmt::Display,
+ {
+     use static_assets::*;
++    let closed = crate::model::master_edit::closed_master_page_edits(doc, false);
++    let doc: &Document = &closed;
+ 
+     // 1-pass: ID 풀 구성
+     let mut ctx = SerializeContext::try_collect_from_document(doc, storage, reservation)?;
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index 551b0a41..b3b83a94 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -6832,6 +6832,36 @@ impl HwpDocument {
+         self.core.set_line_number_setting_native(sec as usize, json).map_err(|e| e.into())
+     }
+ 
++    #[wasm_bindgen(js_name = masterPageInfo)]
++    pub fn master_page_info(&self, sec: u32) -> Result<String, JsValue> {
++        self.core.master_page_info_native(sec as usize).map_err(|e| e.into())
++    }
++
++    #[wasm_bindgen(js_name = masterPageEditingSection)]
++    pub fn master_page_editing_section(&self) -> i32 {
++        self.core.master_page_editing_section_native()
++    }
++
++    #[wasm_bindgen(js_name = beginMasterPageEdit)]
++    pub fn begin_master_page_edit(&mut self, sec: u32, kind: u8, page: u32, overlap: bool) -> Result<String, JsValue> {
++        self.core.begin_master_page_edit_native(sec as usize, kind, page, overlap).map_err(|e| e.into())
++    }
++
++    #[wasm_bindgen(js_name = endMasterPageEdit)]
++    pub fn end_master_page_edit(&mut self) -> Result<String, JsValue> {
++        self.core.end_master_page_edit_native().map_err(|e| e.into())
++    }
++
++    #[wasm_bindgen(js_name = replaceMasterPageFromSection)]
++    pub fn replace_master_page_from_section(&mut self, from_sec: u32) -> Result<String, JsValue> {
++        self.core.replace_master_page_from_section_native(from_sec as usize).map_err(|e| e.into())
++    }
++
++    #[wasm_bindgen(js_name = deleteMasterPageKind)]
++    pub fn delete_master_page_kind(&mut self, sec: u32, kind: u8, page: u32) -> Result<String, JsValue> {
++        self.core.delete_master_page_kind_native(sec as usize, kind, page).map_err(|e| e.into())
++    }
++
+     /// [docwork] 메일 머지 한/글 데이터 파일(첫 줄 필드 수)을 레코드 JSON 으로.
+     #[wasm_bindgen(js_name = mailMergeRecordsFromDocument)]
+     pub fn mail_merge_records_from_document(&self, data: &[u8]) -> Result<String, JsValue> {

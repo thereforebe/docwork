@@ -1,0 +1,88 @@
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+index 3dd384b3..9b378e77 100755
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -2690,6 +2690,33 @@ fn fill_one_interval(
+                             termination: FillTermination::ParagraphEnd,
+                         });
+                     }
++                    {
++                        let mut p = cut;
++                        while p < text_chars.len() && matches!(text_chars[p], ' ' | '\u{2007}') {
++                            p += 1;
++                        }
++                        if text_chars.get(p) == Some(&'\n') {
++                            let line = LineBreakResult {
++                                start_idx: cursor.line_start_idx,
++                                end_idx: p + 1,
++                                max_font_size: cursor.line_max_fs,
++                                has_line_break: true,
++                            };
++                            cursor.line_start_idx = p + 1;
++                            cursor.lw = 0;
++                            cursor.line_space_savings = 0;
++                            cursor.line_max_fs = 0.0;
++                            cursor.is_first_line = false;
++                            cursor.last_break_token_idx = None;
++                            cursor.word_gap_natural_hwp = None;
++                            cursor.token_index = first_token_at_or_after(tokens, p + 1);
++                            cursor.emitted_any = true;
++                            return Some(FilledInterval {
++                                line,
++                                termination: FillTermination::ForcedBreak,
++                            });
++                        }
++                    }
+                     let line = LineBreakResult {
+                         start_idx: cursor.line_start_idx,
+                         end_idx: cut,
+@@ -2966,6 +2993,26 @@ fn fill_one_interval(
+                             while next_start < text_chars.len() && matches!(text_chars[next_start], ' ' | '\u{2007}') {
+                                 next_start += 1;
+                             }
++                            if text_chars.get(next_start) == Some(&'\n') {
++                                let p = next_start;
++                                cursor.line_start_idx = p + 1;
++                                cursor.lw = 0;
++                                cursor.line_space_savings = 0;
++                                cursor.line_max_fs = 0.0;
++                                cursor.is_first_line = false;
++                                cursor.last_break_token_idx = None;
++                                cursor.token_index = first_token_at_or_after(tokens, p + 1);
++                                cursor.emitted_any = true;
++                                return Some(FilledInterval {
++                                    line: LineBreakResult {
++                                        start_idx: result.start_idx,
++                                        end_idx: p + 1,
++                                        max_font_size: result.max_font_size,
++                                        has_line_break: true,
++                                    },
++                                    termination: FillTermination::ForcedBreak,
++                                });
++                            }
+                             cursor.line_start_idx = next_start;
+                             cursor.lw = recalc_width_hwp(tokens, ti, next_start);
+                             cursor.line_space_savings = recalc_space_savings_hwp(
+@@ -8671,6 +8718,22 @@ mod frame_reflow_tests {
+         assert!(hung > 0, "U+2007이 줄 끝에 걸리는 폭을 지나야 한다");
+     }
+ 
++    #[test]
++    fn forced_line_break_at_full_line_end_does_not_start_a_line() {
++        let mut styles = styles(&[12.0]);
++        styles.para_styles[0].korean_break_unit = 1;
++        let text = "가나다라마 바사아자차 카타파하가 \n나다라마바 사아자차카";
++        let chars = text.chars().collect::<Vec<_>>();
++        for width in (40..=240).step_by(1) {
++            let mut para = paragraph(text, vec![CharShapeRef { start_pos: 0, char_shape_id: 0 }]);
++            reflow_line_segs(&mut para, ParagraphBox::content_width_px(width as f64, 96.0), &styles, 96.0);
++            for line in para.line_segs.iter().skip(1) {
++                let start = line.text_start as usize;
++                assert_ne!(chars.get(start), Some(&'\n'), "폭 {width}px: 줄이 강제 줄바꿈으로 시작한다");
++            }
++        }
++    }
++
+     #[test]
+     fn eligible_scalar_reflow_projects_the_frozen_scalar_oracle() {
+         let styles = styles(&[12.0]);

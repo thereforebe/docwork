@@ -1,0 +1,762 @@
+diff --git a/src/document_core/commands/doc_summary.rs b/src/document_core/commands/doc_summary.rs
+new file mode 100644
+index 00000000..8150a340
+--- /dev/null
++++ b/src/document_core/commands/doc_summary.rs
+@@ -0,0 +1,203 @@
++//! [docwork] 한글 2022 [파일-문서 정보-문서 요약] 고치기: 제목·주제·지은이·날짜·키워드·설명.
++//! HWP는 `\x05HwpSummaryInformation` 속성 집합을 다시 쓰고(다른 속성은 바이트 그대로), HWPX는
++//! `Contents/content.hpf`의 `<opf:metadata>` 값만 바꾼다. 날짜·마지막 저장 정보는 고치지 않는다.
++
++use crate::document_core::queries::document_stats::{hwp_summary, u32_at, SUMMARY_KEYS};
++use crate::document_core::DocumentCore;
++use crate::model::document::Document;
++
++const EMPTY_SUMMARY_HEADER: [u8; 48] = [
++    0xfe, 0xff, 0, 0, 0x06, 0x02, 0x02, 0x00, 0x60, 0xb6, 0xa2, 0x9f, 0x61, 0x10, 0xd4, 0x11, 0xb4, 0xc6, 0x00, 0x60,
++    0x97, 0xc0, 0x9d, 0x8c, 1, 0, 0, 0, 0x60, 0xb6, 0xa2, 0x9f, 0x61, 0x10, 0xd4, 0x11, 0xb4, 0xc6, 0x00, 0x60, 0x97,
++    0xc0, 0x9d, 0x8c, 48, 0, 0, 0,
++];
++
++fn lpwstr(value: &str) -> Vec<u8> {
++    let units: Vec<u16> = value.encode_utf16().chain([0]).collect();
++    let mut out = Vec::with_capacity(8 + units.len() * 2 + 2);
++    out.extend(0x1Fu32.to_le_bytes());
++    out.extend((units.len() as u32).to_le_bytes());
++    out.extend(units.iter().flat_map(|u| u.to_le_bytes()));
++    while out.len() % 4 != 0 {
++        out.push(0);
++    }
++    out
++}
++
++pub(crate) fn rewrite_hwp_summary(stream: Option<&[u8]>, updates: &[(u32, &str)]) -> Vec<u8> {
++    let stream = stream.filter(|s| u32_at(s, 44).is_some_and(|o| (o as usize) < s.len())).unwrap_or(&EMPTY_SUMMARY_HEADER);
++    let section = u32_at(stream, 44).unwrap_or(48) as usize;
++    let size = u32_at(stream, section).map_or(0, |v| v as usize).min(stream.len().saturating_sub(section));
++    let count = u32_at(stream, section + 4).unwrap_or(0).min(1024) as usize;
++    let mut slots: Vec<(u32, usize)> = (0..count)
++        .filter_map(|i| Some((u32_at(stream, section + 8 + i * 8)?, u32_at(stream, section + 12 + i * 8)? as usize)))
++        .filter(|&(_, off)| off < size)
++        .collect();
++    slots.sort_by_key(|&(_, off)| off);
++    let mut props: Vec<(u32, Vec<u8>)> = slots.iter().enumerate().map(|(i, &(id, off))| {
++        let end = slots.get(i + 1).map_or(size, |&(_, next)| next);
++        (id, stream[section + off..section + end].to_vec())
++    }).collect();
++    for &(id, value) in updates {
++        props.retain(|(p, _)| *p != id);
++        props.push((id, lpwstr(value)));
++    }
++    props.sort_by_key(|(id, _)| *id);
++    let table = 8 + props.len() * 8;
++    let mut body: Vec<u8> = Vec::new();
++    let mut index: Vec<u8> = Vec::new();
++    for (id, raw) in &props {
++        index.extend(id.to_le_bytes());
++        index.extend(((table + body.len()) as u32).to_le_bytes());
++        body.extend(raw);
++    }
++    let mut out = stream[..section].to_vec();
++    out.extend(((table + body.len()) as u32).to_le_bytes());
++    out.extend((props.len() as u32).to_le_bytes());
++    out.extend(index);
++    out.extend(body);
++    out
++}
++
++fn xml_escape(s: &str) -> String {
++    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
++}
++
++pub(crate) fn rewrite_hwpx_metadata(hpf: &str, updates: &[(&str, &str)]) -> String {
++    let mut out = hpf.to_string();
++    for &(name, value) in updates {
++        let Some(start) = out.find("<opf:metadata") else { return out };
++        let end = out[start..].find("</opf:metadata>").map(|e| start + e);
++        let Some(end) = end else { return out };
++        let value = xml_escape(value);
++        let (open, close, element) = if name == "title" {
++            ("<opf:title".to_string(), "</opf:title>", format!("<opf:title>{value}</opf:title>"))
++        } else {
++            (format!("<opf:meta name=\"{name}\""), "</opf:meta>",
++             format!("<opf:meta name=\"{name}\" content=\"text\">{value}</opf:meta>"))
++        };
++        let meta = &out[start..end];
++        let replaced = meta.find(&open).and_then(|i| {
++            let tag_end = meta[i..].find('>')? + i;
++            let stop = if meta[..tag_end].ends_with('/') { tag_end + 1 } else { meta[tag_end..].find(close)? + tag_end + close.len() };
++            Some((start + i, start + stop))
++        });
++        match replaced {
++            Some((a, b)) => out.replace_range(a..b, &element),
++            None => out.insert_str(end, &element),
++        }
++    }
++    out
++}
++
++pub(crate) fn hwp_summary_as_hpf(doc: &Document) -> Option<Vec<u8>> {
++    if doc.hwpx_aux_entry("Contents/content.hpf").is_some() {
++        return None;
++    }
++    let stream = &doc.extra_streams.iter().find(|(n, _)| n.ends_with("HwpSummaryInformation"))?.1;
++    let props = hwp_summary(stream);
++    let updates: Vec<(&str, &str)> = SUMMARY_KEYS.iter()
++        .filter_map(|(id, _, name)| Some((*name, props.iter().find(|(p, _)| p == id)?.1.as_str()?)))
++        .collect();
++    if updates.is_empty() {
++        return None;
++    }
++    let base = "<opf:package><opf:metadata><opf:title/><opf:language>ko</opf:language>\
++        <opf:meta name=\"creator\" content=\"text\">rhwp</opf:meta><opf:meta name=\"CreatedDate\" content=\"text\"/>\
++        <opf:meta name=\"ModifiedDate\" content=\"text\"/></opf:metadata></opf:package>";
++    Some(rewrite_hwpx_metadata(base, &updates).into_bytes())
++}
++
++impl DocumentCore {
++    pub fn set_document_summary_native(&mut self, json: &str) -> String {
++        let Ok(serde_json::Value::Object(input)) = serde_json::from_str::<serde_json::Value>(json) else {
++            return serde_json::json!({ "ok": false }).to_string();
++        };
++        let editable = ["title", "subject", "author", "keywords", "comments", "date"];
++        let fields: Vec<(u32, &str, &str, &str)> = SUMMARY_KEYS.iter()
++            .filter(|(_, key, _)| editable.contains(key))
++            .filter_map(|(id, key, name)| Some((*id, *key, *name, input.get(*key)?.as_str()?)))
++            .collect();
++        if fields.is_empty() {
++            return serde_json::json!({ "ok": true, "changed": 0 }).to_string();
++        }
++        let doc = &mut self.document;
++        if let Some((_, hpf)) = doc.hwpx_aux_entries.iter_mut().find(|(p, _)| p == "Contents/content.hpf") {
++            let Ok(text) = std::str::from_utf8(hpf) else { return serde_json::json!({ "ok": false }).to_string() };
++            let updates: Vec<(&str, &str)> = fields.iter().map(|&(_, _, name, value)| (name, value)).collect();
++            *hpf = rewrite_hwpx_metadata(text, &updates).into_bytes();
++        } else {
++            let updates: Vec<(u32, &str)> = fields.iter().map(|&(id, _, _, value)| (id, value)).collect();
++            let slot = doc.extra_streams.iter().position(|(n, _)| n.ends_with("HwpSummaryInformation"));
++            let rewritten = rewrite_hwp_summary(slot.map(|i| doc.extra_streams[i].1.as_slice()), &updates);
++            match slot {
++                Some(i) => doc.extra_streams[i].1 = rewritten,
++                None => doc.extra_streams.push(("/\u{0005}HwpSummaryInformation".to_string(), rewritten)),
++            }
++        }
++        serde_json::json!({ "ok": true, "changed": fields.len() }).to_string()
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::{rewrite_hwp_summary, rewrite_hwpx_metadata};
++    use crate::document_core::DocumentCore;
++
++    fn summary(core: &DocumentCore) -> serde_json::Value {
++        serde_json::from_str(&core.document_summary_native()).unwrap()
++    }
++
++    #[test]
++    fn hwp_summary_edit_keeps_other_properties_and_survives_save() {
++        let mut core = DocumentCore::from_bytes(include_bytes!("../../../samples/143E433F503322BD33.hwp")).unwrap();
++        let before = summary(&core);
++        let r = core.set_document_summary_native(r#"{"title":"새 제목","keywords":"보고, 계획","comments":"둘째\n줄"}"#);
++        assert!(r.contains("\"changed\":3"), "{r}");
++        let after = summary(&core);
++        assert_eq!(after["title"], "새 제목");
++        assert_eq!(after["keywords"], "보고, 계획");
++        assert_eq!(after["comments"], "둘째\n줄");
++        for key in ["author", "createdAt", "lastSavedAt", "lastSavedBy"] {
++            assert_eq!(after[key], before[key], "{key} 유지");
++        }
++        let back = DocumentCore::from_bytes(&core.export_hwp_native().unwrap()).unwrap();
++        assert_eq!(summary(&back)["title"], "새 제목");
++        assert_eq!(summary(&back)["author"], before["author"]);
++    }
++
++    #[test]
++    fn hwpx_metadata_edit_survives_save() {
++        let mut core = DocumentCore::from_bytes(include_bytes!("../../../samples/2025 행정업무운영 편람(최종).hwpx")).unwrap();
++        let author = summary(&core)["author"].clone();
++        core.set_document_summary_native(r#"{"title":"A & B","subject":"주제"}"#);
++        let back = DocumentCore::from_bytes(&core.export_hwpx_native().unwrap()).unwrap();
++        let s = summary(&back);
++        assert_eq!(s["title"], "A & B");
++        assert_eq!(s["subject"], "주제");
++        assert_eq!(s["author"], author);
++    }
++
++    #[test]
++    fn new_document_summary_survives_hwpx_save() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.set_document_summary_native(r#"{"title":"새 제목","author":"지은이","keywords":"K & L"}"#);
++        let bytes = core.export_hwpx_native().unwrap();
++        let s = summary(&DocumentCore::from_bytes(&bytes).unwrap());
++        assert_eq!(s["title"], "새 제목");
++        assert_eq!(s["author"], "지은이");
++        assert_eq!(s["keywords"], "K & L");
++        core.document.extra_streams.retain(|(n, _)| !n.ends_with("HwpSummaryInformation"));
++        assert!(super::hwp_summary_as_hpf(&core.document).is_none());
++    }
++
++    #[test]
++    fn writers_handle_missing_parts() {
++        let made = rewrite_hwp_summary(None, &[(2, "제목")]);
++        assert_eq!(super::super::super::queries::document_stats::u32_at(&made, 44), Some(48));
++        let hpf = "<opf:package><opf:metadata><opf:title/><opf:meta name=\"subject\" content=\"text\"/></opf:metadata></opf:package>";
++        let out = rewrite_hwpx_metadata(hpf, &[("title", "T"), ("subject", "S"), ("keyword", "K")]);
++        assert_eq!(out, "<opf:package><opf:metadata><opf:title>T</opf:title><opf:meta name=\"subject\" content=\"text\">S</opf:meta><opf:meta name=\"keyword\" content=\"text\">K</opf:meta></opf:metadata></opf:package>");
++    }
++}
+diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
+index dd3e6cc5..d150cc0a 100644
+--- a/src/document_core/commands/document.rs
++++ b/src/document_core/commands/document.rs
+@@ -2836,6 +2836,7 @@ impl DocumentCore {
+         Self::apply_managed_line_cache_updates(&mut snapshot, cache_updates);
+         grown_table_heights::apply_grown_table_heights(&mut snapshot, &grown_tables);
+         self.write_page_starts(&mut snapshot, &page_starts);
++        Self::apply_tab_extents(&mut snapshot, tabs);
+         self.writeback_reflowed_table_frames(&mut snapshot);
+         crate::serializer::serialize_document(&snapshot)
+             .map_err(|e| HwpError::RenderError(e.to_string()))
+@@ -3218,6 +3219,7 @@ impl DocumentCore {
+         let cache_updates = self.managed_line_cache_updates_with_storage(storage)?;
+         Self::apply_managed_line_cache_updates(&mut snapshot, cache_updates);
+         grown_table_heights::apply_grown_table_heights(&mut snapshot, &grown_tables);
++        Self::apply_tab_extents(&mut snapshot, self.tab_extents_for_export());
+         self.write_page_starts(&mut snapshot, &self.shifted_page_starts());
+         self.writeback_reflowed_table_frames_with_storage(&mut snapshot, storage)?;
+         let _report = try_convert_if_hwpx_source(&mut snapshot, self.source_format, storage)?;
+@@ -3414,6 +3416,13 @@ impl DocumentCore {
+         let lower_markers = |doc: &mut Document| {
+             super::header_footer_ops::lower_header_footer_field_markers(doc, &self.file_name, true)
+         };
++        let summary_hpf = super::doc_summary::hwp_summary_as_hpf(&self.document);
++        let add_summary = |doc: &mut Document| {
++            if let Some(hpf) = &summary_hpf {
++                doc.hwpx_aux_entries.push(("Contents/content.hpf".to_string(), hpf.clone()));
++            }
++        };
++        let tabs = self.tab_extents_for_export();
+         let grown_tables = self.grown_table_heights();
+         let grows_tables = grown_tables.iter().any(Option::is_some);
+         let page_starts = self.shifted_page_starts();
+@@ -3429,6 +3438,7 @@ impl DocumentCore {
+             Self::apply_managed_line_cache_updates(&mut doc, cache_updates);
+             grown_table_heights::apply_grown_table_heights(&mut doc, &grown_tables);
+             self.write_page_starts(&mut doc, &page_starts);
++            Self::apply_tab_extents(&mut doc, tabs);
+             if let Some((_, value)) = doc
+                 .hwpx_aux_entries
+                 .iter_mut()
+@@ -3447,6 +3457,7 @@ impl DocumentCore {
+             }
+             Self::materialize_hwp5_missing_linesegs_for_hwpx_export(&mut doc);
+             lower_markers(&mut doc);
++            add_summary(&mut doc);
+             consume(&doc)
+         } else if hwp3_origin
+             || self
+@@ -3459,6 +3470,7 @@ impl DocumentCore {
+             Self::apply_managed_line_cache_updates(&mut doc, cache_updates);
+             grown_table_heights::apply_grown_table_heights(&mut doc, &grown_tables);
+             self.write_page_starts(&mut doc, &page_starts);
++            Self::apply_tab_extents(&mut doc, tabs);
+             if let Some((_, value)) = doc
+                 .hwpx_aux_entries
+                 .iter_mut()
+@@ -3470,6 +3482,13 @@ impl DocumentCore {
+                 Self::push_hwp3_origin_marker(&mut doc);
+             }
+             lower_markers(&mut doc);
++            add_summary(&mut doc);
++            consume(&doc)
++        } else if summary_hpf.is_some() || !tabs.is_empty() {
++            let mut doc = self.document.clone();
++            Self::apply_managed_line_cache_updates(&mut doc, cache_updates);
++            Self::apply_tab_extents(&mut doc, tabs);
++            add_summary(&mut doc);
+             consume(&doc)
+         } else if grows_tables || !page_starts.is_empty() || !cache_updates.is_empty() {
+             let mut doc = self.document.clone();
+@@ -3482,6 +3501,38 @@ impl DocumentCore {
+         }
+     }
+ 
++    fn tab_extents_for_export(&self) -> Vec<(usize, usize, Vec<[u16; 7]>)> {
++        use crate::model::paragraph::{tab_ext_is_placeholder, TAB_EXT_PLACEHOLDER};
++        use crate::renderer::render_tree::{RenderNode, RenderNodeType};
++        use std::collections::BTreeMap;
++        fn collect(node: &RenderNode, sec: usize, para: usize, found: &mut BTreeMap<usize, [u16; 7]>) {
++            if let RenderNodeType::TextRun(run) = &node.node_type {
++                if run.section_index == Some(sec) && run.para_index == Some(para) && run.cell_context.is_none() {
++                    if let Some(start) = run.char_start {
++                        let pos = run.layout_positions.clone().unwrap_or_else(|| {
++                            crate::renderer::layout::compute_char_positions(&run.text, &run.style)
++                        });
++                        for (k, c) in run.text.chars().enumerate() {
++                            if c != '\t' || k + 1 >= pos.len() {
++                                continue;
++                            }
++                            let st = &run.style;
++                            let (_, kind, fill) = crate::renderer::layout::find_next_tab_stop(
++                                st.line_x_offset + pos[k], &st.tab_stops, st.default_tab_width, st.auto_tab_right, st.available_width, st.text_start_offset,
++                            );
++                            let w = crate::renderer::px_to_hwpunit(pos[k + 1] - pos[k], crate::renderer::DEFAULT_DPI).max(1) as u32;
++                            found.insert(start + k, [w as u16, (w >> 16) as u16, ((kind as u16 + 1) << 8) | fill as u16, 0, 0, 0, 0x0009]);
++                        }
++                    }
++                }
++            }
++            node.children.iter().for_each(|c| collect(c, sec, para, found));
++        }
++        let mut out = Vec::new();
++        for (si, s) in self.document.sections.iter().enumerate() {
++            for (pi, p) in s.paragraphs.iter().enumerate() {
++                let tab_at: Vec<usize> = p.text.chars().enumerate().filter(|(_, c)| *c == '\t').map(|(i, _)| i).collect();
++                if tab_at.is_empty()
+     /// HWP3 계보 마커를 export 사본에 심는다(중복 방지).
+     fn push_hwp3_origin_marker(doc: &mut crate::model::document::Document) {
+         if !doc
+diff --git a/src/document_core/commands/font_replace.rs b/src/document_core/commands/font_replace.rs
+new file mode 100644
+index 00000000..90047eb7
+--- /dev/null
++++ b/src/document_core/commands/font_replace.rs
+@@ -0,0 +1,72 @@
++//! [docwork] 한글 2022 [파일-문서 정보-글꼴 정보]의 사용된 글꼴 바꾸기.
++//! 문서 정보가 보여 준 이름(환경에서 해소한 글꼴 이름)과 같은 글꼴 목록 항목을 모든 언어에서 새 이름으로 바꾼다.
++//! 글자 모양은 글꼴 번호를 가리키므로 그 글꼴을 쓰는 모든 글자가 한 번에 바뀐다.
++
++use crate::document_core::DocumentCore;
++
++impl DocumentCore {
++    pub fn replace_font_face_native(&mut self, from: &str, to: &str) -> String {
++        use crate::renderer::style_resolver::lookup_font_name_in_environment;
++        let to = to.trim();
++        if from.is_empty() || to.is_empty() || from == to {
++            return serde_json::json!({ "ok": false, "changed": 0 }).to_string();
++        }
++        let doc_info = &self.document.doc_info;
++        let mut targets = Vec::new();
++        for (lang, list) in doc_info.font_faces.iter().enumerate() {
++            for (idx, font) in list.iter().enumerate() {
++                let resolved = lookup_font_name_in_environment(doc_info, lang, idx as u16, self.font_environment.as_ref())
++                    .normalized_face;
++                if font.name == from || resolved.as_deref() == Some(from) {
++                    targets.push((lang, idx));
++                }
++            }
++        }
++        let doc_info = &mut self.document.doc_info;
++        for &(lang, idx) in &targets {
++            let font = &mut doc_info.font_faces[lang][idx];
++            font.name = to.to_string();
++            font.alt_type = crate::model::style::Font::new_face_alt_type(to, 0);
++            // 옛 글꼴의 레코드 원본·대체 이름·PANOSE·내장 글꼴은 새 이름과 맞지 않는다.
++            font.raw_data = None;
++            font.alt_name = None;
++            font.type_info = None;
++            font.default_name = None;
++            font.subst_font = None;
++            font.is_embedded = false;
++            font.bin_item_id_ref.clear();
++            font.resolved_bin_data_id = None;
++        }
++        if !targets.is_empty() {
++            doc_info.raw_stream_dirty = true;
++            self.rebuild_derived_state();
++        }
++        serde_json::json!({ "ok": true, "changed": targets.len() }).to_string()
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use crate::document_core::DocumentCore;
++
++    #[test]
++    fn replaces_every_language_entry_and_survives_save() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "가a").unwrap();
++        let ids = core.find_or_create_font_ids_native("옛글꼴");
++        let used = |c: &DocumentCore, name: &str| c.document.doc_info.font_faces.iter().flatten().filter(|f| f.name == name).count();
++        assert_eq!(used(&core, "옛글꼴"), 7);
++        assert_eq!(serde_json::from_str::<serde_json::Value>(&core.replace_font_face_native("옛글꼴", "새글꼴")).unwrap()["changed"], 7);
++        assert_eq!(used(&core, "옛글꼴"), 0);
++        assert_eq!(used(&core, "새글꼴"), 7);
++        assert_eq!(core.document.doc_info.font_faces[0][ids[0] as usize].name, "새글꼴");
++        assert!(core.replace_font_face_native("없는글꼴", "새글꼴").contains("\"changed\":0"));
++        assert!(core.replace_font_face_native("새글꼴", " ").contains("\"ok\":false"));
++        for bytes in [core.export_hwp_native().unwrap(), core.export_hwpx_native().unwrap()] {
++            let back = DocumentCore::from_bytes(&bytes).unwrap();
++            assert_eq!(used(&back, "새글꼴"), 7);
++            assert_eq!(used(&back, "옛글꼴"), 0);
++        }
++    }
++}
+diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
+index 7971809d..d5d3265b 100644
+--- a/src/document_core/commands/mod.rs
++++ b/src/document_core/commands/mod.rs
+@@ -18,6 +18,8 @@ pub(crate) use document::HwpExportSnapshot;
+ mod source_line_ladder;
+ // [jb] 외부 문서(다른 서식표)를 커서에 끼워 넣기 — 한글 클립보드 문서모델 붙여넣기용
+ mod cell_format_origin;
++mod doc_summary;
++mod font_replace;
+ mod footnote_ops;
+ mod foreign_paste;
+ mod formatting;
+diff --git a/src/document_core/queries/document_stats.rs b/src/document_core/queries/document_stats.rs
+new file mode 100644
+index 00000000..83593b30
+--- /dev/null
++++ b/src/document_core/queries/document_stats.rs
+@@ -0,0 +1,300 @@
++//! [docwork] 한글 2022 [파일-문서 정보]의 [문서 통계] 탭 — 읽기 전용 집계.
++//!
++//! 도움말 `file/document_properties/document_statistics.htm` 규칙:
++//! - 글자·낱말은 표·글상자·머리말/꼬리말·각주/미주 안까지 센다.
++//! - 표는 셀 하나를 문단 하나로 센다(셀 안 문단 수와 무관).
++//! - 원고지(200자)는 표·글상자 안 글자를 빼고 머리말/꼬리말·각주/미주는 넣는다.
++
++use crate::document_core::DocumentCore;
++use crate::model::control::Control;
++use crate::model::paragraph::Paragraph;
++use crate::model::shape::ShapeObject;
++
++#[derive(Default)]
++struct Stats {
++    chars: usize,
++    chars_no_space: usize,
++    hanja: usize,
++    words: usize,
++    lines: usize,
++    paragraphs: usize,
++    manuscript_rows: usize,
++    tables: usize,
++    pictures: usize,
++    text_boxes: usize,
++}
++
++fn is_hanja(c: char) -> bool {
++    matches!(c as u32, 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x3134F)
++}
++
++impl Stats {
++    fn paragraphs(&mut self, list: &[Paragraph], in_box: bool, counted: bool, depth: usize) {
++        for para in list {
++            self.paragraph(para, in_box, counted, depth);
++        }
++    }
++
++    fn paragraph(&mut self, para: &Paragraph, in_box: bool, counted: bool, depth: usize) {
++        let text = para.text.as_str();
++        let n = text.chars().count();
++        self.chars += n;
++        self.chars_no_space += text.chars().filter(|c| !c.is_whitespace()).count();
++        self.hanja += text.chars().filter(|&c| is_hanja(c)).count();
++        self.words += text.split_whitespace().count();
++        self.lines += para.line_segs.len().max(1);
++        if counted {
++            self.paragraphs += 1;
++        }
++        if !in_box {
++            self.manuscript_rows += (n + 1).div_ceil(20);
++        }
++        if depth > 32 {
++            return;
++        }
++        for ctrl in &para.controls {
++            match ctrl {
++                Control::Table(table) => {
++                    self.tables += 1;
++                    self.paragraphs += table.cells.len();
++                    for cell in &table.cells {
++                        self.paragraphs(&cell.paragraphs, true, false, depth + 1);
++                    }
++                }
++                Control::Picture(_) => self.pictures += 1,
++                Control::Shape(shape) => self.shape(shape, depth),
++                Control::Header(h) => self.paragraphs(&h.paragraphs, in_box, counted, depth + 1),
++                Control::Footer(f) => self.paragraphs(&f.paragraphs, in_box, counted, depth + 1),
++                Control::Footnote(note) => self.paragraphs(&note.paragraphs, in_box, counted, depth + 1),
++                Control::Endnote(note) => self.paragraphs(&note.paragraphs, in_box, counted, depth + 1),
++                _ => {}
++            }
++        }
++    }
++
++    fn shape(&mut self, shape: &ShapeObject, depth: usize) {
++        match shape {
++            ShapeObject::Picture(_) => self.pictures += 1,
++            ShapeObject::Group(group) => {
++                for child in &group.children {
++                    self.shape(child, depth + 1);
++                }
++            }
++            _ => {
++                if let Some(text_box) = crate::document_core::helpers::get_textbox_from_shape(shape) {
++                    self.text_boxes += 1;
++                    self.paragraphs(&text_box.paragraphs, true, true, depth + 1);
++                }
++            }
++        }
++    }
++}
++
++impl DocumentCore {
++    pub fn document_statistics_native(&self) -> String {
++        let mut stats = Stats::default();
++        for section in &self.document.sections {
++            stats.paragraphs(&section.paragraphs, false, true, 0);
++        }
++        serde_json::json!({
++            "chars": stats.chars,
++            "charsNoSpace": stats.chars_no_space,
++            "hanja": stats.hanja,
++            "words": stats.words,
++            "lines": stats.lines,
++            "paragraphs": stats.paragraphs,
++            "pages": self.page_count(),
++            "manuscriptPages": stats.manuscript_rows.div_ceil(10),
++            "tables": stats.tables,
++            "pictures": stats.pictures,
++            "textBoxes": stats.text_boxes,
++        })
++        .to_string()
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use crate::document_core::DocumentCore;
++
++    fn stats(core: &DocumentCore) -> serde_json::Value {
++        serde_json::from_str(&core.document_statistics_native()).unwrap()
++    }
++
++    #[test]
++    fn counts_body_cells_and_manuscript() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "가나 漢字 ab\tc").unwrap();
++        let s = stats(&core);
++        assert_eq!(s["chars"], 10);
++        assert_eq!(s["charsNoSpace"], 7);
++        assert_eq!(s["hanja"], 2);
++        assert_eq!(s["words"], 4);
++        assert_eq!(s["paragraphs"], 1);
++        assert_eq!(s["manuscriptPages"], 1);
++        assert_eq!(s["tables"], 0);
++
++        let body_before = core.document.sections[0].paragraphs.len();
++        core.create_table_native(0, 0, 10, 2, 2).unwrap();
++        let (pi, ci) = core.document.sections[0].paragraphs.iter().enumerate().find_map(|(pi, p)| {
++            p.controls.iter().position(|c| matches!(c, crate::model::control::Control::Table(_))).map(|ci| (pi, ci))
++        }).unwrap();
++        core.insert_text_in_cell_native(0, pi, ci, 3, 0, 0, "셀 글자").unwrap();
++        let s = stats(&core);
++        let body = core.document.sections[0].paragraphs.len();
++        assert!(body >= body_before);
++        assert_eq!(s["tables"], 1);
++        assert_eq!(s["paragraphs"], body + 4, "셀 4개는 문단 4개");
++        assert_eq!(s["chars"], 10 + 4);
++        assert_eq!(s["words"], 4 + 2);
++        assert_eq!(s["manuscriptPages"], 1);
++    }
++
++    #[test]
++    fn manuscript_rows_follow_twenty_cells() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, &"가".repeat(199)).unwrap();
++        assert_eq!(stats(&core)["manuscriptPages"], 1);
++        core.insert_text_native(0, 0, 199, "나").unwrap();
++        assert_eq!(stats(&core)["manuscriptPages"], 2);
++    }
++}
++
++fn summary_json(fields: Vec<(&str, serde_json::Value)>) -> String {
++    serde_json::Value::Object(fields.into_iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.to_string(), v)).collect()).to_string()
++}
++
++pub(crate) const SUMMARY_KEYS: [(u32, &str, &str); 9] = [
++    (2, "title", "title"), (3, "subject", "subject"), (4, "author", "creator"), (5, "keywords", "keyword"),
++    (6, "comments", "description"), (8, "lastSavedBy", "lastsaveby"), (20, "date", "date"),
++    (12, "createdAt", "CreatedDate"), (13, "lastSavedAt", "ModifiedDate"),
++];
++
++pub(crate) fn u32_at(b: &[u8], at: usize) -> Option<u32> {
++    b.get(at..at + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]))
++}
++
++pub(crate) fn hwp_summary(stream: &[u8]) -> Vec<(u32, serde_json::Value)> {
++    let mut out = Vec::new();
++    let Some(section) = u32_at(stream, 44).map(|v| v as usize) else { return out };
++    let Some(count) = u32_at(stream, section + 4) else { return out };
++    for i in 0..count.min(256) as usize {
++        let (Some(id), Some(offset)) = (u32_at(stream, section + 8 + i * 8), u32_at(stream, section + 12 + i * 8)) else { break };
++        let at = section + offset as usize;
++        let value = match u32_at(stream, at) {
++            Some(0x1F) => u32_at(stream, at + 4).and_then(|n| {
++                let units: Vec<u16> = stream.get(at + 8..at + 8 + n as usize * 2)?
++                    .chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&u| u != 0).collect();
++                Some(serde_json::Value::from(String::from_utf16_lossy(&units).trim().to_string()))
++            }),
++            Some(0x40) => match (u32_at(stream, at + 4), u32_at(stream, at + 8)) {
++                (Some(lo), Some(hi)) if (hi as u64) << 32 | lo as u64 > 116_444_736_000_000_000 => {
++                    Some(serde_json::Value::from((((hi as u64) << 32 | lo as u64) / 10_000) as i64 - 11_644_473_600_000))
++                }
++                _ => None,
++            },
++            _ => None,
++        };
++        if let Some(v) = value.filter(|v| v.as_str() != Some("")) {
++            out.push((id, v));
++        }
++    }
++    out
++}
++
++pub(crate) fn xml_text(s: &str) -> String {
++    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&").trim().to_string()
++}
++
++fn hwpx_summary(hpf: &str) -> Vec<(String, String)> {
++    let mut out = Vec::new();
++    let Some(start) = hpf.find("<opf:metadata") else { return out };
++    let end = hpf[start..].find("</opf:metadata>").map_or(hpf.len(), |e| start + e);
++    let meta = &hpf[start..end];
++    if let Some(t) = meta.find("<opf:title>") {
++        if let Some(e) = meta[t..].find("</opf:title>") {
++            out.push(("title".to_string(), xml_text(&meta[t + 11..t + e])));
++        }
++    }
++    let mut rest = meta;
++    while let Some(i) = rest.find("<opf:meta ") {
++        rest = &rest[i..];
++        let Some(close) = rest.find('>') else { break };
++        let tag = &rest[..close];
++        let name = tag.split("name=\"").nth(1).and_then(|s| s.split('"').next()).unwrap_or("");
++        let body = if tag.ends_with('/') { "" } else { rest[close + 1..].split("</opf:meta>").next().unwrap_or("") };
++        out.push((name.to_string(), xml_text(body)));
++        rest = &rest[close..];
++    }
++    out
++}
++
++impl DocumentCore {
++    pub fn document_summary_native(&self) -> String {
++        let doc = &self.document;
++        if let Some(hpf) = doc.hwpx_aux_entry("Contents/content.hpf").and_then(|b| std::str::from_utf8(b).ok()) {
++            let meta = hwpx_summary(hpf);
++            return summary_json(SUMMARY_KEYS.iter().map(|(_, key, name)| {
++                let v = meta.iter().find(|(n, v)| n == name && !v.is_empty()).map(|(_, v)| serde_json::Value::from(v.clone()));
++                (*key, v.unwrap_or(serde_json::Value::Null))
++            }).collect());
++        }
++        let stream = doc.extra_streams.iter().find(|(name, _)| name.ends_with("HwpSummaryInformation")).map(|(_, b)| b.as_slice());
++        let props = stream.map(hwp_summary).unwrap_or_default();
++        summary_json(SUMMARY_KEYS.iter().map(|(id, key, _)| {
++            (*key, props.iter().find(|(p, _)| p == id).map(|(_, v)| v.clone()).unwrap_or(serde_json::Value::Null))
++        }).collect())
++    }
++}
++
++#[cfg(test)]
++mod summary_tests {
++    use super::{hwp_summary, hwpx_summary};
++
++    #[test]
++    fn hwpx_metadata_fields() {
++        let hpf = r#"<opf:package><opf:metadata><opf:title>보고 &amp; 계획</opf:title><opf:language>ko</opf:language><opf:meta name="creator" content="text">홍길동</opf:meta><opf:meta name="subject" content="text"/><opf:meta name="CreatedDate" content="text">2012-05-24T02:06:03Z</opf:meta></opf:metadata><opf:manifest/></opf:package>"#;
++        let m = hwpx_summary(hpf);
++        assert!(m.contains(&("title".into(), "보고 & 계획".into())));
++        assert!(m.contains(&("creator".into(), "홍길동".into())));
++        assert!(m.contains(&("subject".into(), "".into())));
++        assert!(m.contains(&("CreatedDate".into(), "2012-05-24T02:06:03Z".into())));
++    }
++
++    #[test]
++    fn hwp_property_set_strings_and_filetime() {
++        let mut b = vec![0u8; 48];
++        b[44..48].copy_from_slice(&48u32.to_le_bytes());
++        let mut sec = Vec::new();
++        let author: Vec<u8> = "작성자\0".encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
++        let s_off = 8 + 16;
++        let t_off = s_off + 8 + author.len() as u32 + 2;
++        sec.extend(0u32.to_le_bytes()); sec.extend(2u32.to_le_bytes());
++        sec.extend(4u32.to_le_bytes()); sec.extend((s_off as u32).to_le_bytes());
++        sec.extend(12u32.to_le_bytes()); sec.extend((t_off as u32).to_le_bytes());
++        sec.extend(0x1Fu32.to_le_bytes()); sec.extend(4u32.to_le_bytes()); sec.extend(&author); sec.extend([0, 0]);
++        let ft: u64 = (1_296_435_774_765u64 + 11_644_473_600_000) * 10_000;
++        sec.extend(0x40u32.to_le_bytes()); sec.extend(ft.to_le_bytes());
++        b.extend(sec);
++        let p = hwp_summary(&b);
++        assert_eq!(p[0], (4, serde_json::Value::from("작성자")));
++        assert_eq!(p[1], (12, serde_json::Value::from(1_296_435_774_765i64)));
++    }
++
++    #[test]
++    fn reads_summary_from_samples() {
++        use crate::document_core::DocumentCore;
++        let hwp = DocumentCore::from_bytes(include_bytes!("../../../samples/143E433F503322BD33.hwp")).unwrap();
++        let s: serde_json::Value = serde_json::from_str(&hwp.document_summary_native()).unwrap();
++        assert!(!s["author"].as_str().unwrap().is_empty());
++        let created = s["createdAt"].as_i64().unwrap();
++        assert!((1_293_840_000_000..1_325_376_000_000).contains(&created), "2011년 작성");
++        assert!(s["lastSavedAt"].as_i64().unwrap() > created);
++        let hwpx = DocumentCore::from_bytes(include_bytes!("../../../samples/2025 행정업무운영 편람(최종).hwpx")).unwrap();
++        let s: serde_json::Value = serde_json::from_str(&hwpx.document_summary_native()).unwrap();
++        assert!(!s["author"].as_str().unwrap().is_empty());
++        assert!(s["createdAt"].as_str().unwrap().starts_with("20"));
++    }
++}
+diff --git a/src/document_core/queries/mod.rs b/src/document_core/queries/mod.rs
+index dca3805e..36f96605 100644
+--- a/src/document_core/queries/mod.rs
++++ b/src/document_core/queries/mod.rs
+@@ -2,6 +2,8 @@ mod body_page_fields;
+ pub(crate) mod bookmark_query;
+ mod cursor_nav;
+ mod cursor_rect;
++/// [docwork] 파일-문서 정보의 문서 통계 — 읽기 전용.
++pub(crate) mod document_stats;
+ pub(crate) mod doc_tree_nav;
+ /// [#3828] `explain` 명령 전용 집계(각주/미주 개수) — 다른 조회가 채우지 못하는 구멍.
+ pub mod explain;
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index 76bc54e9..0aba4ed2 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -3144,6 +3144,27 @@ impl HwpDocument {
+         self.hidden_comment_at_native(sec as usize, para as usize, logical_offset as usize).map_err(|e| e.into())
+     }
+ 
++    #[wasm_bindgen(js_name = documentStatistics)]
++    pub fn document_statistics(&self) -> String {
++        self.document_statistics_native()
++    }
++
++    /// [docwork] 파일-문서 정보-글꼴 정보: 사용된 글꼴을 다른 글꼴로 바꾸기(모든 언어 목록).
++    #[wasm_bindgen(js_name = replaceFontFace)]
++    pub fn replace_font_face(&mut self, from: &str, to: &str) -> String {
++        self.replace_font_face_native(from, to)
++    }
++
++    #[wasm_bindgen(js_name = setDocumentSummary)]
++    pub fn set_document_summary(&mut self, json: &str) -> String {
++        self.set_document_summary_native(json)
++    }
++
++    #[wasm_bindgen(js_name = documentSummary)]
++    pub fn document_summary(&self) -> String {
++        self.document_summary_native()
++    }
++
+     /// [docwork] 날짜/시간 코드 넣기(글자 위치)·불러올 때 오늘 날짜로 바꾸기.
+     #[wasm_bindgen(js_name = insertDateCode)]
+     pub fn insert_date_code(&mut self, sec: u32, para: u32, text_offset: u32, y: i32, m: u32, d: u32) -> Result<String, JsValue> {

@@ -1,0 +1,140 @@
+diff --git a/src/document_core/commands/mail_merge.rs b/src/document_core/commands/mail_merge.rs
+new file mode 100644
+index 00000000..efb4086a
+--- /dev/null
++++ b/src/document_core/commands/mail_merge.rs
+@@ -0,0 +1,100 @@
++//! [docwork] 한글 2022 [도구-메일 머지](도움말 `tools/mail_merge/`): 서식 문서의 `{{필드}}`(번호 또는 이름)를
++//! 레코드마다 바꾸고 쪽을 나눠 이은 새 문서를 만든다. 서식 문서는 바꾸지 않는다.
++//! ponytail: 메일 머지 필드(`FieldType::MailMerge`)가 아닌 `{{…}}` 글자만 맞춘다, 출력은 화면(새 문서)만.
++
++use std::collections::BTreeMap;
++
++use crate::document_core::DocumentCore;
++use crate::error::HwpError;
++
++fn merge_err(msg: impl Into<String>) -> HwpError {
++    HwpError::RenderError(msg.into())
++}
++
++impl DocumentCore {
++    pub fn mail_merge_native(&self, records_json: &str) -> Result<Vec<u8>, HwpError> {
++        let records: Vec<BTreeMap<String, String>> =
++            serde_json::from_str(records_json).map_err(|e| merge_err(format!("메일 머지 자료를 읽지 못했습니다: {e}")))?;
++        if records.is_empty() {
++            return Err(merge_err("메일 머지 자료에 레코드가 없습니다"));
++        }
++        let template = self.export_hwpx_native()?;
++        let filled = |record: &BTreeMap<String, String>| -> Result<Vec<u8>, HwpError> {
++            let mut doc = DocumentCore::from_bytes(&template)?;
++            for (key, value) in record {
++                doc.replace_all_native(&format!("{{{{{key}}}}}"), value, true)?;
++            }
++            doc.export_hwpx_native()
++        };
++        let mut out = DocumentCore::from_bytes(&filled(&records[0])?)?;
++        for record in &records[1..] {
++            let sec = out.document.sections.len() - 1;
++            let para = out.document.sections[sec].paragraphs.len() - 1;
++            let p = &out.document.sections[sec].paragraphs[para];
++            let end = crate::document_core::helpers::text_to_logical_offset(p, p.text.chars().count());
++            let r: serde_json::Value = serde_json::from_str(&out.insert_page_break_native(sec, para, end)?)
++                .map_err(|e| merge_err(e.to_string()))?;
++            let (at_para, at_off) = (r["paraIdx"].as_u64().unwrap_or(para as u64 + 1) as usize, r["charOffset"].as_u64().unwrap_or(0) as usize);
++            let foreign = crate::parser::parse_document(&filled(record)?).map_err(HwpError::from)?;
++            out.paste_foreign_document_native(sec, at_para, at_off, foreign)?;
++        }
++        out.document.doc_info.raw_stream_dirty = true;
++        out.export_hwpx_native()
++    }
++
++    pub fn mail_merge_records_from_document(data: &[u8]) -> Result<String, HwpError> {
++        let doc = DocumentCore::from_bytes(data)?;
++        let mut lines: Vec<String> = doc.document.sections.iter().flat_map(|s| s.paragraphs.iter().map(|p| p.text.trim_end().to_string())).collect();
++        while lines.last().is_some_and(|l| l.is_empty()) {
++            lines.pop();
++        }
++        let n: usize = lines.first().and_then(|l| l.trim().parse().ok()).filter(|n| *n > 0)
++            .ok_or_else(|| merge_err("데이터 파일 첫 줄에 필드 수(숫자)가 없습니다"))?;
++        let records: Vec<BTreeMap<String, String>> = lines[1..]
++            .chunks(n)
++            .map(|chunk| chunk.iter().enumerate().map(|(i, v)| ((i + 1).to_string(), v.clone())).collect())
++            .collect();
++        serde_json::to_string(&records).map_err(|e| merge_err(e.to_string()))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use crate::document_core::DocumentCore;
++
++    fn bodies(bytes: &[u8]) -> Vec<String> {
++        let doc = DocumentCore::from_bytes(bytes).unwrap();
++        doc.document.sections.iter().flat_map(|s| s.paragraphs.iter().map(|p| p.text.clone())).collect()
++    }
++
++    #[test]
++    fn mail_merge_fills_records_with_page_breaks() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "{{이름}}님 {{2}} 안내 {{이름}}").unwrap();
++        let out = core
++            .mail_merge_native(r#"[{"이름":"홍길동","2":"회의"},{"이름":"김철수","2":"교육"}]"#)
++            .unwrap();
++        let texts: Vec<String> = bodies(&out).into_iter().filter(|t| !t.is_empty()).collect();
++        assert_eq!(texts, vec!["홍길동님 회의 안내 홍길동", "김철수님 교육 안내 김철수"]);
++        let back = DocumentCore::from_bytes(&out).unwrap();
++        assert!(back.page_count() >= 2, "레코드마다 쪽이 나뉘어야 한다");
++        assert_eq!(core.document.sections[0].paragraphs[0].text, "{{이름}}님 {{2}} 안내 {{이름}}");
++        assert!(core.mail_merge_native("[]").is_err());
++    }
++
++    #[test]
++    fn mail_merge_reads_hwp_data_file() {
++        let mut d = DocumentCore::new_empty();
++        d.create_blank_document_native().unwrap();
++        let lines = ["2", "홍길동", "회의", "김철수", "교육"];
++        d.insert_text_native(0, 0, 0, lines[0]).unwrap();
++        for (i, l) in lines[1..].iter().enumerate() {
++            let end = d.document.sections[0].paragraphs[i].text.chars().count();
++            d.split_paragraph_native(0, i, end, None).unwrap();
++            d.insert_text_native(0, i + 1, 0, l).unwrap();
++        }
++        let json = DocumentCore::mail_merge_records_from_document(&d.export_hwpx_native().unwrap()).unwrap();
++        assert_eq!(json, r#"[{"1":"홍길동","2":"회의"},{"1":"김철수","2":"교육"}]"#);
++    }
++}
+diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
+index 34270ae6..960f9bac 100644
+--- a/src/document_core/commands/mod.rs
++++ b/src/document_core/commands/mod.rs
+@@ -22,6 +22,7 @@ mod doc_summary;
+ mod drop_cap;
+ mod font_replace;
+ mod footnote_ops;
++mod mail_merge;
+ mod foreign_paste;
+ mod formatting;
+ mod formatting_runs;
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index af14b044..1745357e 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -6814,6 +6814,17 @@ impl HwpDocument {
+             .map_err(|e| e.into())
+     }
+ 
++    #[wasm_bindgen(js_name = mailMerge)]
++    pub fn mail_merge(&self, records_json: &str) -> Result<Vec<u8>, JsValue> {
++        self.core.mail_merge_native(records_json).map_err(|e| e.into())
++    }
++
++    /// [docwork] 메일 머지 한/글 데이터 파일(첫 줄 필드 수)을 레코드 JSON 으로.
++    #[wasm_bindgen(js_name = mailMergeRecordsFromDocument)]
++    pub fn mail_merge_records_from_document(&self, data: &[u8]) -> Result<String, JsValue> {
++        crate::document_core::DocumentCore::mail_merge_records_from_document(data).map_err(|e| e.into())
++    }
++
+     /// [docwork] 한글 2022 개인 정보 찾기 — `kinds` 는 `ssn,foreigner,phone,email,account,card,ip,birth`.
+     #[wasm_bindgen(js_name = findPersonalInfo)]
+     pub fn find_personal_info(&self, kinds: &str, custom: &str) -> Result<String, JsValue> {

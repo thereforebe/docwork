@@ -1,0 +1,13 @@
+diff --git a/rhwp-studio/src/command/commands/insert.ts b/rhwp-studio/src/command/commands/insert.ts
+index 2935fccc..f9316c45 100644
+--- a/rhwp-studio/src/command/commands/insert.ts
++++ b/rhwp-studio/src/command/commands/insert.ts
+@@ -156,7 +156,7 @@ function insertNote(
+         ? wasm.insertFootnote(pos.sectionIndex, pos.paragraphIndex, pos.charOffset)
+         : wasm.insertEndnote(pos.sectionIndex, pos.paragraphIndex, pos.charOffset);
+       if (!result.ok) throw new Error(`[insert:${kind}] 삽입 실패`);
+-      return pos;
++      return { ...pos, charOffset: pos.charOffset + 1 };
+     },
+   });
+   // 편집 모드 게이트로 라우터가 작업을 드롭했으면 result 가 없다.

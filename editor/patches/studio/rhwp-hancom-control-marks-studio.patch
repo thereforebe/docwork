@@ -1,0 +1,67 @@
+diff --git a/rhwp-studio/src/view/canvaskit-renderer.ts b/rhwp-studio/src/view/canvaskit-renderer.ts
+index 8ff53e251..da6bafc11 100644
+--- a/rhwp-studio/src/view/canvaskit-renderer.ts
++++ b/rhwp-studio/src/view/canvaskit-renderer.ts
+@@ -2245,7 +2245,7 @@ export class CanvasKitLayerRenderer {
+             // requirePreparedFontFamilies 앱에서 쪽 전체가 그려지지 않았다. 항상 준비된 기본 글꼴로 그린다.
+             fontFamily: this.defaultFontFamily ?? undefined,
+             fontSize: op.fontSize ?? 10,
+-            color: op.color ?? '#cc3333',
++            color: op.color ?? '#ff6f00', // [docwork] 한/글 2022 이름표 색(5.64)
+           },
+         });
+         return;
+@@ -4317,6 +4317,7 @@ export class CanvasKitLayerRenderer {
+       try {
+         paint = this.makeStrokePaint('#0066ff', 0.75);
+         for (const mark of op.marks) {
++          if ((mark.kind === 'space' || mark.kind === 'tab') && !this.currentShowControlCodes) continue;
+           const x = originX + mark.x;
+           const y = baselineY + mark.y;
+           const size = mark.fontSize;
+diff --git a/rhwp-studio/tests/canvaskit-control-marks.test.ts b/rhwp-studio/tests/canvaskit-control-marks.test.ts
+new file mode 100644
+index 000000000..0ee7109e7
+--- /dev/null
++++ b/rhwp-studio/tests/canvaskit-control-marks.test.ts
+@@ -0,0 +1,40 @@
++import test, { before, after } from 'node:test';
++import assert from 'node:assert/strict';
++import { fileURLToPath } from 'node:url';
++import { createServer, type ViteDevServer } from 'vite';
++
++let vite: ViteDevServer;
++let prototype: Record<string, any>;
++before(async () => {
++  vite = await createServer({ root: fileURLToPath(new URL('..', import.meta.url)),
++    appType: 'custom', logLevel: 'silent', server: { middlewareMode: true } });
++  prototype = (await vite.ssrLoadModule('/src/view/canvaskit-renderer.ts')).CanvasKitLayerRenderer.prototype;
++});
++after(async () => { await vite?.close(); });
++
++const op = { type: 'textControlMark', bbox: { x: 0, y: 0, width: 40, height: 10 }, baseline: 8, rotation: 0,
++  isVertical: false, marksComplete: true, marks: [
++    { kind: 'space', x: 0, y: 0, fontSize: 5 }, { kind: 'tab', x: 10, y: 0, fontSize: 5 },
++    { kind: 'paragraphEnd', x: 30, y: 0, fontSize: 5 }] };
++for (const [name, para, ctrl, lines] of [
++  ['문단 부호만 켜면 공백·탭 부호를 그리지 않는다', true, false, 4],
++  ['조판 부호를 켜면 공백·탭 부호도 그린다', false, true, 9],
++] as const) test(name, () => {
++  let drawn = 0;
++  const unsupported = new Set<string>();
++  const renderer = Object.create(prototype);
++  Object.assign(renderer, { unsupportedOps: unsupported, currentShowParagraphMarks: para, currentShowControlCodes: ctrl,
++    makeStrokePaint: () => ({ delete() {} }),
++    withHorizontalTextVisualOrigin: (_c: unknown, _b: unknown, _r: unknown, _k: unknown, draw: (x: number, y: number) => void) => draw(0, 0) });
++  renderer.renderTextControlMark({ drawLine() { drawn += 1; } }, op);
++  assert.deepEqual([...unsupported], []);
++  assert.equal(drawn, lines);
++});
++
++test('조판 부호 이름표 기본 색은 한/글 2022 주황이다', () => {
++  const runs: any[] = [];
++  const renderer = Object.create(prototype);
++  Object.assign(renderer, { defaultFontFamily: 'Noto Sans KR', renderTextRun: (_canvas: unknown, run: unknown) => runs.push(run) });
++  renderer.renderOp({}, { type: 'controlLabel', bbox: { x: 0, y: 0, width: 20, height: 10 }, label: '[표]' }, {});
++  assert.equal(runs[0].style.color, '#ff6f00');
++});

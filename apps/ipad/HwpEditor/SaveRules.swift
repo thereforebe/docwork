@@ -1,0 +1,34 @@
+// 저장 계약의 순수 규칙. EditorViewController가 쓰고 Checks/saverules/main.swift가 시험한다.
+import CryptoKit
+import Foundation
+
+enum SaveRules {
+    /// 사용자가 저장 선택기에서 실제로 저장한 파일 바이트의 식별. Studio가 저장 바이트를 만든 순간의 문서·수정 세대를 이것으로 찾는다.
+    /// SHA-256은 소문자 16진수(Studio의 `crypto.subtle` 결과와 같은 표기).
+    struct Fingerprint: Equatable {
+        let size: Int
+        let sha256: String
+    }
+
+    static func fingerprint(of data: Data) -> Fingerprint {
+        Fingerprint(size: data.count, sha256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
+    }
+
+    /// Studio의 저장 확인 응답(`{matched, clean, reason}`)으로 복구 기준(웹 화면이 죽으면 다시 여는 원본)을 저장한 파일로 바꿀지 정한다.
+    /// Studio가 그 바이트를 만든 순간의 문서와 맞다고(`matched`) 답했을 때만 바꾼다. 저장 뒤 변경이 있어도(`clean == false`) 저장한
+    /// 파일은 그 문서의 유효한 기준이고 그 뒤 편집은 자동 저장 복구본이 지킨다. 응답이 없거나 다른 문서·알 수 없는 저장이면 바꾸지 않는다
+    /// (저장 취소·실패는 애초에 응답을 받지 않는다).
+    static func adoptsAsRecoveryBaseline(reply: [String: Any]?) -> Bool {
+        reply?["matched"] as? Bool == true
+    }
+
+    /// 인쇄·PDF 공유 파일 이름(Studio 인쇄 화면 제목). 경로 구분·제어 문자는 '_'로 바꾸고, 비거나 점으로 시작하면 '문서'를 앞에 붙인다.
+    static func pdfFileName(title: String) -> String {
+        let bad = CharacterSet(charactersIn: "/\\:").union(.controlCharacters)
+        var name = String(String.UnicodeScalarView(title.unicodeScalars.map { bad.contains($0) ? "_" : $0 }))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.lowercased().hasSuffix(".pdf") { name.removeLast(4) }
+        if name.isEmpty || name.hasPrefix(".") { name = "문서" + name }
+        return String(name.prefix(120)) + ".pdf"
+    }
+}

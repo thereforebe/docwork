@@ -1,0 +1,318 @@
+diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
+index 4ddd81a1..0b206ba4 100644
+--- a/rhwp-studio/index.html
++++ b/rhwp-studio/index.html
+@@ -58,6 +58,7 @@
+           <div class="md-item" data-cmd="edit:cut"><span class="md-icon icon-cut"></span><span class="md-label" data-i18n="command.edit.cut.label">오려 두기</span><span class="md-shortcut">Ctrl+X</span></div>
+           <div class="md-item" data-cmd="edit:copy"><span class="md-icon icon-copy"></span><span class="md-label" data-i18n="command.edit.copy.label">복사하기</span><span class="md-shortcut">Ctrl+C</span></div>
+           <div class="md-item" data-cmd="edit:paste"><span class="md-icon icon-paste"></span><span class="md-label" data-i18n="command.edit.paste.label">붙이기</span><span class="md-shortcut">Ctrl+V</span></div>
++          <div class="md-item" data-cmd="edit:paste-special"><span class="md-icon icon-paste"></span><span class="md-label" data-i18n="command.edit.pasteSpecial.label">골라 붙이기</span><span class="md-shortcut">Ctrl+Alt+V</span></div>
+           <div class="md-item disabled" data-cmd="edit:format-copy"><span class="md-icon icon-format-copy"></span><span class="md-label" data-i18n="command.edit.formatCopy.label">모양 복사</span><span class="md-shortcut">Alt+C</span></div>
+           <div class="md-item disabled" data-cmd="edit:format-paste"><span class="md-icon icon-format-copy"></span><span class="md-label" data-i18n="command.edit.formatPaste.label">모양 붙여넣기</span></div>
+           <div class="md-sep"></div>
+diff --git a/rhwp-studio/src/command/commands/edit.ts b/rhwp-studio/src/command/commands/edit.ts
+index ddccb532..52b73e4e 100644
+--- a/rhwp-studio/src/command/commands/edit.ts
++++ b/rhwp-studio/src/command/commands/edit.ts
+@@ -68,6 +68,16 @@ export const editCommands: CommandDef[] = [
+       services.getInputHandler()?.performPaste();
+     },
+   },
++  {
++    id: 'edit:paste-special',
++    label: t('command.edit.pasteSpecial.label'),
++    icon: 'icon-paste',
++    shortcutLabel: 'Ctrl+Alt+V',
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode,
++    execute(services) {
++      services.getInputHandler()?.performPasteSpecial();
++    },
++  },
+   {
+     id: 'edit:format-copy',
+     label: t('command.edit.formatCopy.label'),
+diff --git a/rhwp-studio/src/command/dispatcher.ts b/rhwp-studio/src/command/dispatcher.ts
+index f3051e6f..9e19552f 100644
+--- a/rhwp-studio/src/command/dispatcher.ts
++++ b/rhwp-studio/src/command/dispatcher.ts
+@@ -5,6 +5,7 @@ import type { CommandResult, CommandServices, EditorContext } from './types';
+ const FORM_MODE_BLOCKED_IDS = new Set([
+   'edit:cut',
+   'edit:paste',
++  'edit:paste-special',
+   'edit:delete',
+   'field:edit',
+   'field:remove',
+diff --git a/rhwp-studio/src/command/hancom-shortcuts.ts b/rhwp-studio/src/command/hancom-shortcuts.ts
+index 443f7cce..601b0f87 100644
+--- a/rhwp-studio/src/command/hancom-shortcuts.ts
++++ b/rhwp-studio/src/command/hancom-shortcuts.ts
+@@ -8,6 +8,9 @@ export const hancomSingles: Record<string, HancomTarget> = {
+   'f2': cmd('edit:find'), 'C+h': cmd('edit:find-replace'),
+   'C+f10': cmd('insert:symbols'), 'A+insert': cmd('table:insert-row-col'),
+   'C+j': cmd('page:break'),
++  // [docwork] 한글 2022 편집 단축키(단축키 일람): 오려 두기 Shift+Delete, 복사하기 Ctrl+Insert, 붙이기 Shift+Insert.
++  'C+A+v': cmd('edit:paste-special'), 'S+delete': cmd('edit:cut'), 'C+insert': cmd('edit:copy'), 'S+insert': cmd('edit:paste'),
++  'A+S+arrowup': action('move-paragraph-up'), 'A+S+arrowdown': action('move-paragraph-down'),
+   'C+S+r': cmd('format:align-right'), 'C+S+c': cmd('format:align-center'), 'C+S+t': cmd('format:align-distribute'),
+   'C+S+w': cmd('format:line-spacing-increase'), 'C+S+q': cmd('format:line-spacing-decrease'),
+   'A+S+b': cmd('format:bold'), 'A+S+i': cmd('format:italic'), 'A+S+u': cmd('format:underline'),
+diff --git a/rhwp-studio/src/core/mutation-method-registry.ts b/rhwp-studio/src/core/mutation-method-registry.ts
+index 5346ee92..6ea36c70 100755
+--- a/rhwp-studio/src/core/mutation-method-registry.ts
++++ b/rhwp-studio/src/core/mutation-method-registry.ts
+@@ -44,7 +44,7 @@ export const MUTATING_METHODS: readonly string[] = [
+   'assignPictureImage', 'setPictureProperties',
+   'setHeaderFooterPictureProperties', 'setCellPicturePropertiesByPath',
+   'setCellShapePropertiesByPath', 'deletePictureControl', 'deleteCellPictureControlByPath',
+-  'deleteCellShapeControlByPath', 'deleteCellInlineControlByPath',
++  'deleteCellShapeControlByPath', 'deleteCellInlineControlByPath', 'moveParagraph',
+   'createShapeControl', 'setShapeProperties', 'deleteShapeControl', 'changeShapeZOrder',
+   'applyShapeZOrderPairs', // [#5769 후속] z 절대 대입 — SetZOrderCommand 의 undo/redo 경로
+   'groupShapes', 'ungroupShape', 'moveLineEndpoint', 'updateConnectorsInSection',
+diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
+index 660b1037..145ebe01 100644
+--- a/rhwp-studio/src/core/wasm-bridge.ts
++++ b/rhwp-studio/src/core/wasm-bridge.ts
+@@ -3032,6 +3032,12 @@ export class WasmBridge {
+   }
+ 
+   /** [docwork] 논리 오프셋 [from, to) 안의 글자처럼 취급 개체(컨트롤 순서). 옛 WASM이면 빈 목록. */
++  /** [docwork] 본문 문단을 위·아래 이웃과 바꾼다(한글 2022 Alt+Shift+↑/↓). */
++  moveParagraph(sec: number, para: number, up: boolean): { ok: boolean; paraIdx?: number; reason?: string } {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse((this.doc as any).moveParagraph(sec, para, up));
++  }
++
+   getInlineObjectsInRange(
+     sec: number, para: number, cellPath: unknown[], from: number, to: number,
+   ): { controlIndex: number; kind: 'image' | 'table' | 'shape' | 'equation'; charOffset: number }[] {
+diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
+index e644b78b..d2dde2ca 100755
+--- a/rhwp-studio/src/engine/input-handler-keyboard.ts
++++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
+@@ -27,6 +27,7 @@ import { inlineOfficeClipboardImages, liftImagesToBlockLevel, needsRtfImageInlin
+ import { sanitizeOfficeHtmlForCore } from './office-html-sanitize';
+ import { scrollByPageStep, type PageScrollDirection } from '@/view/page-scroll';
+ import { emitHeaderFooterModeChanged } from './header-footer-mode';
++import { showToast } from '@/ui/toast';
+ 
+ const RHWP_CLIPBOARD_MARKER_RE = /<!--\s*rhwp-studio-clipboard:([A-Za-z0-9._:-]+)\s*-->/;
+ const PAGINATION_BOUNDARY_KEYS = new Set([
+@@ -2103,7 +2104,8 @@ export function onPaste(this: any, e: ClipboardEvent): void {
+   const lines = (s: string) => s.replace(/\r\n?/g, '\n');
+   const hasMatchingIosWrittenText = this._isIOS && !!text && this._iosClipboardText !== null
+     && lines(text) === lines(this._iosClipboardText) && lines(text) === lines(internalClipboardText);
+-  const useInternalClipboard =
++  const plainOnly = (e as any).rhwpPlainText === true;
++  const useInternalClipboard = !plainOnly &&
+     this.wasm.hasInternalClipboard() &&
+     (!clipboardData || hasCurrentInternalMarker || hasMatchingInternalControlText || hasMatchingIosWrittenText);
+ 
+@@ -2634,6 +2636,23 @@ function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
+     alert(`${this.wasm.fileName}\n${this.wasm.pageCount}쪽`); return;
+   }
+   if (action === 'hanging-indent') { this.applyHangingIndentAtCursor(); return; }
++  // [docwork] 한글 2022 문단 이동(Alt+Shift+↑/↓). 본문 문단만, 캐럿은 문단과 함께 옮긴다.
++  if (action === 'move-paragraph-up' || action === 'move-paragraph-down') {
++    const p = c.getPosition();
++    const up = action.endsWith('up');
++    if (p.parentParaIndex !== undefined || c.isInHeaderFooter() || c.isInFootnote()
++      || c.isInPictureObjectSelection() || c.isInTableObjectSelection()) return;
++    if (up ? p.paragraphIndex === 0 : p.paragraphIndex + 1 >= this.wasm.getParagraphCount(p.sectionIndex)) return;
++    let refused = false;
++    c.clearSelection();
++    this.executeOperation({ kind: 'snapshot', operationType: 'moveParagraph', operation: (wasm: WasmBridge) => {
++      const r = wasm.moveParagraph(p.sectionIndex, p.paragraphIndex, up);
++      if (!r.ok) { refused = true; return p; }
++      return { ...p, paragraphIndex: r.paraIdx! };
++    }});
++    if (refused) showToast({ message: '구역의 첫 문단은 옮길 수 없습니다' });
++    return;
++  }
+   if (action.startsWith('delete-')) {
+     if (c.isInPictureObjectSelection() || c.isInTableObjectSelection() || c.isInCellSelectionMode()) return;
+     c.clearSelection();
+diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
+index 34a3ec11..2ce1027e 100644
+--- a/rhwp-studio/src/engine/input-handler.ts
++++ b/rhwp-studio/src/engine/input-handler.ts
+@@ -14,6 +14,7 @@ import { CaretRenderer } from './caret-renderer';
+ import { bindTouchSelection } from './touch-selection';
+ import { bindIosTrackpad, unpadInput, PAD_STYLE, type IosTrackpad } from './ios-trackpad';
+ import { lastHangulSyllable } from './ios-stale-syllable';
++import { PasteSpecialDialog, type PasteFormat } from '@/ui/paste-special-dialog';
+ import { resolveGlyphStartRect, isCompositionBoxRepresentable } from './line-start-affinity';
+ import { FieldMarkerRenderer } from './field-marker-renderer';
+ import { SelectionRenderer } from './selection-renderer';
+@@ -5843,7 +5844,53 @@ export class InputHandler {
+   performPaste(): boolean {
+     if (this.editMode === 'form') return false;
+     this.focusTextarea();
+-    return document.execCommand('paste');
++    if (document.execCommand('paste')) return true;
++    if (!navigator.clipboard?.read) return false;
++    navigator.clipboard.read().then(async (items) => {
++      const data = new DataTransfer();
++      for (const item of items) {
++        for (const type of item.types) {
++          const blob = await item.getType(type);
++          if (type.startsWith('text/')) data.setData(type, await blob.text());
++          else if (type.startsWith('image/')) data.items.add(new File([blob], 'clipboard.' + type.slice(6), { type }));
++        }
++      }
++      _keyboard.onPaste.call(this, { preventDefault() {}, clipboardData: data } as unknown as ClipboardEvent);
++    }).catch((err) => console.warn('[InputHandler] 클립보드 읽기 실패:', err));
++    return true;
++  }
++
++  /**
++   * [docwork] 골라 붙이기(한글 2022 편집-골라 붙이기, Ctrl+Alt+V). 클립보드를 비동기 API로 읽어 형식을 고르게 하고,
++   * 고른 형식만 붙이기 처리기에 넘긴다. '텍스트만'은 내부 클립보드(서식)도 쓰지 않는다.
++   */
++  performPasteSpecial(): void {
++    if (this.editMode === 'form' || !navigator.clipboard?.read) return;
++    navigator.clipboard.read().then(async (items) => {
++      let html = '', text = '';
++      let image: File | null = null;
++      for (const item of items) {
++        for (const type of item.types) {
++          const blob = await item.getType(type);
++          if (type === 'text/html') html = await blob.text();
++          else if (type === 'text/plain') text = await blob.text();
++          else if (type.startsWith('image/') && !image) image = new File([blob], 'clipboard.' + type.slice(6), { type });
++        }
++      }
++      const formats: PasteFormat[] = [];
++      if (html) formats.push({ id: 'html', label: 'HTML 형식(서식 유지)' });
++      if (text) formats.push({ id: 'text', label: '텍스트만' });
++      if (image) formats.push({ id: 'image', label: '그림' });
++      if (!formats.length) return;
++      new PasteSpecialDialog(formats, (id) => {
++        const data = new DataTransfer();
++        if (id === 'html') { data.setData('text/html', html); if (text) data.setData('text/plain', text); }
++        else if (id === 'text') data.setData('text/plain', text);
++        else data.items.add(image!);
++        this.focusTextarea();
++        _keyboard.onPaste.call(this, { preventDefault() {}, clipboardData: data, rhwpPlainText: id === 'text' } as unknown as ClipboardEvent);
++      }).show();
++    }).catch((err) => console.warn('[InputHandler] 클립보드 읽기 실패:', err));
+   }
+ 
+   /** 잘라내기 (커맨드 시스템용 — 컨텍스트 메뉴/도구 상자에서 호출) */
+diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
+index 9db5636b..2e6f962d 100644
+--- a/rhwp-studio/src/i18n/locales/en.ts
++++ b/rhwp-studio/src/i18n/locales/en.ts
+@@ -47,6 +47,7 @@ const catalog = {
+   "command.edit.goto.label": "Go To(G)",
+   "command.edit.goto.splitLabel": "Go To(G)",
+   "command.edit.paste.label": "Paste",
++  "command.edit.pasteSpecial.label": "Paste Special",
+   "command.edit.redo.label": "Redo",
+   "command.edit.selectAll.label": "Select All",
+   "command.edit.undo.label": "Undo",
+diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
+index 0f809409..5af33bd9 100644
+--- a/rhwp-studio/src/i18n/locales/ko.ts
++++ b/rhwp-studio/src/i18n/locales/ko.ts
+@@ -47,6 +47,7 @@ const catalog = {
+   "command.edit.goto.label": "찾아가기(G)",
+   "command.edit.goto.splitLabel": "찾아가기(G) ",
+   "command.edit.paste.label": "붙이기",
++  "command.edit.pasteSpecial.label": "골라 붙이기",
+   "command.edit.redo.label": "다시 실행",
+   "command.edit.selectAll.label": "모두 선택",
+   "command.edit.undo.label": "되돌리기",
+diff --git a/rhwp-studio/src/ui/paste-special-dialog.ts b/rhwp-studio/src/ui/paste-special-dialog.ts
+new file mode 100644
+index 00000000..fd2c61b1
+--- /dev/null
++++ b/rhwp-studio/src/ui/paste-special-dialog.ts
+@@ -0,0 +1,41 @@
++import { ModalDialog } from './dialog';
++
++export interface PasteFormat {
++  id: 'html' | 'text' | 'image';
++  label: string;
++}
++
++export class PasteSpecialDialog extends ModalDialog {
++  private chosen: PasteFormat['id'];
++
++  constructor(private formats: PasteFormat[], private onChoose: (id: PasteFormat['id']) => void) {
++    super('골라 붙이기', 320);
++    this.chosen = formats[0].id;
++  }
++
++  protected createBody(): HTMLElement {
++    const body = document.createElement('div');
++    const caption = document.createElement('div');
++    caption.textContent = '데이터 형식';
++    caption.style.marginBottom = '6px';
++    body.appendChild(caption);
++    for (const format of this.formats) {
++      const row = document.createElement('label');
++      row.style.display = 'block';
++      row.style.padding = '3px 0';
++      const input = document.createElement('input');
++      input.type = 'radio';
++      input.name = 'paste-special-format';
++      input.value = format.id;
++      input.checked = format.id === this.chosen;
++      input.addEventListener('change', () => { this.chosen = format.id; });
++      row.append(input, ` ${format.label}`);
++      body.appendChild(row);
++    }
++    return body;
++  }
++
++  protected onConfirm(): void {
++    this.onChoose(this.chosen);
++  }
++}
+diff --git a/rhwp-studio/tests/hancom-2022-edit-keys.test.ts b/rhwp-studio/tests/hancom-2022-edit-keys.test.ts
+new file mode 100644
+index 00000000..9f9a0a4b
+--- /dev/null
++++ b/rhwp-studio/tests/hancom-2022-edit-keys.test.ts
+@@ -0,0 +1,39 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { resolveHancomShortcut } from '../src/command/hancom-shortcuts.ts';
++
++const context = { inCell: false, cellBlock: false, object: false };
++const press = (key: string, mods: Partial<Record<'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey', boolean>> = {}) =>
++  resolveHancomShortcut({ key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key,
++    ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods }, null, context)?.target;
++
++test('편집: 오려 두기·복사하기·붙이기의 Insert·Delete 조합', () => {
++  assert.deepEqual(press('Delete', { shiftKey: true }), { command: 'edit:cut' });
++  assert.deepEqual(press('Insert', { ctrlKey: true }), { command: 'edit:copy' });
++  assert.deepEqual(press('Insert', { metaKey: true }), { command: 'edit:copy' });
++  assert.deepEqual(press('Insert', { shiftKey: true }), { command: 'edit:paste' });
++  assert.deepEqual(press('v', { ctrlKey: true, altKey: true }), { command: 'edit:paste-special' });
++  // 문단 이동(Alt+Shift+↑/↓). Alt+Shift+←/→는 단어 이동이다.
++  assert.deepEqual(press('ArrowUp', { altKey: true, shiftKey: true }), { action: 'move-paragraph-up' });
++  assert.deepEqual(press('ArrowDown', { altKey: true, shiftKey: true }), { action: 'move-paragraph-down' });
++});
++
++test('지우기: 단어·줄·줄 끝까지', () => {
++  assert.deepEqual(press('t', { ctrlKey: true }), { action: 'delete-word' });
++  assert.deepEqual(press('Delete', { ctrlKey: true }), { action: 'delete-word' });
++  assert.deepEqual(press('Backspace', { ctrlKey: true }), { action: 'delete-word-backward' });
++  assert.deepEqual(press('y', { ctrlKey: true }), { action: 'delete-line' });
++  assert.deepEqual(press('y', { altKey: true }), { action: 'delete-line-end' });
++});
++
++test('커서 이동: 단어·문단·화면·쪽·문서', () => {
++  assert.deepEqual(press('ArrowRight', { ctrlKey: true }), { action: 'word-forward' });
++  assert.deepEqual(press('ArrowLeft', { altKey: true, shiftKey: true }), { action: 'word-backward' });
++  assert.deepEqual(press('ArrowDown', { ctrlKey: true }), { action: 'paragraph-forward' });
++  assert.deepEqual(press('Home', { altKey: true }), { action: 'paragraph-start' });
++  assert.deepEqual(press('End', { altKey: true }), { action: 'paragraph-end' });
++  assert.deepEqual(press('Home', { ctrlKey: true }), { action: 'screen-start' });
++  assert.deepEqual(press('PageDown', { altKey: true }), { action: 'page-forward' });
++  assert.deepEqual(press('PageUp', { ctrlKey: true }), { action: 'document-start' });
++  assert.deepEqual(press('PageDown', { ctrlKey: true }), { action: 'document-end' });
++});

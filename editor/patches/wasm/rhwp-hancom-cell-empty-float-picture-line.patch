@@ -1,0 +1,122 @@
+diff --git a/src/renderer/height_measurer.rs b/src/renderer/height_measurer.rs
+index 603613e7..4796d281 100644
+--- a/src/renderer/height_measurer.rs
++++ b/src/renderer/height_measurer.rs
+@@ -4279,6 +4279,9 @@ let body_height=match nested_body_heights
+                             {
+                                 return Ok(spacing_before + extent + spacing_after);
+                             }
++                            if crate::renderer::w60_cell_last_empty_float_picture_para(p, is_last_para) {
++                                return Ok(spacing_before + spacing_after);
++                            }
+     Ok(if comp.lines.is_empty() {
+                                 // [#2169] NO_LS 순수 빈 문단 = em 줄박스 (한글 공식).
+                                 let h = if crate::renderer::para_has_no_stored_line_segs(p)
+@@ -5389,6 +5392,9 @@ let body_height=match nested_body_heights
+                             } else {
+                                 0.0
+                             };
++                            if crate::renderer::w60_cell_last_empty_float_picture_para(p, is_last_para) {
++                                return Ok(spacing_before + spacing_after);
++                            }
+     Ok(if comp.lines.is_empty() {
+                                 // [#2169] NO_LS 순수 빈 문단 = em 줄박스 (한글 공식).
+                                 let h = if crate::renderer::para_has_no_stored_line_segs(p)
+diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
+index 2a433028..fd33e525 100644
+--- a/src/renderer/layout/table_layout.rs
++++ b/src/renderer/layout/table_layout.rs
+@@ -6739,6 +6739,9 @@ impl LayoutEngine {
+         } else {
+             0.0
+         };
++        if crate::renderer::w60_cell_last_empty_float_picture_para(para, is_last_para) {
++            return spacing_before + spacing_after;
++        }
+         if lines.is_empty() {
+             // [#2169] NO_LS 순수 빈 문단 = em 줄박스 (한글 공식).
+             let h = if crate::renderer::para_has_no_stored_line_segs(para)
+@@ -30947,6 +30950,54 @@ mod row_cut_tests {
+         );
+     }
+ 
++    #[test]
++    fn empty_last_cell_paragraph_with_float_picture_adds_no_line_height() {
++        const PICTURE_HU: u32 = 8_000; // 106.7px, 글줄 하나(400HU)보다 훨씬 크다.
++        let mut para = empty_anchor_non_inline_picture_para(0);
++        para.line_segs.clear();
++        let Control::Picture(pic) = &mut para.controls[0] else {
++            panic!("그림 컨트롤 아님");
++        };
++        pic.common.vertical_offset = 0;
++        pic.common.height = PICTURE_HU;
++        let styles = ResolvedStyleSet::default();
++        let measurer = crate::renderer::height_measurer::HeightMeasurer::new(96.0);
++        let picture_plus_pad = |t: &Table| {
++            let pad = t.cells[0].effective_vertical_padding_hu(&t.padding);
++            crate::renderer::hwpunit_to_px(PICTURE_HU as i32 + pad, 96.0)
++        };
++
++        let mut span = cell(0, 0, vec![para.clone()]);
++        span.row_span = 2;
++        let mut t = table(vec![
++            span,
++            cell(0, 1, vec![Paragraph::default()]),
++            cell(1, 1, vec![Paragraph::default()]),
++        ]);
++        t.padding.top = 141;
++        t.padding.bottom = 141;
++        let rows: f64 = measurer.measure_table(&t, 0, 0, &styles).row_heights.iter().sum();
++        let expected = picture_plus_pad(&t);
++        assert!(
++            (rows - expected).abs() < 0.01,
++            "걸침 칸 행 높이 합 {rows} != 그림 높이 + 칸 안 여백 {expected}"
++        );
++
++        let comp = crate::renderer::composer::compose_paragraph_in_context(&para, &styles);
++        let line_h = LayoutEngine::new(96.0)
++            .calc_para_lines_height(&comp.lines, &para, false, false, 0, 1, None, &styles);
++        assert!(line_h.abs() < 0.01, "배치의 빈 줄 몫 {line_h} != 0");
++
++        let mut single = table(vec![cell(0, 0, vec![para])]);
++        single.padding = t.padding;
++        let row = measurer.measure_table(&single, 0, 0, &styles).row_heights[0];
++        let expected = picture_plus_pad(&single);
++        assert!(
++            (row - expected).abs() < 0.01,
++            "한 행 칸 높이 {row} != 그림 높이 + 칸 안 여백 {expected}"
++        );
++    }
++
+     fn composed_text(text: &str) -> ComposedParagraph {
+         ComposedParagraph {
+             lines: vec![ComposedLine {
+diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
+index 3d5bc819..dc81b057 100644
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -2060,6 +2060,24 @@ pub(crate) fn para_has_no_stored_line_segs(p: &crate::model::paragraph::Paragrap
+     p.line_segs.is_empty() || p.line_segs.iter().all(|s| s.tag & 0x8000_0000 != 0)
+ }
+ 
++pub(crate) fn w60_cell_last_empty_float_picture_para(
++    p: &crate::model::paragraph::Paragraph,
++    is_last_para: bool,
++) -> bool {
++    use crate::model::shape::{TextWrap, VertRelTo};
++    is_last_para
++        && para_has_no_stored_line_segs(p)
++        && p.text.is_empty()
++        && !p.controls.is_empty()
++        && p.controls.iter().all(|c| {
++            matches!(c, Control::Picture(pic)
++                if !pic.common.treat_as_char
++                    && pic.common.flow_with_text
++                    && pic.common.text_wrap == TextWrap::TopAndBottom
++                    && pic.common.vert_rel_to == VertRelTo::Para)
++        })
++}
++
+ /// [#8810] 저장 줄 없는 **글** 문단 — 저장 뒤 글을 고치고 줄 정보를 지운 문단이다.
+ ///
+ /// 같은 사다리의 뒤 저장 vpos 와 되감김은 이 문단의 저장 당시 높이로 정해졌으므로, 이

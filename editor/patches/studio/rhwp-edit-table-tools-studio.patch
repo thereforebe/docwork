@@ -1,0 +1,875 @@
+diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
+index 25630603..147bf1ae 100644
+--- a/rhwp-studio/index.html
++++ b/rhwp-studio/index.html
+@@ -357,6 +357,7 @@
+           <div class="md-item disabled" data-cmd="page:new-page-num"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.newPageNum.label">새 번호로 시작</span></div>
+           <div class="md-item disabled" data-cmd="page:hide-current"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.hideCurrent.label">현재 쪽만 감추기</span></div>
+           <div class="md-sep"></div>
++          <div class="md-item disabled" data-cmd="page:multicolumn-break"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.multicolumnBreak.label">다단 설정 나누기</span><span class="md-shortcut">Ctrl+Alt+Enter</span></div>
+           <div class="md-item disabled" data-cmd="page:section-break"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.sectionBreak.label">구역 나누기</span><span class="md-shortcut">Alt+Shift+Enter</span></div>
+           <div class="md-item" data-cmd="page:break"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.break.label">쪽 나누기</span><span class="md-shortcut">Ctrl+Enter</span></div>
+           <div class="md-item disabled" data-cmd="page:column-break"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.columnBreak.label">단 나누기</span><span class="md-shortcut">Ctrl+Shift+Enter</span></div>
+@@ -401,11 +402,15 @@
+           <div class="md-item disabled" data-cmd="table:cell-width-equal"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.cellWidthEqual.label">셀 너비를 같게</span><span class="md-shortcut">W</span></div>
+           <div class="md-item disabled" data-cmd="table:transpose-copy"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.transposeCopy.label">행/열 바꿈 복사</span></div>
+           <div class="md-item disabled" data-cmd="table:transpose-paste"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.transposePaste.label">행/열 바꿈 붙여넣기</span></div>
++          <div class="md-item disabled" data-cmd="table:flip"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.flip.label">표 뒤집기</span></div>
+           <div class="md-sep"></div>
+           <div class="md-item disabled" data-cmd="table:block-formula"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.blockFormula.label">블록 계산식</span></div>
+           <div class="md-item disabled" data-cmd="table:block-sum"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.blockSum.label">블록 합계</span><span class="md-shortcut">Ctrl+Shift+S</span></div>
+           <div class="md-item disabled" data-cmd="table:block-avg"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.blockAvg.label">블록 평균</span><span class="md-shortcut">Ctrl+Shift+A</span></div>
+           <div class="md-item disabled" data-cmd="table:block-product"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.blockProduct.label">블록 곱</span><span class="md-shortcut">Ctrl+Shift+P</span></div>
++          <div class="md-item disabled" data-cmd="table:autofill"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.autofill.label">표 자동 채우기</span><span class="md-shortcut">A</span></div>
++          <div class="md-item disabled" data-cmd="table:text-to-table"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.textToTable.label">문자열을 표로</span></div>
++          <div class="md-item disabled" data-cmd="table:table-to-text"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.tableToText.label">표를 문자열로</span></div>
+           <div class="md-item disabled" data-cmd="table:easy-sum-h"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.easySumH.label">가로 합계</span><span class="md-shortcut">Ctrl+Shift+H</span></div>
+           <div class="md-item disabled" data-cmd="table:easy-sum-v"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.easySumV.label">세로 합계</span><span class="md-shortcut">Ctrl+Shift+V</span></div>
+           <div class="md-item disabled" data-cmd="table:easy-avg-h"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.easyAvgH.label">가로 평균</span><span class="md-shortcut">Ctrl+Shift+J</span></div>
+diff --git a/rhwp-studio/src/command/commands/page.ts b/rhwp-studio/src/command/commands/page.ts
+index 9f9918db..d51c5c1e 100644
+--- a/rhwp-studio/src/command/commands/page.ts
++++ b/rhwp-studio/src/command/commands/page.ts
+@@ -10,6 +10,7 @@ import { InsertFieldInHeaderFooterCommand } from '@/engine/command';
+ import { emitHeaderFooterModeChanged } from '@/engine/header-footer-mode';
+ 
+ import { t } from '../../i18n/index.ts';
++const bodyParaOf = (pos: { paragraphIndex: number; parentParaIndex?: number }) => pos.parentParaIndex ?? pos.paragraphIndex;
+ function stub(id: string, label: string, icon?: string, shortcut?: string): CommandDef {
+   return {
+     id,
+@@ -468,6 +469,31 @@ export const pageCommands: CommandDef[] = [
+       applyHfTemplate(services, isHeader, applyTo, templateId);
+     },
+   },
++  {
++    id: 'page:multicolumn-break',
++    label: t('command.page.multicolumnBreak.label'),
++    shortcutLabel: 'Ctrl+Alt+Enter',
++    canExecute: (ctx) => ctx.hasDocument && !ctx.inTable,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (!ih) return;
++      const pos = ih.getCursorPosition();
++      if (pos.parentParaIndex !== undefined) return;
++      try {
++        ih.executeOperation({
++          kind: 'snapshot',
++          operationType: 'multicolumnBreak',
++          operation: (wasm) => {
++            const result = JSON.parse(wasm.insertMulticolumnBreak(pos.sectionIndex, pos.paragraphIndex, pos.charOffset));
++            return result.ok ? { sectionIndex: pos.sectionIndex, paragraphIndex: result.paraIdx, charOffset: 0 } : pos;
++          },
++          meta: { actionId: 'page:multicolumn-break', domain: 'page', refresh: 'full', dirtyScope: 'document' },
++        });
++      } catch (err) {
++        console.warn('[page:multicolumn-break] 다단 설정 나누기 실패:', err);
++      }
++    },
++  },
+   // [docwork] 한글 2022 구역 나누기(Alt+Shift+Enter): 본문 커서에서 새 구역·새 쪽을 시작한다.
+   {
+     id: 'page:section-break',
+@@ -602,13 +628,14 @@ export const pageCommands: CommandDef[] = [
+       const ih = services.getInputHandler();
+       if (!ih) return;
+       const pos = ih.getPosition();
++      const zonePara = bodyParaOf(ih.getCursorPosition());
+       try {
+         // 일반 다단(0), 같은 너비(1), 간격 8mm=2268HU. snapshot 으로 라우팅해 undo 가능.
+         ih.executeOperation({
+           kind: 'snapshot',
+           operationType: 'setColumnDef',
+           operation: (wasm) => {
+-            wasm.setColumnDef(pos.sectionIndex, def.cols, 0, 1, 2268);
++            wasm.setColumnDefAt(pos.sectionIndex, zonePara, def.cols, 0, 1, 2268);
+             return pos;
+           },
+           meta: { actionId: def.id, domain: 'page', refresh: 'full', dirtyScope: 'document' },
+@@ -626,12 +653,13 @@ export const pageCommands: CommandDef[] = [
+       const ih = services.getInputHandler();
+       if (!ih) return;
+       const pos = ih.getPosition();
++      const zonePara = bodyParaOf(ih.getCursorPosition());
+       try {
+         ih.executeOperation({
+           kind: 'snapshot',
+           operationType: 'setColumnDef',
+           operation: (wasm) => {
+-            wasm.setColumnDef(pos.sectionIndex, 2, 0, 0, 2268);
++            wasm.setColumnDefAt(pos.sectionIndex, zonePara, 2, 0, 0, 2268);
+             return pos;
+           },
+           meta: { actionId: 'page:col-left', domain: 'page', refresh: 'full', dirtyScope: 'document' },
+@@ -647,12 +675,13 @@ export const pageCommands: CommandDef[] = [
+       const ih = services.getInputHandler();
+       if (!ih) return;
+       const pos = ih.getPosition();
++      const zonePara = bodyParaOf(ih.getCursorPosition());
+       try {
+         ih.executeOperation({
+           kind: 'snapshot',
+           operationType: 'setColumnDef',
+           operation: (wasm) => {
+-            wasm.setColumnDef(pos.sectionIndex, 2, 0, 0, 2268);
++            wasm.setColumnDefAt(pos.sectionIndex, zonePara, 2, 0, 0, 2268);
+             return pos;
+           },
+           meta: { actionId: 'page:col-right', domain: 'page', refresh: 'full', dirtyScope: 'document' },
+@@ -670,7 +699,7 @@ export const pageCommands: CommandDef[] = [
+       const ih = services.getInputHandler();
+       if (!ih) return;
+       const pos = ih.getPosition();
+-      const dlg = new ColumnSettingsDialog(services.wasm, services.eventBus, pos.sectionIndex, services);
++      const dlg = new ColumnSettingsDialog(services.wasm, services.eventBus, pos.sectionIndex, services, bodyParaOf(ih.getCursorPosition()));
+       dlg.show();
+     },
+   },
+diff --git a/rhwp-studio/src/command/commands/table.ts b/rhwp-studio/src/command/commands/table.ts
+index 3a3f7763..09eeaf62 100644
+--- a/rhwp-studio/src/command/commands/table.ts
++++ b/rhwp-studio/src/command/commands/table.ts
+@@ -1,10 +1,13 @@
+ import type { CommandDef, CommandServices, EditorContext } from '../types';
++import { TableTextDialog } from '@/ui/table-text-dialog';
++import { showToast } from '@/ui/toast';
+ import { TableCellPropsDialog } from '@/ui/table-cell-props-dialog';
+ import { TableCreateDialog } from '@/ui/table-create-dialog';
+ import type { TableCreateOptions } from '@/ui/table-create-dialog';
+ import { CellSplitDialog } from '@/ui/cell-split-dialog';
+ import { CellBorderBgDialog } from '@/ui/cell-border-bg-dialog';
+ import { FormulaDialog } from '@/ui/formula-dialog';
++import { CharConvertDialog } from '@/ui/char-convert-dialog';
+ import {
+   planBlockCalculation,
+   preflightBlockCalculationJobs,
+@@ -439,6 +442,7 @@ export const tableCommands: CommandDef[] = [
+       dialog.show();
+     },
+   },
++  {
+   {
+     id: 'table:border-each',
+     opensDialog: true,
+@@ -936,6 +940,38 @@ export const tableCommands: CommandDef[] = [
+         });
+       }, '표 붙이기');
+     },
++  },
++    // [docwork] 한글 2022 표-표 뒤집기(T, 도움말 `table/table(transform).htm`): 표를 고르거나 표 안 커서. 본문 표만.
++    // ponytail: 크기 고정·개체 보호 표 거절, 셀 테두리 방향 뒤집기, 표 안 표는 없음.
++    id: 'table:flip',
++    opensDialog: true,
++    label: t('command.table.flip.label'),
++    canExecute: (ctx) => ctx.inTable || ctx.inTableObjectSelection,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (!ih) return;
++      const ref = ih.getSelectedTableRef();
++      const pos = ih.getCursorPosition();
++      const target = ref ? { sec: ref.sec, ppi: ref.ppi, ci: ref.ci, nested: (ref.cellPath?.length ?? 0) > 1 }
++        : pos.parentParaIndex !== undefined && pos.controlIndex !== undefined
++          ? { sec: pos.sectionIndex, ppi: pos.parentParaIndex, ci: pos.controlIndex, nested: ((pos as any).cellPath?.length ?? 0) > 1 }
++          : null;
++      const cursor = (ih as any).cursor;
++      const outside = cursor?.isInHeaderFooter?.() || cursor?.isInFootnote?.() || cursor?.isInTextBox?.();
++      if (!target || target.nested || outside) { showToast({ message: '본문의 표를 고르거나 표 안에 커서를 두세요' }); return; }
++      new CharConvertDialog(t('command.table.flip.label'), [['0', '대칭: 줄 기준 뒤집기'], ['1', '대칭: 칸 기준 뒤집기'],
++        ['2', '대칭: 줄/칸 뒤집기'], ['3', '회전: 반시계 방향 90도'], ['4', '회전: 180도'], ['5', '회전: 시계 방향 90도']], (kind, checked) => {
++        safeTableOp(() => ih.executeOperation({
++          kind: 'snapshot',
++          operationType: 'flipTable',
++          operation: (wasm) => {
++            wasm.flipTable(target.sec, target.ppi, target.ci, Number(kind), checked.has('padding'));
++            return { sectionIndex: target.sec, paragraphIndex: 0, charOffset: 0,
++              parentParaIndex: target.ppi, controlIndex: target.ci, cellIndex: 0, cellParaIndex: 0 };
++          },
++        }), '표 뒤집기');
++      }, [['padding', '여백 뒤집기']]).show();
++    },
+   },
+   {
+     id: 'table:delete',
+@@ -968,6 +1004,35 @@ export const tableCommands: CommandDef[] = [
+       }), '표 지우기');
+     },
+   },
++  {
++    id: 'table:text-to-table',
++    opensDialog: true,
++    label: t('command.table.textToTable.label'),
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode && ctx.hasSelection && !ctx.inTable,
++    execute(services) {
++      const ih = services.getInputHandler() as any;
++      if (!ih) return;
++      new TableTextDialog(true, (mode, custom, keep) => {
++        const r = ih.textToTable(mode, custom, keep);
++        if (r !== true) showToast({ message: r });
++      }).show();
++    },
++  },
++  {
++    id: 'table:table-to-text',
++    opensDialog: true,
++    label: t('command.table.tableToText.label'),
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode && (ctx.inTable || ctx.inTableObjectSelection),
++    execute(services) {
++      const ih = services.getInputHandler() as any;
++      if (!ih) return;
++      new TableTextDialog(false, (mode, custom) => {
++        const sep = ({ tab: '\t', comma: ',', space: ' ' } as Record<string, string>)[mode] ?? custom;
++        const r = ih.tableToText(sep);
++        if (r !== true) showToast({ message: r });
++      }).show();
++    },
++  },
+   {
+     id: 'table:caption-toggle',
+     label: t('command.table.captionToggle.registryLabel'),
+@@ -1043,6 +1108,13 @@ export const tableCommands: CommandDef[] = [
+   blockCalcCommand('table:block-sum', t('command.table.blockSum.label'), 'SUM', 'Ctrl+Shift+S'),
+   blockCalcCommand('table:block-avg', t('command.table.blockAvg.label'), 'AVERAGE', 'Ctrl+Shift+A'),
+   blockCalcCommand('table:block-product', t('command.table.blockProduct.label'), 'PRODUCT', 'Ctrl+Shift+P'),
++  {
++    id: 'table:autofill',
++    label: t('command.table.autofill.label'),
++    shortcutLabel: 'A',
++    canExecute: (ctx) => ctx.inCellSelectionMode,
++    execute(services) { (services.getInputHandler() as any)?.autofillSelectedCellBlock(); },
++  },
+   easyCalcCommand('table:easy-sum-h', t('command.table.easySumH.label'), '=SUM(LEFT)', 'Ctrl+Shift+H'),
+   easyCalcCommand('table:easy-sum-v', t('command.table.easySumV.label'), '=SUM(ABOVE)', 'Ctrl+Shift+V'),
+   easyCalcCommand('table:easy-avg-h', t('command.table.easyAvgH.label'), '=AVG(LEFT)', 'Ctrl+Shift+J'),
+diff --git a/rhwp-studio/src/command/hancom-shortcuts.ts b/rhwp-studio/src/command/hancom-shortcuts.ts
+index 2b25124b..a35cc268 100644
+--- a/rhwp-studio/src/command/hancom-shortcuts.ts
++++ b/rhwp-studio/src/command/hancom-shortcuts.ts
+@@ -97,10 +97,15 @@ export function resolveHancomShortcut(
+     const command = ({ l: 'table:border-each', c: 'table:border-each', b: 'table:border-one', f: 'table:border-one',
+       h: 'table:cell-height-equal', w: 'table:cell-width-equal', m: 'table:cell-merge', s: 'table:cell-split' } as Record<string, string>)[key];
+     if (command) return { target: cmd(command) };
++    const cellAction = ({ a: 'table-autofill', f7: 'cell-block-col', f8: 'cell-block-row' } as Record<string, string>)[key];
++    if (cellAction) return { target: action(cellAction) };
+   }
++  if ((context.inCell || context.cellBlock) && stroke === 'S+escape') return { target: action('exit-table') };
++  if (context.inCell && !context.cellBlock && stroke === 'S+f5') return { target: action('cell-block-extend') };
+   // [docwork] 개체 선택 상태 P(개체 속성), 표 선택 상태 F5(첫째 셀 선택).
+   if (context.object && !control && !e.altKey && !e.shiftKey && key === 'p') return { target: cmd('format:object-properties') };
+   if (context.tableObject && stroke === 'f5') return { target: action('table-first-cell') };
++  if (context.tableObject && stroke === 't') return { target: cmd('table:flip') };
+   // [docwork] 개체 선택 상태: Tab/Shift+Tab 다음/이전 개체, L 선(표는 테두리)·C 채우기(표는 배경) 탭으로 개체 속성.
+   if (context.object && stroke === 'tab') return { target: action('object-next') };
+   if (context.object && stroke === 'S+tab') return { target: action('object-prev') };
+diff --git a/rhwp-studio/src/core/mutation-method-registry.ts b/rhwp-studio/src/core/mutation-method-registry.ts
+index 6ea36c70..c185b635 100755
+--- a/rhwp-studio/src/core/mutation-method-registry.ts
++++ b/rhwp-studio/src/core/mutation-method-registry.ts
+@@ -37,7 +37,7 @@ export const MUTATING_METHODS: readonly string[] = [
+   'resizeTableCellsByPath', // [#7189] 중첩 표 셀 크기 조절 — 평면 resizeTableCells 의 경로 변형
+   'moveTableOffset', 'setTableProperties', 'setCellProperties', 'setCellZoneProperties',
+   'applyCellBorderFillIds', 'removeBorderFillTails',
+-  'pasteTableCellsTransposed', 'transposeTableCellsInPlace', 'pasteTableCellsTransposedAsTable',
++  'pasteTableCellsTransposed', 'transposeTableCellsInPlace', 'flipTable', 'pasteTableCellsTransposedAsTable',
+   'evaluateTableFormula',
+   // 그림/도형/수식 개체
+   'insertPicture', 'insertPictureInCell', 'relocateFloatingPicture',
+diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
+index b62da9b5..00c61576 100644
+--- a/rhwp-studio/src/core/wasm-bridge.ts
++++ b/rhwp-studio/src/core/wasm-bridge.ts
+@@ -3033,12 +3033,32 @@ export class WasmBridge {
+ 
+   /** [docwork] 논리 오프셋 [from, to) 안의 글자처럼 취급 개체(컨트롤 순서). 옛 WASM이면 빈 목록. */
+   /** [docwork] 본문 문단을 위·아래 이웃과 바꾼다(한글 2022 Alt+Shift+↑/↓). */
++  /** [docwork] 한글 2022 표 뒤집기. kind: 0 줄 기준, 1 칸 기준, 2 줄/칸, 3 반시계 90도, 4 180도, 5 시계 90도. */
++  flipTable(sec: number, para: number, ci: number, kind: number, swapPadding: boolean): { ok: boolean } {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse((this.doc as any).flipTable(sec, para, ci, kind, swapPadding));
++  }
++
++  /** [docwork] 차례 만들기(asField: 필드로 넣기, 아니면 문자열로 넣기, 글자 위치). 모을 항목이 없으면 throw. end = 넣은 차례 뒤 커서. */
+   /** [docwork] 정렬: 셀(cellPathJson) 문단 first.. 을 order 순서로 바꾼다. */
+   reorderCellParagraphs(sec: number, ppi: number, cellPathJson: string, first: number, order: number[]): string {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+     return (this.doc as any).reorderCellParagraphs(sec, ppi, cellPathJson, first, JSON.stringify(order));
+   }
+ 
++  insertMulticolumnBreak(sec: number, para: number, charOffset: number): string {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return (this.doc as any).insertMulticolumnBreak(sec, para, charOffset);
++  }
++
++  /** [docwork] 문단이 속한 다단 구간의 단 정의. */
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse((this.doc as any).getColumnDefAt(sec, para));
++  }
++
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++  }
++
+   splitSection(sec: number, para: number, charOffset: number): string {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+     return (this.doc as any).splitSection(sec, para, charOffset);
+diff --git a/rhwp-studio/src/engine/cursor.ts b/rhwp-studio/src/engine/cursor.ts
+index f7079648..447bc2fa 100644
+--- a/rhwp-studio/src/engine/cursor.ts
++++ b/rhwp-studio/src/engine/cursor.ts
+@@ -1859,6 +1859,20 @@ export class CursorState {
+     this._cellSelectionPhase = 1;
+   }
+ 
++  selectWholeCellLines(axis: 'col' | 'row'): void {
++    const range = this.getSelectedCellRange();
++    if (!range || !this.cellTableCtx) return;
++    const { rowCount, colCount } = this.cellTableCtx;
++    this.cellAnchor = axis === 'col' ? { row: 0, col: range.startCol } : { row: range.startRow, col: 0 };
++    this.cellFocus = axis === 'col' ? { row: rowCount - 1, col: range.endCol } : { row: range.endRow, col: colCount - 1 };
++    this.excludedCells.clear();
++    this._cellSelectionPhase = 2;
++  }
++
++  exitTableForward(): void {
++    if (this.isInCell() && !this.isInTextBox()) this.exitTable(1);
++  }
++
+   /** 셀 선택 anchor를 유지하고 focus만 갱신한다. */
+   setCellSelectionFocus(row: number, col: number): void {
+     if (!this._cellSelectionMode || !this.cellTableCtx) return;
+diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
+index a8f287d1..ca36962e 100755
+--- a/rhwp-studio/src/engine/input-handler-keyboard.ts
++++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
+@@ -2675,6 +2675,10 @@ function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
+     return;
+   }
+   if (action === 'date-format') { new DateFormatDialog().show(); return; }
++  if (action === 'table-autofill') { this.autofillSelectedCellBlock(); this.updateCellSelection(); return; }
++  if (action === 'cell-block-col' || action === 'cell-block-row') {
++    c.selectWholeCellLines(action === 'cell-block-col' ? 'col' : 'row'); this.updateCellSelection(); return;
++  }
+   if (action === 'table-first-cell') {
+     const ref = c.getSelectedTableRef();
+     if (!ref || (ref.cellPath?.length ?? 0) > 1) return;
+@@ -2685,6 +2689,15 @@ function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
+     if (c.enterCellSelectionMode()) { this.caret.hide(); this.selectionRenderer.clear(); this.updateCellSelection(); }
+     return;
+   }
++  if (action === 'cell-block-extend') {
++    if (!c.enterCellSelectionMode()) return;
++    c.advanceCellSelectionPhase();
++    this.caret.hide(); this.selectionRenderer.clear(); this.updateCellSelection(); return;
++  }
++  if (action === 'exit-table') {
++    if (c.isInCellSelectionMode()) { c.exitCellSelectionMode(); this.cellSelectionRenderer?.clear(); }
++    c.clearSelection(); c.exitTableForward(); this.updateCaret(); return;
++  }
+   // [docwork] 한글 2022 문단 번호 새 번호로 시작(Alt+Shift+Insert): 본문 현재 문단의 번호를 1부터 다시 매긴다.
+   if (action === 'numbering-restart') {
+     const p = c.getPosition();
+diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
+index 2a44288d..94a7fb79 100644
+--- a/rhwp-studio/src/engine/input-handler.ts
++++ b/rhwp-studio/src/engine/input-handler.ts
+@@ -14,6 +14,8 @@ import { CaretRenderer } from './caret-renderer';
+ import { bindTouchSelection } from './touch-selection';
+ import { bindIosTrackpad, unpadInput, PAD_STYLE, type IosTrackpad } from './ios-trackpad';
+ import { lastHangulSyllable } from './ios-stale-syllable';
++import { planTableAutofill } from './table-autofill';
++import { gridToLines, textToGrid, type SplitMode } from './table-text';
+ import { PasteSpecialDialog, type PasteFormat } from '@/ui/paste-special-dialog';
+ import { resolveGlyphStartRect, isCompositionBoxRepresentable } from './line-start-affinity';
+ import { FieldMarkerRenderer } from './field-marker-renderer';
+@@ -2631,6 +2633,127 @@ export class InputHandler {
+     return true;
+   }
+ 
++  /**
++   * [docwork] 한글 2022 표 자동 채우기(셀 블록 A): 블록 글자의 규칙으로 나머지 셀을 채운다.
++   * 바깥 표의 연속된 직사각형 블록만(합친 셀·제외 셀·중첩 표는 한컴처럼 실행하지 않음).
++   */
++  autofillSelectedCellBlock(): boolean {
++    const block = this.getSelectedCellBlock();
++    const range = this.cursor.getSelectedCellRange();
++    if (!block || !range || block.cellPath || this.cursor.getExcludedCells().size) return false;
++    const rows = range.endRow - range.startRow + 1, cols = range.endCol - range.startCol + 1;
++    const index: number[][] = Array.from({ length: rows }, () => Array<number>(cols).fill(-1));
++    for (const cellIdx of block.cellIndices) {
++      const info = this.wasm.getCellInfo(block.sec, block.ppi, block.ci, cellIdx);
++      if (info.rowSpan !== 1 || info.colSpan !== 1) return false;
++      index[info.row - range.startRow][info.col - range.startCol] = cellIdx;
++    }
++    if (index.flat().includes(-1)) return false;
++    const textOf = (cellIdx: number) => {
++      const len = this.wasm.getCellParagraphLength(block.sec, block.ppi, block.ci, cellIdx, 0);
++      return len > 0 ? this.wasm.getTextInCell(block.sec, block.ppi, block.ci, cellIdx, 0, 0, len) : '';
++    };
++    const before = index.map((row) => row.map(textOf));
++    const after = planTableAutofill(before);
++    if (!after) return false;
++    const selection = this.cursor.captureCellSelection();
++    const cursorBefore = this.cursor.getPosition();
++    this.executeOperation({
++      kind: 'snapshot',
++      operationType: 'tableAutofill',
++      operation: (wasm) => {
++        let changed = false;
++        index.forEach((row, r) => row.forEach((cellIdx, c) => {
++          if (after[r][c] === before[r][c]) return;
++          const paraCount = wasm.getCellParagraphCount(block.sec, block.ppi, block.ci, cellIdx);
++          const lastPara = Math.max(0, paraCount - 1);
++          const lastLen = wasm.getCellParagraphLength(block.sec, block.ppi, block.ci, cellIdx, lastPara);
++          if (paraCount > 1 || lastLen > 0) wasm.deleteRangeInCell(block.sec, block.ppi, block.ci, cellIdx, 0, 0, lastPara, lastLen);
++          wasm.insertTextInCell(block.sec, block.ppi, block.ci, cellIdx, 0, 0, after[r][c]);
++          changed = true;
++        }));
++        if (!changed) return null;
++        return cursorBefore.cellIndex !== undefined && block.cellIndices.includes(cursorBefore.cellIndex)
++          ? { ...cursorBefore, cellParaIndex: 0, charOffset: 0 } : cursorBefore;
++      },
++      selectionBefore: selection ? { mode: 'cellBlock', state: selection } : null,
++    });
++    return true;
++  }
++
++   * [docwork] 한글 2022 문자열을 표로: 블록이 걸친 본문 문단을 줄, 구분자로 나눈 조각을 칸으로 하는 표로 바꾼다.
++   * ponytail: 글자처럼 취급한 개체가 든 문단은 거절한다(텍스트·논리 오프셋이 달라짐).
++   */
++  textToTable(mode: SplitMode, custom: string, keep: boolean): true | string {
++    const sel = this.cursor.getSelectionOrdered();
++    if (!sel || sel.start.parentParaIndex !== undefined || sel.end.parentParaIndex !== undefined
++      || this.cursor.isInHeaderFooter() || this.cursor.isInFootnote()) return '본문 문단을 블록으로 지정하세요';
++    const sec = sel.start.sectionIndex, first = sel.start.paragraphIndex;
++    const last = sel.end.charOffset === 0 && sel.end.paragraphIndex > first ? sel.end.paragraphIndex - 1 : sel.end.paragraphIndex;
++    const lines: string[] = [];
++    for (let p = first; p <= last; p++) {
++      const text = this.wasm.getTextRange(sec, p, 0, 0x7fffffff);
++      if (this.wasm.getLogicalLength(sec, p) !== [...text].length) return '개체가 있는 문단은 표로 바꿀 수 없습니다';
++      lines.push(text);
++    }
++    const grid = textToGrid(lines, mode, custom, keep);
++    const cols = grid[0].length;
++    this.executeOperation({
++      kind: 'snapshot',
++      operationType: 'textToTable',
++      operation: (wasm) => {
++        wasm.deleteRange(sec, first, 0, last, wasm.getLogicalLength(sec, last));
++        const r = wasm.createTable(sec, first, 0, grid.length, cols);
++        if (!r.ok) return null;
++        grid.forEach((row, ri) => row.forEach((text, c) => {
++          if (text) wasm.insertTextInCell(sec, r.paraIdx, r.controlIdx, ri * cols + c, 0, 0, text);
++        }));
++        return { sectionIndex: sec, paragraphIndex: 0, charOffset: 0, parentParaIndex: r.paraIdx, controlIndex: r.controlIdx, cellIndex: 0, cellParaIndex: 0 };
++      },
++    });
++    return true;
++  }
++
++  tableToText(separator: string): true | string {
++    const ref = this.getSelectedTableRef();
++    const pos = this.cursor.getPosition();
++    const t = ref ?? (pos.parentParaIndex !== undefined && pos.controlIndex !== undefined && (pos.cellPath?.length ?? 0) <= 1
++      && !this.cursor.isInHeaderFooter() && !this.cursor.isInFootnote()
++      ? { sec: pos.sectionIndex, ppi: pos.parentParaIndex, ci: pos.controlIndex } : null);
++    if (!t) return '표 안에 커서를 두세요';
++    const dims = this.wasm.getTableDimensions(t.sec, t.ppi, t.ci);
++    const grid = Array.from({ length: dims.rowCount }, () => Array<string>(dims.colCount).fill(''));
++    for (let cellIdx = 0; cellIdx < dims.cellCount; cellIdx++) {
++      const info = this.wasm.getCellInfo(t.sec, t.ppi, t.ci, cellIdx);
++      const parts: string[] = [];
++      const n = this.wasm.getCellParagraphCount(t.sec, t.ppi, t.ci, cellIdx);
++      for (let cp = 0; cp < n; cp++) {
++        const len = this.wasm.getCellParagraphLength(t.sec, t.ppi, t.ci, cellIdx, cp);
++        parts.push(len > 0 ? this.wasm.getTextInCell(t.sec, t.ppi, t.ci, cellIdx, cp, 0, len) : '');
++      }
++      grid[info.row][info.col] = parts.join(' ');
++    }
++    const lines = gridToLines(grid, separator);
++    const textPos = this.wasm.getControlTextPositions(t.sec, t.ppi)[t.ci] ?? 0;
++    const at = this.wasm.textToLogicalOffset(t.sec, t.ppi, textPos);
++    if (ref) this.exitTableObjectSelection();
++    this.executeOperation({
++      kind: 'snapshot',
++      operationType: 'tableToText',
++      operation: (wasm) => {
++        wasm.deleteTableControl(t.sec, t.ppi, t.ci);
++        let para = t.ppi, offset = at;
++        lines.forEach((line, i) => {
++          if (i > 0) { wasm.splitParagraph(t.sec, para, offset); para++; offset = 0; }
++          if (line) wasm.insertTextLogical(t.sec, para, offset, line);
++          offset += [...line].length;
++        });
++        return { sectionIndex: t.sec, paragraphIndex: para, charOffset: offset };
++      },
++    });
++    return true;
++  }
++
+   /** [docwork] 정렬: 한 셀 안 블록이 걸친 셀 문단을 정렬한다(중첩 표 셀 포함). */
+   private sortCellParagraphs(sel: { start: any; end: any }, keys: SortKey[], opt: SortOptions): true | string {
+     const { start, end } = sel;
+@@ -2664,6 +2787,7 @@ export class InputHandler {
+     return true;
+   }
+ 
++  /**
+     // 셀·머리말 안 블록을 문서 전체로 넓히지 않는다.
+     if (sel && !inBody) return null;
+     if (sel && sel.start.parentParaIndex !== undefined && sel.end.parentParaIndex !== undefined
+diff --git a/rhwp-studio/src/engine/table-autofill.ts b/rhwp-studio/src/engine/table-autofill.ts
+new file mode 100644
+index 00000000..7ae49a93
+--- /dev/null
++++ b/rhwp-studio/src/engine/table-autofill.ts
+@@ -0,0 +1,57 @@
++/**
++ * [docwork] 한글 2022 표 자동 채우기(셀 블록 A) 규칙. 도움말 `table/autofill/table(autofill).htm`:
++ * - 줄·칸 중 개수가 많은 쪽을 따라 채운다(예: 3줄×4칸·3줄×3칸은 칸으로, 4줄×3칸은 줄로).
++ * - 각 줄(칸)의 처음 빈칸 앞 셀들에서 규칙을 찾아 나머지를 덮어쓰고, 첫 셀이 빈 줄(칸)은 앞 규칙을 잇는다.
++ * - 규칙: 자동 채우기 목록 → 숫자(앞뒤 문자는 그대로, 한 칸만이면 반복) → 없으면 문자열 반복.
++ * - 블록 시작 셀이 비면 채우지 않는다.
++ */
++const LISTS: string[][] = [
++];
++
++type Rule = (k: number) => string;
++
++function listRule(seeds: string[]): Rule | null {
++  for (const list of LISTS) {
++    const at = seeds.map((s) => list.indexOf(s));
++    if (at.some((i) => i < 0)) continue;
++    const n = list.length;
++    const step = seeds.length > 1 ? (at[1] - at[0] + n) % n : 1;
++    if (at.every((i, k) => i === (at[0] + k * step) % n)) return (k) => list[(at[0] + k * step) % n];
++  }
++  return null;
++}
++
++function numberRule(seeds: string[]): Rule | null {
++  const parts = seeds.map((s) => /^(.*?)(-?\d+(?:\.\d+)?)(\D*)$/.exec(s));
++  if (parts.some((p) => !p) || parts.some((p) => p![1] !== parts[0]![1] || p![3] !== parts[0]![3])) return null;
++  if (seeds.length === 1) return () => seeds[0];
++  const values = parts.map((p) => Number(p![2]));
++  const decimals = Math.max(...parts.map((p) => p![2].split('.')[1]?.length ?? 0));
++  const step = values[1] - values[0];
++  if (!values.every((v, k) => Math.abs(v - (values[0] + k * step)) < 1e-9)) return null;
++  const [, prefix, , suffix] = parts[0]!;
++  return (k) => `${prefix}${(values[0] + k * step).toFixed(decimals)}${suffix}`;
++}
++
++function ruleFor(seeds: string[]): Rule {
++  return listRule(seeds) ?? numberRule(seeds) ?? ((k) => seeds[k % seeds.length]);
++}
++
++export function planTableAutofill(grid: string[][]): string[][] | null {
++  const rows = grid.length, cols = grid[0]?.length ?? 0;
++  if (!rows || !cols || !grid[0][0]) return null;
++  const alongRows = cols >= rows;
++  const lineCount = alongRows ? rows : cols, lineLength = alongRows ? cols : rows;
++  const get = (line: number, i: number) => (alongRows ? grid[line][i] : grid[i][line]);
++  const out = grid.map((row) => [...row]);
++  const set = (line: number, i: number, v: string) => { if (alongRows) out[line][i] = v; else out[i][line] = v; };
++  let rule: Rule | null = null, next = 0;
++  for (let line = 0; line < lineCount; line++) {
++    const seeds: string[] = [];
++    while (seeds.length < lineLength && get(line, seeds.length)) seeds.push(get(line, seeds.length));
++    if (seeds.length) { rule = ruleFor(seeds); next = seeds.length; }
++    if (!rule) continue;
++    for (let i = seeds.length; i < lineLength; i++) set(line, i, rule(next++));
++  }
++  return out;
++}
+diff --git a/rhwp-studio/src/engine/table-text.ts b/rhwp-studio/src/engine/table-text.ts
+new file mode 100644
+index 00000000..4b0e6130
+--- /dev/null
++++ b/rhwp-studio/src/engine/table-text.ts
+@@ -0,0 +1,35 @@
++export type SplitMode = 'auto' | 'tab' | 'comma' | 'spaces' | 'chars' | 'string';
++
++const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&');
++
++function splitter(mode: SplitMode, custom: string): RegExp | null {
++  switch (mode) {
++    case 'auto': return /\t| {3,}/g;
++    case 'tab': return /\t/g;
++    case 'comma': return /,/g;
++    case 'spaces': return / {3,}/g;
++    case 'chars': return custom ? new RegExp(`[${escape(custom)}]`, 'gu') : null;
++    case 'string': return custom ? new RegExp(escape(custom), 'g') : null;
++  }
++}
++
++export function textToGrid(lines: string[], mode: SplitMode, custom = '', keep = false): string[][] {
++  const re = splitter(mode, custom);
++  const rows = lines.map((line) => {
++    if (!re) return [line];
++    const cells: string[] = [];
++    let from = 0;
++    for (const m of line.matchAll(re)) {
++      cells.push(line.slice(from, keep ? m.index! + m[0].length : m.index));
++      from = m.index! + m[0].length;
++    }
++    cells.push(line.slice(from));
++    return cells;
++  });
++  const cols = Math.max(1, ...rows.map((r) => r.length));
++  return rows.map((r) => [...r, ...Array<string>(cols - r.length).fill('')]);
++}
++
++export function gridToLines(grid: string[][], separator: string): string[] {
++  return grid.map((row) => row.join(separator));
++}
+diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
+index f6a5514c..3d169aae 100644
+--- a/rhwp-studio/src/i18n/locales/en.ts
++++ b/rhwp-studio/src/i18n/locales/en.ts
+@@ -329,6 +329,7 @@ const catalog = {
+   "command.page.insertFieldTotalpage.registryLabel": "Insert Total Pages",
+   "command.page.insertFieldTotalpage.toolbarLabel": "Total pages",
+   "command.page.insertFieldTotalpage.tooltip": "Insert Total Pages",
++  "command.page.multicolumnBreak.label": "Multi-Column Break",
+   "command.page.sectionBreak.label": "Section Break",
+   "command.page.pageNumber.label": "Page Numbering",
+   "command.page.newPageNum.label": "Restart Numbering",
+@@ -340,6 +341,8 @@ const catalog = {
+   "command.table.blockFormula.label": "Block Formula",
+   "command.table.blockProduct.label": "Block Product",
+   "command.table.blockSum.label": "Block Sum",
++  "command.table.autofill.label": "Table AutoFill",
++  "command.table.flip.label": "Flip Table",
+   "command.table.easySumH.label": "Horizontal Sum",
+   "command.table.easySumV.label": "Vertical Sum",
+   "command.table.easyAvgH.label": "Horizontal Average",
+@@ -351,6 +354,8 @@ const catalog = {
+   "command.table.borderOne.label": "Apply as a single cell",
+   "command.table.borderOne.registryLabel": "Apply as One Cell(Z)...",
+   "command.table.captionToggle.registryLabel": "Insert Caption",
++  "command.table.textToTable.label": "Convert Text to Table",
++  "command.table.tableToText.label": "Convert Table to Text",
+   "command.table.cellHeightEqual.label": "Distribute Rows Evenly",
+   "command.table.cellMerge.label": "Merge Cells",
+   "command.table.cellProps.label": "Table/Cell Properties",
+diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
+index 5b342873..127dbfac 100644
+--- a/rhwp-studio/src/i18n/locales/ko.ts
++++ b/rhwp-studio/src/i18n/locales/ko.ts
+@@ -329,6 +329,7 @@ const catalog = {
+   "command.page.insertFieldTotalpage.registryLabel": "총 쪽수 삽입",
+   "command.page.insertFieldTotalpage.toolbarLabel": "총쪽수",
+   "command.page.insertFieldTotalpage.tooltip": "총 쪽수 삽입",
++  "command.page.multicolumnBreak.label": "다단 설정 나누기",
+   "command.page.sectionBreak.label": "구역 나누기",
+   "command.page.pageNumber.label": "쪽 번호 매기기",
+   "command.page.newPageNum.label": "새 번호로 시작",
+@@ -340,6 +341,8 @@ const catalog = {
+   "command.table.blockFormula.label": "블록 계산식",
+   "command.table.blockProduct.label": "블록 곱",
+   "command.table.blockSum.label": "블록 합계",
++  "command.table.autofill.label": "표 자동 채우기",
++  "command.table.flip.label": "표 뒤집기",
+   "command.table.easySumH.label": "가로 합계",
+   "command.table.easySumV.label": "세로 합계",
+   "command.table.easyAvgH.label": "가로 평균",
+@@ -351,6 +354,8 @@ const catalog = {
+   "command.table.borderOne.label": "하나의 셀처럼 적용",
+   "command.table.borderOne.registryLabel": "하나의 셀처럼 적용(Z)...",
+   "command.table.captionToggle.registryLabel": "캡션 넣기",
++  "command.table.textToTable.label": "문자열을 표로",
++  "command.table.tableToText.label": "표를 문자열로",
+   "command.table.cellHeightEqual.label": "셀 높이를 같게",
+   "command.table.cellMerge.label": "셀 합치기",
+   "command.table.cellProps.label": "표/셀 속성",
+diff --git a/rhwp-studio/src/ui/column-settings-dialog.ts b/rhwp-studio/src/ui/column-settings-dialog.ts
+index c59c234f..62e1af6c 100644
+--- a/rhwp-studio/src/ui/column-settings-dialog.ts
++++ b/rhwp-studio/src/ui/column-settings-dialog.ts
+@@ -27,7 +27,7 @@ export class ColumnSettingsDialog extends ModalDialog {
+   private sameWidthCheck!: HTMLInputElement;
+   private spacingInput!: HTMLInputElement;
+ 
+-  constructor(wasm: WasmBridge, eventBus: EventBus, sectionIdx: number, private services?: CommandServices) {
++  constructor(wasm: WasmBridge, eventBus: EventBus, sectionIdx: number, private services?: CommandServices, private paraIdx = 0) {
+     super(t('dialog.columnSettings.mmToHwpunit.title'), 360);
+     this.wasm = wasm;
+     this.eventBus = eventBus;
+@@ -94,7 +94,7 @@ export class ColumnSettingsDialog extends ModalDialog {
+ 
+   private populateFields(): void {
+     try {
+-      const def = this.wasm.getColumnDef(this.sectionIdx);
++      const def = this.wasm.getColumnDefAt(this.sectionIdx, this.paraIdx); // [docwork] 커서가 있는 다단 구간
+       this.countInput.value = String(Math.max(def.columnCount, 1));
+       this.typeSelect.value = String(def.columnType);
+       this.sameWidthCheck.checked = def.sameWidth;
+diff --git a/rhwp-studio/src/ui/table-text-dialog.ts b/rhwp-studio/src/ui/table-text-dialog.ts
+new file mode 100644
+index 00000000..6ca660dd
+--- /dev/null
++++ b/rhwp-studio/src/ui/table-text-dialog.ts
+@@ -0,0 +1,44 @@
++import { ModalDialog } from './dialog';
++import type { SplitMode } from '@/engine/table-text';
++
++export class TableTextDialog extends ModalDialog {
++  private mode: string;
++  private custom!: HTMLInputElement;
++  private keep!: HTMLInputElement;
++  constructor(private toTable: boolean, private onApply: (mode: string, custom: string, keep: boolean) => void) {
++    super(toTable ? '문자열을 표로' : '표를 문자열로 만들기', 340);
++    this.mode = toTable ? 'auto' : 'tab';
++  }
++
++  protected createBody(): HTMLElement {
++    const body = document.createElement('div');
++    body.style.padding = '8px 16px';
++    const options: [string, string][] = this.toTable
++      ? [['auto', '자동으로 넣기'], ['tab', '탭'], ['comma', '쉼표'], ['spaces', '3칸 이상의 빈칸'], ['chars', '기타 문자'], ['string', '문자열']]
++      : [['tab', '탭'], ['comma', '쉼표'], ['space', '빈칸'], ['string', '기타 문자열']];
++    this.custom = document.createElement('input');
++    this.custom.name = 'table-text-custom'; this.custom.style.width = '80px';
++    for (const [value, label] of options) {
++      const row = document.createElement('label');
++      row.style.display = 'block'; row.style.padding = '2px 0';
++      const radio = document.createElement('input');
++      radio.type = 'radio'; radio.name = 'table-text-mode'; radio.value = value; radio.checked = value === this.mode;
++      radio.addEventListener('change', () => { this.mode = value; });
++      row.append(radio, ` ${label}`);
++      body.appendChild(row);
++    }
++    body.append('기타: ', this.custom);
++    if (this.toTable) {
++      const lab = document.createElement('label');
++      lab.style.display = 'block'; lab.style.paddingTop = '6px';
++      this.keep = document.createElement('input'); this.keep.type = 'checkbox'; this.keep.name = 'table-text-keep';
++      lab.append(this.keep, ' 구분자 유지');
++      body.appendChild(lab);
++    }
++    return body;
++  }
++
++  protected onConfirm(): void {
++    this.onApply(this.mode as SplitMode | string, this.custom.value, !!this.keep?.checked);
++  }
++}
+diff --git a/rhwp-studio/tests/hancom-2022-edit-keys.test.ts b/rhwp-studio/tests/hancom-2022-edit-keys.test.ts
+index 2e29620e..2b1385c4 100644
+--- a/rhwp-studio/tests/hancom-2022-edit-keys.test.ts
++++ b/rhwp-studio/tests/hancom-2022-edit-keys.test.ts
+@@ -32,6 +32,9 @@ test('문서 닫기 Ctrl+F4·빠른 메뉴 Shift+F10·개체 글 앞으로/뒤
+   assert.deepEqual(object('End'), { command: 'insert:wrap-behind' });
+   // 표 개체는 배치 명령이 없어 기존 Shift+Home(줄 처음까지 블록)으로 간다.
+   assert.notDeepEqual(object('Home', true), { command: 'insert:wrap-front' });
++  const tableKey = (key: string) => resolveHancomShortcut({ key, code: `Key${key.toUpperCase()}`,
++    ctrlKey: false, metaKey: false, altKey: false, shiftKey: false }, null, { ...context, object: true, tableObject: true })?.target;
++  assert.deepEqual(tableKey('t'), { command: 'table:flip' });
+ });
+ 
+ test('지우기: 단어·줄·줄 끝까지', () => {
+diff --git a/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts b/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts
+index e0887739..8c2b76ee 100644
+--- a/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts
++++ b/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts
+@@ -30,6 +30,8 @@ test('쪽 번호 매기기: Ctrl+N,P와 메뉴 표시', () => {
+ test('구역 나누기: Alt+Shift+Enter', () => {
+   assert.deepEqual(press('Enter', { altKey: true, shiftKey: true }), { command: 'page:section-break' });
+   assert.equal(hancomCommandLabel('page:section-break'), 'Alt+Shift+Enter');
++  assert.deepEqual(press('Enter', { ctrlKey: true, altKey: true }), { command: 'page:multicolumn-break' });
++  assert.deepEqual(press('Enter', { metaKey: true, altKey: true }), { command: 'page:multicolumn-break' });
+   assert.equal(hancomCommandLabel('edit:cut'), 'Shift+Delete');
+   assert.equal(hancomCommandLabel('insert:symbols'), 'Ctrl+F10');
+ });
+@@ -39,6 +41,20 @@ test('문단 번호 새 번호로 시작: Alt+Shift+Insert', () => {
+   assert.deepEqual(press('Insert', { ctrlKey: true, shiftKey: true }), { command: 'format:toggle-numbering' });
+ });
+ 
++test('셀 블록 A·F7·F8, 셀 안 Shift+Esc', () => {
++  const block = (key: string, mods: Mods = {}) =>
++    resolveHancomShortcut(ev(key, mods), null, { inCell: true, cellBlock: true, object: false })?.target;
++  assert.deepEqual(block('a'), { action: 'table-autofill' });
++  assert.deepEqual(block('F7'), { action: 'cell-block-col' });
++  assert.deepEqual(block('F8'), { action: 'cell-block-row' });
++  assert.deepEqual(press('Escape', { shiftKey: true }, true), { action: 'exit-table' });
++  assert.deepEqual(block('Escape', { shiftKey: true }), { action: 'exit-table' });
++  assert.deepEqual(press('F5', { shiftKey: true }, true), { action: 'cell-block-extend' });
++  assert.equal(press('a', {}, true), undefined);
++  assert.equal(press('F7'), undefined);
++  assert.equal(press('Escape', { shiftKey: true }), undefined);
++});
++
+ test('개체 선택 P·표 선택 F5', () => {
+   const pick = (key: string, tableObject: boolean) =>
+     resolveHancomShortcut(ev(key), null, { inCell: false, cellBlock: false, object: true, tableObject })?.target;
+diff --git a/rhwp-studio/tests/table-autofill.test.ts b/rhwp-studio/tests/table-autofill.test.ts
+new file mode 100644
+index 00000000..153d8283
+--- /dev/null
++++ b/rhwp-studio/tests/table-autofill.test.ts
+@@ -0,0 +1,38 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { planTableAutofill } from '../src/engine/table-autofill.ts';
++
++const blank = (rows: number, cols: number) => Array.from({ length: rows }, () => Array<string>(cols).fill(''));
++
++test('5×5 첫 두 셀 1, 2 → 3부터 25까지 차례로', () => {
++  const g = blank(5, 5); g[0][0] = '1'; g[0][1] = '2';
++  assert.deepEqual(planTableAutofill(g)!.flat(), Array.from({ length: 25 }, (_, i) => String(i + 1)));
++});
++
++test('방향: 칸이 많거나 같으면 칸으로, 줄이 많으면 줄로', () => {
++  const wide = blank(3, 4); wide[0][0] = '1'; wide[0][1] = '3';
++  assert.deepEqual(planTableAutofill(wide)![0], ['1', '3', '5', '7']);
++  const tall = blank(4, 3); tall[0][0] = '1'; tall[1][0] = '3';
++  assert.deepEqual(planTableAutofill(tall)!.map((r) => r[0]), ['1', '3', '5', '7']);
++});
++
++test('숫자 한 칸·숫자 앞뒤 문자·목록·규칙 없음', () => {
++  const one = blank(1, 3); one[0][0] = '7';
++  assert.deepEqual(planTableAutofill(one)![0], ['7', '7', '7']);
++  const mixed = blank(1, 4); mixed[0][0] = '제1조'; mixed[0][1] = '제2조';
++  assert.deepEqual(planTableAutofill(mixed)![0], ['제1조', '제2조', '제3조', '제4조']);
++  const days = blank(1, 9); days[0][0] = '금';
++  assert.deepEqual(planTableAutofill(days)![0], ['금', '토', '일', '월', '화', '수', '목', '금', '토']);
++  const months = blank(1, 4); months[0][0] = '11월';
++  const text = blank(1, 5); text[0][0] = '가방'; text[0][1] = '책';
++  assert.deepEqual(planTableAutofill(text)![0], ['가방', '책', '가방', '책', '가방']);
++  const dec = blank(1, 3); dec[0][0] = '0.5'; dec[0][1] = '1.0';
++  assert.deepEqual(planTableAutofill(dec)![0], ['0.5', '1.0', '1.5']);
++});
++
++test('중간 빈칸 뒤는 앞 규칙으로 덮어쓰고, 시작 셀이 비면 채우지 않는다', () => {
++  assert.deepEqual(planTableAutofill([['1', '2', '', '9', '9']])![0], ['1', '2', '3', '4', '5']);
++  assert.equal(planTableAutofill([['', '2', '3']]), null);
++  // 줄마다 새 규칙: 둘째 줄은 자기 규칙을 쓴다.
++  assert.deepEqual(planTableAutofill([['1', '2', ''], ['10', '', '']]), [['1', '2', '3'], ['10', '10', '10']]);
++});
+diff --git a/rhwp-studio/tests/table-text.test.ts b/rhwp-studio/tests/table-text.test.ts
+new file mode 100644
+index 00000000..66212b69
+--- /dev/null
++++ b/rhwp-studio/tests/table-text.test.ts
+@@ -0,0 +1,24 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { gridToLines, textToGrid } from '../src/engine/table-text.ts';
++
++test('자동으로 넣기: 탭 또는 3칸 이상 빈칸으로 칸을 나누고 모자란 칸은 채운다', () => {
++  assert.deepEqual(textToGrid(['이름\t값', '가   1   x', '나'], 'auto'),
++    [['이름', '값', ''], ['가', '1', 'x'], ['나', '', '']]);
++  assert.deepEqual(textToGrid(['a  b'], 'auto'), [['a  b']]);
++});
++
++test('기타 문자는 글자 하나하나, 문자열은 낱말 전체가 기준이다', () => {
++  assert.deepEqual(textToGrid(['a한b글c'], 'chars', '한글'), [['a', 'b', 'c']]);
++  assert.deepEqual(textToGrid(['a한b한글c'], 'string', '한글'), [['a한b', 'c']]);
++  assert.deepEqual(textToGrid(['a.b'], 'chars', '.'), [['a', 'b']]);
++});
++
++test('구분자 유지와 쉼표', () => {
++  assert.deepEqual(textToGrid(['a,b,c'], 'comma', '', true), [['a,', 'b,', 'c']]);
++  assert.deepEqual(textToGrid(['a,b'], 'chars', ''), [['a,b']]);
++});
++
++test('표를 문자열로: 칸은 구분자, 줄은 문단', () => {
++  assert.deepEqual(gridToLines([['a', 'b'], ['', 'c']], '\t'), ['a\tb', '\tc']);
++});

@@ -1,0 +1,36 @@
+diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
+index d3756ba2..036147d0 100755
+--- a/src/renderer/typeset.rs
++++ b/src/renderer/typeset.rs
+@@ -6082,13 +6082,14 @@ impl TypesetEngine {
+                 );
+             } else if crate::renderer::float_placement::fresh_lone_float_table_host(para).is_some()
+             {
+-                // [docwork] 새 재조판 빈 host 표는 저장 사다리 증거가 없다. 한글 2022는 표
+-                // 아래 바깥 여백까지 흐름에 쓴다(요청 T3e: host 56000 → 다음 문단 60412 =
+-                // 283 + 3846 + 283 HU).
++                // [docwork] 새 재조판 빈 host 표는 저장 사다리 증거가 없다. 한글 2022는 표의
++                // 물리 상자 `max(세로 오프셋, 0) + 위 여백 + 선언 높이 + 아래 여백`만큼 흐름에 쓰고
++                // host 줄 간격·측정 높이 초과분은 쓰지 않는다(요청 T3e: host 56000 → 다음 문단
++                // 60412 = 283 + 3846 + 283 HU; discovery W16 사건 56건 중 55건 저장 간격 일치,
++                // 원본 `empty_host_physical_ladder_extras_hu`와 같은 물리 델타).
+                 st.advance_flow_by(
+                     pre_height
+-                        + table_total_height
+-                        + hwpunit_to_px(table.outer_margin_bottom as i32, self.dpi),
++                        + hwpunit_to_px(fresh_lone_host_physical_hu(table), self.dpi),
+                 );
+             } else {
+                 st.advance_flow_by(pre_height + table_total_height);
+@@ -9857,3 +9858,11 @@ fn title_mark_prefix_advance(para: &Paragraph, ctrl_idx: usize, dpi: f64) -> Opt
+         dpi,
+     ))
+ }
++
++fn fresh_lone_host_physical_hu(table: &crate::model::table::Table) -> i32 {
++    let hu = i64::from(crate::renderer::float_placement::signed_hwpunit(table.common.vertical_offset).max(0))
++        + i64::from(table.outer_margin_top)
++        + i64::from(table.common.height.min(i32::MAX as u32))
++        + i64::from(table.outer_margin_bottom);
++    hu.clamp(0, i64::from(i32::MAX)) as i32
++}

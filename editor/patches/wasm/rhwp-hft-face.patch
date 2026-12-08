@@ -1,0 +1,106 @@
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+index e56230fb..f10a56d7 100644
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -1064,7 +1064,7 @@ impl DocumentCore {
+         let new_font = crate::model::style::Font {
+             raw_data: None,
+             name: name.to_string(),
+-            alt_type: 0,
++            alt_type: crate::model::style::Font::new_face_alt_type(name, 0),
+             is_embedded: false,
+             bin_item_id_ref: String::new(),
+             resolved_bin_data_id: None,
+@@ -1115,7 +1115,7 @@ impl DocumentCore {
+         let new_font = crate::model::style::Font {
+             raw_data: None,
+             name: name.to_string(),
+-            alt_type: 0,
++            alt_type: crate::model::style::Font::new_face_alt_type(name, 0),
+             is_embedded: false,
+             bin_item_id_ref: String::new(),
+             resolved_bin_data_id: None,
+diff --git a/src/document_core/commands/html_import/inline_content.rs b/src/document_core/commands/html_import/inline_content.rs
+index c2c2444a..40af9694 100644
+--- a/src/document_core/commands/html_import/inline_content.rs
++++ b/src/document_core/commands/html_import/inline_content.rs
+@@ -523,7 +523,7 @@ impl DocumentCore {
+                     }
+                     slot.push(crate::model::style::Font {
+                         name: trimmed.to_string(),
+-                        alt_type: 1, // TTF
++                        alt_type: crate::model::style::Font::new_face_alt_type(trimmed, 1),
+                         ..Default::default()
+                     });
+                     slot.len() - 1
+diff --git a/src/model/style.rs b/src/model/style.rs
+index b756516b..3a1103dd 100644
+--- a/src/model/style.rs
++++ b/src/model/style.rs
+@@ -89,6 +89,50 @@ pub struct Font {
+     pub native_program: Option<NativeFontProgram>,
+ }
+ 
++const HFT_FACE_NAMES: &[&str] = &[
++    "#견고딕", "#견명조", "#공작", "#궁서", "#그래픽", "#디나루", "#빅", "#세고딕", "#세고딕V", "#세나루", "#세명조", "#세명조V",
++    "#수암A", "#수암B", "#신그래픽", "#신디나루", "#신명조", "#신문견고", "#신문견명", "#신문고딕", "#신문명조", "#신문태고", "#신문태명",
++    "#신세고딕", "#신세나루", "#신중명조", "#신태명조", "#중고딕", "#중고딕V", "#중명조", "#태고딕", "#태고딕V", "#태그래픽", "#태명조",
++    "#태명조V", "#태신명조", "#필기", "#헤드라인A", "#헤드라인B", "#화명조A", "#화명조B", "AmeriGarmnd BT",
++    "Baskerville BT", "BernhardFashion BT", "Blippo Blk BT", "Bodoni Bd BT", "Bodoni Bk BT",
++    "BroadwayEngraved BT", "BrushScript BT", "CentSchbook BT", "CommercialScript BT",
++    "Cooper Blk BT", "Courier10 BT", "DomCasual BT", "Freehand591 BT", "FuturaBlack BT",
++    "GoudyOlSt BT", "HCI Acacia", "HCI Acacia Demi", "HCI Acacia Demi Oblique",
++    "HCI Acacia Oblique", "HCI Bellflower", "HCI Bellflower Demi", "HCI Bellflower Demi Italic",
++    "HCI Bellflower Light", "HCI Bellflower Light Italic", "HCI Centaurea", "HCI Centaurea Italic",
++    "HCI Columbine", "HCI Columbine Bold", "HCI Columbine Bold Oblique", "HCI Columbine Oblique",
++    "HCI Hollyhock", "HCI Hollyhock Bold", "HCI Hollyhock Bold Oblique", "HCI Hollyhock Narrow",
++    "HCI Hollyhock Narrow Bold", "HCI Hollyhock Narrow Bold Oblique",
++    "HCI Hollyhock Narrow Oblique", "HCI Hollyhock Oblique", "HCI Morning Glory",
++    "HCI Morning Glory Bold", "HCI Morning Glory Bold Italic", "HCI Morning Glory Italic",
++    "HCI Poppy", "HCI Poppy Bold", "HCI Poppy Bold Italic", "HCI Poppy Italic", "HCI Tulip",
++    "HCI Tulip Bold", "HCI Tulip Bold Italic", "HCI Tulip Italic", "HY둥근고딕", "Hobo BT",
++    "Liberty BT", "MurrayHill Bd BT", "Newtext Bk BT", "OCR-A BT", "OCR-B-10 BT", "Orator10 BT",
++    "Orbit-B BT", "ParkAvenue BT", "Stencil BT", "Swis721 Lt BT", "가는공한", "가는안상수체", "가는안상수체영문",
++    "가는한", "가지", "강낭콩", "고딕", "굵은공한", "굵은안상수체", "굵은안상수체영문", "굵은한", "딸기", "명조", "문화돋움", "문화돋움제목",
++    "문화바탕", "문화바탕제목", "문화쓰기", "문화쓰기흘림", "복숭아", "산세리프", "샘물", "수식", "시스템", "시스템 간자", "시스템 약자",
++    "신명 견고딕", "신명 견명조", "신명 견명조V", "신명 궁서", "신명 디나루", "신명 세고딕", "신명 세나루", "신명 세명조", "신명 순명조",
++    "신명 신그래픽", "신명 신명조", "신명 신명조V", "신명 신문고딕", "신명 신문명조", "신명 신신명조", "신명 중고딕", "신명 중고딕V", "신명 중명조",
++    "신명 태고딕", "신명 태고딕V", "신명 태그래픽", "신명 태명조", "신명 태명조V", "신명조 간자", "신명조 약자", "양재 다운명조M", "양재 둘기",
++    "양재 매화", "양재 본목각M", "양재 샤넬", "양재 소슬", "양재 와당", "양재 이니셜", "양재 참숯B", "양재 튼튼B", "옛한글", "오이",
++    "옥수수", "중간공한", "중간안상수체", "중간안상수체영문", "중간한", "중고딕 간자", "중고딕 약자", "타이프", "태 가는 헤드라인D",
++    "태 가는 헤드라인T", "태 나무", "태 헤드라인D", "태 헤드라인T", "펜흘림", "필기", "한글 풀어쓰기", "한양견고딕", "한양견고딕 Oblique",
++    "한양견명조", "한양견명조 Italic", "한양궁서", "한양궁서 Oblique", "한양그래픽", "한양그래픽 Oblique", "한양신명조",
++    "한양신명조 Italic", "한양신명조V", "한양중고딕", "한양중고딕 Italic", "한양중고딕 Oblique", "한양중고딕V", "해서 간자", "해서 약자",
++    "휴먼가는샘체", "휴먼가는팸체", "휴먼고딕", "휴먼굵은샘체", "휴먼굵은팸체", "휴먼명조", "휴먼중간샘체", "휴먼중간팸체",
++];
++
++impl Font {
++    /// 문서에 새로 등록하는 글꼴의 종류. 한/글 HFT 이름이면 HFT(2)로 저장해야 한/글이 HFT로 연다.
++    pub fn new_face_alt_type(name: &str, other: u8) -> u8 {
++        if HFT_FACE_NAMES.binary_search(&name).is_ok() {
++            2
++        } else {
++            other
++        }
++    }
++}
++
+ /// 문서의 명시 대체 글꼴 (HWP5 FACE_NAME / HWPX `<hh:substFont>`)
+ ///
+ /// 4개 속성을 모두 보존해 라운드트립 무손실을 보장한다. `font_type`/`is_embedded`/
+@@ -1319,6 +1363,15 @@ impl ParaShapeMods {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn new_hft_face_names_are_saved_as_hft() {
++        assert!(HFT_FACE_NAMES.windows(2).all(|w| w[0] < w[1]), "binary_search needs sorted unique names");
++        assert_eq!(Font::new_face_alt_type("휴먼명조", 0), 2);
++        assert_eq!(Font::new_face_alt_type("HCI Poppy", 1), 2);
++        assert_eq!(Font::new_face_alt_type("휴먼옛체", 1), 1, "한컴 TTF로도 설치되는 이름");
++        assert_eq!(Font::new_face_alt_type("함초롬바탕", 0), 0);
++    }
++
+     #[test]
+     fn border_width_table_is_a_lossless_bijection() {
+         // 모든 enum index 가 mm 문자열로 나갔다가 최근접 매핑으로 같은 index 로 돌아와야 한다.

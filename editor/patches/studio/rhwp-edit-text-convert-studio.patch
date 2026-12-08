@@ -1,0 +1,808 @@
+diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
+index 147bf1ae..ad7848da 100644
+--- a/rhwp-studio/index.html
++++ b/rhwp-studio/index.html
+@@ -71,6 +71,11 @@
+           <div class="md-item" data-cmd="edit:find-replace"><span class="md-icon icon-find-replace"></span><span class="md-label" data-i18n="command.edit.findReplace.label">찾아 바꾸기(E)</span><span class="md-shortcut">Ctrl+F2</span></div>
+           <div class="md-item" data-cmd="edit:find-again"><span class="md-icon"></span><span class="md-label" data-i18n="command.edit.findAgain.label">다시 찾기(X)</span><span class="md-shortcut">Ctrl+L</span></div>
+           <div class="md-item" data-cmd="edit:goto"><span class="md-icon"></span><span class="md-label" data-i18n="command.edit.goto.label">찾아가기(G)</span><span class="md-shortcut">Alt+G</span></div>
++          <div class="md-sep"></div>
++          <div class="md-item disabled" data-cmd="edit:change-case"><span class="md-icon"></span><span class="md-label" data-i18n="command.edit.changeCase.label">대문자/소문자 바꾸기</span></div>
++          <div class="md-item disabled" data-cmd="edit:change-width"><span class="md-icon"></span><span class="md-label" data-i18n="command.edit.changeWidth.label">전각/반각 바꾸기</span></div>
++          <div class="md-item disabled" data-cmd="edit:change-japanese"><span class="md-icon"></span><span class="md-label" data-i18n="command.edit.changeJapanese.label">일어 바꾸기</span></div>
++          <div class="md-item disabled" data-cmd="edit:erase-code"><span class="md-icon"></span><span class="md-label" data-i18n="command.edit.eraseCode.label">조판 부호 지우기</span></div>
+         </div>
+       </div>
+       <!-- ── 보기 ── -->
+@@ -426,6 +431,7 @@
+       <div class="menu-item" data-menu="tool">
+         <span class="menu-title" data-i18n="menu.tool">도구</span>
+         <div class="menu-dropdown">
++          <div class="md-item disabled" data-cmd="tool:sort"><span class="md-icon"></span><span class="md-label" data-i18n="command.tool.sort.label">정렬</span></div>
+           <div class="md-item" data-cmd="tool:options"><span class="md-icon"></span><span class="md-label" data-i18n="command.tool.options.label">환경 설정</span></div>
+         </div>
+       </div>
+diff --git a/rhwp-studio/src/command/commands/edit.ts b/rhwp-studio/src/command/commands/edit.ts
+index 5f645bbc..c641f452 100644
+--- a/rhwp-studio/src/command/commands/edit.ts
++++ b/rhwp-studio/src/command/commands/edit.ts
+@@ -1,7 +1,12 @@
+ import type { CommandDef } from '../types';
+ import { FieldEditDialog } from '@/ui/field-edit-dialog';
++import { WIDTH_TARGETS_OFF } from '@/engine/char-convert';
+ import { FindDialog, navigateToSearchHit } from '@/ui/find-dialog';
+ import { GotoDialog } from '@/ui/goto-dialog';
++import { CharConvertDialog } from '@/ui/char-convert-dialog';
++import { EraseCodeDialog } from '@/ui/erase-code-dialog';
++import { CASE_MODES, WIDTH_TARGETS, convertCase, convertKana, convertWidth, type CaseMode, type WidthTarget } from '@/engine/char-convert';
++import { showToast } from '@/ui/toast';
+ import { HistoryDialog } from '@/ui/history-dialog';
+ import { CompareDialog } from '@/ui/compare-dialog';
+ import { CompareSessionStore } from '@/compare/session';
+@@ -211,8 +216,42 @@ export const editCommands: CommandDef[] = [
+       historyDialogInstance.show();
+     },
+   },
++  ...([
++    ['edit:change-case', 'command.edit.changeCase.label', CASE_MODES, [],
++      (mode: string) => (text: string) => convertCase(text, mode as CaseMode)],
++    ['edit:change-width', 'command.edit.changeWidth.label', [['half', '모두 반각으로'], ['full', '모두 전각으로']], WIDTH_TARGETS,
++      (mode: string, targets: Set<string>) => (text: string) => convertWidth(text, mode === 'full', targets as Set<WidthTarget>)],
++    ['edit:change-japanese', 'command.edit.changeJapanese.label', [['katakana', '히라가나를 가타카나로'], ['hiragana', '가타카나를 히라가나로']], [],
++      (mode: string) => (text: string) => convertKana(text, mode === 'katakana')],
++  ] as [string, string, [string, string][], [string, string][], (mode: string, targets: Set<string>) => (text: string) => string][])
++    .map(([id, key, modes, targets, make]): CommandDef => ({
++      id,
++      opensDialog: true,
++      label: t(key),
++      canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode && ctx.hasSelection,
++      execute(services) {
++        const ih = services.getInputHandler() as any;
++        if (!ih) return;
++        new CharConvertDialog(t(key), modes, (mode, chosen) => {
++          if (!ih.convertSelectedChars(make(mode, chosen))) showToast({ message: '바꿀 글자가 없습니다' });
++        }, targets, WIDTH_TARGETS_OFF).show();
++      },
++    })),
++  {
++    // [docwork] 한글 2022 편집-조판 부호 지우기: 블록이 없으면 문서 전체.
++    id: 'edit:erase-code',
++    opensDialog: true,
++    label: t('command.edit.eraseCode.label'),
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode,
++    execute(services) {
++      const ih = services.getInputHandler() as any;
++      if (!ih) return;
++      const counts = ih.eraseControls([]);
+       if (!counts) { showToast({ message: '본문 블록이나 블록 없이 실행하세요' }); return; }
+       if (!Object.keys(counts).length) { showToast({ message: '지울 조판 부호가 없습니다' }); return; }
++      new EraseCodeDialog(counts, (kinds) => { ih.eraseControls(kinds); }).show();
++    },
++  },
+   {
+     id: 'edit:goto',
+     opensDialog: true,
+diff --git a/rhwp-studio/src/command/commands/tool.ts b/rhwp-studio/src/command/commands/tool.ts
+index a8e92021..88f7353c 100644
+--- a/rhwp-studio/src/command/commands/tool.ts
++++ b/rhwp-studio/src/command/commands/tool.ts
+@@ -1,8 +1,12 @@
+ import type { CommandDef } from '../types';
+ import { OptionsDialog } from '../../ui/options-dialog';
++import { SortDialog } from '../../ui/sort-dialog';
++import { showToast } from '@/ui/toast';
+ 
+ import { t } from '../../i18n/index.ts';
+ export const toolCommands: CommandDef[] = [
++  tocRefreshCommand('tool:toc-refresh-all', 'command.tool.tocRefreshAll.label', true),
++  {
+   {
+     id: 'tool:options',
+     opensDialog: true,
+@@ -15,4 +19,20 @@ export const toolCommands: CommandDef[] = [
+       dlg.show();
+     },
+   },
++    // [docwork] 한글 2022 도구-정렬: 블록 문단 또는 표 셀 블록의 줄을 정렬한다.
++    id: 'tool:sort',
++    opensDialog: true,
++    label: t('command.tool.sort.label'),
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode && (ctx.hasSelection || ctx.inTable),
++    execute(services) {
++      const ih = services.getInputHandler() as any;
++      if (!ih) return;
++      const inTable = !!ih.getSelectedCellBlock?.();
++      if (!inTable && !ih.cursor?.getSelectionOrdered?.()) { showToast({ message: '정렬할 범위를 블록으로 지정하세요' }); return; }
++      new SortDialog(inTable, (keys, opt) => {
++        const r = ih.sortSelection(keys, opt);
++        if (r !== true) showToast({ message: r || '정렬할 수 없습니다' });
++      }).show();
++    },
++  },
+ ];
+diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
+index 00c61576..2372eafc 100644
+--- a/rhwp-studio/src/core/wasm-bridge.ts
++++ b/rhwp-studio/src/core/wasm-bridge.ts
+@@ -3033,6 +3033,11 @@ export class WasmBridge {
+ 
+   /** [docwork] 논리 오프셋 [from, to) 안의 글자처럼 취급 개체(컨트롤 순서). 옛 WASM이면 빈 목록. */
+   /** [docwork] 본문 문단을 위·아래 이웃과 바꾼다(한글 2022 Alt+Shift+↑/↓). */
++  overwriteChars(sec: number, para: number, cellPathJson: string, logicalStart: number, text: string): string {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return (this.doc as any).overwriteChars(sec, para, cellPathJson, logicalStart, text);
++  }
++
+   /** [docwork] 한글 2022 표 뒤집기. kind: 0 줄 기준, 1 칸 기준, 2 줄/칸, 3 반시계 90도, 4 180도, 5 시계 90도. */
+   flipTable(sec: number, para: number, ci: number, kind: number, swapPadding: boolean): { ok: boolean } {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+@@ -3040,12 +3045,28 @@ export class WasmBridge {
+   }
+ 
+   /** [docwork] 차례 만들기(asField: 필드로 넣기, 아니면 문자열로 넣기, 글자 위치). 모을 항목이 없으면 throw. end = 넣은 차례 뒤 커서. */
++  /** [docwork] 조판 부호 지우기. range [s0,p0,o0,s1,p1,o1](끝 제외), kinds가 비면 세기만. */
++  eraseControls(range: number[], kinds: string[]): { counts: Record<string, number>; deleted: number } {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse((this.doc as any).eraseControls(JSON.stringify(range), JSON.stringify(kinds)));
++  }
++
++  reorderParagraphs(sec: number, first: number, order: number[]): string {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return (this.doc as any).reorderParagraphs(sec, first, JSON.stringify(order));
++  }
++
+   /** [docwork] 정렬: 셀(cellPathJson) 문단 first.. 을 order 순서로 바꾼다. */
+   reorderCellParagraphs(sec: number, ppi: number, cellPathJson: string, first: number, order: number[]): string {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+     return (this.doc as any).reorderCellParagraphs(sec, ppi, cellPathJson, first, JSON.stringify(order));
+   }
+ 
++  reorderTableRows(sec: number, ppi: number, ci: number, firstRow: number, firstCol: number, lastCol: number, order: number[]): string {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return (this.doc as any).reorderTableRows(sec, ppi, ci, firstRow, firstCol, lastCol, JSON.stringify(order));
++  }
++
+   insertMulticolumnBreak(sec: number, para: number, charOffset: number): string {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+     return (this.doc as any).insertMulticolumnBreak(sec, para, charOffset);
+diff --git a/rhwp-studio/src/engine/char-convert.ts b/rhwp-studio/src/engine/char-convert.ts
+new file mode 100644
+index 00000000..7c7e0437
+--- /dev/null
++++ b/rhwp-studio/src/engine/char-convert.ts
+@@ -0,0 +1,75 @@
++export type CaseMode = 'upper' | 'lower' | 'swap' | 'word' | 'sentence-start' | 'sentence';
++export const CASE_MODES: [CaseMode, string][] = [
++  ['upper', '모두 대문자로'], ['lower', '모두 소문자로'], ['swap', '대소문자 서로 바꿈'],
++  ['word', '단어 첫 글자만 대문자로'], ['sentence-start', '문장 첫 글자를 대문자로'], ['sentence', '문장 첫 글자만 대문자로'],
++];
++
++const isLatin = (c: string) => /^[A-Za-z]$/.test(c);
++const one = (c: string, f: (c: string) => string) => { const r = f(c); return [...r].length === 1 ? r : c; };
++
++export function convertCase(text: string, mode: CaseMode): string {
++  let wordStart = true, sentenceStart = true;
++  return [...text].map((c) => {
++    let out = c;
++    if (isLatin(c)) {
++      const up = one(c, (x) => x.toUpperCase()), low = one(c, (x) => x.toLowerCase());
++      if (mode === 'upper') out = up;
++      else if (mode === 'lower') out = low;
++      else if (mode === 'swap') out = c === up ? low : up;
++      else if (mode === 'word') out = wordStart ? up : low;
++      else if (mode === 'sentence-start') out = sentenceStart ? up : c;
++      else out = sentenceStart ? up : low;
++    }
++    if (/\s/.test(c) || c === '\n') { wordStart = true; if (c === '\n') sentenceStart = true; }
++    else if (/[.!?]/.test(c)) { wordStart = true; sentenceStart = true; }
++    else if (/[A-Za-z0-9\p{L}]/u.test(c)) { wordStart = false; sentenceStart = false; }
++    return out;
++  }).join('');
++}
++
++export type WidthTarget = 'digit' | 'latin' | 'symbol' | 'katakana' | 'jamo';
++export const WIDTH_TARGETS: [WidthTarget, string][] = [
++  ['digit', '숫자'], ['latin', '영문자'], ['symbol', '기호'], ['katakana', '가타카나'], ['jamo', '한글 자모'],
++];
++export const WIDTH_TARGETS_OFF: WidthTarget[] = ['katakana', 'jamo'];
++const HALF_SYM = '¢£¬¯¦¥₩｡｢｣､';
++const FULL_SYM = '￠￡￢￣￤￥￦。「」、';
++const HALF_KANA = [...Array(59).keys()].map((i) => String.fromCodePoint(0xFF65 + i)).join('');
++const FULL_KANA = '・ヲァィゥェォャュョッーアイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン\u3099\u309A';
++const HALF_JAMO = [...Array(30).keys()].map((i) => 0xFFA1 + i)
++  .concat([0xFFC2, 0xFFC3, 0xFFC4, 0xFFC5, 0xFFC6, 0xFFC7, 0xFFCA, 0xFFCB, 0xFFCC, 0xFFCD, 0xFFCE, 0xFFCF,
++    0xFFD2, 0xFFD3, 0xFFD4, 0xFFD5, 0xFFD6, 0xFFD7, 0xFFDA, 0xFFDB, 0xFFDC]).map((c) => String.fromCodePoint(c)).join('');
++const FULL_JAMO = [...Array(51).keys()].map((i) => String.fromCodePoint(0x3131 + i)).join('');
++const TABLES: [WidthTarget, string[], string[]][] = [['symbol', HALF_SYM, FULL_SYM], ['katakana', HALF_KANA, FULL_KANA],
++  ['jamo', HALF_JAMO, FULL_JAMO]].map(([t, h, f]) => [t as WidthTarget, [...h], [...f]]);
++const FULL_ONLY = new Set('￠￡￢￣￤￥・ー\u3099\u309A');
++
++const asciiClass = (code: number): WidthTarget => (code >= 0x30 && code <= 0x39 ? 'digit' : 'latin');
++
++export function convertWidth(text: string, toFull: boolean, targets: Set<WidthTarget>): string {
++  return [...text].map((c) => {
++    const code = c.codePointAt(0)!;
++    if (toFull && code >= 0x20 && code <= 0x7E) {
++      return targets.has(asciiClass(code)) ? (code === 0x20 ? '\u3000' : String.fromCodePoint(code + 0xFEE0)) : c;
++    }
++    if (!toFull) {
++      if (code === 0x3000) return targets.has('latin') ? ' ' : c;
++      if (code >= 0xFF01 && code <= 0xFF5E) return targets.has(asciiClass(code - 0xFEE0)) ? String.fromCodePoint(code - 0xFEE0) : c;
++      if (FULL_ONLY.has(c)) return c;
++    }
++    for (const [t, half, full] of TABLES) {
++      const i = (toFull ? half : full).indexOf(c);
++      if (i >= 0) return targets.has(t) ? (toFull ? full : half)[i] : c;
++    }
++    return c;
++  }).join('');
++}
++
++export function convertKana(text: string, toKatakana: boolean): string {
++  return [...text].map((c) => {
++    const code = c.codePointAt(0)!;
++    if (toKatakana && code >= 0x3041 && code <= 0x3096) return String.fromCodePoint(code + 0x60);
++    if (!toKatakana && code >= 0x30A1 && code <= 0x30F6) return String.fromCodePoint(code - 0x60);
++    return c;
++  }).join('');
++}
+diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
+index 94a7fb79..fade0c19 100644
+--- a/rhwp-studio/src/engine/input-handler.ts
++++ b/rhwp-studio/src/engine/input-handler.ts
+@@ -15,6 +15,7 @@ import { bindTouchSelection } from './touch-selection';
+ import { bindIosTrackpad, unpadInput, PAD_STYLE, type IosTrackpad } from './ios-trackpad';
+ import { lastHangulSyllable } from './ios-stale-syllable';
+ import { planTableAutofill } from './table-autofill';
++import { planSort, type SortKey, type SortOptions } from './sort-plan';
+ import { gridToLines, textToGrid, type SplitMode } from './table-text';
+ import { PasteSpecialDialog, type PasteFormat } from '@/ui/paste-special-dialog';
+ import { resolveGlyphStartRect, isCompositionBoxRepresentable } from './line-start-affinity';
+@@ -2681,6 +2682,7 @@ export class InputHandler {
+     return true;
+   }
+ 
++  /**
+    * [docwork] 한글 2022 문자열을 표로: 블록이 걸친 본문 문단을 줄, 구분자로 나눈 조각을 칸으로 하는 표로 바꾼다.
+    * ponytail: 글자처럼 취급한 개체가 든 문단은 거절한다(텍스트·논리 오프셋이 달라짐).
+    */
+@@ -2791,10 +2793,148 @@ export class InputHandler {
+   }
+ 
+   /**
++   * [docwork] 한글 2022 조판 부호 지우기. 본문 블록이면 그 범위, 아니면 문서 전체. kinds가 비면 종류별 개수만 돌려준다.
++   */
++  eraseControls(kinds: string[]): Record<string, number> | null {
++    const sel = this.cursor.getSelectionOrdered();
++    const inBody = sel && sel.start.parentParaIndex === undefined && sel.end.parentParaIndex === undefined
++      && !this.cursor.isInHeaderFooter() && !this.cursor.isInFootnote();
+     // 셀·머리말 안 블록을 문서 전체로 넓히지 않는다.
+     if (sel && !inBody) return null;
++    const big = 0x7fffffff;
++    const range = inBody
++      ? [sel.start.sectionIndex, sel.start.paragraphIndex, sel.start.charOffset, sel.end.sectionIndex, sel.end.paragraphIndex, sel.end.charOffset]
++      : [0, 0, 0, big, big, big];
++    const counts = this.wasm.eraseControls(range, []).counts;
++    if (!kinds.length) return counts;
++    const pos = inBody ? sel.start : null;
++    this.executeOperation({
++      kind: 'snapshot',
++      operationType: 'eraseControls',
++      operation: (wasm) => {
++        if (!wasm.eraseControls(range, kinds).deleted) return null;
++        return pos ? { sectionIndex: pos.sectionIndex, paragraphIndex: pos.paragraphIndex, charOffset: 0 }
++          : { sectionIndex: 0, paragraphIndex: 0, charOffset: 0 };
++      },
++    });
++    return counts;
++  }
++
++  /**
++   * [docwork] 한글 2022 도구-정렬. 표 셀 블록은 블록 칸만 줄 단위로, 본문 블록은 걸친 문단 전체를 정렬한다.
++   * 성공하면 true, 아니면 알림 문구. ponytail: 셀 안 문단·중첩 표 정렬은 하지 않는다.
++   */
++  sortSelection(keys: SortKey[], opt: SortOptions): true | string {
++    const block = this.getSelectedCellBlock();
++    if (block) {
++      const range = this.cursor.getSelectedCellRange();
++      if (!range || block.cellPath || this.cursor.getExcludedCells().size) return '바깥 표의 사각형 블록만 정렬할 수 있습니다';
++      const rows = range.endRow - range.startRow + 1, cols = range.endCol - range.startCol + 1;
++      if (rows < 2) return '두 줄 이상을 블록으로 지정하세요';
++      const grid: string[][] = Array.from({ length: rows }, () => Array<string>(cols).fill(''));
++      for (const cellIdx of block.cellIndices) {
++        const info = this.wasm.getCellInfo(block.sec, block.ppi, block.ci, cellIdx);
++        if (info.rowSpan !== 1 || info.colSpan !== 1) return '합친 셀이 있는 블록은 정렬할 수 없습니다';
++        const n = this.wasm.getCellParagraphCount(block.sec, block.ppi, block.ci, cellIdx);
++        const parts: string[] = [];
++        for (let cp = 0; cp < n; cp++) {
++          const len = this.wasm.getCellParagraphLength(block.sec, block.ppi, block.ci, cellIdx, cp);
++          parts.push(len > 0 ? this.wasm.getTextInCell(block.sec, block.ppi, block.ci, cellIdx, cp, 0, len) : '');
++        }
++        grid[info.row - range.startRow][info.col - range.startCol] = parts.join(' ');
++      }
++      const order = planSort(grid.map((r) => r.join('\u0001')), keys, { ...opt, delimiter: '\u0001' });
++      if (order.every((v, i) => v === i)) return '이미 정렬되어 있습니다';
++      const selection = this.cursor.captureCellSelection();
++      this.executeOperation({
++        kind: 'snapshot',
++        operationType: 'sort',
++        operation: (wasm) => {
++          wasm.reorderTableRows(block.sec, block.ppi, block.ci, range.startRow, range.startCol, range.endCol, order);
++          return this.cursor.getPosition();
++        },
++        selectionBefore: selection ? { mode: 'cellBlock', state: selection } : null,
++      });
++      return true;
++    }
++    const sel = this.cursor.getSelectionOrdered();
+     if (sel && sel.start.parentParaIndex !== undefined && sel.end.parentParaIndex !== undefined
+       && !this.cursor.isInHeaderFooter() && !this.cursor.isInFootnote()) return this.sortCellParagraphs(sel, keys, opt);
++    if (!sel || sel.start.parentParaIndex !== undefined || sel.end.parentParaIndex !== undefined
++      || this.cursor.isInHeaderFooter() || this.cursor.isInFootnote()) return '본문 문단이나 표 셀을 블록으로 지정하세요';
++    const sec = sel.start.sectionIndex, first = sel.start.paragraphIndex;
++    const last = sel.end.charOffset === 0 && sel.end.paragraphIndex > first ? sel.end.paragraphIndex - 1 : sel.end.paragraphIndex;
++    if (last <= first) return '두 문단 이상을 블록으로 지정하세요';
++    const texts: string[] = [];
++    for (let p = first; p <= last; p++) texts.push(this.wasm.getTextRange(sec, p, 0, 0x7fffffff));
++    const order = planSort(texts, keys, opt);
++    if (order.every((v, i) => v === i)) return '이미 정렬되어 있습니다';
++    let refused = '';
++    this.executeOperation({
++      kind: 'snapshot',
++      operationType: 'sort',
++      operation: (wasm) => {
++        const r = JSON.parse(wasm.reorderParagraphs(sec, first, order));
++        if (!r.ok) { refused = '단 정의가 있는 문단이 섞인 블록은 정렬할 수 없습니다'; return null; }
++        return { sectionIndex: sec, paragraphIndex: first, charOffset: 0 };
++      },
++    });
++    return refused || true;
++  }
++
++  /**
++   * [docwork] 한글 2022 글자 바꾸기: 선택 영역 글자를 convert 결과로 제자리에서 바꾼다(글자 모양 유지).
++   * 본문 또는 한 셀·글상자 안의 선택만. 선택이 없으면 false.
++   */
++  convertSelectedChars(convert: (text: string) => string): boolean {
++    const sel = this.cursor.getSelectionOrdered();
++    if (!sel || this.cursor.isInHeaderFooter() || this.cursor.isInFootnote()) return false;
++    const { start, end } = sel;
++    const inCell = start.parentParaIndex !== undefined;
++    if (inCell !== (end.parentParaIndex !== undefined)) return false;
++    if (inCell && (start.parentParaIndex !== end.parentParaIndex || start.controlIndex !== end.controlIndex
++      || start.cellIndex !== end.cellIndex)) return false;
++    const sec = start.sectionIndex;
++    const pathAt = (cpi: number) => {
++      const path = start.cellPath?.length ? start.cellPath.map((e) => ({ ...e }))
++        : [{ controlIndex: start.controlIndex!, cellIndex: start.cellIndex!, cellParaIndex: cpi }];
++      path[path.length - 1].cellParaIndex = cpi;
++      return JSON.stringify(path);
++    };
++    const first = inCell ? start.cellParaIndex! : start.paragraphIndex;
++    const last = inCell ? end.cellParaIndex! : end.paragraphIndex;
++    const segments: { para: number; from: number; text: string }[] = [];
++    for (let p = first; p <= last; p++) {
++      const from = p === first ? start.charOffset : 0;
++      let text: string;
++      if (inCell) {
++        const to = p === last ? end.charOffset : this.wasm.getCellParagraphLengthByPath(sec, start.parentParaIndex!, pathAt(p));
++        text = to > from ? this.wasm.getTextInCellByPath(sec, start.parentParaIndex!, pathAt(p), from, to - from) : '';
++      } else {
++        const t0 = this.wasm.logicalToTextOffset(sec, p, from);
++        const t1 = p === last ? this.wasm.logicalToTextOffset(sec, p, end.charOffset) : Number.MAX_SAFE_INTEGER;
++        text = t1 > t0 ? this.wasm.getTextRange(sec, p, t0, Math.min(t1 - t0, 0x7fffffff)) : '';
++      }
++      segments.push({ para: p, from, text });
++    }
++    const joined = segments.map((g) => g.text).join('\n');
++    const converted = convert(joined).split('\n');
++    if (converted.length !== segments.length || converted.join('\n') === joined) return false;
++    this.executeOperation({
++      kind: 'snapshot',
++      operationType: 'convertChars',
++      operation: (wasm) => {
++        segments.forEach((g, i) => {
++          if (converted[i] === g.text) return;
++          if (inCell) wasm.overwriteChars(sec, start.parentParaIndex!, pathAt(g.para), g.from, converted[i]);
++          else wasm.overwriteChars(sec, g.para, '', g.from, converted[i]);
++        });
++        return this.cursor.getPosition();
++      },
++    });
++    return true;
++  }
++
+   private getParaFormatTargetsAtCursor(): ParaFormatTarget[] {
+     const block = this.getSelectedCellBlock();
+     if (block) return this.getParaFormatTargetsForCellBlock(block);
+diff --git a/rhwp-studio/src/engine/sort-plan.ts b/rhwp-studio/src/engine/sort-plan.ts
+new file mode 100644
+index 00000000..ac0c25c5
+--- /dev/null
++++ b/rhwp-studio/src/engine/sort-plan.ts
+@@ -0,0 +1,63 @@
++export type SortFormat = 'text' | 'number' | 'date' | 'code';
++export interface SortKey { position: 'paragraph' | 'word' | 'field'; index: number; format: SortFormat; descending: boolean }
++export interface SortOptions { delimiter: string; backward: boolean; jamoOrder: boolean }
++
++const collator = new Intl.Collator('ko', { sensitivity: 'variant', numeric: false });
++
++function part(text: string, key: SortKey, delimiter: string): string {
++  if (key.position === 'paragraph') return text;
++  const parts = key.position === 'word' ? text.trim().split(/\s+/)
++    : delimiter.length ? text.split(new RegExp(`[${delimiter.replace(/[\\\]^-]/g, '\\$&')}]`)) : [text];
++  return parts[key.index - 1] ?? '';
++}
++
++function dateValue(s: string): number | null {
++  const t = s.trim();
++  let m = /^(\d{2}|\d{4})-(\d{1,2})-(\d{1,2})/.exec(t);
++  let y: number, mo: number, d: number;
++  if (m) [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
++  else if ((m = /^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})/.exec(t))) [mo, d, y] = [Number(m[1]), Number(m[2]), Number(m[3])];
++  else return null;
++  if (y < 100) y += y < 50 ? 2000 : 1900;
++  return y * 10000 + mo * 100 + d;
++}
++
++function jamoKey(s: string): string {
++  return [...s].map((c) => {
++    const code = c.codePointAt(0)! - 0xAC00;
++    if (code < 0 || code > 11171) return c;
++    const cho = Math.floor(code / 588), jung = Math.floor((code % 588) / 28), jong = code % 28;
++    return String.fromCharCode(0x1100 + jong, 0x1200 + jung, 0x1300 + cho);
++  }).join('');
++}
++
++function compare(a: string, b: string, key: SortKey, opt: SortOptions): number {
++  if (key.format === 'number' || key.format === 'date') {
++    const num = (s: string) => key.format === 'date' ? dateValue(s)
++      : (() => { const m = /-?\d[\d,]*(\.\d+)?/.exec(s); return m ? Number(m[0].replace(/,/g, '')) : null; })();
++    const x = num(a), y = num(b);
++    if (x === null || y === null) return x === null ? (y === null ? 0 : 1) : -1; // 값 없는 문단은 뒤로
++    return x - y;
++  }
++  let x = a, y = b;
++  if (key.format === 'text') { x = x.replace(/\s+/g, ''); y = y.replace(/\s+/g, ''); }
++  const rev = (s: string) => [...s].reverse().join('');
++  if (opt.jamoOrder) {
++    x = jamoKey(rev(x)); y = jamoKey(rev(y));
++    return x < y ? -1 : x > y ? 1 : 0;
++  }
++  if (opt.backward) { x = rev(x); y = rev(y); }
++  if (key.format === 'code') return x < y ? -1 : x > y ? 1 : 0;
++  return collator.compare(x, y);
++}
++
++export function planSort(texts: string[], keys: SortKey[], opt: SortOptions): number[] {
++  const used = keys.filter((k) => k.position === 'paragraph' || k.index >= 1);
++  return texts.map((t, i) => i).sort((i, j) => {
++    for (const key of used) {
++      const r = compare(part(texts[i], key, opt.delimiter), part(texts[j], key, opt.delimiter), key, opt);
++      if (r) return key.descending ? -r : r;
++    }
++    return i - j;
++  });
++}
+diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
+index 3d169aae..c82d2de1 100644
+--- a/rhwp-studio/src/i18n/locales/en.ts
++++ b/rhwp-studio/src/i18n/locales/en.ts
+@@ -44,6 +44,10 @@ const catalog = {
+   "command.edit.formatCopy.toolbarLabel": "Format\nPainter",
+   "command.edit.formatCopy.tooltip": "Format Painter (Alt+C)",
+   "command.edit.formatPaste.label": "Paste Format",
++  "command.edit.changeCase.label": "Change Case",
++  "command.edit.changeWidth.label": "Change Width",
++  "command.edit.changeJapanese.label": "Change Japanese",
++  "command.edit.eraseCode.label": "Erase Control Codes",
+   "command.edit.goto.label": "Go To(G)",
+   "command.edit.goto.splitLabel": "Go To(G)",
+   "command.edit.paste.label": "Paste",
+@@ -381,6 +385,7 @@ const catalog = {
+   "command.table.transposeCopy.label": "Copy Transposed",
+   "command.table.transposePaste.label": "Paste Transposed",
+   "command.tool.options.label": "Preferences",
++  "command.tool.sort.label": "Sort",
+   "command.view.borderTransparent.label": "Transparent Line",
+   "command.view.ctrlMark.label": "Formatting Marks",
+   "command.view.ctrlMark.toolbarLabel": "Formatting\nMarks",
+diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
+index 127dbfac..81ad4a50 100644
+--- a/rhwp-studio/src/i18n/locales/ko.ts
++++ b/rhwp-studio/src/i18n/locales/ko.ts
+@@ -44,6 +44,10 @@ const catalog = {
+   "command.edit.formatCopy.toolbarLabel": "모양\n복사",
+   "command.edit.formatCopy.tooltip": "모양 복사 (Alt+C)",
+   "command.edit.formatPaste.label": "모양 붙여넣기",
++  "command.edit.changeCase.label": "대문자/소문자 바꾸기",
++  "command.edit.changeWidth.label": "전각/반각 바꾸기",
++  "command.edit.changeJapanese.label": "일어 바꾸기",
++  "command.edit.eraseCode.label": "조판 부호 지우기",
+   "command.edit.goto.label": "찾아가기(G)",
+   "command.edit.goto.splitLabel": "찾아가기(G) ",
+   "command.edit.paste.label": "붙이기",
+@@ -381,6 +385,7 @@ const catalog = {
+   "command.table.transposeCopy.label": "행/열 바꿈 복사",
+   "command.table.transposePaste.label": "행/열 바꿈 붙여넣기",
+   "command.tool.options.label": "환경 설정",
++  "command.tool.sort.label": "정렬",
+   "command.view.borderTransparent.label": "투명 선",
+   "command.view.ctrlMark.label": "조판 부호",
+   "command.view.ctrlMark.toolbarLabel": "조판\n부호",
+diff --git a/rhwp-studio/src/ui/char-convert-dialog.ts b/rhwp-studio/src/ui/char-convert-dialog.ts
+new file mode 100644
+index 00000000..16e6fdd3
+--- /dev/null
++++ b/rhwp-studio/src/ui/char-convert-dialog.ts
+@@ -0,0 +1,40 @@
++import { ModalDialog } from './dialog';
++
++export class CharConvertDialog extends ModalDialog {
++  private chosen: string;
++  private checked: Set<string>;
++
++  constructor(title: string, private modes: [string, string][], private onApply: (mode: string, targets: Set<string>) => void,
++    private targets: [string, string][] = [], off: readonly string[] = []) {
++    super(title, 300);
++    this.chosen = modes[0][0];
++    this.checked = new Set(targets.map(([id]) => id).filter((id) => !off.includes(id)));
++  }
++
++  protected createBody(): HTMLElement {
++    const body = document.createElement('div');
++    body.style.padding = '8px 16px';
++    const row = (type: 'radio' | 'checkbox', name: string, id: string, label: string, on: boolean, change: (v: boolean) => void) => {
++      const el = document.createElement('label');
++      el.style.display = 'block'; el.style.padding = '2px 0';
++      const input = document.createElement('input');
++      input.type = type; input.name = name; input.value = id; input.checked = on;
++      input.addEventListener('change', () => change(input.checked));
++      el.append(input, ` ${label}`);
++      body.appendChild(el);
++    };
++    for (const [id, label] of this.modes) row('radio', 'char-convert-mode', id, label, id === this.chosen, () => { this.chosen = id; });
++    if (this.targets.length) {
++      const caption = document.createElement('div');
++      caption.textContent = '바꿀 대상'; caption.style.marginTop = '8px';
++      body.appendChild(caption);
++      for (const [id, label] of this.targets) row('checkbox', 'char-convert-target', id, label, this.checked.has(id),
++        (v) => { if (v) this.checked.add(id); else this.checked.delete(id); });
++    }
++    return body;
++  }
++
++  protected onConfirm(): void {
++    this.onApply(this.chosen, this.checked);
++  }
++}
+diff --git a/rhwp-studio/src/ui/erase-code-dialog.ts b/rhwp-studio/src/ui/erase-code-dialog.ts
+new file mode 100644
+index 00000000..1d35d0b1
+--- /dev/null
++++ b/rhwp-studio/src/ui/erase-code-dialog.ts
+@@ -0,0 +1,46 @@
++import { ModalDialog } from './dialog';
++
++export const ERASE_KINDS: [string, string][] = [
++  ['table', '표'], ['picture', '그림'], ['shape', '그리기 개체'], ['equation', '수식'], ['form', '양식 개체'],
++  ['header', '머리말'], ['footer', '꼬리말'], ['footnote', '각주'], ['endnote', '미주'],
++  ['autoNumber', '번호 넣기'], ['newNumber', '새 번호로 시작'], ['pageNumberPos', '쪽 번호 위치'],
++  ['pageNumCtrl', '홀수 쪽 시작'], ['pageHide', '감추기'], ['bookmark', '책갈피'],
++  ['indexMark', '찾아보기 표시'], ['hiddenComment', '숨은 설명'],
++];
++
++export class EraseCodeDialog extends ModalDialog {
++  private boxes: HTMLInputElement[] = [];
++  constructor(private counts: Record<string, number>, private onErase: (kinds: string[]) => void) { super('조판 부호 지우기', 320); }
++
++  protected createBody(): HTMLElement {
++    const body = document.createElement('div');
++    body.style.padding = '8px 16px';
++    const list = document.createElement('div');
++    list.style.cssText = 'max-height:260px;overflow:auto;border:1px solid var(--border-color, #ccc);padding:4px 8px';
++    for (const [kind, label] of ERASE_KINDS) {
++      if (!this.counts[kind]) continue;
++      const row = document.createElement('label');
++      row.style.display = 'block';
++      const box = document.createElement('input');
++      box.type = 'checkbox'; box.name = 'erase-code-kind'; box.value = kind;
++      row.append(box, ` ${label} (${this.counts[kind]})`);
++      list.appendChild(row);
++      this.boxes.push(box);
++    }
++    const toggle = document.createElement('button');
++    toggle.type = 'button'; toggle.className = 'dialog-btn'; toggle.textContent = '모두 선택';
++    toggle.style.marginTop = '6px';
++    toggle.addEventListener('click', () => {
++      const select = toggle.textContent === '모두 선택';
++      for (const b of this.boxes) b.checked = select;
++      toggle.textContent = select ? '모두 해제' : '모두 선택';
++    });
++    body.append(list, toggle);
++    return body;
++  }
++
++  protected onConfirm(): void {
++    const kinds = this.boxes.filter((b) => b.checked).map((b) => b.value);
++    if (kinds.length) this.onErase(kinds);
++  }
++}
+diff --git a/rhwp-studio/src/ui/sort-dialog.ts b/rhwp-studio/src/ui/sort-dialog.ts
+new file mode 100644
+index 00000000..e96e0213
+--- /dev/null
++++ b/rhwp-studio/src/ui/sort-dialog.ts
+@@ -0,0 +1,77 @@
++import { ModalDialog } from './dialog';
++import type { SortFormat, SortKey, SortOptions } from '@/engine/sort-plan';
++
++const FORMATS: [SortFormat, string][] = [['text', '글자(가나다)'], ['number', '숫자'], ['date', '날짜'], ['code', '코드']];
++const DELIMITERS: [string, string][] = [['\t', '탭'], [',', '쉼표'], [' ', '빈칸']];
++
++export class SortDialog extends ModalDialog {
++  private rows: { position: HTMLSelectElement; index: HTMLInputElement; format: HTMLSelectElement; order: HTMLSelectElement }[] = [];
++  private delimiter = '\t';
++  private backward!: HTMLInputElement;
++  private jamo!: HTMLInputElement;
++  constructor(private inTable: boolean, private onSort: (keys: SortKey[], opt: SortOptions) => void) { super('정렬', 460); }
++
++  private select(options: [string, string][], value: string): HTMLSelectElement {
++    const el = document.createElement('select');
++    for (const [v, label] of options) el.add(new Option(label, v, false, v === value));
++    return el;
++  }
++
++  protected createBody(): HTMLElement {
++    const body = document.createElement('div');
++    body.style.padding = '8px 16px';
++    const positions: [string, string][] = this.inTable ? [['field', '칸']] : [['paragraph', '문단 전체'], ['word', '단어'], ['field', '필드']];
++    for (let k = 0; k < 3; k++) {
++      const line = document.createElement('div');
++      line.style.cssText = 'display:flex;gap:6px;align-items:center;padding:3px 0';
++      const position = this.select(positions, this.inTable ? 'field' : 'paragraph');
++      const index = document.createElement('input');
++      index.type = 'number'; index.min = '0'; index.value = k === 0 ? '1' : '0'; index.style.width = '48px';
++      index.title = '0이면 이 기준을 쓰지 않음';
++      const format = this.select(FORMATS, 'text');
++      const order = this.select([['asc', '오름차순'], ['desc', '내림차순']], 'asc');
++      line.append(`기준 ${k + 1}`, position, index, '번째', format, order);
++      body.appendChild(line);
++      this.rows.push({ position, index, format, order });
++    }
++    if (!this.inTable) {
++      const delim = document.createElement('div');
++      delim.style.padding = '6px 0';
++      delim.append('필드 구분: ');
++      const custom = document.createElement('input');
++      custom.maxLength = 4; custom.style.width = '40px'; custom.placeholder = '기호';
++      for (const [v, label] of [...DELIMITERS, ['', '기호'] as [string, string]]) {
++        const lab = document.createElement('label');
++        const radio = document.createElement('input');
++        radio.type = 'radio'; radio.name = 'sort-delim'; radio.checked = v === this.delimiter;
++        radio.addEventListener('change', () => { this.delimiter = v || custom.value; });
++        lab.append(radio, ` ${label} `);
++        delim.appendChild(lab);
++        if (!v) custom.addEventListener('input', () => { radio.checked = true; this.delimiter = custom.value; });
++      }
++      delim.appendChild(custom);
++      body.appendChild(delim);
++    }
++    const check = (label: string) => {
++      const lab = document.createElement('label');
++      lab.style.display = 'block';
++      const box = document.createElement('input'); box.type = 'checkbox';
++      lab.append(box, ` ${label}`);
++      body.appendChild(lab);
++      return box;
++    };
++    this.backward = check('뒤부터 앞으로 비교');
++    this.jamo = check('종성/중성/초성 순으로 비교');
++    return body;
++  }
++
++  protected onConfirm(): void {
++    const keys: SortKey[] = this.rows.map((r) => ({
++      position: r.position.value as SortKey['position'],
++      index: Number(r.index.value) || 0,
++      format: r.format.value as SortFormat,
++      descending: r.order.value === 'desc',
++    })).filter((k, i) => i === 0 || k.index >= 1);
++    this.onSort(keys, { delimiter: this.delimiter, backward: this.backward.checked, jamoOrder: this.jamo.checked });
++  }
++}
+diff --git a/rhwp-studio/tests/char-convert.test.ts b/rhwp-studio/tests/char-convert.test.ts
+new file mode 100644
+index 00000000..9ad50b5e
+--- /dev/null
++++ b/rhwp-studio/tests/char-convert.test.ts
+@@ -0,0 +1,49 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { convertCase, convertWidth, convertKana, WIDTH_TARGETS, type WidthTarget } from '../src/engine/char-convert.ts';
++
++test('대문자/소문자 바꾸기 6가지, 영문 밖 글자는 그대로', () => {
++  const s = 'hello wORLD. 한글 abc! nEXT';
++  assert.equal(convertCase(s, 'upper'), 'HELLO WORLD. 한글 ABC! NEXT');
++  assert.equal(convertCase(s, 'lower'), 'hello world. 한글 abc! next');
++  assert.equal(convertCase(s, 'swap'), 'HELLO World. 한글 ABC! Next');
++  assert.equal(convertCase(s, 'word'), 'Hello World. 한글 Abc! Next');
++  assert.equal(convertCase(s, 'sentence-start'), 'Hello wORLD. 한글 abc! NEXT');
++  assert.equal(convertCase('one. two\nthree', 'sentence'), 'One. Two\nThree');
++  assert.equal(convertCase('ß', 'upper'), 'ß'); // 두 글자가 되는 변환은 하지 않는다
++});
++
++test('전각/반각: 고른 대상만, 한글·한자는 그대로', () => {
++  const all = new Set(WIDTH_TARGETS.map(([t]) => t));
++  assert.equal(convertWidth('A1 #가漢ｶｰﾡ', true, all), 'Ａ１　＃가漢カーㄱ');
++  assert.equal(convertWidth('Ａ１　＃가漢カーㄱ', false, all), 'A1 #가漢ｶーﾡ'); // ー는 한/글도 반각으로 되돌리지 않는다
++  assert.equal(convertWidth('A1#', true, new Set(['digit'])), 'A１#');
++  for (const s of ['abc', 'ｶｷｸ', '\uFFA1\uFFC2\uFFDC']) assert.equal(convertWidth(convertWidth(s, true, all), false, all), s);
++});
++
++test('전각/반각: 한/글 2022 실측표(2026-12-05)와 같다', () => {
++  const t = (...x: WidthTarget[]) => new Set<WidthTarget>(x);
++  assert.equal(convertWidth('HELLO WORLD', true, t('digit', 'latin')), 'ＨＥＬＬＯ\u3000ＷＯＲＬＤ'); // 기호를 꺼도 공백은 바뀐다
++  assert.equal(convertWidth('A1 #b', true, t('digit', 'symbol')), 'A１ #b'); // 문장부호·공백은 영문 항목을 따른다
++  assert.equal(convertWidth('¢£¬¯¦¥₩｡｢｣､#', true, t('symbol')), '￠￡￢￣￤￥￦。「」、#');
++  assert.equal(convertWidth('￠￡￢￣￤￥￦。「」、', false, t('symbol')), '￠￡￢￣￤￥₩｡｢｣､');
++  assert.equal(convertWidth('･ｶﾞﾟｰ｡', true, t('katakana')), '・カ\u3099\u309Aー｡');
++  assert.equal(convertWidth('・ガー\u3099゛ヴカ', false, t('katakana')), '・ガー\u3099゛ヴｶ');
++});
++
++test('일어 바꾸기: 히라가나↔가타카나, 반각은 그대로', () => {
++  assert.equal(convertKana('ひらがなカタ', true), 'ヒラガナカタ');
++  assert.equal(convertKana('カタカナひら', false), 'かたかなひら');
++  assert.equal(convertKana('ｶﾀ', false), 'ｶﾀ');
++});
++
++test('전각/반각 대화상자 기본값: 한/글 2022 실측(2026-12-05)처럼 모두 반각으로, 가타카나·한글 자모 끔', async () => {
++  const { readFileSync } = await import('node:fs');
++  const cc: Record<string, unknown> = await import('../src/engine/char-convert.ts');
++  assert.deepEqual(cc.WIDTH_TARGETS_OFF, ['katakana', 'jamo']);
++  const edit = readFileSync(new URL('../src/command/commands/edit.ts', import.meta.url), 'utf8');
++  assert.match(edit, /'edit:change-width', [^\n]*\[\['half', '모두 반각으로'\], \['full', '모두 전각으로'\]\]/); // 첫 방법이 기본 선택
++  const dialog = readFileSync(new URL('../src/ui/char-convert-dialog.ts', import.meta.url), 'utf8');
++  assert.match(dialog, /filter\(\(id\) => !off\.includes\(id\)\)/);
++  assert.match(edit, /WIDTH_TARGETS_OFF/);
++});
+diff --git a/rhwp-studio/tests/sort-plan.test.ts b/rhwp-studio/tests/sort-plan.test.ts
+new file mode 100644
+index 00000000..8539beb1
+--- /dev/null
++++ b/rhwp-studio/tests/sort-plan.test.ts
+@@ -0,0 +1,34 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { planSort, type SortKey } from '../src/engine/sort-plan.ts';
++
++const key = (k: Partial<SortKey> = {}): SortKey => ({ position: 'paragraph', index: 1, format: 'text', descending: false, ...k });
++const opt = { delimiter: '\t', backward: false, jamoOrder: false };
++const sorted = (texts: string[], keys: SortKey[], o = opt) => planSort(texts, keys, o).map((i) => texts[i]);
++
++test('글자와 숫자 형식: 10, 2, 1, 20', () => {
++  assert.deepEqual(sorted(['10', '2', '1', '20'], [key()]), ['1', '10', '2', '20']);
++  assert.deepEqual(sorted(['10', '2', '1', '20'], [key({ format: 'number' })]), ['1', '2', '10', '20']);
++  assert.deepEqual(sorted(['다', '가', '나'], [key({ descending: true })]), ['다', '나', '가']);
++});
++
++test('뒤부터 앞으로 비교·종성/중성/초성 순', () => {
++  const words = ['가가', '가감', '나가', '나감', '다가', '다감'];
++  assert.deepEqual(sorted(words, [key()], { ...opt, backward: true }), ['가가', '나가', '다가', '가감', '나감', '다감']);
++  assert.deepEqual(sorted(['먹음', '먹다', '간다'], [key()], { ...opt, jamoOrder: true }), ['먹다', '간다', '먹음']);
++});
++
++test('필드·단어 위치, 기준 여러 개, 같은 값은 원래 순서', () => {
++  const rows = ['김\t30', '이\t20', '박\t30', '최\t20'];
++  assert.deepEqual(sorted(rows, [key({ position: 'field', index: 2, format: 'number' })]), ['이\t20', '최\t20', '김\t30', '박\t30']);
++  assert.deepEqual(sorted(rows, [key({ position: 'field', index: 2, format: 'number', descending: true }), key({ position: 'field', index: 1 })]),
++    ['김\t30', '박\t30', '이\t20', '최\t20']);
++  assert.deepEqual(sorted(['b 2', 'a 3', 'c 1'], [key({ position: 'word', index: 2, format: 'number' })]), ['c 1', 'b 2', 'a 3']);
++  assert.deepEqual(sorted(['a,3', 'b;1'], [key({ position: 'field', index: 2, format: 'number' })], { ...opt, delimiter: ',;' }), ['b;1', 'a,3']);
++});
++
++test('날짜·코드 형식, 값이 없으면 뒤로', () => {
++  assert.deepEqual(sorted(['2026-10-19', '25-1-2', '3/4/2024', '없음'], [key({ format: 'date' })]), ['3/4/2024', '25-1-2', '2026-10-19', '없음']);
++  assert.deepEqual(sorted(['b', 'B', ' a'], [key({ format: 'code' })]), [' a', 'B', 'b']);
++  assert.deepEqual(sorted(['b', ' a'], [key()]), [' a', 'b']);
++});

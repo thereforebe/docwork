@@ -1,0 +1,138 @@
+diff --git a/src/renderer/layout/integration_tests.rs b/src/renderer/layout/integration_tests.rs
+index b309f25a..689aeb23 100644
+--- a/src/renderer/layout/integration_tests.rs
++++ b/src/renderer/layout/integration_tests.rs
+@@ -1243,6 +1243,61 @@ mod tests {
+         assert_eq!(row6.iter().map(|c| (c.0, hu(c.3))).collect::<Vec<_>>(), vec![(3, 20000)], "{got:?}");
+     }
+ 
++    #[test]
++    fn docwork_rowbreak_landscape_rows_stay_inside_body() {
++        use crate::document_core::DocumentCore;
++        let lines = [2usize, 6, 9, 4, 7, 11, 3, 8, 5, 10, 6, 9, 4, 7, 3];
++        let mut doc = DocumentCore::new_empty();
++        doc.create_blank_document_native().unwrap();
++        let pd = &mut doc.document.sections[0].section_def.page_def;
++        pd.landscape = true;
++        (pd.margin_left, pd.margin_right, pd.margin_top, pd.margin_bottom) = (5669, 5669, 2834, 2834);
++        (pd.margin_header, pd.margin_footer) = (4252, 4252);
++        let made: serde_json::Value =
++            serde_json::from_str(&doc.create_table_native(0, 0, 0, lines.len() as u16 + 1, 3).unwrap()).unwrap();
++        let (pi, ci) = (made["paraIdx"].as_u64().unwrap() as usize, made["controlIdx"].as_u64().unwrap() as usize);
++        doc.insert_text_in_cell_native(0, pi, ci, 0, 0, 0, "머리").unwrap();
++        for (i, n) in lines.iter().enumerate() {
++            let text = "가나다라마바사아자차카타파하 거너더러머버서어저처커터퍼허 ".repeat(*n);
++            doc.insert_text_in_cell_native(0, pi, ci, (i + 1) * 3, 0, 0, &text).unwrap();
++        }
++        doc.set_table_properties_native(0, pi, ci, r#"{"pageBreak":2,"repeatHeader":true}"#).unwrap();
++        let stored = |p: &mut crate::model::paragraph::Paragraph| {
++            for seg in p.line_segs.iter_mut() {
++                seg.tag &= !crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY;
++            }
++        };
++        doc.document.sections[0].paragraphs.iter_mut().for_each(stored);
++        let last_row = lines.len() as u16;
++        for c in doc.document.sections[0].paragraphs[pi].controls.iter_mut() {
++            if let crate::model::control::Control::Table(t) = c {
++                for cell in t.cells.iter_mut() {
++                    cell.paragraphs.iter_mut().for_each(stored);
++                    cell.is_header = cell.row == 0;
++                    if cell.row == last_row && cell.col == 0 {
++                        cell.paragraphs[0].line_segs[2].vertical_pos = 0;
++                    }
++                }
++            }
++        }
++        let doc = DocumentCore::from_bytes(&doc.export_hwpx_native().unwrap()).unwrap();
++        assert!(doc.page_count() > 2, "이어지는 조각이 있어야 한다");
++        let pd = &doc.document.sections[0].section_def.page_def;
++        let body_bottom = crate::renderer::hwpunit_to_px((pd.width - pd.margin_bottom - pd.margin_footer) as i32, 96.0);
++        fn walk(node: &RenderNode, page: u32, body_bottom: f64) {
++            if let RenderNodeType::TableCell(tc) = &node.node_type {
++                assert!(node.bbox.y + node.bbox.height <= body_bottom + 0.5,
++                    "{page}쪽 {}행이 본문 아래로 넘침: {:.1} > {body_bottom:.1}", tc.row, node.bbox.y + node.bbox.height);
++            }
++            for child in &node.children {
++                walk(child, page, body_bottom);
++            }
++        }
++        for page in 0..doc.page_count() {
++            walk(&doc.build_page_render_tree(page).unwrap().root, page, body_bottom);
++        }
++    }
++
+     /// [docwork] 한글 2022 쪽 끝 단독 자리차지 표(요청 U1, 검증 문서 5.60): 쪽나눔 없음·문단 기준 세로 0 표.
+     /// flowWithText=0이면 표는 앵커 쪽에 남아 본문 아래로 넘치고, =1이면 앵커 + 바깥 여백 포함 높이 4,412가
+     /// 본문 안(같으면 들어감)일 때만 그 쪽이며 아니면 표만 다음 쪽으로 가고 뒤 문단이 이 쪽을 채운다.
+diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
+index 48813c21..d3756ba2 100755
+--- a/src/renderer/typeset.rs
++++ b/src/renderer/typeset.rs
+@@ -2108,6 +2108,32 @@ pub(in crate::renderer) fn cell_unit_row_is_atomic_here(
+     )
+ }
+ 
++fn rowbreak_row_within_stored_lines(
++    table: &crate::model::table::Table,
++    row: usize,
++    row_total: f64,
++    dpi: f64,
++) -> bool {
++    let stored = table
++        .cells
++        .iter()
++        .filter(|cell| cell.row as usize == row && cell.row_span == 1)
++        .map(|cell| {
++            let bottom = cell
++                .paragraphs
++                .iter()
++                .flat_map(|para| para.line_segs.iter())
++                .filter(|seg| seg.vertical_pos >= 0)
++                .map(|seg| seg.vertical_pos + seg.line_height)
++                .max()
++                .unwrap_or(0);
++            let pad = if cell.apply_inner_margin { cell.padding } else { table.padding };
++            hwpunit_to_px(bottom + pad.top as i32 + pad.bottom as i32, dpi)
++        })
++        .fold(0.0, f64::max);
++    row_total <= stored + 1.5
++}
++
+ /// RowBreak 표 셀 안에 저장된 vpos reset이 있는지 판별한다.
+ fn rowbreak_table_has_internal_saved_vpos_reset(table: &crate::model::table::Table) -> bool {
+     // [#7639] 행마다 전체 셀을 다시 거르지 않고 셀을 한 번만 훑는다(행×셀 → 셀).
+diff --git a/src/renderer/typeset/table/scan/runner/row_step.rs b/src/renderer/typeset/table/scan/runner/row_step.rs
+index ecd6cbb5..c778a362 100644
+--- a/src/renderer/typeset/table/scan/runner/row_step.rs
++++ b/src/renderer/typeset/table/scan/runner/row_step.rs
+@@ -4,7 +4,7 @@ use crate::renderer::typeset::{
+     controls, is_reparsed_single_column_cell_split_row, paragraph,
+     row_has_stored_cross_paragraph_zero_reset, row_has_stored_same_vpos_split_signal,
+     row_split_meets_min_top_keep, rowbreak_row_has_internal_saved_vpos_reset,
+-    rowbreak_table_has_internal_saved_vpos_reset, table, BlockRowScanVars, BlockTableRowScan,
++    rowbreak_row_within_stored_lines, rowbreak_table_has_internal_saved_vpos_reset, table, BlockRowScanVars, BlockTableRowScan,
+     Control, TypesetEngine, MIN_TOP_KEEP_PX, TERMINAL_ROW_BOTTOM_SQUEEZE_MAX_REST_PX,
+     TERMINAL_ROW_BOTTOM_SQUEEZE_MIN_HEADROOM_PX, TERMINAL_ROW_BOTTOM_SQUEEZE_TOLERANCE_PX,
+ };
+@@ -653,8 +653,9 @@ impl TypesetEngine {
+                     avail_for_rows,
+                 },
+             };
+-            let landscape_whole_row_shape =
+-                landscape_query.whole_row_shape(landscape_whole_row_tolerance);
++            let landscape_whole_row_shape = landscape_query.whole_row_shape(landscape_whole_row_tolerance)
++                && !rowbreak_row_has_internal_saved_vpos_reset(table, r)
++                && !rowbreak_row_within_stored_lines(table, r, row_total, self.dpi);
+             if landscape_whole_row_shape
+             // [#6307] 행내 분할 가능한 다줄 행은 얹지 않는다 — 한컴 2022 는 이런 행을
+             // 본문 하한에서 가른다 (hwpctl_ParameterSetID p11 실측: 2줄 행
+@@ -674,7 +675,8 @@ impl TypesetEngine {
+                 landscape_short_row_max_height,
+                 landscape_short_row_tolerance,
+                 || rowbreak_row_has_internal_saved_vpos_reset(table, r),
+-            ) {
++            ) && !rowbreak_row_within_stored_lines(table, r, row_total, self.dpi)
++            {
+                 // [#6307] 행내 분할 가능한 다줄 행은 whole-row 분기와 같은 이유로 얹지
+                 // 않는다 — 한컴은 본문 하한에서 가른다 (hwpctl_ParameterSetID p11).
+                 if !landscape_query.boundary_splittable() {

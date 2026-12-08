@@ -1,0 +1,117 @@
+diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
+index 53b653e6..7cd3972f 100644
+--- a/src/renderer/layout/table_layout.rs
++++ b/src/renderer/layout/table_layout.rs
+@@ -17575,7 +17575,25 @@ impl LayoutEngine {
+                 && source_controls.iter().enumerate().all(|(index, control)| {
+                     !matches!(control, Control::Table(_)) || comp.frame_owns_inline_table(index)
+                 });
+-            let has_separate_table_units = has_table_in_para && !frame_owns_table_bands;
++            let stored_lines_own_tac_tables = has_table_in_para
++                && !p.text.trim().is_empty()
++                && !p.line_segs.is_empty()
++                && source_controls.iter().enumerate().all(|(index, control)| match control {
++                    Control::Table(t) => {
++                        t.common.treat_as_char
++                            && crate::renderer::layout::control_line_seg_index(p, index)
++                                .and_then(|li| p.line_segs.get(li))
++                                .is_some_and(|seg| {
++                                    seg.line_height as i64
++                                        >= t.common.height as i64
++                                            + t.outer_margin_top as i64
++                                            + t.outer_margin_bottom as i64
++                                })
++                    }
++                    _ => true,
++                });
++            let has_separate_table_units =
++                has_table_in_para && !frame_owns_table_bands && !stored_lines_own_tac_tables;
+             let para_has_top_and_bottom_non_inline_control =
+                 source_controls.iter().any(|control| match control {
+                     Control::Picture(pic) => matches!(pic.common.text_wrap, TextWrap::TopAndBottom),
+@@ -31164,6 +31182,85 @@ mod row_cut_tests {
+         );
+     }
+ 
++    fn text_with_tac_table_para(line_height: i32) -> Paragraph {
++        let mut child_para = visible_text_para(1, 0);
++        for seg in child_para.line_segs.iter_mut() {
++            seg.line_height = 1000;
++        }
++        let nested = Table {
++            common: CommonObjAttr {
++                width: 2_000,
++                height: 2_400,
++                treat_as_char: true,
++                ..Default::default()
++            },
++            ..rowbreak_table(vec![Cell {
++                width: 2_000,
++                ..cell(0, 0, vec![child_para])
++            }])
++        };
++        Paragraph {
++            text: "가나다".to_string(),
++            char_count: 4,
++            line_segs: vec![LineSeg {
++                vertical_pos: 0,
++                line_height,
++                text_height: line_height,
++                baseline_distance: line_height * 85 / 100,
++                line_spacing: 0,
++                segment_width: 10_000,
++                ..Default::default()
++            }],
++            controls: vec![Control::Table(Box::new(nested))],
++            ..Default::default()
++        }
++    }
++
++    #[test]
++    fn test_stored_line_owning_tac_table_adds_no_separate_table_units() {
++        let styles = ResolvedStyleSet::default();
++        let para0_units = |line_height: i32| {
++            let eng = LayoutEngine::new(96.0);
++            eng.set_layout_profile(crate::model::provenance::LayoutCompatibilityProfile::new(
++                false, false, true, true, false, false,
++            ));
++            let t = rowbreak_table(vec![cell(0, 0, vec![text_with_tac_table_para(line_height)])]);
++            eng.cell_units(&t.cells[0], &t, &styles)
++                .iter()
++                .filter(|unit| unit.para_idx == 0)
++                .map(|unit| (unit.height, unit.mixed_nested_fragment || unit.nested_row.is_some()))
++                .collect::<Vec<_>>()
++        };
++        let owned = para0_units(3_000);
++        let total: f64 = owned.iter().map(|(h, _)| h).sum();
++        assert!(owned.iter().all(|(_, table)| !table), "저장 줄이 표 높이를 품으면 표 유닛을 다시 세지 않음");
++        assert!((total - 40.0).abs() < 0.01, "문단 유닛 높이 합 = 저장 줄 높이 3000 HU(40px), 실제 {total}");
++        let short = para0_units(1_200);
++        assert!(short.iter().any(|(_, table)| *table), "저장 줄이 표보다 낮으면 기존대로 표 유닛을 둠");
++
++        let eng = LayoutEngine::new(96.0);
++        eng.set_layout_profile(crate::model::provenance::LayoutCompatibilityProfile::new(
++            false, false, false, false, false, true,
++        ));
++        let mut empty_host = text_with_tac_table_para(3_000);
++        empty_host.text = String::new();
++        empty_host.char_count = 1;
++        let t = rowbreak_table(vec![cell(
++            0,
++            0,
++            vec![visible_text_para(3, 0), empty_host, visible_text_para(1, 3_660)],
++        )]);
++        let units = eng.cell_units(&t.cells[0], &t, &styles);
++        let host = units
++            .iter()
++            .find(|unit| unit.para_idx == 1)
++            .expect("빈 호스트 문단 유닛 존재");
++        assert!(
++            host.hard_break_before,
++            "빈 TAC 호스트 문단 앞의 저장 vpos 리셋(저장 쪽 경계)을 잃지 않음"
++        );
++    }
++
+     #[test]
+     fn test_advance_row_cut_non_inline_flow_unit_is_atomic() {
+         // TopAndBottom non-inline 그림의 흐름 높이를 줄 높이 조각으로 쪼개면

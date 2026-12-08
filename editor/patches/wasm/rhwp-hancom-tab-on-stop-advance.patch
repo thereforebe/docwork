@@ -1,0 +1,32 @@
+diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
+index 10144c3e..80b12633 100644
+--- a/src/renderer/layout/text_measurement.rs
++++ b/src/renderer/layout/text_measurement.rs
+@@ -210,7 +210,7 @@ pub(crate) fn find_next_tab_stop(
+     } else {
+         48.0
+     };
+-    let next = ((abs_x / tab_w).floor() + 1.0) * tab_w;
++    let next = ((abs_x / tab_w + 1e-6).floor() + 1.0) * tab_w;
+     (next, 0, 0) // type=0(왼쪽), fill=0(없음)
+ }
+ 
+@@ -3696,6 +3696,18 @@ pub(crate) fn vertical_punctuation_forms(items: &[(char, usize)]) -> Vec<char> {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn default_tab_on_a_stop_advances_to_the_next_stop() {
++        // 4,000 HU 간격에서 28,000·44,000·56,000 HU는 px 나눗셈으로 몫이 n − ε가 된다.
++        let tab_w = 4000.0 / 75.0;
++        for hu in (4000..=80000).step_by(4000) {
++            let x = hu as f64 / 75.0;
++            let (next, _, _) = super::find_next_tab_stop(x, &[], tab_w, false, 0.0, 0.0);
++            let next_hu = (next * 75.0).round() as i32;
++            assert_eq!(next_hu, hu + 4000, "{hu} HU 정지점 위의 탭");
++        }
++    }
++
+     /// [docwork] 요청 H(한/글 2022 PDF) 97·137쪽: HFT로 그리는 글꼴의 굵게 추가 전진은 휴먼명조 26/512em,
+     /// 그 밖 1/20em이고 호환 자모에는 없다. 10pt 값은 원본 이관 전 docwork 스택의 결과와 같다(단위 4 HU).
+     /// 36pt는 두 비율이 갈리는 크기다(900단위 × 26/512 = 45.7 → 46, × 1/20 = 45).

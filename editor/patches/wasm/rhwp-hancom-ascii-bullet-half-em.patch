@@ -1,0 +1,17 @@
+diff --git a/src/renderer/layout/paragraph_layout/list_marker_geometry.rs b/src/renderer/layout/paragraph_layout/list_marker_geometry.rs
+index 460256d9..8fd338d2 100644
+--- a/src/renderer/layout/paragraph_layout/list_marker_geometry.rs
++++ b/src/renderer/layout/paragraph_layout/list_marker_geometry.rs
+@@ -149,9 +149,9 @@ pub(super) fn list_marker_geometry_for(
+     // 한/글은 ASCII 가 아닌 글머리표 글자를 글자 크기 1em 칸으로 잰다 — 글꼴에 없는 `❍`
+     // (맑은 고딕 10pt, 대체 글꼴 폭 0.97em → 한/글 1000), Wingdings `U+F09F`(글리프 폭
+     // 0.46em → 12pt 에서 한/글 영역 792 = 1200 − 1000 + 600, `chemical-labeling` 54쪽).
+-    // ASCII 글머리표(`-`)는 글자 폭 그대로다(`footnote-01` 14pt 반각 706).
+-    let glyph_px = if bullet && !text.is_ascii() {
+-        style.font_size * text.chars().count() as f64
++    let glyph_px = if bullet {
++        let cell_em = if text.is_ascii() { 0.5 } else { 1.0 };
++        style.font_size * cell_em * text.chars().count() as f64
+     } else {
+         marker_text_width(text, style)
+     };

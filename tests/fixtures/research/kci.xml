@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<MetaData><outputData><result><total>2</total></result>
+  <record>
+    <journalInfo><journal-name>가상 정책학회지</journal-name><pub-year>2023</pub-year></journalInfo>
+    <articleInfo article-id="ART0000001"><title-group><article-title>가상 의사과학자 양성 효과</article-title></title-group>
+      <author-group><author>홍길동</author><author>김가상</author></author-group>
+      <abstract-group><abstract>가상 초록입니다.</abstract></abstract-group>
+      <doi>10.9999/VIRTUAL.1</doi><url>https://www.kci.go.kr/virtual/1</url></articleInfo>
+  </record>
+  <record>
+    <journalInfo><journal-name>가상 보건학회지</journal-name><pub-year>2022</pub-year></journalInfo>
+    <articleInfo article-id="ART0000002"><title-group><article-title>연구지원 정책의 가상 분석</article-title></title-group>
+      <author-group><author>이가상</author></author-group></articleInfo>
+  </record>
+</outputData></MetaData>

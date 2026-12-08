@@ -1,0 +1,161 @@
+diff --git a/rhwp-studio/src/core/host-canvas-fonts.ts b/rhwp-studio/src/core/host-canvas-fonts.ts
+index a5e40747..000d8e7b 100644
+--- a/rhwp-studio/src/core/host-canvas-fonts.ts
++++ b/rhwp-studio/src/core/host-canvas-fonts.ts
+@@ -1,4 +1,5 @@
+ import { fontProgramOwnsFamily, intrinsicCanvasSourceFamily } from './canvas-intrinsic-font.mjs';
++import { skipsWasmFontRegistration } from './host-wasm-font-guard.ts';
+ import { getHostFontState, localFontFaceKey, loadRendererLocalFont,
+   onHostFontsChanged, resolveRendererLocalFontCandidates, type LocalFontRecord } from './local-fonts.ts';
+ import { parseCssFontFamilyList, formatCssFontFamilyList } from './font-substitution.ts';
+@@ -126,7 +127,7 @@ export class HostCanvasFontSession {
+       const key = localFontFaceKey(record);
+       if (!record.hostReference || this.failures.has(key)) continue;
+       const register = (loaded: CanvasHostFace) => {
+-        if (!isCurrent()) return;
++        if (!isCurrent() || skipsWasmFontRegistration(loaded.bytes)) return;
+         for (const family of new Set([record.family, ...record.aliases])) {
+           const face = record.hostReference!.face;
+           const candidates = resolveRendererLocalFontCandidates(family,
+@@ -195,7 +196,8 @@ export class HostCanvasFontSession {
+       const loaded = candidates.map(record => this.faces.get(localFontFaceKey(record)));
+       if (loaded.some(face => !face)) continue;
+       if (loaded.every(face => face && face.bytes.byteLength >= 4
+-        && new DataView(face.bytes).getUint32(0) === 0x4f54544f)) {
++        && new DataView(face.bytes).getUint32(0) === 0x4f54544f
++        && !skipsWasmFontRegistration(face.bytes))) {
+         sourceOwner?.registerHftOutlineFontCandidates?.(family,
+           loaded.map(face => new Uint8Array(face!.bytes)));
+       }
+@@ -219,7 +221,7 @@ export class HostCanvasFontSession {
+         const loaded = candidates.map(record => this.faces.get(localFontFaceKey(record)));
+         if (!loaded.length || loaded.some(face => !face)) continue;
+         const allCff = loaded.every(isCff);
+-        if (allCff) {
++        if (allCff && loaded.every(face => !skipsWasmFontRegistration(face!.source.bytes))) {
+           installed.push(family);
+           owner.registerHftOutlineFontFaces!(family, loaded.map(face => face!.source));
+         }
+@@ -227,14 +229,14 @@ export class HostCanvasFontSession {
+         const primary = canvasHostOrder(loaded, false)?.[0];
+         const knownRange = (face: CanvasHostFace) => !face.unicodeRange
+           || face.unicodeRange === owner.getFontSymbolUnicodeRange?.(new Uint8Array(face.bytes), 0);
+-        if (primary && (knownRange(primary) || allCff)) {
++        const source = primary && (isCff(primary) ? primary.source : { bytes: new Uint8Array(primary.bytes), faceIndex: 0 });
++        if (primary && source && (knownRange(primary) || allCff) && !skipsWasmFontRegistration(source.bytes)) {
+           primaries.push(family);
+-          const source = isCff(primary) ? primary.source : { bytes: new Uint8Array(primary.bytes), faceIndex: 0 };
+           owner.registerPrintFontPrimary!(family, source.bytes, source.faceIndex, allCff || loaded.length === 1);
+         }
+         // 실제 descriptor가 원본 TTF용 별칭을 해소할 때와 같은 순서다.
+         const ttf = canvasHostOrder(loaded, true)?.[0];
+-        if (ttf && !isCff(ttf) && knownRange(ttf)) {
++        if (ttf && !isCff(ttf) && knownRange(ttf) && !skipsWasmFontRegistration(ttf.bytes)) {
+           const alias = `__rhwp_ttf__${family}`;
+           primaries.push(alias);
+           owner.registerPrintFontPrimary!(alias, new Uint8Array(ttf.bytes), 0, loaded.length === 1);
+diff --git a/rhwp-studio/src/core/host-wasm-font-guard.ts b/rhwp-studio/src/core/host-wasm-font-guard.ts
+new file mode 100644
+index 00000000..54153e9d
+--- /dev/null
++++ b/rhwp-studio/src/core/host-wasm-font-guard.ts
+@@ -0,0 +1,10 @@
++const WOFF_SIGNATURES = new Set([0x774f_4646, 0x774f_4632]);
++export const WASM_FONT_REGISTRATION_MAX_BYTES = 32 * 1024 * 1024;
++
++export function skipsWasmFontRegistration(bytes: ArrayBuffer | ArrayBufferView): boolean {
++  const view = ArrayBuffer.isView(bytes)
++    ? new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
++    : new DataView(bytes);
++  if (view.byteLength > WASM_FONT_REGISTRATION_MAX_BYTES) return true;
++  return view.byteLength >= 4 && WOFF_SIGNATURES.has(view.getUint32(0, false));
++}
+diff --git a/rhwp-studio/src/core/metafile-font-session.ts b/rhwp-studio/src/core/metafile-font-session.ts
+index 2255fdf3..2fbf13ec 100644
+--- a/rhwp-studio/src/core/metafile-font-session.ts
++++ b/rhwp-studio/src/core/metafile-font-session.ts
+@@ -1,3 +1,4 @@
++import { skipsWasmFontRegistration } from './host-wasm-font-guard.ts';
+ import { getHostFontState, hasHostFontProvider, loadRendererLocalFont, loadStoredLocalFonts,
+   prepareHostFontCatalog, resolveRendererLocalFont, localFontFaceKey } from './local-fonts.ts';
+ 
+@@ -54,6 +55,7 @@ export class MetafileFontSession {
+         const data = await loadRendererLocalFont(record);
+         if (!current() || generation !== `${fontGeneration}:${getHostFontState().generation}`) return false;
+         if (!data) continue;
++        if (skipsWasmFontRegistration(data.bytes)) continue;
+         if (glyphs) {
+           const missing = typeof owner.fontMissingText === 'function'
+             ? owner.fontMissingText(new Uint8Array(data.bytes), data.faceIndex ?? 0, remaining)
+diff --git a/rhwp-studio/src/core/native-pua-font-session.ts b/rhwp-studio/src/core/native-pua-font-session.ts
+index 1980a027..97f39973 100644
+--- a/rhwp-studio/src/core/native-pua-font-session.ts
++++ b/rhwp-studio/src/core/native-pua-font-session.ts
+@@ -2,6 +2,7 @@ import { getHostFontState, hasHostFontProvider, loadRendererLocalFont,
+   resolveRendererLocalFontCandidates, localFontFaceKey, type LocalFontRecord } from './local-fonts.ts';
+ import { parseCssFontFamilyList } from './font-substitution.ts';
+ import { normalizeFontFaceData } from './sfnt-face.ts';
++import { skipsWasmFontRegistration } from './host-wasm-font-guard.ts';
+ import { sourceProgramFamilies } from './canvas-intrinsic-font.mjs';
+ 
+ export interface NativeFontProgram { bytes: Uint8Array; faceIndex: number }
+@@ -89,7 +90,7 @@ export class NativePuaFontSession {
+             || generation !== `${fontGeneration}:${getHostFontState().generation}`) return false;
+           if (!data) continue;
+           const bytes = normalizeFontFaceData(data.bytes, data.faceIndex ?? 0);
+-          if (!bytes) continue;
++          if (!bytes || skipsWasmFontRegistration(bytes)) continue;
+           programs.push(new Uint8Array(bytes));
+         }
+         if (!request.source_ttf && records.length > 1 && !programs.some(bytes => bytes.byteLength >= 4
+@@ -128,7 +129,7 @@ export class NativePuaFontSession {
+           if (!current() || this.prepared.get(owner) !== state
+             || generation !== `${fontGeneration}:${getHostFontState().generation}`) return false;
+           const bytes = data && normalizeFontFaceData(data.bytes, data.faceIndex ?? 0);
+-          if (!bytes || bytes.byteLength < 4) continue;
++          if (!bytes || bytes.byteLength < 4 || skipsWasmFontRegistration(bytes)) continue;
+           const signature = new DataView(bytes).getUint32(0);
+           if (request.source_ttf ? ![0x00010000, 0x74727565].includes(signature) : signature !== 0x4f54544f) continue;
+           selected.push(owner.prepareNativeOtfFontFaces
+diff --git a/rhwp-studio/tests/host-wasm-font-guard.test.ts b/rhwp-studio/tests/host-wasm-font-guard.test.ts
+new file mode 100644
+index 00000000..90d8be4d
+--- /dev/null
++++ b/rhwp-studio/tests/host-wasm-font-guard.test.ts
+@@ -0,0 +1,36 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { WASM_FONT_REGISTRATION_MAX_BYTES, skipsWasmFontRegistration } from '../src/core/host-wasm-font-guard.ts';
++
++const head = (tag: number, length = 16) => {
++  const bytes = new Uint8Array(length);
++  new DataView(bytes.buffer).setUint32(0, tag, false);
++  return bytes;
++};
++
++test('docwork 호스트의 WOFF2·WOFF 래퍼는 SFNT 전용 등록에서 건너뛴다', () => {
++  for (const tag of [0x774f_4632, 0x774f_4646]) {
++    assert.equal(skipsWasmFontRegistration(head(tag)), true, tag.toString(16));
++    assert.equal(skipsWasmFontRegistration(head(tag).buffer), true, tag.toString(16));
++  }
++});
++
++test('SFNT·TTC와 그 밖의 바이트는 원본 처리에 맡긴다', () => {
++  for (const tag of [0x0001_0000, 0x4f54_544f, 0x7472_7565, 0x7474_6366, 0x7479_7031, 0]) {
++    assert.equal(skipsWasmFontRegistration(head(tag)), false, tag.toString(16));
++  }
++  assert.equal(skipsWasmFontRegistration(new Uint8Array(3)), false);
++});
++
++test('WASM 등록 상한(32 MiB)을 넘는 SFNT는 건너뛰고 상한까지는 넘긴다', () => {
++  assert.equal(WASM_FONT_REGISTRATION_MAX_BYTES, 32 * 1024 * 1024);
++  assert.equal(skipsWasmFontRegistration(head(0x0001_0000, WASM_FONT_REGISTRATION_MAX_BYTES)), false);
++  assert.equal(skipsWasmFontRegistration(head(0x0001_0000, WASM_FONT_REGISTRATION_MAX_BYTES + 1)), true);
++});
++
++test('부분 보기는 그 보기의 첫 바이트로 판정한다', () => {
++  const bytes = new Uint8Array(20);
++  new DataView(bytes.buffer).setUint32(4, 0x774f_4632, false);
++  assert.equal(skipsWasmFontRegistration(bytes.subarray(4)), true);
++  assert.equal(skipsWasmFontRegistration(bytes), false);
++});

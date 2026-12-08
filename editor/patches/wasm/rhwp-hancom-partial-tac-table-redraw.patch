@@ -1,0 +1,36 @@
+diff --git a/src/renderer/layout/table_partial.rs b/src/renderer/layout/table_partial.rs
+index 0480f4f1..d67eb996 100644
+--- a/src/renderer/layout/table_partial.rs
++++ b/src/renderer/layout/table_partial.rs
+@@ -5108,6 +5108,31 @@ impl LayoutEngine {
+                                             || s.offset_within_start > 0.5
+                                             || s.visible_height + 0.5 < nested_h
+                                     });
++                                    if nested_table.common.treat_as_char
++                                        && split_ref.is_none()
++                                        && nested_cut_rows.is_none()
++                                        && nested_cursor_split.is_none()
++                                        && mixed_nested_split.is_none()
++                                        && tree
++                                            .get_inline_shape_position(
++                                                section_index,
++                                                cp_idx,
++                                                ctrl_idx,
++                                                Some(&cell_context),
++                                            )
++                                            .is_some()
++                                    {
++                                        if empty_inline_table {
++                                            empty_tac_x += nested_w
++                                                + hwpunit_to_px(
++                                                    nested_table.outer_margin_left as i32
++                                                        + nested_table.outer_margin_right as i32,
++                                                    self.dpi,
++                                                );
++                                        }
++                                        has_preceding_text = true;
++                                        continue;
++                                    }
+                                     if empty_inline_table
+                                         && split_info
+                                             .as_ref()

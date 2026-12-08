@@ -1,0 +1,85 @@
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+index 025e9d0d..3dd384b3 100755
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -1002,6 +1002,36 @@ fn try_tokenize_paragraph_with_regenerated_space_metric<
+             }
+         }
+ 
++        if ch == '\u{2007}' {
++            let utf16_pos = if i < char_offsets.len() {
++                char_offsets[i]
++            } else {
++                i as u32
++            };
++            let style_id = find_active_char_shape(char_shapes, utf16_pos);
++            let lang = if is_lang_neutral(ch) {
++                current_lang
++            } else {
++                let detected = detect_lang_category(ch);
++                current_lang = detected;
++                detected
++            };
++            let ts = metric_scope.try_style(styles, style_id, lang, i, storage)?;
++            let inline_width = inline_width_px_at(inline_controls, i, styles);
++            storage.push(
++                &mut tokens,
++                BreakToken::Space {
++                    idx: i,
++                    width: reflow_scalar_width(ch, &ts) + inline_width,
++                    condense_base: 0.0,
++                    max_font_size: token_line_font_size(styles, style_id),
++                    inline_width,
++                },
++            )?;
++            i += 1;
++            continue;
++        }
++
+         // 기타 문자 (기호, NonBreakingSpace 등): 개별 Text 토큰
+         {
+             let utf16_pos = if i < char_offsets.len() {
+@@ -2928,7 +2958,7 @@ fn fill_one_interval(
+                                 has_line_break: false,
+                             };
+                             let mut next_start = cursor.last_break_char_idx;
+-                            while next_start < text_chars.len() && text_chars[next_start] == ' ' {
++                            while next_start < text_chars.len() && matches!(text_chars[next_start], ' ' | '\u{2007}') {
+                                 next_start += 1;
+                             }
+                             cursor.line_start_idx = next_start;
+@@ -3280,7 +3310,7 @@ fn fill_lines_before_cursor(
+                                 has_line_break: false,
+                             });
+                             let mut next_start = last_break_char_idx;
+-                            while next_start < text_chars.len() && text_chars[next_start] == ' ' {
++                            while next_start < text_chars.len() && matches!(text_chars[next_start], ' ' | '\u{2007}') {
+                                 next_start += 1;
+                             }
+                             line_start_idx = next_start;
+@@ -8613,6 +8643,25 @@ mod frame_reflow_tests {
+             .all(|line| line.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0));
+     }
+ 
++    #[test]
++    fn figure_space_hangs_at_line_end_instead_of_starting_a_line() {
++        let mut styles = styles(&[12.0]);
++        styles.para_styles[0].korean_break_unit = 1;
++        let text = "가나다라.\u{2007}마바사아.\u{2007}자차카타.\u{2007}파하가나.\u{2007}다라마바.\u{2007}사아";
++        let chars = text.chars().collect::<Vec<_>>();
++        let mut hung = 0;
++        for width in (40..=200).step_by(2) {
++            let mut para = paragraph(text, vec![CharShapeRef { start_pos: 0, char_shape_id: 0 }]);
++            reflow_line_segs(&mut para, ParagraphBox::content_width_px(width as f64, 96.0), &styles, 96.0);
++            for line in para.line_segs.iter().skip(1) {
++                let start = line.text_start as usize;
++                assert_ne!(chars.get(start), Some(&'\u{2007}'), "폭 {width}px: 줄이 U+2007로 시작한다");
++                hung += usize::from(start > 0 && chars[start - 1] == '\u{2007}');
++            }
++        }
++        assert!(hung > 0, "U+2007이 줄 끝에 걸리는 폭을 지나야 한다");
++    }
++
+     #[test]
+     fn eligible_scalar_reflow_projects_the_frozen_scalar_oracle() {
+         let styles = styles(&[12.0]);

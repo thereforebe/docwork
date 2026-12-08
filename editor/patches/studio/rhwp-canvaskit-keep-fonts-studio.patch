@@ -1,0 +1,385 @@
+diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
+index 2f49f804..c57487d0 100644
+--- a/rhwp-studio/src/main.ts
++++ b/rhwp-studio/src/main.ts
+@@ -207,6 +207,16 @@ if (import.meta.env.DEV) {
+ }
+ let canvasView: CanvasView | null = null;
+ let inputHandler: InputHandler | null = null;
++// 공급 글꼴 요청은 문서를 열 때 모든 쪽에서 모으고, 같은 문서의 편집에서는 캐럿 쪽 앞뒤만 다시 본다.
++// 편집마다 모든 쪽의 레이어 트리를 만들면 77쪽 문서에서 글자 하나에 수백 ms가 든다.
++// ponytail: 캐럿에서 먼 쪽에 새 글꼴을 적용하면(여러 쪽 선택·모두 바꾸기) 문서를 다시 열 때까지 대체 글꼴로 보인다.
++let hostFontScan: { key: string; records: Map<string, LocalFontRecord> } | null = null;
++let caretPage = 0;
++eventBus.on('cursor-rect-updated', (payload: unknown) => {
++  const page = typeof payload === 'object' && payload !== null && 'pageIndex' in payload
++    ? (payload as { pageIndex?: unknown }).pageIndex : payload;
++  if (typeof page === 'number' && Number.isInteger(page) && page >= 0) caretPage = page;
++});
+ let documentAgent: DocumentAgentController | null = null;
+ let toolbar: Toolbar | null = null;
+ let ruler: Ruler | null = null;
+@@ -672,12 +682,18 @@ async function initialize(): Promise<void> {
+             const generation = getHostFontState().generation;
+             await prepareHostFontCatalog();
+             if (generation !== getHostFontState().generation || documentGeneration !== wasm.documentGeneration) return;
+-            const records = new Map<string, LocalFontRecord>();
+-            for (let page = 0; page < wasm.pageCount; page++) {
++            const key = `${documentGeneration}:${generation}`;
++            const known = hostFontScan?.key === key ? hostFontScan.records : null;
++            const records = known ?? new Map<string, LocalFontRecord>();
++            const pages = known
++              ? [caretPage - 1, caretPage, caretPage + 1].filter((page) => page >= 0 && page < wasm.pageCount)
++              : Array.from({ length: wasm.pageCount }, (_, page) => page);
++            for (const page of pages) {
+               for (const record of collectHostFontRequests(wasm.getPageLayerTreeObject(page, renderProfile))) {
+                 records.set(localFontFaceKey(record), record);
+               }
+             }
++            hostFontScan = { key, records };
+             await renderer.prepareHostFonts([...records.values()],
+               (bytes, faceIndex) => wasm.prepareOrdinaryTextFont(bytes, faceIndex));
+           }
+diff --git a/rhwp-studio/src/view/canvas-view.ts b/rhwp-studio/src/view/canvas-view.ts
+index 471e39fc..ca86c26b 100644
+--- a/rhwp-studio/src/view/canvas-view.ts
++++ b/rhwp-studio/src/view/canvas-view.ts
+@@ -479,7 +479,7 @@ export class CanvasView {
+     this.cancelAutoRendererReselection();
+     this.rendererSelectionPending = true;
+     const pinned = this.rendererSession.pinAutoMutationRevision();
+-    if (!pinned) return this.selectNextDocumentRevision(true, editedPage);
++    if (!pinned) return this.selectNextDocumentRevision(true, editedPage, true);
+ 
+     const epoch = ++this.rendererSelectionEpoch;
+     const selected = await this.prepareRendererRevision(epoch, () => Promise.resolve(pinned), editedPage);
+@@ -508,7 +508,7 @@ export class CanvasView {
+     this.autoRendererReselectionTimer = null;
+   }
+ 
+-  private async selectNextDocumentRevision(resetResources = true, editedPage: number | null = null): Promise<{
++  private async selectNextDocumentRevision(resetResources = true, editedPage: number | null = null, keepTypefaces = false): Promise<{
+     selection: RendererSessionSelection;
+     backendChanged: boolean;
+   } | null> {
+@@ -516,7 +516,7 @@ export class CanvasView {
+     this.zoomRefreshRequired = this.viewportManager.cancelPendingZoomRaster() || this.zoomRefreshRequired;
+     const epoch = ++this.rendererSelectionEpoch;
+     return this.prepareRendererRevision(epoch, async () => {
+-      this.rendererSession.invalidateDocument({ resetResources });
++      this.rendererSession.invalidateDocument({ resetResources, keepTypefaces });
+       await Promise.resolve();
+       if (this.disposed || epoch !== this.rendererSelectionEpoch) return null;
+       return this.rendererSession.resolve(this.wasm);
+diff --git a/rhwp-studio/src/view/canvaskit-renderer.ts b/rhwp-studio/src/view/canvaskit-renderer.ts
+index e6134969..883c9e61 100644
+--- a/rhwp-studio/src/view/canvaskit-renderer.ts
++++ b/rhwp-studio/src/view/canvaskit-renderer.ts
+@@ -37,6 +37,7 @@ import type {
+   WebGPUDeviceContext,
+ } from 'canvaskit-wasm';
+ import canvaskitWasmUrl from '@/view/canvaskit-wasm-url';
++import { facesToRelease } from './font-retention';
+ 
+ import type {
+   LayerBounds,
+@@ -174,6 +175,7 @@ export interface CanvasKitLayerRendererOptions {
+ }
+ 
+ const OLD_HANGUL_FONT_FAMILY = 'RHWP Old Hangul';
++const isOldHangulFamily = (family: string | undefined) => normalizedFontFamily(family) === normalizedFontFamily(OLD_HANGUL_FONT_FAMILY);
+ const VERTICAL_PRESENTATION_BASE_TEXT = new Map<string, string>([
+   ['\uFE19', '\u2026'],
+   ['\uFE31', '\u2014'],
+@@ -210,6 +212,9 @@ interface CanvasKitLocalTypeface {
+   paragraphTypefaces?: readonly (Typeface | null)[];
+   syntheticStyle?: { bold: boolean; italic: boolean };
+   hostFace?: { weight?: number; slant?: string };
++  hostGeneration?: number;
++  retainedBytes?: number;
++  lastUsed?: number;
+   typeface: Typeface | null;
+   fontManager: FontMgr | null;
+   fontFamily: string | null;
+@@ -402,6 +407,8 @@ export class CanvasKitLayerRenderer {
+   // 단일 text run은 줄바꿈 없이 문서가 지정한 위치에 재생한다.
+   private static readonly MAX_SHAPED_TEXT_WIDTH = 1_000_000;
+   private static readonly MAX_BUNDLED_FONT_BYTES = 32 * 1024 * 1024;
++  private static readonly MAX_RETAINED_FONT_BYTES = 768 * 1024 * 1024;
++  private fontUseSeq = 0;
+ 
+   private readonly imageCache = new Map<string, { image: SkImage; pixels: number }>();
+   private readonly mipmapImages = new BoundedNativeCache<SkImage>(32, 64 * 1024 * 1024, image => image.delete());
+@@ -711,9 +718,7 @@ export class CanvasKitLayerRenderer {
+     let registered = 0;
+     for (const source of sources) {
+       if (!source.url || source.aliases.length === 0) continue;
+-      const requiresShapingManager = source.aliases.some(alias => (
+-        normalizedFontFamily(alias) === normalizedFontFamily(OLD_HANGUL_FONT_FAMILY)
+-      ));
++      const requiresShapingManager = source.aliases.some(isOldHangulFamily);
+       let prepared = source.url === this.oldHangulFontUrl && this.oldHangulTypeface
+         ? this.oldHangulTypeface
+         : source.url === this.defaultFontUrl && (this.defaultTypeface || this.defaultFontManager)
+@@ -754,14 +759,14 @@ export class CanvasKitLayerRenderer {
+           }
+           typeface = this.canvasKit.Typeface.MakeFreeTypeFaceFromData(bytes)
+             ?? this.canvasKit.Typeface.MakeTypefaceFromData(bytes);
+-          fontManager = this.canvasKit.FontMgr.FromData(bytes.slice(0));
++          fontManager = !typeface || requiresShapingManager ? this.canvasKit.FontMgr.FromData(bytes.slice(0)) : null;
+           if ((!typeface && !fontManager) || (requiresShapingManager && !fontManager)) {
+             throw new Error('CanvasKit이 font payload를 해석하지 못했습니다');
+           }
+           const fontFamily = fontManager && fontManager.countFamilies() > 0
+             ? fontManager.getFamilyName(0)
+-            : source.aliases[0];
+-          prepared = { bytes, typeface, fontManager, fontFamily };
++            : typeface?.getFamilyName?.() || source.aliases[0];
++          prepared = { bytes, typeface, fontManager, fontFamily, retainedBytes: bytes.byteLength * (fontManager ? 2 : 1) };
+           this.bundledTypefaces.set(source.url, prepared);
+           this.invalidateFontCaches();
+           this.paragraphFonts.remember(typeface, bytes);
+@@ -780,6 +785,7 @@ export class CanvasKitLayerRenderer {
+           this.bundledFontRequests.delete(request);
+         }
+       }
++      prepared.lastUsed = ++this.fontUseSeq;
+       for (const alias of source.aliases) {
+         const key = normalizedFontFamily(alias);
+         if (key) {
+@@ -824,7 +830,9 @@ export class CanvasKitLayerRenderer {
+     const requestedKeys = new Set(requestedRecords.map(localFontFaceKey));
+     for (const record of requestedRecords) {
+       const faceKey = localFontFaceKey(record);
+-      if (!faceKey || (!options.refresh && this.localTypefaces.has(faceKey))
++      const kept = faceKey ? this.localTypefaces.get(faceKey) : undefined;
++      if (kept && !options.refresh) kept.lastUsed = ++this.fontUseSeq;
++      if (!faceKey || (!options.refresh && kept)
+         || this.localTypefaceLoadFailures.has(faceKey) || this.localTypefacePending.has(faceKey)) continue;
+       pendingRecords.set(faceKey, record);
+       this.localTypefacePending.set(faceKey, epoch);
+@@ -856,15 +864,16 @@ export class CanvasKitLayerRenderer {
+         try {
+           typeface = this.canvasKit.Typeface.MakeFreeTypeFaceFromData(bytes)
+             ?? this.canvasKit.Typeface.MakeTypefaceFromData(bytes);
+-          fontManager = this.canvasKit.FontMgr.FromData(bytes.slice(0));
++          fontManager = !typeface || isOldHangulFamily(record.family) ? this.canvasKit.FontMgr.FromData(bytes.slice(0)) : null;
+           if (!typeface && !fontManager) {
+             this.localTypefaceLoadFailures.add(faceKey);
+             continue;
+           }
+           const fontFamily = fontManager && fontManager.countFamilies() > 0
+             ? fontManager.getFamilyName(0)
+-            : record.family;
+-          this.localTypefaces.set(faceKey, { typeface, fontManager, fontFamily, record, bytesDigest });
++            : typeface?.getFamilyName?.() || record.family;
++          this.localTypefaces.set(faceKey, { typeface, fontManager, fontFamily, record, bytesDigest,
++            retainedBytes: bytes.byteLength * (fontManager ? 2 : 1), lastUsed: ++this.fontUseSeq });
+           previous?.typeface?.delete?.();
+           previous?.fontManager?.delete?.();
+           this.invalidateFontCaches();
+@@ -907,7 +916,9 @@ export class CanvasKitLayerRenderer {
+     let registered = 0;
+     for (const record of records) {
+       const key = localFontFaceKey(record);
+-      if (!record.hostReference || this.localTypefaces.has(key)
++      const kept = this.localTypefaces.get(key);
++      if (kept) kept.lastUsed = ++this.fontUseSeq;
++      if (!record.hostReference || kept
+         || this.localTypefaceLoadFailures.has(key) || this.localTypefacePending.has(key)) continue;
+       this.localTypefacePending.set(key, documentGeneration);
+       try {
+@@ -921,15 +932,15 @@ export class CanvasKitLayerRenderer {
+         try {
+           typeface = this.canvasKit.Typeface.MakeFreeTypeFaceFromData(bytes)
+             ?? this.canvasKit.Typeface.MakeTypefaceFromData(bytes);
+-          fontManager = this.canvasKit.FontMgr.FromData(bytes.slice(0));
+           if (!typeface) {
+-            fontManager?.delete?.();
+             this.localTypefaceLoadFailures.add(key);
+             continue;
+           }
++          fontManager = isOldHangulFamily(record.family) ? this.canvasKit.FontMgr.FromData(bytes.slice(0)) : null;
+           this.localTypefaces.set(key, { typeface, fontManager,
+-            fontFamily: fontManager && fontManager.countFamilies() > 0 ? fontManager.getFamilyName(0) : record.family,
+-            hostFace: record.hostReference.face, record, bytes: bytes.slice(0) });
++            fontFamily: fontManager && fontManager.countFamilies() > 0 ? fontManager.getFamilyName(0) : typeface.getFamilyName?.() || record.family,
++            hostFace: record.hostReference.face, record, bytes: bytes.slice(0), hostGeneration,
++            retainedBytes: bytes.byteLength * (fontManager ? 2 : 1), lastUsed: ++this.fontUseSeq });
+           this.invalidateFontCaches();
+           this.paragraphFonts.remember(typeface, bytes);
+           registered++;
+@@ -1143,7 +1154,28 @@ export class CanvasKitLayerRenderer {
+     this.sourceDocumentGeneration = generation;
+   }
+ 
+-  resetDocumentResources(): void {
++  /**
++   * keepTypefaces: 편집처럼 글꼴 집합이 그대로인 갱신에서는 공급·내장 Typeface를 남긴다. 지우면 글자 하나마다
++   * 글꼴 바이트(WOFF2 해제 포함)를 다시 읽어 Typeface를 만들어 입력이 수백 ms~수 초 늦어진다.
++   * 새로 필요한 글꼴은 prepareHostFonts가 이어서 더한다.
++   */
++  resetDocumentResources(options: { keepTypefaces?: boolean } = {}): void {
++    if (options.keepTypefaces) {
++      const keep = {
++        local: new Map(this.localTypefaces), localFailures: new Set(this.localTypefaceLoadFailures),
++        bundled: new Map(this.bundledTypefaces), aliases: new Map(this.bundledTypefaceAliases),
++        bundledFailures: new Set(this.bundledTypefaceLoadFailures),
++      };
++      this.localTypefaces.clear();
++      this.bundledTypefaces.clear();
++      this.resetDocumentResources();
++      for (const [k, v] of keep.local) this.localTypefaces.set(k, v);
++      for (const k of keep.localFailures) this.localTypefaceLoadFailures.add(k);
++      for (const [k, v] of keep.bundled) this.bundledTypefaces.set(k, v);
++      for (const [k, v] of keep.aliases) this.bundledTypefaceAliases.set(k, v);
++      for (const k of keep.bundledFailures) this.bundledTypefaceLoadFailures.add(k);
++      return;
++    }
+     this.documentGeneration += 1;
+     this.sourceDocumentGeneration = undefined;
+     this.localFontPreparationEpoch += 1;
+@@ -1170,18 +1202,22 @@ export class CanvasKitLayerRenderer {
+     this.currentFontResources = undefined;
+     this.selectedTextVariantOps = new WeakSet<LayerPaintOp>();
+     this.glyphRunFonts.clear();
+-    for (const { typeface, fontManager } of this.localTypefaces.values()) {
+-      typeface?.delete?.();
+-      fontManager?.delete?.();
++    const hostGeneration = this.disposed ? null : getHostFontState().generation;
++    const staleHostFace = (entry: CanvasKitLocalTypeface) =>
++      entry.hostGeneration !== undefined && entry.hostGeneration !== hostGeneration;
++    const retained = [
++      ...[...this.localTypefaces].map(([key, entry]) => ({ map: this.localTypefaces, key, entry })),
++      ...[...this.bundledTypefaces].map(([key, entry]) => ({ map: this.bundledTypefaces, key, entry })),
++    ].map((face) => ({ ...face, retainedBytes: face.entry.retainedBytes, lastUsed: face.entry.lastUsed }));
++    const released = facesToRelease(retained, CanvasKitLayerRenderer.MAX_RETAINED_FONT_BYTES,
++      ({ entry }) => staleHostFace(entry), this.disposed);
++    for (const { map, key, entry } of released) {
++      entry.typeface?.delete?.();
++      entry.fontManager?.delete?.();
++      map.delete(key);
+     }
+-    this.localTypefaces.clear();
+     this.localTypefaceLoadFailures.clear();
+     this.localTypefacePending.clear();
+-    for (const { typeface, fontManager } of this.bundledTypefaces.values()) {
+-      typeface?.delete?.();
+-      fontManager?.delete?.();
+-    }
+-    this.bundledTypefaces.clear();
+     this.bundledTypefaceAliases.clear();
+     for (const family of this.bundledFontFamilies.values()) family.dispose();
+     this.bundledFontFamilies.clear();
+@@ -4691,8 +4727,8 @@ export class CanvasKitLayerRenderer {
+       return [this.oldHangulTypeface, local, bundled]
+         .find(candidate => candidate?.fontManager) ?? null;
+     }
+-    if (local) return local;
+-    if (bundled) return bundled;
++    if (local) { local.lastUsed = ++this.fontUseSeq; return local; }
++    if (bundled) { bundled.lastUsed = ++this.fontUseSeq; return bundled; }
+     if (key === normalizedFontFamily(this.defaultFontFamily) || key === 'noto sans kr') {
+       return this.defaultTypeface || this.defaultFontManager
+         ? {
+diff --git a/rhwp-studio/src/view/font-retention.ts b/rhwp-studio/src/view/font-retention.ts
+new file mode 100644
+index 00000000..f14d8a63
+--- /dev/null
++++ b/rhwp-studio/src/view/font-retention.ts
+@@ -0,0 +1,12 @@
++export function facesToRelease<T extends { retainedBytes?: number; lastUsed?: number }>(
++  faces: readonly T[], max: number, stale: (face: T) => boolean, all = false,
++): T[] {
++  const ordered = [...faces].sort((a, b) => (a.lastUsed ?? 0) - (b.lastUsed ?? 0));
++  let bytes = ordered.reduce((n, face) => n + (stale(face) ? 0 : face.retainedBytes ?? 0), 0);
++  return ordered.filter((face) => {
++    if (stale(face)) return true;
++    if (!all && bytes <= max) return false;
++    bytes -= face.retainedBytes ?? 0;
++    return true;
++  });
++}
+diff --git a/rhwp-studio/src/view/renderer-session.ts b/rhwp-studio/src/view/renderer-session.ts
+index 06dfa9e2..899aaf5f 100644
+--- a/rhwp-studio/src/view/renderer-session.ts
++++ b/rhwp-studio/src/view/renderer-session.ts
+@@ -122,14 +122,14 @@ export class RendererSession {
+     this.canvaskitRenderer?.resetDocumentResources();
+   }
+ 
+-  invalidateDocument(options: { resetResources?: boolean } = {}): void {
++  invalidateDocument(options: { resetResources?: boolean; keepTypefaces?: boolean } = {}): void {
+     if (this.disposed) return;
+     this.documentRevision += 1;
+     this.resourceGeneration += 1;
+     this.current = null;
+     this.pending = null;
+     if (options.resetResources !== false) {
+-      this.canvaskitRenderer?.resetDocumentResources();
++      this.canvaskitRenderer?.resetDocumentResources({ keepTypefaces: options.keepTypefaces });
+     } else {
+       this.canvaskitRenderer?.cancelDocumentPreparation?.();
+     }
+diff --git a/rhwp-studio/tests/font-retention.test.ts b/rhwp-studio/tests/font-retention.test.ts
+new file mode 100644
+index 00000000..8ace6416
+--- /dev/null
++++ b/rhwp-studio/tests/font-retention.test.ts
+@@ -0,0 +1,39 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { facesToRelease } from '../src/view/font-retention.ts';
++
++const MB = 1024 * 1024;
++const face = (name: string, mb: number, lastUsed: number, stale = false) => ({ name, retainedBytes: mb * MB, lastUsed, stale });
++const names = (list: { name: string }[]) => list.map((f) => f.name).join(',');
++const isStale = (f: { stale: boolean }) => f.stale;
++
++test('상한 이하면 낡은 면만 지운다', () => {
++  assert.equal(names(facesToRelease([face('a', 300, 1), face('b', 300, 2), face('old', 500, 3, true)], 768 * MB, isStale)), 'old');
++});
++
++test('상한을 넘으면 오래 안 쓴 면부터 상한 이하가 될 때까지 지운다(로컬·내장 순서와 무관)', () => {
++  const faces = [face('local-old1', 200, 1), face('bundled-hot', 300, 9), face('local-old2', 200, 2), face('local-mid', 200, 5)];
++  assert.equal(names(facesToRelease(faces, 768 * MB, isStale)), 'local-old1');
++  assert.equal(names(facesToRelease(faces, 400 * MB, isStale)), 'local-old1,local-old2,local-mid');
++});
++
++test('낡은 면 바이트는 상한 계산에 넣지 않고, 폐기(all)면 전부 지운다', () => {
++  const faces = [face('a', 400, 1), face('b', 300, 2), face('old', 600, 0, true)];
++  assert.equal(names(facesToRelease(faces, 768 * MB, isStale)), 'old');
++  assert.equal(names(facesToRelease(faces, 768 * MB, isStale, true)), 'old,a,b');
++});
++
++test('한 세션에서 문서 20개를 번갈아 열어도 남는 양은 상한을 넘지 않는다', () => {
++  let kept: ReturnType<typeof face>[] = [];
++  let seq = 0;
++  for (let doc = 0; doc < 20; doc++) {
++    for (const name of ['common-a', 'common-b', `doc${doc}-1`, `doc${doc}-2`, `doc${doc}-3`]) {
++      const hit = kept.find((f) => f.name === name);
++      if (hit) hit.lastUsed = ++seq; else kept.push(face(name, 60, ++seq));
++    }
++    const released = new Set(facesToRelease(kept, 768 * MB, isStale));
++    kept = kept.filter((f) => !released.has(f));
++    assert.ok(kept.reduce((n, f) => n + f.retainedBytes, 0) <= 768 * MB);
++    assert.ok(kept.some((f) => f.name === 'common-a') && kept.some((f) => f.name === 'common-b'), `공통 면 유지(${doc})`);
++  }
++});
+diff --git a/rhwp-studio/tests/render-backend.test.ts b/rhwp-studio/tests/render-backend.test.ts
+index eced76bf..3573feec 100644
+--- a/rhwp-studio/tests/render-backend.test.ts
++++ b/rhwp-studio/tests/render-backend.test.ts
+@@ -247,7 +247,11 @@ test('CanvasKit contains malformed images and bounds both decode caches', () =>
+   assert.match(source, /'decodedDimensionsMismatch'/);
+   assert.match(source, /imageFailureCacheHits/);
+   assert.match(source, /generation !== this\.documentGeneration/);
+-  assert.match(source, /resetDocumentResources\(\): void/);
++  assert.match(source, /resetDocumentResources\(options: \{ keepTypefaces\?: boolean \} = \{\}\): void/);
++  assert.match(codeOnly(source), /MAX_RETAINED_FONT_BYTES = 768 \* 1024 \* 1024/);
++  assert.match(codeOnly(source), /facesToRelease\(retained, CanvasKitLayerRenderer\.MAX_RETAINED_FONT_BYTES,/);
++  assert.match(codeOnly(source), /retainedBytes: bytes\.byteLength \* \(fontManager \? 2 : 1\), lastUsed: \+\+this\.fontUseSeq \}/);
++  assert.match(codeOnly(source), /fontManager = !typeface \|\| requiresShapingManager \? this\.canvasKit\.FontMgr\.FromData/);
+ });
+ 
+ test('CanvasKit translates a present missing-picture op without a profile gate', () => {

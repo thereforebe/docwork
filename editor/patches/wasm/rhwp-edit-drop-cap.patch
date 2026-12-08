@@ -1,0 +1,406 @@
+diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
+index d150cc0a..80af389f 100644
+--- a/src/document_core/commands/document.rs
++++ b/src/document_core/commands/document.rs
+@@ -2820,6 +2820,7 @@ impl DocumentCore {
+         // [#7114] 어댑터 없는 경로도 같은 저장 프레임을 낸다 — 두 진입점이 다른 조판을
+         // 저장하면 «저장본을 다시 열면 배치가 달라진다» 가 경로마다 갈린다.
+         // 재래핑된 표가 없으면 복제 없이 live IR 을 그대로 쓴다.
++        let tabs = self.tab_extents_for_export();
+         let grown_tables = self.grown_table_heights();
+         let grows_tables = grown_tables.iter().any(Option::is_some);
+         let page_starts = self.shifted_page_starts();
+@@ -2828,6 +2829,7 @@ impl DocumentCore {
+             && page_starts.is_empty()
+             && self.render_normalization.text_reflowed_tables.is_empty()
+             && cache_updates.is_empty()
++            && tabs.is_empty()
+         {
+             return crate::serializer::serialize_document(&self.document)
+                 .map_err(|e| HwpError::RenderError(e.to_string()));
+diff --git a/src/document_core/commands/drop_cap.rs b/src/document_core/commands/drop_cap.rs
+new file mode 100644
+index 00000000..7b8c2a07
+--- /dev/null
++++ b/src/document_core/commands/drop_cap.rs
+@@ -0,0 +1,192 @@
++//! [docwork] 한글 2022 [서식-문단 첫 글자 장식]: 문단 첫 글자를 2줄·3줄 높이 글상자로 옮겨 크게 보인다.
++//!
++//! 한글처럼 글상자(어울림·문단 기준)에 `dropcapstyle`을 단다. HWP 파일은 글상자 설명 문자열로 장식을 알아보고,
++//! 방식은 한글이 쓰는 CTRL_DATA 매개변수(마지막 u32: 2줄 1·3줄 2·여백 3, 2026-10-24 참조 파일 B2)로 읽는다.
++use crate::document_core::helpers::{json_i32, json_ok_with, json_str, json_u32};
++use crate::document_core::DocumentCore;
++use crate::error::HwpError;
++use crate::model::control::Control;
++use crate::model::shape::DropCapStyle;
++
++use crate::model::shape::DROP_CAP_DESCRIPTION as DROP_CAP_DESC;
++
++impl DocumentCore {
++    fn drop_cap_control(&self, sec: usize, para: usize) -> Option<usize> {
++        self.document.sections.get(sec)?.paragraphs.get(para)?.controls.iter().position(|c| {
++            matches!(c, Control::Shape(s) if s.common().is_drop_cap())
++        })
++    }
++
++    pub fn drop_cap_at_native(&self, sec: usize, para: usize) -> String {
++        let style = self.drop_cap_control(sec, para).map(|ci| {
++            match &self.document.sections[sec].paragraphs[para].controls[ci] {
++                Control::Shape(s) if s.common().drop_cap_style != DropCapStyle::None => s.common().drop_cap_style,
++                _ => DropCapStyle::DoubleLine,
++            }
++        });
++        let name = match style {
++            None => "None",
++            Some(DropCapStyle::Margin) => "Margin",
++            Some(DropCapStyle::TripleLine) => "TripleLine",
++            Some(_) => "DoubleLine",
++        };
++        json_ok_with(&format!("\"style\":\"{name}\""))
++    }
++
++    pub fn apply_drop_cap_native(&mut self, sec: usize, para: usize, props: &str) -> Result<String, HwpError> {
++        let style = match json_str(props, "style").as_deref() {
++            Some("DoubleLine") => DropCapStyle::DoubleLine,
++            Some("TripleLine") => DropCapStyle::TripleLine,
++            Some("Margin") => DropCapStyle::Margin,
++            _ => DropCapStyle::None,
++        };
++        if self.document.sections.get(sec).and_then(|s| s.paragraphs.get(para)).is_none() {
++            return Err(HwpError::RenderError("문단 위치가 범위를 벗어났습니다".to_string()));
++        }
++
++        if let Some(ci) = self.drop_cap_control(sec, para) {
++            let letter = match &self.document.sections[sec].paragraphs[para].controls[ci] {
++                Control::Shape(s) => crate::document_core::helpers::get_textbox_from_shape(s)
++                    .map(|tb| tb.paragraphs.iter().map(|p| p.text.as_str()).collect::<String>())
++                    .unwrap_or_default(),
++                _ => String::new(),
++            };
++            self.delete_shape_control_native(sec, para, ci)?;
++            if !letter.is_empty() {
++                self.insert_text_native(sec, para, 0, &letter)?;
++            }
++        }
++        if style == DropCapStyle::None {
++            return Ok(json_ok_with("\"controlIdx\":-1"));
++        }
++
++        let p = &self.document.sections[sec].paragraphs[para];
++        let letter = p.text.chars().next().filter(|c| !c.is_whitespace() && !c.is_control());
++        let Some(letter) = letter else {
++            return Err(HwpError::RenderError("장식할 첫 글자가 없습니다".to_string()));
++        };
++        let lines = if style == DropCapStyle::DoubleLine { 2 } else { 3 };
++        let segs = &p.line_segs;
++        let first = segs.first().cloned().unwrap_or_default();
++        let pitch = (first.line_height + first.line_spacing).max(1000);
++        let height = match segs.get(lines - 1) {
++            Some(last) if last.vertical_pos > first.vertical_pos => last.vertical_pos + last.line_height - first.vertical_pos,
++            _ => pitch * (lines as i32 - 1) + first.line_height.max(1000),
++        }
++        .max(1000) as u32;
++        let size = height;
++        let width = if (letter as u32) >= 0x1100 { size } else { size * 6 / 10 };
++        let gap = json_i32(props, "gap").unwrap_or(850).max(0) as u32;
++
++        self.delete_text_native(sec, para, 0, 1)?;
++        let created = self.create_shape_control_native(sec, para, 0, width, height, 0, 0, false, "Square", "textbox", false, false, &[])?;
++        let ci = json_u32(&created, "controlIdx").unwrap_or(0) as usize;
++        let fill = match json_i32(props, "fillColor") {
++            Some(color) => format!("\"fillType\":\"solid\",\"fillBgColor\":{color},"),
++            None => "\"fillType\":\"none\",".to_string(),
++        };
++        let shape_props = format!(
++            "{{\"horzRelTo\":\"Column\",\"vertRelTo\":\"Para\",\"horzAlign\":\"Left\",\"vertAlign\":\"Top\",\
++             \"horzOffset\":0,\"vertOffset\":0,\"textWrap\":\"Square\",\
++             \"outerMarginLeft\":0,\"outerMarginTop\":0,\"outerMarginRight\":{gap},\"outerMarginBottom\":0,\
++             \"tbMarginLeft\":0,\"tbMarginRight\":0,\"tbMarginTop\":0,\"tbMarginBottom\":0,\
++             \"lineType\":{},\"borderColor\":{},\"borderWidth\":{},{fill}\"description\":\"{DROP_CAP_DESC}\"}}",
++            json_i32(props, "lineType").unwrap_or(0),
++            json_i32(props, "borderColor").unwrap_or(0),
++            json_i32(props, "borderWidth").unwrap_or(33),
++        );
++        self.set_shape_properties_native(sec, para, ci, &shape_props)?;
++        if let Control::Shape(s) = &mut self.document.sections[sec].paragraphs[para].controls[ci] {
++            let c = s.common_mut();
++            c.drop_cap_style = style;
++            if style == DropCapStyle::Margin {
++                c.horizontal_offset = (-((width + gap) as i32)) as u32;
++            }
++            Self::sync_common_obj_attr_known_bits(c);
++            s.shape_attr_mut().flip |= 0x0100_0000;
++            if let Some(d) = s.drawing_mut() {
++                d.shadow_color = 0x00B2_B2B2;
++            }
++            if json_i32(props, "fillColor").is_none() {
++                if let Some(d) = s.drawing_mut() {
++                    d.fill.solid = None;
++                }
++            }
++        }
++        self.insert_text_in_cell_native(sec, para, ci, 0, 0, 0, &letter.to_string())?;
++        let mut format = format!("{{\"fontSize\":{size}");
++        if let Some(name) = json_str(props, "fontName").filter(|n| !n.trim().is_empty()) {
++            let ids = self.find_or_create_font_ids_native(name.trim());
++            format.push_str(&format!(
++                ",\"fontIds\":[{}]",
++                ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",")
++            ));
++        }
++        format.push('}');
++        self.apply_char_format_in_cell_native(sec, para, ci, 0, 0, 0, 1, &format)?;
++        self.apply_body_edit_through_picture_band(sec, para, |_| {})?;
++        Ok(json_ok_with(&format!("\"controlIdx\":{ci}")))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use crate::document_core::DocumentCore;
++    use crate::model::control::Control;
++    use crate::model::shape::DropCapStyle;
++
++    fn cap(core: &DocumentCore) -> Option<(DropCapStyle, String, u32)> {
++        core.document.sections[0].paragraphs[0].controls.iter().find_map(|c| match c {
++            Control::Shape(s) => {
++                let tb = crate::document_core::helpers::get_textbox_from_shape(s)?;
++                Some((s.common().drop_cap_style, tb.paragraphs[0].text.clone(), s.common().height))
++            }
++            _ => None,
++        })
++    }
++
++    #[test]
++    fn decorates_first_letter_and_restores_it() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, &"가나다라마바사 ".repeat(40)).unwrap();
++        assert!(core.apply_drop_cap_native(0, 0, r#"{"style":"DoubleLine","fontName":"나눔명조"}"#).unwrap().contains("\"ok\":true"));
++        let (style, letter, h2) = cap(&core).unwrap();
++        assert_eq!((style, letter.as_str()), (DropCapStyle::DoubleLine, "가"));
++        assert!(core.document.sections[0].paragraphs[0].text.starts_with("나다"));
++        assert!(core.drop_cap_at_native(0, 0).contains("DoubleLine"));
++        let segs = &core.document.sections[0].paragraphs[0].line_segs;
++        let (cs, w) = (segs[0].column_start, cap(&core).unwrap().2 as i32);
++        assert_eq!((cs, segs[1].column_start, segs[2].column_start), (w + 850, w + 850, 0));
++        let svg = core.render_page_svg_native(0).unwrap();
++        assert!(!svg.contains(r##"height="34.666666666666664" fill="#ffffff""##), "면 색 없음");
++        core.apply_drop_cap_native(0, 0, r#"{"style":"TripleLine"}"#).unwrap();
++        let (style, letter, h3) = cap(&core).unwrap();
++        assert_eq!((style, letter.as_str()), (DropCapStyle::TripleLine, "가"));
++        assert!(h3 > h2, "{h3} > {h2}");
++        assert!(core.document.sections[0].paragraphs[0].text.starts_with("나다"));
++        for (bytes, want) in [(core.export_hwpx_native().unwrap(), "TripleLine"), (core.export_hwp_native().unwrap(), "TripleLine")] {
++            let back = DocumentCore::from_bytes(&bytes).unwrap();
++            assert!(back.drop_cap_at_native(0, 0).contains(want), "{}", back.drop_cap_at_native(0, 0));
++        }
++        core.apply_drop_cap_native(0, 0, r#"{"style":"None"}"#).unwrap();
++        assert!(cap(&core).is_none());
++        assert!(core.document.sections[0].paragraphs[0].text.starts_with("가나다"));
++        assert!(core.apply_drop_cap_native(0, 1, r#"{"style":"DoubleLine"}"#).is_err());
++    }
++
++    #[test]
++    fn hwp_drop_cap_is_recognized_by_ctrl_data_alone() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, &"가나다라마바사 ".repeat(40)).unwrap();
++        core.apply_drop_cap_native(0, 0, r#"{"style":"TripleLine"}"#).unwrap();
++        for c in core.document.sections[0].paragraphs[0].controls.iter_mut() {
++            if let Control::Shape(s) = c {
++                s.common_mut().description = "사각형입니다.".into();
++            }
++        }
++        let back = DocumentCore::from_bytes(&core.export_hwp_native().unwrap()).unwrap();
++        assert!(back.drop_cap_at_native(0, 0).contains("TripleLine"), "{}", back.drop_cap_at_native(0, 0));
++    }
++}
+diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
+index 7841c492..d59d5e90 100644
+--- a/src/document_core/commands/footnote_ops.rs
++++ b/src/document_core/commands/footnote_ops.rs
+@@ -1088,12 +1088,14 @@ mod tests {
+         core.create_blank_document_native().unwrap();
+         core.insert_text_native(0, 0, 0, "abcd").unwrap();
+         assert!(core.insert_multicolumn_break_native(0, 0, 2).unwrap().contains("\"paraIdx\":1"));
++        core.set_column_def_at_native(0, 1, 2, 0, true, 1134, None).unwrap();
+         let cols = |core: &DocumentCore, p| core.get_column_def_at_native(0, p);
+         assert!(cols(&core, 0).starts_with("{\"columnCount\":1,"), "{}", cols(&core, 0));
+         assert!(cols(&core, 1).starts_with("{\"columnCount\":2,"), "{}", cols(&core, 1));
+         let texts = |core: &DocumentCore| core.document.sections[0].paragraphs.iter().map(|p| p.text.clone()).collect::<Vec<_>>();
+         assert_eq!(texts(&core), vec!["ab", "cd"]);
+         // 첫 구간 단 설정은 구역 단 설정과 같고 둘째 구간은 그대로다.
++        core.set_column_def_at_native(0, 0, 3, 0, true, 1134, None).unwrap();
+         assert!(cols(&core, 0).starts_with("{\"columnCount\":3,"));
+         assert!(cols(&core, 1).starts_with("{\"columnCount\":2,"));
+         for bytes in [core.export_hwp_native().unwrap(), core.export_hwpx_native().unwrap()] {
+@@ -1105,6 +1107,33 @@ mod tests {
+         assert!(core.render_page_svg_native(0).is_ok());
+     }
+ 
++    #[test]
++    fn column_direction_right_to_left() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "Q").unwrap();
++        let first_x = |core: &DocumentCore| {
++            let svg = core.render_page_svg_native(0).unwrap();
++            let at = svg.find(">Q<").expect("Q 글자");
++            let tag = &svg[svg[..at].rfind("<text").unwrap()..at];
++            let x = tag.split(" x=\"").nth(1).unwrap();
++            x[..x.find('"').unwrap()].parse::<f64>().unwrap()
++        };
++        core.set_column_def_at_native(0, 0, 2, 0, true, 1134, None).unwrap();
++        let left = first_x(&core);
++        core.set_column_def_at_native(0, 0, 2, 0, true, 1134, Some(1)).unwrap();
++        assert!(core.get_column_def_at_native(0, 0).ends_with("\"direction\":1}"), "{}", core.get_column_def_at_native(0, 0));
++        let right = first_x(&core);
++        assert!(right > left + 100.0, "left {left} right {right}");
++        core.set_column_def_at_native(0, 0, 2, 0, true, 2268, None).unwrap();
++        assert!(core.get_column_def_at_native(0, 0).ends_with("\"direction\":1}"));
++        core.set_column_def_at_native(0, 0, 2, 0, true, 2268, Some(2)).unwrap();
++        for bytes in [core.export_hwp_native().unwrap(), core.export_hwpx_native().unwrap()] {
++            let back = DocumentCore::from_bytes(&bytes).unwrap();
++            assert!(back.get_column_def_at_native(0, 0).ends_with("\"direction\":2}"), "{}", back.get_column_def_at_native(0, 0));
++        }
++    }
++
+     /// [docwork] 글자 바꾸기: 제자리에서 바꾸고 글자 모양 경계를 지키며, 폭이 다른 글자는 건너뛴다.
+     #[test]
+     fn overwrite_chars_keeps_shapes() {
+diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
+index d5d3265b..34270ae6 100644
+--- a/src/document_core/commands/mod.rs
++++ b/src/document_core/commands/mod.rs
+@@ -19,6 +19,7 @@ mod source_line_ladder;
+ // [jb] 외부 문서(다른 서식표)를 커서에 끼워 넣기 — 한글 클립보드 문서모델 붙여넣기용
+ mod cell_format_origin;
+ mod doc_summary;
++mod drop_cap;
+ mod font_replace;
+ mod footnote_ops;
+ mod foreign_paste;
+diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core/commands/object_ops/common.rs
+index 8c4d51c6..954c47c6 100644
+--- a/src/document_core/commands/object_ops/common.rs
++++ b/src/document_core/commands/object_ops/common.rs
+@@ -797,11 +797,18 @@ impl crate::document_core::DocumentCore {
+             ColumnType::Distribute => 1,
+             ColumnType::Parallel => 2,
+         };
++        let direction = match cd.direction {
++            crate::model::page::ColumnDirection::LeftToRight => 0,
++            crate::model::page::ColumnDirection::RightToLeft => 1,
++            crate::model::page::ColumnDirection::Mirror => 2,
++        };
+         format!(
++            "{{\"columnCount\":{},\"columnType\":{},\"sameWidth\":{},\"spacing\":{},\"direction\":{}}}",
++            cd.column_count.max(1), column_type, cd.same_width, cd.spacing, direction,
+         )
+     }
+ 
+     /// 문단이 속한 다단 구간의 단 정의를 바꾼다. 구역 첫 구간이면 기존 단 설정과 같다.
+     pub fn set_column_def_at_native(
+         &mut self,
+         section_idx: usize,
+@@ -810,13 +817,33 @@ impl crate::document_core::DocumentCore {
+         column_type: u8,
+         same_width: bool,
+         spacing_hu: i16,
++        direction: Option<u8>,
+     ) -> Result<String, crate::error::HwpError> {
+         use crate::model::control::Control;
++        use crate::model::page::{ColumnDirection, ColumnType};
+         let first = self.document.sections.get(section_idx).and_then(|s| {
+             s.paragraphs.iter().position(|p| p.controls.iter().any(|c| matches!(c, Control::ColumnDef(_))))
+         });
+         let zone = self.column_zone_para(section_idx, para_idx);
++        let direction = direction.map(|d| match d {
++            1 => ColumnDirection::RightToLeft,
++            2 => ColumnDirection::Mirror,
++            _ => ColumnDirection::LeftToRight,
++        });
+         let Some(zone) = zone.filter(|&z| Some(z) != first) else {
++            let out = self.set_column_def_native(section_idx, column_count, column_type, same_width, spacing_hu)?;
++            if let Some(direction) = direction {
++                let first = first.unwrap_or(0);
++                if let Some(Control::ColumnDef(cd)) = self.document.sections[section_idx].paragraphs.get_mut(first)
++                    .and_then(|p| p.controls.iter_mut().find(|c| matches!(c, Control::ColumnDef(_))))
++                {
++                    cd.direction = direction;
++                    cd.raw_attr = 0;
++                }
++                self.document.sections[section_idx].raw_stream = None;
++                self.rebuild_section(section_idx);
++            }
++            return Ok(out);
+         };
+         let section = &mut self.document.sections[section_idx];
+         if let Some(Control::ColumnDef(cd)) = section.paragraphs[zone]
+@@ -832,6 +859,9 @@ impl crate::document_core::DocumentCore {
+             };
+             cd.same_width = same_width;
+             cd.spacing = spacing_hu;
++            if let Some(direction) = direction {
++                cd.direction = direction;
++            }
+             cd.raw_attr = 0;
+             if same_width || cd.widths.len() != column_count as usize {
+                 cd.widths.clear();
+diff --git a/src/model/shape.rs b/src/model/shape.rs
+index 16b98157..940ed47d 100644
+--- a/src/model/shape.rs
++++ b/src/model/shape.rs
+@@ -120,6 +120,14 @@ pub struct CommonObjAttr {
+     pub locked: bool,
+ }
+ 
++pub const DROP_CAP_DESCRIPTION: &str = "문단 첫 글자 장식입니다.";
++
++impl CommonObjAttr {
++    pub fn is_drop_cap(&self) -> bool {
++        self.drop_cap_style != DropCapStyle::None || self.description == DROP_CAP_DESCRIPTION
++    }
++}
++
+ /// HWPX 개체 `numberingType` (캡션 번호 범주)
+ #[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize)]
+ pub enum ObjectNumberingType {
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index 0aba4ed2..0f283936 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -3150,6 +3150,16 @@ impl HwpDocument {
+         self.document_statistics_native()
+     }
+ 
++    #[wasm_bindgen(js_name = applyDropCap)]
++    pub fn apply_drop_cap(&mut self, sec: u32, para: u32, props: &str) -> Result<String, JsValue> {
++        self.apply_drop_cap_native(sec as usize, para as usize, props).map_err(|e| e.into())
++    }
++
++    #[wasm_bindgen(js_name = dropCapAt)]
++    pub fn drop_cap_at(&self, sec: u32, para: u32) -> String {
++        self.drop_cap_at_native(sec as usize, para as usize)
++    }
++
+     /// [docwork] 파일-문서 정보-글꼴 정보: 사용된 글꼴을 다른 글꼴로 바꾸기(모든 언어 목록).
+     #[wasm_bindgen(js_name = replaceFontFace)]
+     pub fn replace_font_face(&mut self, from: &str, to: &str) -> String {
+@@ -3321,6 +3331,7 @@ impl HwpDocument {
+         column_type: u32,
+         same_width: u32,
+         spacing_hu: i32,
++        direction: Option<u32>,
+     ) -> Result<String, JsValue> {
+         self.set_column_def_at_native(
+             section_idx as usize,
+@@ -3329,6 +3340,7 @@ impl HwpDocument {
+             column_type as u8,
+             same_width != 0,
+             spacing_hu.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
++            direction.map(|d| d as u8),
+         )
+         .map_err(|e| e.into())
+     }

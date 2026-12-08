@@ -1,0 +1,218 @@
+diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
+index 5dcda920..5bc42855 100644
+--- a/src/renderer/float_placement.rs
++++ b/src/renderer/float_placement.rs
+@@ -57,8 +57,8 @@ mod stored_nested_terminal_line;
+ mod stored_padded_line;
+ mod stored_row_picture_frame;
+ pub(crate) use stored_nested_before_host::{
+-    stored_nested_before_host_placement, stored_opening_table_before_host_frame,
+-    stored_table_before_host_frame,
++    stored_cell_table_before_host_frame, stored_nested_before_host_placement,
++    stored_opening_table_before_host_frame, stored_table_before_host_frame,
+ };
+ pub(crate) use stored_nested_closing_host::stored_nested_host_closes_after_previous_line;
+ pub(crate) use stored_nested_terminal_line::stored_nested_terminal_host_line_height_hu;
+@@ -8408,7 +8408,7 @@ pub(crate) fn stored_block_cell_flow_with_storage<S: crate::storage::Storage>(
+                         i32::from(table.outer_margin_top) + i32::from(table.outer_margin_bottom),
+                         dpi,
+                     );
+-                stored_nested_before_host::stored_table_before_host_frame(
++                stored_nested_before_host::stored_cell_table_before_host_frame(
+                     paragraphs, pi, table, ci, 0.0, body, styles, dpi,
+                 )
+                 .is_some()
+diff --git a/src/renderer/float_placement/stored_closed_cell_frame.rs b/src/renderer/float_placement/stored_closed_cell_frame.rs
+index a3129cdd..80b1c72c 100644
+--- a/src/renderer/float_placement/stored_closed_cell_frame.rs
++++ b/src/renderer/float_placement/stored_closed_cell_frame.rs
+@@ -1,6 +1,6 @@
+ //! 닫힌 저장 표 프레임과 앞뒤 글줄의 셀 원점·점유 끝을 공유한다.
+ 
+-use super::{hwpunit_to_px, stored_table_before_host_frame, StoredBlockCellFlow};
++use super::{hwpunit_to_px, stored_cell_table_before_host_frame, StoredBlockCellFlow};
+ use crate::model::{control::Control, paragraph::Paragraph};
+ use crate::renderer::style_resolver::ResolvedStyleSet;
+ 
+@@ -98,7 +98,7 @@ pub(super) fn closed_before_host_flow(
+                 .para_styles
+                 .get(paragraph.para_shape_id as usize)?
+                 .spacing_before;
+-            let frame = stored_table_before_host_frame(
++            let frame = stored_cell_table_before_host_frame(
+                 paragraphs,
+                 pi,
+                 table,
+diff --git a/src/renderer/float_placement/stored_nested_before_host.rs b/src/renderer/float_placement/stored_nested_before_host.rs
+index 864d87b1..20736ece 100644
+--- a/src/renderer/float_placement/stored_nested_before_host.rs
++++ b/src/renderer/float_placement/stored_nested_before_host.rs
+@@ -44,7 +44,7 @@ pub(crate) fn stored_nested_before_host_placement(
+     if cell.dirty_flag {
+         return None;
+     }
+-    stored_table_before_host_frame(
++    stored_cell_table_before_host_frame(
+         &cell.paragraphs,
+         para_index,
+         table,
+@@ -58,6 +58,7 @@ pub(crate) fn stored_nested_before_host_placement(
+ 
+ /// 셀의 마지막 저장 호스트는 뒤 문단 없이도 앞 줄 끝·표 상자로 인증한다.
+ /// 원본 호스트 줄의 점유 끝을 따로 발행해 표 높이로 그 공간을 대신하지 않는다.
++#[allow(clippy::too_many_arguments)]
+ fn terminal_table_before_host_frame(
+     paragraphs: &[Paragraph],
+     para_index: usize,
+@@ -67,20 +68,17 @@ fn terminal_table_before_host_frame(
+     table_height: f64,
+     styles: &ResolvedStyleSet,
+     dpi: f64,
++    sole_cell_host: bool,
+ ) -> Option<ParagraphFloatPlacement> {
+     if para_index.checked_add(1)? != paragraphs.len() {
+         return None;
+     }
+     let para = paragraphs.get(para_index)?;
+-    // [#8677] 셀의 유일한 문단이면 앞 줄 대신 셀 내용 위(0)가 표 바깥 상자의 시작이다
+-    // (docs#762 89쪽: 표만 담은 셀 문단, 호스트 줄 vpos 26096 = 표 바깥 상자 끝).
+-    let previous = para_index
+-        .checked_sub(1)
+-        .map(|index| paragraphs.get(index))
+-        .unwrap_or(None);
+-    if para_index != 0 && previous.is_none() {
+-        return None;
+-    }
++    let previous = match para_index.checked_sub(1) {
++        Some(index) => Some(paragraphs.get(index)?),
++        None if sole_cell_host => None,
++        None => return None,
++    };
+     let [host] = para.line_segs.as_slice() else {
+         return None;
+     };
+@@ -178,6 +176,43 @@ pub(crate) fn stored_table_before_host_frame(
+             table_height,
+             styles,
+             dpi,
++            false,
++        )
++    })
++}
++
++#[allow(clippy::too_many_arguments)]
++pub(crate) fn stored_cell_table_before_host_frame(
++    paragraphs: &[Paragraph],
++    para_index: usize,
++    table: &Table,
++    control_index: usize,
++    origin: f64,
++    table_height: f64,
++    styles: &ResolvedStyleSet,
++    dpi: f64,
++) -> Option<ParagraphFloatPlacement> {
++    stored_table_before_host_frame(
++        paragraphs,
++        para_index,
++        table,
++        control_index,
++        origin,
++        table_height,
++        styles,
++        dpi,
++    )
++    .or_else(|| {
++        terminal_table_before_host_frame(
++            paragraphs,
++            para_index,
++            table,
++            control_index,
++            origin,
++            table_height,
++            styles,
++            dpi,
++            true,
+         )
+     })
+ }
+@@ -377,3 +412,80 @@ pub(crate) fn stored_opening_table_before_host_frame(
+         occupied_bottom: bottom,
+     })
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::model::shape::{CommonObjAttr, HorzRelTo, TextWrap, VertAlign, VertRelTo};
++    use crate::renderer::style_resolver::ResolvedParaStyle;
++
++    const DPI: f64 = 7200.0;
++    const SPACING_BEFORE: i32 = 100;
++    const OUTER: i32 = 141 + 2_268 + 141;
++
++    fn sole_host(host_vpos: i32) -> (Vec<Paragraph>, Table) {
++        let table = Table {
++            common: CommonObjAttr {
++                height: 2_268,
++                treat_as_char: false,
++                text_wrap: TextWrap::TopAndBottom,
++                vert_rel_to: VertRelTo::Para,
++                vert_align: VertAlign::Top,
++                horz_rel_to: HorzRelTo::Column,
++                flow_with_text: true,
++                ..Default::default()
++            },
++            outer_margin_top: 141,
++            outer_margin_bottom: 141,
++            ..Default::default()
++        };
++        let host = Paragraph {
++            text: "   ".to_string(),
++            line_segs: vec![LineSeg {
++                vertical_pos: host_vpos,
++                line_height: 100,
++                line_spacing: 12,
++                ..Default::default()
++            }],
++            controls: vec![Control::Table(Box::new(table.clone()))],
++            ..Default::default()
++        };
++        (vec![host], table)
++    }
++
++    fn styles() -> ResolvedStyleSet {
++        let mut styles = ResolvedStyleSet::default();
++        styles.para_styles.push(ResolvedParaStyle {
++            spacing_before: f64::from(SPACING_BEFORE),
++            ..Default::default()
++        });
++        styles
++    }
++
++    #[test]
++    fn sole_cell_host_closes_frame_from_cell_start_within_two_hu() {
++        let styles = styles();
++        let expected = SPACING_BEFORE + OUTER;
++        for delta in [-2, 0, 2] {
++            let (paragraphs, table) = sole_host(expected + delta);
++            let frame = stored_cell_table_before_host_frame(
++                &paragraphs, 0, &table, 0, 0.0, 2_268.0, &styles, DPI,
++            )
++            .unwrap_or_else(|| panic!("delta {delta} must close the frame"));
++            let host_origin = f64::from(SPACING_BEFORE);
++            assert_eq!(frame.stored_host_origin, Some(host_origin));
++            assert_eq!(frame.anchor_y, host_origin - f64::from(OUTER));
++            assert_eq!(frame.table_top, frame.anchor_y + 141.0);
++            assert_eq!(frame.occupied_bottom, host_origin + 100.0);
++            assert!(stored_table_before_host_frame(
++                &paragraphs, 0, &table, 0, 0.0, 2_268.0, &styles, DPI,
++            )
++            .is_none());
++        }
++        let (paragraphs, table) = sole_host(expected + 3);
++        assert!(stored_cell_table_before_host_frame(
++            &paragraphs, 0, &table, 0, 0.0, 2_268.0, &styles, DPI,
++        )
++        .is_none());
++    }
++}

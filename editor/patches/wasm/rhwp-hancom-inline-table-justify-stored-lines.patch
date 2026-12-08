@@ -1,0 +1,213 @@
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+index 6f322b08..f3b3cd3b 100755
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -4160,7 +4160,7 @@ impl LayoutEngine {
+             .map(|cs| cs.char_shape_id as u32)
+             .unwrap_or(0);
+ 
+-        let text_advance = inline_text_advance::InlineTextAdvance::new(
++        let mut text_advance = inline_text_advance::InlineTextAdvance::new(
+             &text_chars,
+             &segments,
+             |ch_idx, language| {
+@@ -4177,6 +4177,43 @@ impl LayoutEngine {
+                 )
+             },
+         );
++        {
++            let breaks: Vec<usize> = inline_table_stored_line_breaks(para)
++                .iter()
++                .map(|&(index, _)| index)
++                .collect();
++            let positions = para.control_text_positions();
++            let object_lines: Vec<usize> = para
++                .controls
++                .iter()
++                .enumerate()
++                .filter(|(_, control)| {
++                    control.is_treat_as_char_object() && !matches!(control, Control::Table(_))
++                })
++                .filter_map(|(index, _)| positions.get(index).copied())
++                .flat_map(|position| [position.saturating_sub(1), position])
++                .map(|index| breaks.partition_point(|&start| start <= index))
++                .collect();
++            let available = col_area.width - margin_left - margin_right;
++            let extras: Vec<(usize, f64)> = text_advance
++                .stored_line_words(&text_chars, &segments, inline_tables.len(), &breaks)
++                .into_iter()
++                .filter(|words| {
++                    words.line > 0
++                        && !words.has_table
++                        && !words.tabs
++                        && !words.spaces.is_empty()
++                        && !object_lines.contains(&words.line)
++                        && needs_word_distribution(alignment, false, words.forced)
++                        && available > words.natural
++                })
++                .flat_map(|words| {
++                    let extra = (available - words.natural) / words.spaces.len() as f64;
++                    words.spaces.into_iter().map(move |index| (index, extra))
++                })
++                .collect();
++            text_advance.add_extras(&extras);
++        }
+         let text_metrics = inline_table_geometry::InlineTableTextMetrics::new(
+             &text_chars,
+             &segments,
+diff --git a/src/renderer/layout/paragraph_layout/inline_text_advance.rs b/src/renderer/layout/paragraph_layout/inline_text_advance.rs
+index d3a27778..dc89f7ba 100644
+--- a/src/renderer/layout/paragraph_layout/inline_text_advance.rs
++++ b/src/renderer/layout/paragraph_layout/inline_text_advance.rs
+@@ -5,6 +5,16 @@ use super::{estimate_text_width_exact, TextStyle};
+ use crate::renderer::composer::is_lang_neutral;
+ use crate::renderer::style_resolver::detect_lang_category;
+ 
++#[derive(Debug, PartialEq)]
++pub(super) struct StoredLineWords {
++    pub(super) line: usize,
++    pub(super) natural: f64,
++    pub(super) spaces: Vec<usize>,
++    pub(super) has_table: bool,
++    pub(super) forced: bool,
++    pub(super) tabs: bool,
++}
++
+ pub(super) struct InlineTextAdvance {
+     widths: Vec<f64>,
+     prefix: Vec<f64>,
+@@ -61,6 +71,75 @@ impl InlineTextAdvance {
+         self.prefix[end] - self.prefix[start]
+     }
+ 
++    pub(super) fn stored_line_words(
++        &self,
++        chars: &[char],
++        segments: &[(usize, usize)],
++        table_count: usize,
++        breaks: &[usize],
++    ) -> Vec<StoredLineWords> {
++        let mut items: Vec<Vec<Option<usize>>> = vec![Vec::new(); breaks.len() + 1];
++        let mut line = 0;
++        for (k, &(start, end)) in segments.iter().enumerate() {
++            for index in start..end {
++                if line < breaks.len() && index >= breaks[line] {
++                    line += 1;
++                }
++                items[line].push(Some(index));
++            }
++            if k < table_count {
++                items[line].push(None);
++            }
++        }
++        for _ in segments.len()..table_count {
++            items[line].push(None);
++        }
++        items
++            .iter()
++            .take(breaks.len())
++            .enumerate()
++            .map(|(line, row)| {
++                let visible = |item: &Option<usize>| item.map_or(true, |i| !chars[i].is_whitespace());
++                let first = row.iter().position(visible);
++                let last = row.iter().rposition(visible);
++                let (natural, spaces) = match (first, last) {
++                    (Some(first), Some(last)) => (
++                        row[..=last].iter().flatten().map(|&i| self.widths[i]).sum(),
++                        row[first..=last]
++                            .iter()
++                            .flatten()
++                            .copied()
++                            .filter(|&i| chars[i] == ' ')
++                            .collect(),
++                    ),
++                    _ => (0.0, Vec::new()),
++                };
++                StoredLineWords {
++                    line,
++                    natural,
++                    spaces,
++                    has_table: row.iter().any(Option::is_none),
++                    forced: row.iter().flatten().any(|&i| chars[i] == '\n'),
++                    tabs: row.iter().flatten().any(|&i| chars[i] == '\t'),
++                }
++            })
++            .collect()
++    }
++
++    pub(super) fn add_extras(&mut self, extras: &[(usize, f64)]) {
++        if extras.is_empty() {
++            return;
++        }
++        for &(index, extra) in extras {
++            self.widths[index] += extra;
++        }
++        self.prefix.clear();
++        self.prefix.push(0.0);
++        for width in &self.widths {
++            self.prefix.push(self.prefix.last().copied().unwrap_or(0.0) + width);
++        }
++    }
++
+     pub(super) fn positions(&self, start: usize, end: usize) -> Vec<f64> {
+         let origin = self.prefix[start];
+         self.prefix[start..=end]
+@@ -69,3 +148,58 @@ impl InlineTextAdvance {
+             .collect()
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::{InlineTextAdvance, StoredLineWords};
++
++    fn fixed(text: &str) -> (Vec<char>, InlineTextAdvance) {
++        let chars: Vec<char> = text.chars().collect();
++        let widths: Vec<f64> = chars.iter().map(|&c| if c == ' ' { 0.5 } else { 1.0 }).collect();
++        let mut prefix = vec![0.0];
++        for width in &widths {
++            prefix.push(prefix.last().copied().unwrap_or(0.0) + width);
++        }
++        let languages = vec![0; chars.len()];
++        (chars, InlineTextAdvance { widths, prefix, languages })
++    }
++
++    fn words(line: usize, natural: f64, spaces: &[usize], has_table: bool, forced: bool, tabs: bool) -> StoredLineWords {
++        StoredLineWords { line, natural, spaces: spaces.to_vec(), has_table, forced, tabs }
++    }
++
++    #[test]
++    fn stored_line_words_excludes_trailing_space_and_last_line() {
++        let (chars, advance) = fixed("ab cd ef g");
++        assert_eq!(
++            advance.stored_line_words(&chars, &[(0, 10)], 0, &[6]),
++            vec![words(0, 4.5, &[2], false, false, false)]
++        );
++    }
++
++    #[test]
++    fn stored_line_words_follows_segment_then_table_order() {
++        let (chars, advance) = fixed("a bc d e");
++        assert_eq!(
++            advance.stored_line_words(&chars, &[(0, 3), (3, 8)], 1, &[3, 6]),
++            vec![words(0, 2.5, &[1], true, false, false), words(1, 2.5, &[4], false, false, false)]
++        );
++    }
++
++    #[test]
++    fn stored_line_words_skips_leading_space_and_flags_tab_and_break() {
++        let (chars, advance) = fixed(" a\tb\nc");
++        assert_eq!(
++            advance.stored_line_words(&chars, &[(0, 6)], 0, &[5]),
++            vec![words(0, 3.5, &[], false, true, true)]
++        );
++    }
++
++    #[test]
++    fn add_extras_rebuilds_positions() {
++        let (_, mut advance) = fixed("ab cd");
++        advance.add_extras(&[(2, 1.5)]);
++        assert_eq!(advance.positions(0, 5), vec![0.0, 1.0, 2.0, 4.0, 5.0, 6.0]);
++        assert_eq!(advance.width(0, 5), 6.0);
++    }
++}

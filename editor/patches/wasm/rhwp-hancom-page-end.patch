@@ -1,0 +1,445 @@
+diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
+index 3ca7dc6c..4990509a 100644
+--- a/src/document_core/commands/document.rs
++++ b/src/document_core/commands/document.rs
+@@ -2674,8 +2674,11 @@ impl DocumentCore {
+     pub fn create_blank_document_native(&mut self) -> Result<String, HwpError> {
+         const BLANK_TEMPLATE: &[u8] = include_bytes!("../../../saved/blank2010.hwp");
+ 
+-        let document = crate::parser::parse_hwp(BLANK_TEMPLATE)
++        let mut document = crate::parser::parse_hwp(BLANK_TEMPLATE)
+             .map_err(|e| HwpError::InvalidFile(e.to_string()))?;
++        for para in document.sections.iter_mut().flat_map(|s| s.paragraphs.iter_mut()) {
++            para.line_segs.clear();
++        }
+ 
+         let composed = document
+             .sections
+diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
+index 485fb989..d1a8f7b7 100644
+--- a/src/renderer/float_placement.rs
++++ b/src/renderer/float_placement.rs
+@@ -10278,6 +10278,20 @@ pub(crate) fn stored_empty_offset_rowbreak_fragment_repeats_outer_margin(
+         && ParagraphFloatPlacement::stored_host_lines_are_valid(para, table, 0)
+ }
+ 
++/// [docwork] 새 재조판(합성 lineseg) 빈 문단의 단독 문단 기준 자리차지 표. 한글 2022는 위·아래
++/// 바깥 여백까지 흐름에 쓴다(요청 T3e). 조판·배치·쪽 끝 여유 판정이 이 조건을 함께 쓴다.
++pub(crate) fn fresh_lone_float_table_host(para: &Paragraph) -> Option<&Table> {
++    if !super::para_has_no_stored_line_segs(para) || para_has_non_whitespace_text(para) {
++        return None;
++    }
++    let mut tables = para.controls.iter().filter_map(|c| match c {
++        Control::Table(t) => Some(t.as_ref()),
++        _ => None,
++    });
++    let table = tables.next()?;
++    (tables.next().is_none() && is_para_topbottom_float(&table.common)).then_some(table)
++}
++
+ /// [#5922] native HWP5 CellBreak 자리차지 표의 연속 조각 바깥 여백 재개방 계약.
+ ///
+ /// 한글은 다쪽으로 이어지는 CellBreak 조각을 쪽마다 표 바깥 여백(상·하)을 다시
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index bbb9f642..6213d139 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -3971,6 +3971,7 @@ pub struct LayoutEngine {
+     /// 저장한다. 앵커가 다른 단에 있어도 문단 안 줄 사이의 저장 vpos 점프가 이 높이와
+     /// 같으면 그 문단의 줄을 저장 vpos 로 놓는다.
+     page_spanning_float_frames: std::cell::RefCell<shape_layout::PageSpanningFloatFrames>,
++    fresh_text_only_section: std::cell::Cell<bool>,
+     /// [#5601] 셀 저장-앵커 스냅이 `para_y = anchored − spacing_before` 로 준비한
+     /// 문단에서만 set. 스냅 계약은 composed 가 spacing_before 를 재가산하는 것인데,
+     /// Center/Bottom 셀의 column-top 문단은 suppress 플래그가 그 재가산까지 막아
+@@ -4215,6 +4216,7 @@ impl LayoutEngine {
+             )),
+             keep_continuation_column_top_spacing_before: std::cell::Cell::new(false),
+             page_spanning_float_frames: std::cell::RefCell::new(Default::default()),
++            fresh_text_only_section: std::cell::Cell::new(false),
+             reapply_snap_anchored_spacing_before: std::cell::Cell::new(false),
+             page_top_float_caption_spacing_para: std::cell::Cell::new(None),
+             page_top_axis_restart_spacing: std::cell::Cell::new(None),
+@@ -5068,6 +5070,8 @@ impl LayoutEngine {
+         // 바탕쪽이 없는 페이지의 머리말도 현재 용지·본문 좌표계를 소비한다.
+         self.prime_page_layout_env(layout);
+         self.section_grid_hu.set(vertical_section::section_grid_hu(paragraphs));
++        self.fresh_text_only_section
++            .set(super::typeset::fresh_text_only_section(paragraphs));
+         // [#6175] 본문 저장 행 admission의 외부-기하 증거 - 조판이 구역당 한 번
+         // 계산하는 것과 **같은 함수·같은 입력**이라 두 경로가 갈리지 않는다.
+         *self.body_float_carve_evidence.borrow_mut() =
+@@ -13722,7 +13726,8 @@ impl LayoutEngine {
+                         // 별도 flow snap이 있으면 아래 raw_top 선택에서 우선한다.
+                         // 한컴 2020 #7265 셀 서식 편집본: 본문 132.3px,
+                         // 표 테두리 136.0px = 본문 + 283HU.
+-                        if self.profile.get().hwp5_origin_hwpx()
++                        if (self.profile.get().hwp5_origin_hwpx()
++                            || crate::renderer::float_placement::fresh_lone_float_table_host(para).is_some())
+                             && !is_current_empty_square_sibling_float
+                             && is_para_topbottom_float(&t.common)
+                             && matches!(t.layout_page_break(), TablePageBreak::None)
+@@ -16491,7 +16496,21 @@ impl LayoutEngine {
+                                     _ => None,
+                                 }
+                             })
+-                            .flatten();
++                            .flatten()
++                            .or_else(|| {
++                                match para.controls.get(control_index)? {
++                                    Control::Table(table)
++                                        if crate::renderer::float_placement::fresh_lone_float_table_host(para).is_some() =>
++                                    {
++                                        Some(hwpunit_to_px(
++                                            table.outer_margin_top as i32
++                                                + table.outer_margin_bottom as i32,
++                                            self.dpi,
++                                        ))
++                                    }
++                                    _ => None,
++                                }
++                            });
+                     // 저장 사다리가 전체 흐름 상자를 증명한 경우에는 그 높이가
+                     // 예약량이다. 앞 표 때문에 저장 원점과 paint 원점이 달라져도
+                     // 두 원점의 차이를 높이에 더하지 않는다. 테두리 원점만 알려진
+diff --git a/src/renderer/layout/integration_tests.rs b/src/renderer/layout/integration_tests.rs
+index c318e18c..9cf195d3 100644
+--- a/src/renderer/layout/integration_tests.rs
++++ b/src/renderer/layout/integration_tests.rs
+@@ -1156,4 +1156,114 @@ mod tests {
+             assert_eq!(core.page_count(), pages, "{path} 끝 입력 직후");
+         }
+     }
++
++    /// [docwork] 한글 2022 쪽 끝 판정(요청 S3·T3): 줄 하단(마지막 줄 간격·마지막 문단 아래 간격 제외)이
++    /// 본문 하단보다 HU로 작아야 그 쪽에 들어가고, 같으면 다음 쪽으로 간다(`bodyHeight > vertpos + textheight`).
++    /// 기대값은 한/글 2022가 같은 조건 문서에서 1 HU 단위로 찾은 수용/이동 본문 높이다.
++    /// 편집기 입력 경로(저장 줄 정보 재사용)와 줄 정보를 지운 새 재조판 경로를 둘 다 본다.
++    #[test]
++    fn docwork_page_end_strict_body_bottom() {
++        use crate::document_core::DocumentCore;
++        fn typed(n: usize, props: Option<&str>) -> DocumentCore {
++            let mut core = DocumentCore::new_empty();
++            core.create_blank_document_native().unwrap();
++            if let Some(props) = props {
++                core.apply_para_format_native(0, 0, props).unwrap();
++            }
++            let line = |i: usize| format!("T3 줄 {:02} 가나다라마바사아자차카타파하", i + 1);
++            for i in 0..n {
++                if i > 0 {
++                    core.split_paragraph_native(0, i - 1, line(i - 1).chars().count(), None).unwrap();
++                }
++                core.insert_text_native(0, i, 0, &line(i)).unwrap();
++            }
++            core
++        }
++        fn set_body(core: &mut DocumentCore, body: i64) {
++            let mut pd: serde_json::Value =
++                serde_json::from_str(&core.get_page_def_native(0).unwrap()).unwrap();
++            let g = |k: &str| pd[k].as_i64().unwrap();
++            let bottom = g("height") - g("marginTop") - g("marginHeader") - g("marginFooter") - body;
++            pd["marginBottom"] = serde_json::json!(bottom);
++            core.set_page_def_native(0, &pd.to_string()).unwrap();
++        }
++        fn last_on_first_page(core: &DocumentCore) -> usize {
++            let mut last = 0;
++            for col in &core.pagination[0].pages[0].column_contents {
++                for it in &col.items {
++                    if let PageItem::FullParagraph { para_index } | PageItem::PartialParagraph { para_index, .. } = it {
++                        last = last.max(*para_index);
++                    }
++                }
++            }
++            last
++        }
++        let cases: &[(&str, usize, Option<&str>, i64, usize)] = &[
++            ("S3 160%", 40, None, 63401, 39),
++            ("S3 160%", 40, None, 63400, 38),
++            ("S3 160%", 40, None, 61801, 38),
++            ("S3 160%", 40, None, 61800, 37),
++            ("T3a 130%", 55, Some(r#"{"lineSpacing":130,"lineSpacingType":"Percent"}"#), 64701, 49),
++            ("T3a 130%", 55, Some(r#"{"lineSpacing":130,"lineSpacingType":"Percent"}"#), 64700, 48),
++            ("T3d 위150 아래250", 35, Some(r#"{"spacingBefore":300,"spacingAfter":500}"#), 65151, 32),
++            ("T3d 위150 아래250", 35, Some(r#"{"spacingBefore":300,"spacingAfter":500}"#), 65150, 31),
++        ];
++        fn first_text_y_on_page2(core: &DocumentCore) -> f64 {
++            if core.page_count() < 2 {
++                return -1.0; // 한 쪽에 모두 들어가는 경계(S3 63401)
++            }
++            let j: serde_json::Value =
++                serde_json::from_str(&core.get_page_text_layout_native(1).unwrap()).unwrap();
++            j["runs"].as_array().unwrap().iter()
++                .find(|r| r["text"].as_str().is_some_and(|t| !t.trim().is_empty()))
++                .and_then(|r| r["y"].as_f64())
++                .unwrap()
++        }
++        for &(tag, n, props, body, want) in cases {
++            let mut core = typed(n, props);
++            set_body(&mut core, body);
++            assert_eq!(last_on_first_page(&core), want, "{tag} 본문 {body} 편집기 입력");
++            let reopened = DocumentCore::from_bytes(&core.export_hwpx_native().unwrap()).unwrap();
++            assert_eq!(last_on_first_page(&reopened), want, "{tag} 본문 {body} HWPX 다시 열기");
++            let (typed_y, reopened_y) = (first_text_y_on_page2(&core), first_text_y_on_page2(&reopened));
++            assert!((typed_y - reopened_y).abs() < 0.01, "{tag} 본문 {body} 2쪽 첫 줄 y {typed_y} vs HWPX 다시 열기 {reopened_y}");
++            for p in &mut core.document.sections[0].paragraphs {
++                p.line_segs.clear();
++            }
++            let fresh = DocumentCore::from_bytes(&core.export_hwp_native().unwrap()).unwrap();
++            assert_eq!(last_on_first_page(&fresh), want, "{tag} 본문 {body} 새 재조판");
++            let fresh_y = first_text_y_on_page2(&fresh);
++            assert!((typed_y - fresh_y).abs() < 0.01, "{tag} 본문 {body} 2쪽 첫 줄 y {typed_y} vs 새 재조판 {fresh_y}");
++        }
++    }
++
++    #[test]
++    fn docwork_para_format_restamps_following_vpos() {
++        use crate::document_core::DocumentCore;
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.apply_para_format_native(0, 0, r#"{"lineSpacing":160,"lineSpacingType":"Percent"}"#).unwrap();
++        for i in 0..5 {
++            if i > 0 {
++                core.split_paragraph_native(0, i - 1, 2, None).unwrap();
++            }
++            core.insert_text_native(0, i, 0, "가나").unwrap();
++        }
++        let vpos = |core: &DocumentCore| -> Vec<i32> {
++            core.document.sections[0].paragraphs.iter().map(|p| p.line_segs[0].vertical_pos).collect()
++        };
++        assert_eq!(vpos(&core), [0, 1600, 3200, 4800, 6400]);
++        let before_id = core.document.sections[0].paragraphs[2].para_shape_id;
++        core.apply_para_format_native(0, 2, r#"{"spacingBefore":300,"spacingAfter":500}"#).unwrap();
++        assert_eq!(vpos(&core), [0, 1600, 3350, 5200, 6800]);
++        core.set_para_shape_id_native(0, 2, before_id).unwrap();
++        assert_eq!(vpos(&core), [0, 1600, 3200, 4800, 6400]);
++        for p in &mut core.document.sections[0].paragraphs[3..] {
++            for l in &mut p.line_segs {
++                l.vertical_pos += 7;
++            }
++        }
++        core.apply_para_format_native(0, 2, r#"{"alignment":"center"}"#).unwrap();
++        assert_eq!(vpos(&core), [0, 1600, 3200, 4807, 6407]);
++    }
+ }
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+index 4c22f9f5..99b30bb4 100755
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -6183,6 +6183,10 @@ impl LayoutEngine {
+             // 같은 선택 문단에서 확정한 앞 간격을 한 번만 소비한다.
+             y += spacing.before;
+         } else if start_line == 0 && spacing_before > 0.0 {
++            let fresh_first_seg = para.is_some_and(|p| match p.line_segs.first() {
++                Some(ls) => ls.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0,
++                None => self.fresh_text_only_section.get(),
++            });
+             if !is_column_top
+                 || keep_continuation_spacing_before
+                 || reapply_snap_spacing_before
+@@ -6190,6 +6194,7 @@ impl LayoutEngine {
+                     .confirmed_paragraph_spacing
+                     .get()
+                     .is_some_and(|(owner, _)| owner == para_index)
++                || fresh_first_seg
+             {
+                 y += spacing_before;
+             } else if para_index == 0 && !suppress_column_top_vpos_fallback {
+diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
+index 92017b22..48813c21 100755
+--- a/src/renderer/typeset.rs
++++ b/src/renderer/typeset.rs
+@@ -3376,6 +3376,10 @@ mod inline_flow;
+ mod notes;
+ pub(crate) use notes::endnotes::content::endnote_first_para_render_offset;
+ mod paragraph;
++
++pub(crate) fn fresh_text_only_section(paragraphs: &[crate::model::paragraph::Paragraph]) -> bool {
++    paragraph::fit::fresh_text_only_section(paragraphs)
++}
+ mod section;
+ mod state;
+ mod stored_table_frame;
+@@ -6047,6 +6051,16 @@ impl TypesetEngine {
+                 st.advance_flow_by(
+                     pre_height + table_total_height + hwpunit_to_px(extras_hu as i32, self.dpi),
+                 );
++            } else if crate::renderer::float_placement::fresh_lone_float_table_host(para).is_some()
++            {
++                // [docwork] 새 재조판 빈 host 표는 저장 사다리 증거가 없다. 한글 2022는 표
++                // 아래 바깥 여백까지 흐름에 쓴다(요청 T3e: host 56000 → 다음 문단 60412 =
++                // 283 + 3846 + 283 HU).
++                st.advance_flow_by(
++                    pre_height
++                        + table_total_height
++                        + hwpunit_to_px(table.outer_margin_bottom as i32, self.dpi),
++                );
+             } else {
+                 st.advance_flow_by(pre_height + table_total_height);
+             }
+diff --git a/src/renderer/typeset/paragraph/fit.rs b/src/renderer/typeset/paragraph/fit.rs
+index 216d062e..0e461e3b 100644
+--- a/src/renderer/typeset/paragraph/fit.rs
++++ b/src/renderer/typeset/paragraph/fit.rs
+@@ -13,6 +13,36 @@ pub(in crate::renderer::typeset) fn layout_drift_safety_px(_paragraphs: &[Paragr
+     0.0
+ }
+ 
++pub(in crate::renderer::typeset) fn fits_before_body_end(bottom_px: f64, avail_px: f64, dpi: f64) -> bool {
++    let hu = |px: f64| (px * crate::renderer::HWPUNIT_PER_INCH / dpi).round() as i64;
++    hu(bottom_px) < hu(avail_px)
++}
++
++pub(in crate::renderer::typeset) fn fresh_text_only_section(paragraphs: &[Paragraph]) -> bool {
++    use crate::model::control::Control;
++    paragraphs.iter().all(|p| {
++        let lone_table = crate::renderer::float_placement::fresh_lone_float_table_host(p).is_some();
++        crate::renderer::para_has_no_stored_line_segs(p)
++            && p.controls.iter().all(|c| {
++                (lone_table && matches!(c, Control::Table(_)))
++                    || matches!(
++                    c,
++                    Control::SectionDef(_)
++                        | Control::ColumnDef(_)
++                        | Control::AutoNumber(_)
++                        | Control::NewNumber(_)
++                        | Control::PageNumberPos(_)
++                        | Control::Bookmark(_)
++                        | Control::IndexMark(_)
++                        | Control::PageNumCtrl(_)
++                        | Control::Hyperlink(_)
++                        | Control::PageHide(_)
++                        | Control::Field(_)
++                )
++            })
++    })
++}
++
+ /// [#7824] 이 문단의 fit 에 쓸 drift 안전마진.
+ ///
+ /// 저장 줄 없이 rhwp 가 로드 때 합성한 줄(`TAG_IMPLEMENTATION_PROPERTY`)만 가진 문단은
+diff --git a/src/renderer/typeset/paragraph/scan.rs b/src/renderer/typeset/paragraph/scan.rs
+index 9c087fc1..122413f6 100644
+--- a/src/renderer/typeset/paragraph/scan.rs
++++ b/src/renderer/typeset/paragraph/scan.rs
+@@ -119,7 +119,7 @@ pub(in crate::renderer::typeset) fn scan_lines(
+             break;
+         }
+         let content_h = fmt.line_heights[li];
+-        if cumulative + content_h > avail_for_lines && li > cursor_line {
++        if !super::fit::fits_before_body_end(cumulative + content_h, avail_for_lines, dpi) && li > cursor_line {
+             // [Task #631] HWP 권위값 더블체크
+             // 누적 추정으로는 fit 실패하지만 HWP 파일 자체가 다음 줄(li+1)에
+             // vpos-reset(=0) 을 인코딩한 경우, 한컴 엔진이 직접 li 까지를 현재
+diff --git a/src/renderer/typeset/paragraph/whole_decision.rs b/src/renderer/typeset/paragraph/whole_decision.rs
+index 24d3bb87..acf5ad5e 100644
+--- a/src/renderer/typeset/paragraph/whole_decision.rs
++++ b/src/renderer/typeset/paragraph/whole_decision.rs
+@@ -109,7 +109,7 @@ pub(in crate::renderer::typeset) fn decide_whole_fit(
+             && !stored_first_line_bottom_outside_body
+             && !stored_vpos_rewind_break
+             && (hangul2024_blank_spill
+-                || st.current_height + page_end_fit_height <= available
++                || super::fit::fits_before_body_end(st.current_height + page_end_fit_height, available, dpi)
+                 || saved_single_line_bottom_fits
+                 || saved_list_tail_body_vpos_fits),
+         stored_vpos_rewind_break,
+diff --git a/src/renderer/typeset/paragraph/whole_fit.rs b/src/renderer/typeset/paragraph/whole_fit.rs
+index 19afe106..f703d2c1 100644
+--- a/src/renderer/typeset/paragraph/whole_fit.rs
++++ b/src/renderer/typeset/paragraph/whole_fit.rs
+@@ -53,6 +53,7 @@ pub(in crate::renderer::typeset) struct WholeFitPage<'a> {
+     pub body_height: f64,
+     pub visible_float_exclusions: &'a [VisibleFloatExclusion],
+     pub hangul2024_reclaimed: f64,
++    pub hancom_exact_page_end: bool,
+ }
+ 
+ pub(super) struct WholeFitEvidence {
+@@ -194,11 +195,21 @@ pub(super) fn inspect(
+     // 텍스트 문단은 종전 h4f 트림 유지(36392757 pi19: 전량 요구 시 +1 실측).
+     // 다음 문장의 숫자 표기는 현재 문단의 제목/목록 소속 근거가 아니다.
+     // 정상 본문 뒤 장 제목도 같은 문자열 형태이므로 물리 줄 점유로 판정한다.
++    let require_full_advance = omit_untrusted_empty || strict_after_empty_host_float;
+     let page_end_fit_height = paragraph_page_end_fit_height(
+         fmt.total_height,
+         fmt.height_for_fit,
+-        omit_untrusted_empty || strict_after_empty_host_float,
++        require_full_advance,
+     );
++    let page_end_fit_height = if page.hancom_exact_page_end
++        && crate::renderer::para_has_no_stored_line_segs(para)
++        && !require_full_advance
++    {
++        let trailing_ls = fmt.line_spacings.last().copied().unwrap_or(0.0);
++        fmt.total_height - trailing_ls - fmt.spacing_after
++    } else {
++        page_end_fit_height
++    };
+     // [#6855] "이 쪽이 찼는가"를 `current_height` 로만 물으면 **자리차지 밴드가
+     // 차지한 쪽을 빈 쪽으로 읽는다.** 1613000-202200037 182쪽은 29×3 표가
+     // `184.3..960.6` 을 이미 그려 놓았는데 흐름 계상은 118.0 에 머문다 — 자리차지
+diff --git a/src/renderer/typeset/section.rs b/src/renderer/typeset/section.rs
+index e7abf56e..c03f2a88 100644
+--- a/src/renderer/typeset/section.rs
++++ b/src/renderer/typeset/section.rs
+@@ -110,6 +110,7 @@ impl TypesetEngine {
+         ) {
+             st.initialize_stored_column_band(band);
+         }
++        st.set_hancom_exact_page_end(super::paragraph::fit::fresh_text_only_section(paragraphs));
+         // [#2279 OMIT-eager] 기계생성 압축 ladder 문서군 사전 판별 — lazy 판별
+         // (#2383, 빈 host 표 성장 시점)보다 앞서 페이지말 fit 규칙에 적용되도록
+         // 구역 시작 시점에 확정한다. lazy 경로는 사전 스캔 미검출 형상의
+diff --git a/src/renderer/typeset/state.rs b/src/renderer/typeset/state.rs
+index 0a7ae4ac..643ad8c3 100644
+--- a/src/renderer/typeset/state.rs
++++ b/src/renderer/typeset/state.rs
+@@ -804,6 +804,7 @@ impl TypesetState {
+             body_height: self.base_available_height(),
+             visible_float_exclusions: &self.data.visible_float_exclusions,
+             hangul2024_reclaimed: self.data.hangul2024_reclaimed,
++            hancom_exact_page_end: self.data.hancom_exact_page_end,
+         }
+     }
+ 
+diff --git a/src/renderer/typeset/state/commands.rs b/src/renderer/typeset/state/commands.rs
+index 68f209bc..d7ca4aca 100644
+--- a/src/renderer/typeset/state/commands.rs
++++ b/src/renderer/typeset/state/commands.rs
+@@ -927,6 +927,12 @@ impl TypesetState {
+         self.data.has_stored_line_segs = has_stored_line_segs;
+         self.data.skip_spacing_before_prededuct = skip_spacing_before_prededuct;
+     }
++    pub(in crate::renderer::typeset) fn set_hancom_exact_page_end(&mut self, exact: bool) {
++        self.data.hancom_exact_page_end = exact;
++    }
++    pub(in crate::renderer::typeset) fn hancom_exact_page_end(&self) -> bool {
++        self.data.hancom_exact_page_end
++    }
+     pub(in crate::renderer::typeset) fn classify_omitted_spacing(&mut self, omitted: bool) {
+         self.data.omit_fresh_recalc_doc = omitted;
+     }
+diff --git a/src/renderer/typeset/state/data.rs b/src/renderer/typeset/state/data.rs
+index fe5f1f9b..ece8e5a8 100644
+--- a/src/renderer/typeset/state/data.rs
++++ b/src/renderer/typeset/state/data.rs
+@@ -284,6 +284,7 @@ pub(in crate::renderer::typeset) struct StateView {
+     /// 문서 전체에 실제 저장 LineSeg가 있는지 여부. HWP5-origin CFB라도 LineSeg가 전부
+     /// 비어 있으면 저장 vpos 기반 흐름이 아니라 재조판 흐름으로 취급한다.
+     pub(in crate::renderer::typeset) has_stored_line_segs: bool,
++    pub(in crate::renderer::typeset) hancom_exact_page_end: bool,
+     /// [Task #362] 한컴 빈 줄 감추기 옵션 (SectionDef bit 19). true 이면 페이지 시작에서
+     /// overflow 유발하는 빈 paragraph 최대 2개까지 height=0 처리.
+     pub(in crate::renderer::typeset) hide_empty_line: bool,
+diff --git a/src/renderer/typeset/state/transition.rs b/src/renderer/typeset/state/transition.rs
+index 45e43e7b..91db43b7 100644
+--- a/src/renderer/typeset/state/transition.rs
++++ b/src/renderer/typeset/state/transition.rs
+@@ -105,6 +105,7 @@ impl TypesetState {
+                 strict_plain_text_fit_after_empty_host_float_once: false,
+                 profile: Default::default(),
+                 has_stored_line_segs: false,
++                hancom_exact_page_end: false,
+                 hide_empty_line: false,
+                 hidden_empty_lines: 0,
+                 hidden_line_reflow_active: false,

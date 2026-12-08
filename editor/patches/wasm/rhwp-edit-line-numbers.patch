@@ -1,0 +1,672 @@
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+index b3d550cb..841d3cf5 100644
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -999,7 +999,7 @@ impl DocumentCore {
+                         "\"englishBreakUnit\":{},\"koreanBreakUnit\":{},",
+                         "\"tabAutoLeft\":{},\"tabAutoRight\":{},\"tabStops\":[{}],\"defaultTabSpacing\":{},",
+                         "{},\"borderSpacing\":[{},{},{},{}],",
+-                        "\"borderConnect\":{},\"borderIgnoreMargin\":{}}}"
++                        "\"borderConnect\":{},\"borderIgnoreMargin\":{},\"suppressLineNumbers\":{}}}"
+                     ),
+                     align_str,
+                     ps.line_spacing, ps.line_spacing_type,
+@@ -1018,6 +1018,7 @@ impl DocumentCore {
+                     border_fill_json,
+                     border_spacing[0], border_spacing[1], border_spacing[2], border_spacing[3],
+                     border_connect, border_ignore_margin,
++                    raw_ps.is_some_and(|r| r.suppress_line_numbers),
+                 )
+             }
+             None => {
+diff --git a/src/document_core/helpers.rs b/src/document_core/helpers.rs
+index 5d347afe..32e28309 100644
+--- a/src/document_core/helpers.rs
++++ b/src/document_core/helpers.rs
+@@ -729,6 +729,9 @@ pub(crate) fn parse_para_shape_mods(json: &str) -> crate::model::style::ParaShap
+     if let Some(v) = json_bool(json, "borderIgnoreMargin") {
+         mods.border_ignore_margin = Some(v);
+     }
++    if let Some(v) = json_bool(json, "suppressLineNumbers") {
++        mods.suppress_line_numbers = Some(v);
++    }
+ 
+     mods
+ }
+diff --git a/src/document_core/queries/line_numbers.rs b/src/document_core/queries/line_numbers.rs
+new file mode 100644
+index 00000000..ddbe1248
+--- /dev/null
++++ b/src/document_core/queries/line_numbers.rs
+@@ -0,0 +1,311 @@
++//! [docwork] 한글 2022 쪽-줄 번호(도움말 `view/line_number*.htm`): 본문 줄마다 단 왼쪽에 번호를 그린다(화면·인쇄 공통).
++//! 본문 줄만 센다 — 표·글상자·머리말·꼬리말·각주 안 줄은 빼고, '현재 문단 건너뜀' 문단은 번호를 매기지 않는다.
++//! ponytail: 앞 쪽들의 줄 수는 쪽 나눔 결과(문단 줄 범위)로 세어 렌더 트리를 다시 만들지 않는다. 렌더할 때
++//! 다시 짠 줄 수가 저장 줄 수와 다르면 쪽 경계에서 번호가 어긋날 수 있다.
++
++use crate::document_core::DocumentCore;
++use crate::renderer::pagination::{PageContent, PageItem};
++use crate::renderer::render_tree::{
++    BoundingBox, FieldMarkerType, PageRenderTree, RenderNode, RenderNodeType, TextLineNode, TextRunNode,
++};
++use crate::renderer::TextStyle;
++
++const DEFAULT_DISTANCE: u32 = 1417;
++
++struct BodyLine {
++    column: u16,
++    column_x: f64,
++    y: f64,
++    baseline: f64,
++    font_size: f64,
++    para: usize,
++}
++
++fn collect_body_lines(node: &RenderNode, column: Option<(u16, f64)>, out: &mut Vec<BodyLine>) {
++    match &node.node_type {
++        RenderNodeType::Column(i) => {
++            for child in &node.children {
++                collect_body_lines(child, Some((*i, node.bbox.x)), out);
++            }
++            return;
++        }
++        RenderNodeType::TextLine(line) => {
++            if let (Some((column, column_x)), Some(para), None) = (column, line.para_index, &line.caption_owner) {
++                let font_size = node.children.iter().find_map(|c| match &c.node_type {
++                    RenderNodeType::TextRun(run) if run.style.font_size > 0.0 => Some(run.style.font_size),
++                    _ => None,
++                });
++                out.push(BodyLine {
++                    column,
++                    column_x,
++                    y: node.bbox.y,
++                    baseline: line.baseline,
++                    font_size: font_size.unwrap_or(13.333),
++                    para,
++                });
++            }
++            return;
++        }
++        RenderNodeType::Table(_)
++        | RenderNodeType::TableCell(_)
++        | RenderNodeType::TextBox
++        | RenderNodeType::Group(_)
++        | RenderNodeType::Header
++        | RenderNodeType::Footer
++        | RenderNodeType::MasterPage
++        | RenderNodeType::FootnoteArea => return,
++        _ => {}
++    }
++    for child in &node.children {
++        collect_body_lines(child, column, out);
++    }
++}
++
++impl DocumentCore {
++    fn line_number_suppressed(&self, sec: usize, para: usize) -> bool {
++        self.document
++            .sections
++            .get(sec)
++            .and_then(|s| s.paragraphs.get(para))
++            .and_then(|p| self.document.doc_info.para_shapes.get(p.para_shape_id as usize))
++            .is_some_and(|ps| ps.suppress_line_numbers)
++    }
++
++    fn numbered_line_count(&self, sec: usize, page: &PageContent) -> u32 {
++        let paras = &self.document.sections[sec].paragraphs;
++        page.column_contents
++            .iter()
++            .flat_map(|c| &c.items)
++            .map(|item| match *item {
++                PageItem::FullParagraph { para_index } if !self.line_number_suppressed(sec, para_index) => {
++                    paras.get(para_index).map_or(0, |p| p.line_segs.len().max(1) as u32)
++                }
++                PageItem::PartialParagraph { para_index, start_line, end_line }
++                    if !self.line_number_suppressed(sec, para_index) =>
++                {
++                    end_line.saturating_sub(start_line) as u32
++                }
++                _ => 0,
++            })
++            .sum()
++    }
++
++    fn line_number_carry(&self, page_num: u32, sec: usize, restart_type: u32) -> u32 {
++        if restart_type == 1 {
++            return 0;
++        }
++        let mut carry = 0;
++        let mut global = 0u32;
++        for (s, pr) in self.pagination.iter().enumerate() {
++            for page in &pr.pages {
++                if global == page_num {
++                    return carry;
++                }
++                let counts = if restart_type == 2 { s == sec } else { self.document.sections[s].section_def.line_number.show };
++                if counts {
++                    carry += self.numbered_line_count(s, page);
++                }
++                global += 1;
++            }
++        }
++        carry
++    }
++
++    pub(crate) fn apply_line_numbers(&self, tree: &mut PageRenderTree, page: &PageContent, page_num: u32) {
++        let sec = page.section_index;
++        let Some(setting) = self.document.sections.get(sec).map(|s| &s.section_def.line_number) else {
++            return;
++        };
++        if !setting.show {
++            return;
++        }
++        let mut lines = Vec::new();
++        collect_body_lines(&tree.root, None, &mut lines);
++        lines.sort_by(|a, b| (a.column, a.y).partial_cmp(&(b.column, b.y)).unwrap_or(std::cmp::Ordering::Equal));
++        let start = setting.start_number.max(1) + self.line_number_carry(page_num, sec, setting.restart_type);
++        let count_by = setting.count_by.max(1);
++        let distance = crate::renderer::hwpunit_to_px(
++            if setting.distance == 0 { DEFAULT_DISTANCE } else { setting.distance } as i32,
++            crate::renderer::DEFAULT_DPI,
++        );
++        let base = self.styles.char_styles.first();
++        let mut n = start;
++        for line in lines.iter().filter(|l| !self.line_number_suppressed(sec, l.para)) {
++            let number = n;
++            n += 1;
++            if !number.is_multiple_of(count_by) {
++                continue;
++            }
++            let style = TextStyle {
++                font_family: base
++                    .and_then(|s| s.font_families.first())
++                    .filter(|f| !f.is_empty())
++                    .cloned()
++                    .unwrap_or_else(|| "함초롬바탕".to_string()),
++                font_size: line.font_size,
++                color: 0x000000,
++                ..Default::default()
++            };
++            let text = number.to_string();
++            let width = crate::renderer::layout::estimate_text_width(&text, &style);
++            let x = line.column_x - distance - width;
++            let baseline_y = line.y + line.baseline;
++            let mut line_node = RenderNode::new(
++                tree.next_id(),
++                RenderNodeType::TextLine(TextLineNode::new(line.font_size * 1.2, line.font_size)),
++                BoundingBox::new(x, baseline_y - line.font_size, width, line.font_size * 1.2),
++            );
++            line_node.children.push(RenderNode::new(
++                tree.next_id(),
++                RenderNodeType::TextRun(TextRunNode {
++                    text,
++                    style,
++                    char_shape_id: None,
++                    para_shape_id: None,
++                    section_index: None,
++                    para_index: None,
++                    char_start: None,
++                    cell_context: None,
++                    is_para_end: true,
++                    is_line_break_end: false,
++                    rotation: 0.0,
++                    is_vertical: false,
++                    char_overlap: None,
++                    border_fill_id: 0,
++                    baseline: line.font_size,
++                    field_marker: FieldMarkerType::None,
++                    layout_positions: None,
++                    display_text: None,
++                }),
++                BoundingBox::new(x, baseline_y - line.font_size, width, line.font_size),
++            ));
++            tree.root.children.push(line_node);
++        }
++    }
++}
++
++impl DocumentCore {
++    pub fn line_number_setting_native(&self, sec: usize) -> Result<String, crate::error::HwpError> {
++        let s = self
++            .document
++            .sections
++            .get(sec)
++            .ok_or_else(|| crate::error::HwpError::RenderError(format!("구역 {sec} 범위 초과")))?;
++        let ln = &s.section_def.line_number;
++        Ok(format!(
++            r#"{{"show":{},"restartType":{},"countBy":{},"distance":{},"startNumber":{}}}"#,
++            ln.show, ln.restart_type, ln.count_by, ln.distance, ln.start_number
++        ))
++    }
++
++    pub fn set_line_number_setting_native(&mut self, sec: usize, json: &str) -> Result<String, crate::error::HwpError> {
++        let v: serde_json::Value =
++            serde_json::from_str(json).map_err(|e| crate::error::HwpError::RenderError(format!("줄 번호 설정을 읽지 못했습니다: {e}")))?;
++        let ln = &mut self
++            .document
++            .sections
++            .get_mut(sec)
++            .ok_or_else(|| crate::error::HwpError::RenderError(format!("구역 {sec} 범위 초과")))?
++            .section_def
++            .line_number;
++        if let Some(b) = v["show"].as_bool() {
++            ln.show = b;
++        }
++        let num = |k: &str| v[k].as_u64().map(|n| n.min(u32::MAX as u64) as u32);
++        if let Some(n) = num("restartType") {
++            ln.restart_type = n.min(3);
++        }
++        if let Some(n) = num("countBy") {
++            ln.count_by = n.min(u16::MAX as u32);
++        }
++        if let Some(n) = num("distance") {
++            ln.distance = n;
++        }
++        if let Some(n) = num("startNumber") {
++            ln.start_number = n.min(u16::MAX as u32);
++        }
++        let page_count = self.recompose_and_paginate();
++        Ok(format!(r#"{{"ok":true,"pageCount":{page_count}}}"#))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use crate::document_core::DocumentCore;
++    use crate::renderer::render_tree::{RenderNode, RenderNodeType};
++
++    fn numbers(node: &RenderNode, out: &mut Vec<(String, f64)>) {
++        if let RenderNodeType::TextRun(run) = &node.node_type {
++            if run.para_index.is_none() && run.text.chars().all(|c| c.is_ascii_digit()) {
++                out.push((run.text.clone(), node.bbox.x));
++            }
++        }
++        node.children.iter().for_each(|c| numbers(c, out));
++    }
++
++    fn page_numbers(core: &DocumentCore, page: u32) -> Vec<String> {
++        let mut out = Vec::new();
++        numbers(&core.build_page_tree(page).unwrap().root, &mut out);
++        out.into_iter().map(|(t, _)| t).collect()
++    }
++
++    #[test]
++    fn line_numbers_render_count_by_suppress_and_round_trip() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        for i in 0..5 {
++            if i > 0 {
++                let end = core.document.sections[0].paragraphs[i - 1].text.chars().count();
++                core.split_paragraph_native(0, i - 1, end, None).unwrap();
++            }
++            core.insert_text_native(0, i, 0, &format!("줄{i}")).unwrap();
++        }
++        assert!(page_numbers(&core, 0).is_empty(), "기본은 줄 번호 없음");
++        core.set_line_number_setting_native(0, r#"{"show":true}"#).unwrap();
++        assert_eq!(page_numbers(&core, 0), ["1", "2", "3", "4", "5"]);
++        let mut pos = Vec::new();
++        numbers(&core.build_page_tree(0).unwrap().root, &mut pos);
++        assert!(pos[0].1 < 94.0, "{:?}", pos[0]);
++        core.set_line_number_setting_native(0, r#"{"countBy":2,"startNumber":10}"#).unwrap();
++        assert_eq!(page_numbers(&core, 0), ["10", "12", "14"]);
++        core.apply_para_format_native(0, 1, r#"{"suppressLineNumbers":true}"#).unwrap();
++        core.set_line_number_setting_native(0, r#"{"countBy":1,"startNumber":1}"#).unwrap();
++        assert_eq!(page_numbers(&core, 0), ["1", "2", "3", "4"]);
++        let back = DocumentCore::from_bytes(&core.export_hwpx_native().unwrap()).unwrap();
++        let ln = &back.document.sections[0].section_def.line_number;
++        assert!(ln.show && ln.count_by == 1 && ln.start_number == 1, "{ln:?}");
++        let ps = back.document.sections[0].paragraphs[1].para_shape_id as usize;
++        assert!(back.document.doc_info.para_shapes[ps].suppress_line_numbers);
++        assert!(back.build_para_properties_json(ps as u16, 0).contains(r#""suppressLineNumbers":true"#));
++        assert_eq!(page_numbers(&back, 0), ["1", "2", "3", "4"]);
++        assert!(core.line_number_setting_native(0).unwrap().contains(r#""show":true"#));
++    }
++
++    #[test]
++    fn line_numbers_restart_per_page_or_continue() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "가").unwrap();
++        core.insert_page_break_native(0, 0, 1).unwrap();
++        let last = core.document.sections[0].paragraphs.len() - 1;
++        core.insert_text_native(0, last, 0, "나").unwrap();
++        core.set_line_number_setting_native(0, r#"{"show":true,"restartType":1}"#).unwrap();
++        assert_eq!(page_numbers(&core, 1), ["1"], "쪽마다 새 번호");
++        core.set_line_number_setting_native(0, r#"{"restartType":3}"#).unwrap();
++        let first = page_numbers(&core, 0).len();
++        assert_eq!(page_numbers(&core, 1), [(first + 1).to_string()], "이어서");
++    }
++
++    #[test]
++    fn line_numbers_restart_per_section() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "가").unwrap();
++        core.set_line_number_setting_native(0, r#"{"show":true,"restartType":2}"#).unwrap();
++        core.split_section_native(0, 0, 1).unwrap();
++        core.insert_text_native(1, 0, 0, "나").unwrap();
++        assert_eq!(page_numbers(&core, 1), ["1"], "구역마다 새 번호");
++        core.set_line_number_setting_native(1, r#"{"restartType":3}"#).unwrap();
++        assert_eq!(page_numbers(&core, 1), ["2"], "이어서는 앞 구역 번호를 이어받음");
++    }
++}
+diff --git a/src/document_core/queries/mod.rs b/src/document_core/queries/mod.rs
+index 36f96605..caa0d90f 100644
+--- a/src/document_core/queries/mod.rs
++++ b/src/document_core/queries/mod.rs
+@@ -4,6 +4,7 @@ mod cursor_nav;
+ mod cursor_rect;
+ /// [docwork] 파일-문서 정보의 문서 통계 — 읽기 전용.
+ pub(crate) mod document_stats;
++mod line_numbers;
+ pub(crate) mod doc_tree_nav;
+ /// [#3828] `explain` 명령 전용 집계(각주/미주 개수) — 다른 조회가 채우지 못하는 구멍.
+ pub mod explain;
+diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
+index b0fac215..c1aff99d 100644
+--- a/src/document_core/queries/rendering.rs
++++ b/src/document_core/queries/rendering.rs
+@@ -3520,7 +3520,7 @@ impl DocumentCore {
+     }
+ 
+     /// 재조판 + 재페이지네이션 수행
+-    fn recompose_and_paginate(&mut self) -> u32 {
++    pub(crate) fn recompose_and_paginate(&mut self) -> u32 {
+         self.rebuild_embedded_exact_font_sources();
+         self.recompose_all_with_horizontal_shaping();
+         self.mark_all_sections_dirty();
+@@ -8725,6 +8725,7 @@ impl DocumentCore {
+         // 두 그림의 미세한 세로 스케일 차이로 인한 잔상(이중 라인) 제거.
+         // build 직후 1회만 적용 — 모든 렌더러(SVG/Canvas/Skia/HTML/Layer) 공통.
+         tree.clip_overlapping_same_bin_images();
++        self.apply_line_numbers(&mut tree, page_content, page_num);
+         Ok(tree)
+     }
+ 
+diff --git a/src/model/document.rs b/src/model/document.rs
+index 6cff3225..85731454 100644
+--- a/src/model/document.rs
++++ b/src/model/document.rs
+@@ -407,6 +407,20 @@ pub struct SectionDef {
+     pub extra_child_records: Vec<RawRecord>,
+     /// 바탕쪽 (extra_child_records에서 파싱, 렌더링 전용)
+     pub master_pages: Vec<MasterPage>,
++    /// [docwork] 쪽-줄 번호(HWPX `visibility@showLineNumber`·`lineNumberShape`). HWP5 저장 형식은
++    /// 공개 명세·표본이 없어 HWPX 경로 전용이다.
++    pub line_number: LineNumberSetting,
++}
++
++/// [docwork] 한글 2022 쪽-줄 번호 설정(도움말 `view/line_number_setting.htm`).
++/// 값은 HWPX `hp:lineNumberShape` 원값 그대로(한컴 OWPML 모델은 모두 UINT).
++#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
++pub struct LineNumberSetting {
++    pub show: bool,
++    pub restart_type: u32,
++    pub count_by: u32,
++    pub distance: u32,
++    pub start_number: u32,
+ }
+ 
+ impl SectionDef {
+diff --git a/src/model/style.rs b/src/model/style.rs
+index 3a1103dd..d61e5965 100644
+--- a/src/model/style.rs
++++ b/src/model/style.rs
+@@ -433,6 +433,7 @@ pub struct ParaShape {
+     /// KEEP_WORD. 값이 3가지라 attr1 비트 인코딩 대신 원문 보존으로 무손실 방출.
+     /// 꼬리말·표셀 등 재계산 경로에서 줄나눔이 달라져 레이아웃이 갈리는 것을 막는다.
+     pub break_latin_word: Option<String>,
++    pub suppress_line_numbers: bool,
+ }
+ 
+ /// [#6875] 문단 줄바꿈 방식("한 줄로 입력") — HWP5 ParaShape `attr2` bits 0-1 ↔
+@@ -482,6 +483,7 @@ impl PartialEq for ParaShape {
+             && self.head_type == other.head_type
+             && self.para_level == other.para_level
+             && self.break_latin_word == other.break_latin_word
++            && self.suppress_line_numbers == other.suppress_line_numbers
+     }
+ }
+ 
+@@ -952,6 +954,14 @@ impl HatchStyle {
+     }
+ }
+ 
++pub fn pattern_from_hwp(raw: i32) -> i32 {
++    HatchStyle::from_pattern_type(raw).map_or(HatchStyle::NONE, HatchStyle::pattern_type)
++}
++
++pub fn pattern_to_hwp(pattern_type: i32) -> i32 {
++    pattern_from_hwp(pattern_type)
++}
++
+ /// 그러데이션 채우기
+ #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+ pub struct GradientFill {
+@@ -1258,6 +1268,7 @@ pub struct ParaShapeMods {
+     pub border_spacing: Option<[i16; 4]>,
+     pub border_connect: Option<bool>,
+     pub border_ignore_margin: Option<bool>,
++    pub suppress_line_numbers: Option<bool>,
+ }
+ 
+ impl ParaShapeMods {
+@@ -1357,6 +1368,9 @@ impl ParaShapeMods {
+         if let Some(v) = self.border_ignore_margin {
+             set_bit(&mut ps.attr1, 29, v);
+         }
++        if let Some(v) = self.suppress_line_numbers {
++            ps.suppress_line_numbers = v;
++        }
+         ps
+     }
+ }
+diff --git a/src/parser/doc_info.rs b/src/parser/doc_info.rs
+index 97ee722c..0f875e13 100644
+--- a/src/parser/doc_info.rs
++++ b/src/parser/doc_info.rs
+@@ -179,6 +179,7 @@ fn parse_doc_data_print_method(data: &[u8]) -> Option<u32> {
+ }
+ 
+ fn parse_document_properties(data: &[u8]) -> Result<DocProperties, DocInfoError> {
++    let data = if data.len() >= 256 + 26 { &data[256..] } else { data };
+     let mut r = ByteReader::new(data);
+     Ok(DocProperties {
+         raw_data: Some(data.to_vec()),
+@@ -431,7 +432,7 @@ pub(crate) fn parse_fill(r: &mut ByteReader) -> Fill {
+         fill.solid = Some(SolidFill {
+             background_color: r.read_color_ref().unwrap_or(0xFFFFFF),
+             pattern_color: r.read_color_ref().unwrap_or(0),
+-            pattern_type: r.read_i32().unwrap_or(-1),
++            pattern_type: crate::model::style::pattern_from_hwp(r.read_i32().unwrap_or(-1)),
+         });
+     }
+ 
+@@ -875,6 +876,7 @@ fn parse_para_shape(data: &[u8]) -> Result<ParaShape, DocInfoError> {
+         // HWP5 원본에는 HWPX 표기 구분이 없다 — switch 형태로 방출한다 (#4898).
+         hwpx_plain_para_margin: false,
+         hwpx_plain_para_margin_physical: false,
++        suppress_line_numbers: false,
+     })
+ }
+ 
+diff --git a/src/parser/hwpx/header.rs b/src/parser/hwpx/header.rs
+index 125e548e..5a6fc19a 100644
+--- a/src/parser/hwpx/header.rs
++++ b/src/parser/hwpx/header.rs
+@@ -924,6 +924,7 @@ fn parse_para_shape(
+         match attr.key.as_ref().as_bytes() {
+             b"id" => id = Some(parse_u32(&attr) as usize),
+             b"tabPrIDRef" => ps.tab_def_id = parse_u16(&attr),
++            b"suppressLineNumbers" => ps.suppress_line_numbers = parse_bool(&attr),
+             b"condense" => {
+                 let condense = parse_u32(&attr).min(75);
+                 ps.attr1 = (ps.attr1 & !(0x7f << 9)) | (condense << 9);
+diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
+index e720b4e0..f18ce832 100644
+--- a/src/parser/hwpx/section.rs
++++ b/src/parser/hwpx/section.rs
+@@ -1307,6 +1307,7 @@ fn parse_sec_pr_children(
+                     }
+                     b"startNum" => parse_start_num(e, sec_def),
+                     b"visibility" => parse_visibility(e, sec_def),
++                    b"lineNumberShape" => parse_line_number_shape(e, sec_def),
+                     b"pageBorderFill" => {
+                         let (pbf, apply_type) = parse_page_border_fill(e, reader)?;
+                         push_page_border_fill(
+@@ -1339,6 +1340,7 @@ fn parse_sec_pr_children(
+                     }
+                     b"startNum" => parse_start_num(e, sec_def),
+                     b"visibility" => parse_visibility(e, sec_def),
++                    b"lineNumberShape" => parse_line_number_shape(e, sec_def),
+                     b"pageBorderFill" => {
+                         let (pbf, apply_type) = parse_page_border_fill_empty(e);
+                         push_page_border_fill(
+@@ -1876,6 +1878,7 @@ fn parse_visibility(e: &quick_xml::events::BytesStart, sec_def: &mut SectionDef)
+                     sec_def.flags &= !0x0200;
+                 }
+             }
++            b"showLineNumber" => sec_def.line_number.show = attr_str(&attr) == "1",
+             b"hideFirstEmptyLine" => {
+                 sec_def.hide_empty_line = attr_str(&attr) == "1";
+                 if sec_def.hide_empty_line {
+@@ -1889,6 +1892,19 @@ fn parse_visibility(e: &quick_xml::events::BytesStart, sec_def: &mut SectionDef)
+     }
+ }
+ 
++fn parse_line_number_shape(e: &quick_xml::events::BytesStart, sec_def: &mut SectionDef) {
++    for attr in e.attributes().flatten() {
++        let v = attr_str(&attr).parse::<u32>().unwrap_or(0);
++        match attr.key.as_ref().as_bytes() {
++            b"restartType" => sec_def.line_number.restart_type = v,
++            b"countBy" => sec_def.line_number.count_by = v,
++            b"distance" => sec_def.line_number.distance = v,
++            b"startNumber" => sec_def.line_number.start_number = v,
++            _ => {}
++        }
++    }
++}
++
+ /// <hp:colPr> 요소의 속성 파싱 → ColumnDef
+ fn parse_col_pr(e: &quick_xml::events::BytesStart) -> ColumnDef {
+     let mut cd = ColumnDef::default();
+diff --git a/src/serializer/doc_info/tests.rs b/src/serializer/doc_info/tests.rs
+index a9d1f461..781b04a1 100644
+--- a/src/serializer/doc_info/tests.rs
++++ b/src/serializer/doc_info/tests.rs
+@@ -294,6 +294,7 @@ fn test_serialize_para_shape_roundtrip() {
+         break_latin_word: None,
+         hwpx_plain_para_margin: false,
+         hwpx_plain_para_margin_physical: false,
++        suppress_line_numbers: false,
+     };
+ 
+     let data = serialize_para_shape(&ps);
+@@ -690,6 +691,7 @@ fn test_serialize_doc_info_roundtrip() {
+         break_latin_word: None,
+         hwpx_plain_para_margin: false,
+         hwpx_plain_para_margin_physical: false,
++        suppress_line_numbers: false,
+     });
+     doc_info.styles.push(Style {
+         raw_data: None,
+diff --git a/src/serializer/hwpx/header.rs b/src/serializer/hwpx/header.rs
+index 0b4d625c..10368715 100644
+--- a/src/serializer/hwpx/header.rs
++++ b/src/serializer/hwpx/header.rs
+@@ -1226,7 +1226,7 @@ where
+             ("condense", &condense),
+             ("fontLineHeight", &font_line_height),
+             ("snapToGrid", &snap_to_grid),
+-            ("suppressLineNumbers", "0"),
++            ("suppressLineNumbers", if ps.suppress_line_numbers { "1" } else { "0" }),
+             ("checked", "0"),
+         ],
+         storage,
+diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
+index 4df85907..e50528ba 100644
+--- a/src/serializer/hwpx/section.rs
++++ b/src/serializer/hwpx/section.rs
+@@ -98,7 +98,6 @@ const TEMPLATE_VISIBILITY: &str = r#"<hp:visibility hideFirstHeader="0" hideFirs
+ /// SectionDef 의 visibility 플래그를 `<hp:visibility>` 요소로 직렬화.
+ ///
+ /// 파서가 IR 에 보존하는 6필드(hideFirstHeader/Footer/MasterPage·border·fill·
+-/// hideFirstEmptyLine)만 치환하고, IR 미보존 필드(hideFirstPageNum·showLineNumber)는
+ /// 템플릿 기본값("0")을 유지한다.
+ fn render_visibility(sd: &SectionDef) -> String {
+     render_visibility_with_storage(sd, &crate::storage::Unbounded).expect("unbounded section XML")
+@@ -126,13 +125,14 @@ where
+     xml_value(
+         storage,
+         format_args!(
+-            r#"<hp:visibility hideFirstHeader="{}" hideFirstFooter="{}" hideFirstMasterPage="{}" border="{}" fill="{}" hideFirstPageNum="0" hideFirstEmptyLine="{}" showLineNumber="0"/>"#,
++            r#"<hp:visibility hideFirstHeader="{}" hideFirstFooter="{}" hideFirstMasterPage="{}" border="{}" fill="{}" hideFirstPageNum="0" hideFirstEmptyLine="{}" showLineNumber="{}"/>"#,
+             b(sd.hide_header),
+             b(sd.hide_footer),
+             b(sd.hide_master_page),
+             bf(sd.hide_border, sd.first_page_border),
+             bf(sd.hide_fill, sd.first_page_fill),
+             b(sd.hide_empty_line),
++            b(sd.line_number.show),
+         ),
+     )
+ }
+@@ -143,6 +143,20 @@ fn replace_visibility(xml: &str, sd: &SectionDef) -> String {
+         .expect("unbounded section XML")
+ }
+ 
++const TEMPLATE_LINE_NUMBER_SHAPE: &str = r#"<hp:lineNumberShape restartType="0" countBy="0" distance="0" startNumber="0"/>"#;
++
++fn replace_line_number_shape(xml: &str, sd: &SectionDef) -> String {
++    let ln = &sd.line_number;
++    xml.replacen(
++        TEMPLATE_LINE_NUMBER_SHAPE,
++        &format!(
++            r#"<hp:lineNumberShape restartType="{}" countBy="{}" distance="{}" startNumber="{}"/>"#,
++            ln.restart_type, ln.count_by, ln.distance, ln.start_number
++        ),
++        1,
++    )
++}
++
+ fn replace_visibility_with_storage<S: crate::storage::Storage>(
+     xml: &str,
+     sd: &SectionDef,
+@@ -151,13 +165,14 @@ fn replace_visibility_with_storage<S: crate::storage::Storage>(
+ where
+     S::Error: std::fmt::Display,
+ {
+-    xml_replacen(
++    let replaced = xml_replacen(
+         xml,
+         TEMPLATE_VISIBILITY,
+         &render_visibility_with_storage(sd, storage)?,
+         1,
+         storage,
+-    )
++    )?;
++    Ok(replace_line_number_shape(&replaced, sd))
+ }
+ 
+ /// [#1987] 템플릿 secPr 의 하드코딩 스칼라(spaceColumns, outlineShapeIDRef, memoShapeIDRef 등)를
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index 1745357e..551b0a41 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -6820,6 +6820,16 @@ impl HwpDocument {
+         self.core.mail_merge_native(records_json).map_err(|e| e.into())
+     }
+ 
++    #[wasm_bindgen(js_name = lineNumberSetting)]
++    pub fn line_number_setting(&self, sec: u32) -> Result<String, JsValue> {
++        self.core.line_number_setting_native(sec as usize).map_err(|e| e.into())
++    }
++
++    #[wasm_bindgen(js_name = setLineNumberSetting)]
++    pub fn set_line_number_setting(&mut self, sec: u32, json: &str) -> Result<String, JsValue> {
++        self.core.set_line_number_setting_native(sec as usize, json).map_err(|e| e.into())
++    }
++
+     /// [docwork] 메일 머지 한/글 데이터 파일(첫 줄 필드 수)을 레코드 JSON 으로.
+     #[wasm_bindgen(js_name = mailMergeRecordsFromDocument)]
+     pub fn mail_merge_records_from_document(&self, data: &[u8]) -> Result<String, JsValue> {

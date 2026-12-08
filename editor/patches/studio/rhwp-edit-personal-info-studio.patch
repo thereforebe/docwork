@@ -1,0 +1,1177 @@
+diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
+index e6179c80..5c55ecf5 100644
+--- a/rhwp-studio/index.html
++++ b/rhwp-studio/index.html
+@@ -43,6 +43,7 @@
+           <div class="md-item disabled" data-cmd="file:export-doc" title="Word가 열 수 있는 HTML 기반 .doc 문서로 내보냅니다." data-i18n-title="command.file.exportDoc.tooltip"><span class="md-icon"></span><span class="md-label" data-i18n="command.file.exportDoc.label">Word 문서(.doc)로 내보내기</span></div>
+           <div class="md-sep"></div>
+           <div class="md-item disabled" data-cmd="file:page-setup"><span class="md-icon icon-page-setup"></span><span class="md-label" data-i18n="command.file.pageSetup.label">편집 용지</span><span class="md-shortcut">F7</span></div>
++          <div class="md-item disabled" data-cmd="file:preview"><span class="md-icon"></span><span class="md-label">미리 보기</span></div>
+           <div class="md-item disabled" data-cmd="file:print"><span class="md-icon icon-print"></span><span class="md-label" data-i18n="command.file.print.label">인쇄</span><span class="md-shortcut">Ctrl+P</span></div>
+           <div class="md-sep"></div>
+           <div class="md-item disabled" data-cmd="file:document-info"><span class="md-label" data-i18n="command.file.documentInfo.label">문서 정보</span><span class="md-shortcut">Ctrl+Q,I</span></div>
+@@ -126,6 +127,8 @@
+           <div class="md-item" data-cmd="view:border-transparent"><span class="md-icon"></span><span class="md-label" data-i18n="command.view.borderTransparent.label">투명 선</span><span class="md-shortcut">Alt+V,T</span></div>
+           <div class="md-item" data-cmd="view:toggle-clip"><span class="md-icon"></span><span class="md-label" data-i18n="command.view.toggleClip.label">잘림 보기</span></div>
+           <div class="md-item" data-cmd="view:grayscale"><span class="md-icon"></span><span class="md-label">회색조 보기</span></div>
++          <div class="md-item" data-cmd="view:hanja-pronounce"><span class="md-icon"></span><span class="md-label">한자 발음 표시</span></div>
++          <div class="md-item" data-cmd="view:hanja-pronounce-settings"><span class="md-icon"></span><span class="md-label">한자 발음 표시 설정</span></div>
+           <div class="md-item active" data-cmd="view:memo-show"><span class="md-icon"></span><span class="md-label">모든 메모 표시</span></div>
+           <div class="md-item" data-cmd="view:toggle-grid"><span class="md-icon icon-grid"></span><span class="md-label" data-i18n="command.view.toggleGrid.label">격자 보기</span></div>
+           <div class="md-item" data-cmd="view:grid-settings"><span class="md-icon icon-grid"></span><span class="md-label" data-i18n="command.view.gridSettings.label">격자 설정</span></div>
+@@ -387,6 +390,8 @@
+           </div>
+           <div class="md-item disabled" data-cmd="page:page-number"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.pageNumber.label">쪽 번호 매기기...</span><span class="md-shortcut">Ctrl+N,P</span></div>
+           <div class="md-item disabled" data-cmd="page:new-page-num"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.newPageNum.label">새 번호로 시작</span></div>
++          <div class="md-item disabled" data-cmd="page:copy-page"><span class="md-icon"></span><span class="md-label">쪽 복사하기</span></div>
++          <div class="md-item disabled" data-cmd="page:paste-page"><span class="md-icon"></span><span class="md-label">쪽 붙이기</span></div>
+           <div class="md-item disabled" data-cmd="page:delete-page"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.deletePage.label">쪽 지우기</span></div>
+           <div class="md-item disabled" data-cmd="page:hide"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.hide.registryLabel">감추기</span><span class="md-shortcut">Ctrl+N,S</span></div>
+           <div class="md-item disabled" data-cmd="page:hide-current"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.hideCurrent.label">현재 쪽만 감추기</span></div>
+@@ -412,6 +417,13 @@
+           <div class="md-item disabled" data-cmd="page:section-settings"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.sectionSettings.label">구역 설정</span></div>
+         </div>
+       </div>
++      <!-- ── 보안 ── [docwork] 한글 2022 메뉴 순서(쪽·보안·검토·도구) -->
++      <div class="menu-item" data-menu="security">
++        <span class="menu-title">보안</span>
++        <div class="menu-dropdown">
++          <div class="md-item disabled" data-cmd="tool:personal-info-protect"><span class="md-icon"></span><span class="md-label">개인 정보 찾아서 보호</span></div>
++        </div>
++      </div>
+       <!-- ── 표 ── -->
+       <div class="menu-item" data-menu="table">
+         <span class="menu-title" data-i18n="menu.table">표</span>
+diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
+index 55576554..9c14661b 100644
+--- a/rhwp-studio/src/command/commands/file.ts
++++ b/rhwp-studio/src/command/commands/file.ts
+@@ -6,6 +6,7 @@ import {
+   type HtmlExportFormat,
+ } from '@/command/export-html';
+ import { PageSetupDialog } from '@/ui/page-setup-dialog';
++import { PrintPreviewView } from '@/ui/print-preview-view';
+ import { AboutDialog } from '@/ui/about-dialog';
+ import { DocumentInfoDialog } from '@/ui/document-info-dialog';
+ import { getDetectedOSFonts, REGISTERED_FONTS } from '@/core/font-loader';
+@@ -952,6 +953,26 @@ export const fileCommands: CommandDef[] = [
+       await runPrintPreview(services);
+     },
+   },
++    // [docwork] 한글 2022 파일-미리 보기: 인쇄와 같은 모양을 편집 창 위에서 본다(커서가 있던 쪽부터).
++    id: 'file:preview',
++    opensDialog: true,
++    label: '미리 보기',
++    canExecute: (ctx) => ctx.hasDocument,
++    execute(services) {
++      flushDeferredPaginationBeforeExplicitOutput(services, 'print');
++      if (services.wasm.pageCount === 0) return;
++      const cursor = (services.getInputHandler() as any)?.cursor;
++      const page = cursor?.getRect()?.pageIndex ?? 0;
++      new PrintPreviewView(services, {
++        print: () => { void runPrintPreview(services); },
++        pageSetup: () => {
++          const sectionIdx = cursor?.getPosition()?.sectionIndex ?? 0;
++          new PageSetupDialog(services.wasm, services.eventBus, sectionIdx, services).show();
++        },
++      }).show(page);
++    },
++  },
++  {
+     // [docwork] 한글 2022 파일-문서 정보(Ctrl+Q,I): 일반·문서 요약·문서 통계·글꼴 정보. 요약 고치기는 아직 없다.
+     id: 'file:document-info',
+     opensDialog: true,
+diff --git a/rhwp-studio/src/command/commands/insert.ts b/rhwp-studio/src/command/commands/insert.ts
+index bc874482..ab991efc 100644
+--- a/rhwp-studio/src/command/commands/insert.ts
++++ b/rhwp-studio/src/command/commands/insert.ts
+@@ -1,4 +1,4 @@
+-import type { CommandDef } from '../types';
++import type { CommandDef, CommandServices } from '../types';
+ import { hyperlinkCommand, editHyperlinkCommand, removeHyperlinkCommand } from './hyperlink';
+ import { PicturePropsDialog } from '@/ui/picture-props-dialog';
+ import { ChartDataDialog } from '@/ui/chart-data-dialog';
+@@ -33,6 +33,50 @@ import { SetObjectPropsCommand, SetZOrderCommand, type RefreshPolicy } from '@/e
+ import { getObjectProps, setObjectProps, type ObjectPropsRef } from '@/engine/object-props';
+ 
+ import { t } from '../../i18n/index.ts';
++
++function downloadFile(blob: Blob, fileName: string): void {
++  const url = URL.createObjectURL(blob);
++  const anchor = Object.assign(document.createElement('a'), { href: url, download: fileName });
++  try { anchor.click(); } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
++}
++
++const IMAGE_EXT: Record<string, string> = {
++  'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/bmp': 'bmp', 'image/webp': 'webp',
++  'image/svg+xml': 'svg', 'image/x-wmf': 'wmf', 'image/wmf': 'wmf', 'image/x-emf': 'emf', 'image/emf': 'emf', 'image/tiff': 'tif',
++};
++
++async function saveObjectImage(services: CommandServices): Promise<string | null> {
++  const cursor = (services.getInputHandler() as any)?.cursor;
++  if (!cursor?.isInPictureObjectSelection()) return '그림 파일로 저장할 개체를 고르세요';
++  const refs = cursor.getSelectedPictureRefs();
++  if (refs.length !== 1) return '개체 하나만 골라야 그림 파일로 저장할 수 있습니다';
++  const ref = refs[0];
++  const base = `${(services.wasm.fileName || '문서').replace(/\.[^.]+$/, '')}-개체`;
++  if (ref.type === 'image') {
++    const path = ref.cellPath?.length ? JSON.stringify(ref.cellPath) : '';
++    const mime = services.wasm.getControlImageMime(ref.sec, ref.ppi, ref.ci, path) || 'image/png';
++    const data = services.wasm.getControlImageData(ref.sec, ref.ppi, ref.ci, path);
++    downloadFile(new Blob([data as BlobPart], { type: mime }), `${base}.${IMAGE_EXT[mime] ?? 'bin'}`);
++    return null;
++  }
++  const page = ref.pageIndex ?? cursor.getRect()?.pageIndex ?? 0;
++  const item = services.wasm.getPageControlLayout(page).controls.find((c) =>
++    c.secIdx === ref.sec && c.paraIdx === ref.ppi && c.controlIdx === ref.ci && c.cellIdx === ref.cellIdx && c.cellParaIdx === ref.cellParaIdx);
++  if (!item) return '개체가 놓인 자리를 찾지 못했습니다';
++  const scale = 2;
++  const full = document.createElement('canvas');
++  const layer = item.plane === 3 ? 'front' : item.plane === 1 ? 'behind' : 'flow';
++  services.wasm.renderPageToCanvasFiltered(page, full, scale, layer);
++  const k = full.width / services.wasm.getPageInfo(page).width;
++  const out = document.createElement('canvas');
++  out.width = Math.max(1, Math.round(item.w * k));
++  out.height = Math.max(1, Math.round(item.h * k));
++  out.getContext('2d')!.drawImage(full, item.x * k, item.y * k, item.w * k, item.h * k, 0, 0, out.width, out.height);
++  const blob = await new Promise<Blob | null>((resolve) => out.toBlob(resolve, 'image/png'));
++  if (!blob) return '그림을 만들지 못했습니다';
++  downloadFile(blob, `${base}.png`);
++  return null;
++}
+ /** 스텁 커맨드 생성 헬퍼 */
+ function stub(id: string, label: string, icon?: string, shortcut?: string): CommandDef {
+   return {
+@@ -110,6 +154,9 @@ function insertNote(
+   if (result) enterNoteEditing(services, ih, pos.sectionIndex, result.paraIdx, result.controlIdx);
+ }
+ 
++function localIsoWithOffset(d: Date): string {
++  const off = -d.getTimezoneOffset();
++  const pad = (n: number) => String(Math.floor(Math.abs(n))).padStart(2, '0');
+   return new Date(d.getTime() + off * 60000).toISOString().slice(0, 19) + (off < 0 ? '-' : '+') + pad(off / 60) + ':' + pad(off % 60);
+ }
+ 
+@@ -642,6 +689,15 @@ export const insertCommands: CommandDef[] = [
+       input.click();
+     },
+   },
++  {
++    id: 'insert:save-object-image',
++    label: '그림 파일로 저장',
++    canExecute: (ctx) => ctx.hasDocument,
++    async execute(services) {
++      const msg = await saveObjectImage(services);
++      if (msg) showToast({ message: msg });
++    },
++  },
+   {
+     // [docwork] 한글 2022 입력-메모-새 메모(도움말 insert/memo/memo(insert).htm): 블록(한 문단 안) 또는 커서 낱말에 붙인다.
+     id: 'insert:memo',
+diff --git a/rhwp-studio/src/command/commands/page.ts b/rhwp-studio/src/command/commands/page.ts
+index 7f2cf1c2..99c09002 100644
+--- a/rhwp-studio/src/command/commands/page.ts
++++ b/rhwp-studio/src/command/commands/page.ts
+@@ -579,9 +579,34 @@ export const pageCommands: CommandDef[] = [
+           },
+           meta: { actionId: 'page:hide', domain: 'page', refresh: 'full', dirtyScope: 'document' },
+         });
+-      } catch (err) {
+-        console.warn('[page:hide] 감추기 실패:', err);
+-      }
++      }).show();
++    },
++  },
++  {
++    id: 'page:delete-page',
++    label: t('command.page.deletePage.label'),
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode,
++    execute(services) {
++      const msg = (services.getInputHandler() as any)?.deletePages();
++      if (msg) showToast({ message: msg });
++    },
++  },
++  {
++    id: 'page:copy-page',
++    label: '쪽 복사하기',
++    canExecute: (ctx) => ctx.hasDocument,
++    execute(services) {
++      const msg = (services.getInputHandler() as any)?.copyPage();
++      showToast({ message: msg ?? '쪽을 복사했습니다. 붙일 곳 바로 앞 쪽에서 [쪽 붙이기]를 실행하세요.' });
++    },
++  },
++  {
++    id: 'page:paste-page',
++    label: '쪽 붙이기',
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode,
++    execute(services) {
++      const msg = (services.getInputHandler() as any)?.pastePage();
++      if (msg) showToast({ message: msg });
+     },
+   },
+   {
+diff --git a/rhwp-studio/src/command/commands/tool.ts b/rhwp-studio/src/command/commands/tool.ts
+index 383909cd..8cb16919 100644
+--- a/rhwp-studio/src/command/commands/tool.ts
++++ b/rhwp-studio/src/command/commands/tool.ts
+@@ -7,6 +7,9 @@ import type { CommandServices } from '../types';
+ import type { WasmBridge } from '@/core/wasm-bridge';
+ import { showToast } from '@/ui/toast';
+ import { QuickCorrectDialog } from '../../ui/quick-correct-dialog';
++import { PersonalInfoDialog } from '../../ui/personal-info-dialog';
++
++let personalInfoDialog: PersonalInfoDialog | null = null;
+ import { quickCorrectEnabled, setQuickCorrectEnabled, setUserQuickCorrections, userQuickCorrections } from '@/engine/quick-correct';
+ 
+ import { t } from '../../i18n/index.ts';
+@@ -162,6 +165,17 @@ export const toolCommands: CommandDef[] = [
+       showToast({ message: on ? '빠른 교정을 켰습니다' : '빠른 교정을 껐습니다' });
+     },
+   },
++  {
++    id: 'tool:personal-info-protect',
++    opensDialog: true,
++    label: '개인 정보 찾아서 보호',
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode,
++    execute(services) {
++      if (personalInfoDialog?.isOpen()) return;
++      personalInfoDialog = new PersonalInfoDialog(services);
++      personalInfoDialog.show();
++    },
++  },
+   {
+     id: 'tool:quick-correct-edit',
+     opensDialog: true,
+diff --git a/rhwp-studio/src/command/commands/view.ts b/rhwp-studio/src/command/commands/view.ts
+index f57c0471..59eb4016 100644
+--- a/rhwp-studio/src/command/commands/view.ts
++++ b/rhwp-studio/src/command/commands/view.ts
+@@ -24,6 +24,8 @@ import {
+ } from '../../view/zoom-dialog-state';
+ import type { PageViewSettingsChange } from '../../view/page-view-settings-change';
+ 
++import { hanjaPronounceSettings, setHanjaPronounceSettings } from '@/view/hanja-pronounce-overlay';
++import { HanjaPronounceDialog } from '@/ui/hanja-pronounce-dialog';
+ import { t } from '../../i18n/index.ts';
+ const PX_TO_MM = 25.4 / 96;
+ const PAGE_GAP = 10;
+@@ -390,6 +392,29 @@ export const viewCommands: CommandDef[] = [
+       document.querySelectorAll('[data-cmd="view:grayscale"]').forEach(el => el.classList.toggle('active', next));
+     },
+   },
++  {
++    id: 'view:hanja-pronounce',
++    label: '한자 발음 표시',
++    canExecute: (ctx) => ctx.hasDocument,
++    execute(services) {
++      const next = { ...hanjaPronounceSettings(), visible: !hanjaPronounceSettings().visible };
++      setHanjaPronounceSettings(next);
++      document.querySelectorAll('[data-cmd="view:hanja-pronounce"]').forEach(el => el.classList.toggle('active', next.visible));
++      services.eventBus.emit('overlay-view-changed');
++    },
++  },
++  {
++    id: 'view:hanja-pronounce-settings',
++    opensDialog: true,
++    label: '한자 발음 표시 설정',
++    canExecute: (ctx) => ctx.hasDocument,
++    execute(services) {
++      new HanjaPronounceDialog(hanjaPronounceSettings(), (next) => {
++        setHanjaPronounceSettings(next);
++        services.eventBus.emit('overlay-view-changed');
++      }).show();
++    },
++  },
+   {
+     id: 'view:toggle-clip',
+     label: t('command.view.toggleClip.label'),
+diff --git a/rhwp-studio/src/command/print-pages.ts b/rhwp-studio/src/command/print-pages.ts
+index 81ef4d8b..2335febe 100644
+--- a/rhwp-studio/src/command/print-pages.ts
++++ b/rhwp-studio/src/command/print-pages.ts
+@@ -208,3 +208,22 @@ export function appendSvgPage(doc: Document, container: HTMLElement, printPage:
+   page.appendChild(doc.importNode(parsed.documentElement, true));
+   container.appendChild(page);
+ }
++
++const PAPERS: ReadonlyArray<[string, number, number]> = [
++  ['A4', 210, 297], ['A3', 297, 420], ['A5', 148, 210], ['B4', 257, 364], ['B5', 182, 257],
++  ['Letter', 215.9, 279.4], ['Legal', 215.9, 355.6],
++];
++
++export function paperName(widthMm: number, heightMm: number): string {
++  const [w, h] = [Math.min(widthMm, heightMm), Math.max(widthMm, heightMm)];
++  const hit = PAPERS.find(([, pw, ph]) => Math.abs(pw - w) < 0.5 && Math.abs(ph - h) < 0.5);
++  const name = hit ? hit[0] : `${Math.round(widthMm)}×${Math.round(heightMm)}mm`;
++  return hit && widthMm > heightMm ? `${name} 가로` : name;
++}
++
++export function facingPair(page: number, count: number): [number, number] {
++  const n = page + 1;
++  const left = n % 2 === 1 ? n - 1 : n;
++  const right = left + 1;
++  return [left >= 1 ? left - 1 : -1, right <= count ? right - 1 : -1];
++}
+diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
+index f237a090..3ec8096b 100644
+--- a/rhwp-studio/src/core/wasm-bridge.ts
++++ b/rhwp-studio/src/core/wasm-bridge.ts
+@@ -4599,6 +4599,15 @@ export class WasmBridge {
+     return JSON.parse((this.doc as any).searchAllText(query, caseSensitive, includeCells));
+   }
+ 
++  /** [docwork] 한글 2022 개인 정보 찾기 — 종류는 `ssn,foreigner,phone,email,account,card,ip,birth`, custom은 '기타' 글자. */
++  findPersonalInfo(kinds: string, custom: string): Array<import('./types').SearchHit & { kind: string }> {
++    return JSON.parse((this.doc as any).findPersonalInfo(kinds, custom));
++  }
++
++  protectPersonalInfo(kinds: string, custom: string, mask: string, index: number): { ok: boolean; count: number } {
++    return JSON.parse((this.doc as any).protectPersonalInfo(kinds, custom, mask, index));
++  }
++
+   replaceText(sec: number, para: number, charOffset: number, length: number, newText: string): import('./types').ReplaceResult {
+     if (!this.doc || typeof (this.doc as any).replaceText !== 'function') return { ok: false };
+     return JSON.parse((this.doc as any).replaceText(sec, para, charOffset, length, newText));
+diff --git a/rhwp-studio/src/engine/hanja.ts b/rhwp-studio/src/engine/hanja.ts
+index cf9b1a8c..7b6c2001 100644
+--- a/rhwp-studio/src/engine/hanja.ts
++++ b/rhwp-studio/src/engine/hanja.ts
+@@ -18,6 +18,15 @@ function load() {
+   return { byReading, reading };
+ }
+ 
++let polyphonic: Set<string> | null = null;
++export function isPolyphonic(c: string): boolean {
++  if (!polyphonic) {
++    polyphonic = new Set();
++    for (const line of HANJA_READINGS.split('\n')) for (const ch of line.slice(1).split('|')[1] ?? '') polyphonic.add(ch);
++  }
++  return polyphonic.has(c);
++}
++
+ export const isHangulSyllable = (c: string) => c >= '가' && c <= '힣';
+ export const isHanja = (c: string) => load().reading.has(c);
+ 
+diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
+index 3076074d..552e96af 100644
+--- a/rhwp-studio/src/engine/input-handler.ts
++++ b/rhwp-studio/src/engine/input-handler.ts
+@@ -2038,6 +2038,7 @@ export class InputHandler {
+     }
+     items.push(
+       { type: 'command', commandId: 'insert:picture-props', label: '개체 속성(P)...' },
++      { type: 'command', commandId: 'insert:save-object-image', label: '그림 파일로 저장...' },
+       { type: 'separator' },
+       { type: 'command', commandId: 'insert:picture-delete', label: '지우기(D)' },
+     );
+@@ -3000,8 +3001,12 @@ export class InputHandler {
+   }
+ 
+   /**
++   * [docwork] `first`~`last` 쪽 본문 범위(쪽 지우기·쪽 복사하기). 끝 쪽이면 문서 끝까지이고,
++   * `takePrevBreak` 면 앞 문단 끝에서 시작해 마지막 쪽을 지운 뒤 빈 쪽이 남지 않게 한다. 실패하면 안내 문구.
+    */
++  pageRange(first: number, last: number, takePrevBreak = false): { start: DocumentPosition; end: DocumentPosition } | string {
+     const at = (page: number) => this.wasm.getPageStart(page);
++
+     const s = at(first);
+     if (!s.ok) return s.error ?? '쪽을 지울 수 없습니다';
+     let start: DocumentPosition = { sectionIndex: s.sec, paragraphIndex: s.para, charOffset: s.offset };
+@@ -3013,10 +3018,26 @@ export class InputHandler {
+     } else {
+       const lastPara = this.wasm.getParagraphCount(s.sec) - 1;
+       end = { sectionIndex: s.sec, paragraphIndex: lastPara, charOffset: this.wasm.getParagraphLength(s.sec, lastPara) };
++      if (takePrevBreak && start.charOffset === 0 && start.paragraphIndex > 0) {
+         const prev = start.paragraphIndex - 1;
+         start = { sectionIndex: s.sec, paragraphIndex: prev, charOffset: this.wasm.getParagraphLength(s.sec, prev) };
+       }
+     }
++    return { start, end };
++  }
++
++  deletePages(): string | null {
++    if (this.cursor.isInHeaderFooter() || this.cursor.isInFootnote()) return '본문에서 실행하세요';
++    const sel = this.cursor.getSelectionOrdered();
++    if (sel && (sel.start.parentParaIndex !== undefined || sel.end.parentParaIndex !== undefined)) return '표 안 블록으로는 쪽을 지울 수 없습니다';
++    const pageOf = (p: DocumentPosition) => p.parentParaIndex !== undefined
++      ? this.wasm.getCursorRectByPath(p.sectionIndex, p.parentParaIndex, JSON.stringify(p.cellPath?.length ? p.cellPath
++        : [{ controlIndex: p.controlIndex!, cellIndex: p.cellIndex!, cellParaIndex: p.cellParaIndex! }]), p.charOffset).pageIndex
++      : this.wasm.getCursorRect(p.sectionIndex, p.paragraphIndex, p.charOffset).pageIndex;
++    const here = this.cursor.getPosition();
++    const range = this.pageRange(pageOf(sel?.start ?? here), pageOf(sel?.end ?? here), true);
++    if (typeof range === 'string') return range;
++    const { start, end } = range;
+     if (start.sectionIndex !== end.sectionIndex) return '구역을 넘는 쪽은 지울 수 없습니다';
+     if (start.paragraphIndex === end.paragraphIndex && start.charOffset === end.charOffset) return '지울 내용이 없습니다';
+     this.cursor.clearSelection();
+@@ -3027,6 +3048,72 @@ export class InputHandler {
+     return null;
+   }
+ 
++  static copiedPage: Uint8Array | null = null;
++
++  copyPage(): string | null {
++    if (this.cursor.hasSelection() || this.cursor.isInPictureObjectSelection() || this.cursor.isInTableObjectSelection()) {
++      return '블록이나 개체를 고른 상태에서는 쪽을 복사할 수 없습니다';
++    }
++    if (this.cursor.isInHeaderFooter() || this.cursor.isInFootnote()) return '본문에서 실행하세요';
++    const page = this.cursor.getRect()?.pageIndex;
++    if (page === undefined) return '커서가 있는 쪽을 알 수 없습니다';
++    const range = this.pageRange(page, page);
++    if (typeof range === 'string') return range;
++    const { start } = range;
++    let { end } = range;
++    if (start.sectionIndex !== end.sectionIndex) return '구역을 넘는 쪽은 복사할 수 없습니다';
++    if (end.charOffset === 0 && end.paragraphIndex > start.paragraphIndex) {
++      const prev = end.paragraphIndex - 1;
++      end = { ...end, paragraphIndex: prev, charOffset: this.wasm.getParagraphLength(end.sectionIndex, prev) };
++    }
++    InputHandler.copiedPage = this.wasm.exportSelectionHwpx(start.sectionIndex, start.paragraphIndex, start.charOffset, end.paragraphIndex, end.charOffset);
++    return null;
++  }
++
++  pastePage(): string | null {
++    const bytes = InputHandler.copiedPage;
++    if (!bytes) return '복사한 쪽이 없습니다';
++    if (this.cursor.isInHeaderFooter() || this.cursor.isInFootnote()) return '본문에서 실행하세요';
++    const page = this.cursor.getRect()?.pageIndex ?? 0;
++    let at: DocumentPosition;
++    const atEnd = page + 1 >= this.wasm.pageCount;
++    if (!atEnd) {
++      const e = this.wasm.getPageStart(page + 1);
++      if (!e.ok) return e.error ?? '이 쪽 뒤에는 붙일 수 없습니다';
++      at = { sectionIndex: e.sec, paragraphIndex: e.para, charOffset: e.offset };
++    } else {
++      const sec = this.wasm.getDocumentInfo().sectionCount - 1;
++      const para = this.wasm.getParagraphCount(sec) - 1;
++      at = { sectionIndex: sec, paragraphIndex: para, charOffset: this.wasm.getParagraphLength(sec, para) };
++    }
++    this.cursor.clearSelection();
++    try {
++      this.executeOperation({
++        kind: 'snapshot',
++        operationType: 'pastePage',
++        operation: (wasm) => {
++          const sec = at.sectionIndex;
++          let para = at.paragraphIndex, off = at.charOffset;
++          if (atEnd) {
++            const r = JSON.parse(wasm.insertPageBreak(sec, para, off));
++            if (!r.ok) throw new Error(r.error ?? '쪽을 나누지 못했습니다');
++            para = r.paraIdx; off = r.charOffset ?? 0;
++          }
++          const r = JSON.parse(wasm.pasteDocument(sec, para, off, bytes));
++          if (!r.ok) throw new Error(r.error ?? '쪽을 붙이지 못했습니다');
++          if (!atEnd) {
++            const b = JSON.parse(wasm.insertPageBreak(sec, r.paraIdx, r.charOffset));
++            if (!b.ok) throw new Error(b.error ?? '쪽을 나누지 못했습니다');
++          }
++          return { sectionIndex: sec, paragraphIndex: para, charOffset: off };
++        },
++      });
++    } catch (err) {
++      return `쪽을 붙이지 못했습니다: ${err instanceof Error ? err.message : String(err)}`;
++    }
++    return null;
++  }
++
+   /** [docwork] 한자로 바꾸기(F9)의 대상: 블록 없이 캐럿 바로 앞 글자(본문 또는 셀·글상자). */
+   private charBeforeCaretTarget() {
+     if (this.cursor.hasSelection() || this.cursor.isInHeaderFooter() || this.cursor.isInFootnote()) return null;
+diff --git a/rhwp-studio/src/ui/hanja-pronounce-dialog.ts b/rhwp-studio/src/ui/hanja-pronounce-dialog.ts
+new file mode 100644
+index 00000000..659bf4e3
+--- /dev/null
++++ b/rhwp-studio/src/ui/hanja-pronounce-dialog.ts
+@@ -0,0 +1,41 @@
++import { ModalDialog } from './dialog';
++import type { HanjaPronounceSettings } from '@/view/hanja-pronounce-overlay';
++
++export class HanjaPronounceDialog extends ModalDialog {
++  private initial: HanjaPronounceSettings;
++  private onSave: (next: HanjaPronounceSettings) => void;
++  private form!: HTMLFormElement;
++
++  constructor(initial: HanjaPronounceSettings, onSave: (next: HanjaPronounceSettings) => void) {
++    super('한자 발음 표시 설정', 320);
++    this.initial = initial;
++    this.onSave = onSave;
++  }
++
++  protected createBody(): HTMLElement {
++    this.form = document.createElement('form');
++    this.form.style.cssText = 'padding:8px 16px;display:grid;grid-template-columns:auto 1fr;gap:8px 10px;align-items:center';
++    const s = this.initial;
++    this.form.innerHTML = `
++      <span>표시 위치</span>
++      <span><label><input type="radio" name="hanja-position" value="above"${s.position === 'above' ? ' checked' : ''}> 위</label>
++        <label style="margin-left:12px"><input type="radio" name="hanja-position" value="below"${s.position === 'below' ? ' checked' : ''}> 아래</label></span>
++      <label for="hanja-size">글자 크기(%)</label><input id="hanja-size" name="hanja-size" type="number" min="20" max="100" step="5" value="${s.size}">
++      <label for="hanja-color">글자 색</label><input id="hanja-color" name="hanja-color" type="color" value="${s.color}">
++      <span></span><label><input type="checkbox" name="hanja-polyphonic"${s.polyphonicMark ? ' checked' : ''}> 동자이음 표시(+)</label>`;
++    this.form.addEventListener('submit', (e) => e.preventDefault());
++    return this.form;
++  }
++
++  protected onConfirm(): void {
++    const f = new FormData(this.form);
++    const size = Math.min(100, Math.max(20, Number(f.get('hanja-size')) || this.initial.size));
++    this.onSave({
++      ...this.initial,
++      position: f.get('hanja-position') === 'below' ? 'below' : 'above',
++      size,
++      color: String(f.get('hanja-color') || this.initial.color),
++      polyphonicMark: f.get('hanja-polyphonic') === 'on',
++    });
++  }
++}
+diff --git a/rhwp-studio/src/ui/personal-info-dialog.ts b/rhwp-studio/src/ui/personal-info-dialog.ts
+new file mode 100644
+index 00000000..953d68b4
+--- /dev/null
++++ b/rhwp-studio/src/ui/personal-info-dialog.ts
+@@ -0,0 +1,183 @@
++import type { CommandServices } from '@/command/types';
++import type { SearchHit, SearchResult } from '@/core/types';
++import { navigateToSearchHit } from './find-dialog';
++
++const KINDS: ReadonlyArray<[string, string]> = [
++  ['phone', '전화번호'], ['ssn', '주민등록번호'], ['foreigner', '외국인등록번호'], ['email', '전자우편'],
++  ['account', '계좌 번호'], ['card', '신용카드 번호'], ['ip', 'IP 주소'], ['birth', '생년월일'],
++];
++const MASKS: ReadonlyArray<[string, string]> = [['*', '******'], ['~', '~~~~'], ['X', 'XXXX']];
++
++export class PersonalInfoDialog {
++  static kinds = new Set<string>();
++  static custom = '';
++  static mask = '*';
++
++  private wrap!: HTMLDivElement;
++  private status!: HTMLSpanElement;
++  private findBtn!: HTMLButtonElement;
++  private customInput!: HTMLInputElement;
++  private customMask!: HTMLInputElement;
++  private index = -1;
++  private open = false;
++  private offs: Array<() => void> = [];
++
++  private services: CommandServices;
++
++  constructor(services: CommandServices) { this.services = services; }
++
++  isOpen(): boolean { return this.open; }
++
++  show(): void {
++    if (this.open) return;
++    this.open = true;
++    this.build();
++    document.body.appendChild(this.wrap);
++    const reset = () => { this.index = -1; this.findBtn.textContent = '찾기'; };
++    this.offs = [this.services.eventBus.on('history-jumped', reset)];
++  }
++
++  hide(): void {
++    this.open = false;
++    this.offs.forEach((off) => off());
++    this.offs = [];
++    this.wrap?.remove();
++  }
++
++  private kindsCsv(): string { return [...PersonalInfoDialog.kinds].join(','); }
++
++  private hits(): Array<SearchHit & { kind: string }> {
++    return this.services.wasm.findPersonalInfo(this.kindsCsv(), PersonalInfoDialog.custom);
++  }
++
++  private maskChar(): string {
++    return PersonalInfoDialog.mask === 'custom' ? ([...this.customMask.value][0] ?? '*') : PersonalInfoDialog.mask;
++  }
++
++  private select(hits: Array<SearchHit & { kind: string }>): void {
++    const hit = hits[this.index];
++    if (!hit) return;
++    if (!hit.cellPath) navigateToSearchHit(this.services.getInputHandler(), { found: true, ...hit } as SearchResult);
++    this.status.textContent = `${this.index + 1}/${hits.length}`;
++  }
++
++  private find(): void {
++    const hits = this.hits();
++    if (hits.length === 0) { this.index = -1; this.status.textContent = '찾는 개인 정보가 없습니다.'; return; }
++    this.index = (this.index + 1) % hits.length;
++    this.findBtn.textContent = '다음 찾기';
++    this.select(hits);
++  }
++
++  private protect(all: boolean): void {
++    if (!all && this.index < 0) { this.find(); return; }
++    const ih = this.services.getInputHandler();
++    let count = 0;
++    const run = (wasm: CommandServices['wasm']) => {
++      count = wasm.protectPersonalInfo(this.kindsCsv(), PersonalInfoDialog.custom, this.maskChar(), all ? -1 : this.index).count;
++    };
++    if (ih) {
++      ih.executeOperation({ kind: 'snapshot', operationType: 'protectPersonalInfo', operation: (wasm) => { run(wasm); return ih.getCursorPosition(); } });
++    } else {
++      run(this.services.wasm);
++      this.services.eventBus.emit('document-changed');
++    }
++    if (all) {
++      this.index = -1;
++      this.findBtn.textContent = '찾기';
++      this.status.textContent = `${count}개를 보호했습니다.`;
++      return;
++    }
++    const hits = this.hits();
++    if (hits.length === 0) { this.index = -1; this.findBtn.textContent = '찾기'; this.status.textContent = '모두 보호했습니다.'; return; }
++    this.index %= hits.length;
++    this.select(hits);
++  }
++
++  private build(): void {
++    const stop = (el: HTMLElement) => ['keydown', 'keyup', 'keypress'].forEach((t) => el.addEventListener(t, (e) => e.stopPropagation()));
++    this.wrap = document.createElement('div');
++    this.wrap.className = 'find-dialog personal-info-dialog';
++    const title = document.createElement('div');
++    title.className = 'find-dialog-title';
++    const label = document.createElement('span');
++    label.textContent = '개인 정보 보호하기';
++    const close = document.createElement('button');
++    close.className = 'dialog-close';
++    close.textContent = '×';
++    close.addEventListener('click', () => this.hide());
++    title.append(label, close);
++
++    const body = document.createElement('div');
++    body.className = 'find-dialog-body';
++    const kindsBox = document.createElement('fieldset');
++    kindsBox.innerHTML = '<legend>개인 정보 선택 사항</legend>';
++    for (const [kind, name] of KINDS) {
++      const l = document.createElement('label');
++      l.style.cssText = 'display:inline-block;width:50%';
++      const c = document.createElement('input');
++      c.type = 'checkbox';
++      c.name = 'personal-info-kind';
++      c.value = kind;
++      c.checked = PersonalInfoDialog.kinds.has(kind);
++      c.addEventListener('change', () => {
++        if (c.checked) PersonalInfoDialog.kinds.add(kind); else PersonalInfoDialog.kinds.delete(kind);
++        this.index = -1;
++      });
++      l.append(c, ` ${name}`);
++      kindsBox.appendChild(l);
++    }
++    const otherRow = document.createElement('label');
++    otherRow.textContent = '기타 ';
++    this.customInput = document.createElement('input');
++    this.customInput.className = 'find-dialog-input';
++    this.customInput.name = 'personal-info-custom';
++    this.customInput.value = PersonalInfoDialog.custom;
++    stop(this.customInput);
++    this.customInput.addEventListener('input', () => { PersonalInfoDialog.custom = this.customInput.value; this.index = -1; });
++    otherRow.appendChild(this.customInput);
++    kindsBox.appendChild(otherRow);
++
++    const maskBox = document.createElement('fieldset');
++    maskBox.innerHTML = '<legend>보호 문자 선택</legend>';
++    this.customMask = document.createElement('input');
++    this.customMask.className = 'find-dialog-input';
++    this.customMask.name = 'personal-info-mask-custom';
++    this.customMask.maxLength = 2;
++    this.customMask.style.width = '3em';
++    stop(this.customMask);
++    for (const [value, name] of [...MASKS, ['custom', '사용자 정의']]) {
++      const l = document.createElement('label');
++      l.style.marginRight = '10px';
++      const r = document.createElement('input');
++      r.type = 'radio';
++      r.name = 'personal-info-mask';
++      r.value = value;
++      r.checked = PersonalInfoDialog.mask === value;
++      r.addEventListener('change', () => { PersonalInfoDialog.mask = value; });
++      l.append(r, ` ${name}`);
++      maskBox.appendChild(l);
++    }
++    maskBox.appendChild(this.customMask);
++
++    this.status = document.createElement('span');
++    this.status.className = 'find-dialog-status';
++    const buttons = document.createElement('div');
++    buttons.className = 'find-dialog-buttons';
++    const button = (text: string, onClick: () => void) => {
++      const b = document.createElement('button');
++      b.className = 'dialog-btn';
++      b.textContent = text;
++      b.addEventListener('click', onClick);
++      buttons.appendChild(b);
++      return b;
++    };
++    this.findBtn = button('찾기', () => this.find());
++    button('보호하기', () => this.protect(false)).dataset.action = 'protect';
++    button('모두 보호', () => this.protect(true)).dataset.action = 'protect-all';
++    button('닫기', () => this.hide());
++    this.findBtn.dataset.action = 'find';
++    body.append(kindsBox, maskBox, this.status, buttons);
++    this.wrap.append(title, body);
++  }
++}
+diff --git a/rhwp-studio/src/ui/print-preview-view.ts b/rhwp-studio/src/ui/print-preview-view.ts
+new file mode 100644
+index 00000000..10915595
+--- /dev/null
++++ b/rhwp-studio/src/ui/print-preview-view.ts
+@@ -0,0 +1,232 @@
++import type { CommandServices } from '@/command/types';
++import { appendSvgPage, createPrintPage, facingPair, paperName, pxToPrintMm, type PrintPage } from '@/command/print-pages';
++
++type Mode = 'fit' | 'facing' | 'multi' | 'zoom';
++
++export class PrintPreviewView {
++  static mode: Mode = 'fit';
++  static zoom = 100;
++  static grayscale = false;
++
++  private root!: HTMLDivElement;
++  private area!: HTMLDivElement;
++  private status!: HTMLDivElement;
++  private zoomSelect!: HTMLSelectElement;
++  private pages: Array<PrintPage & { width: number; height: number }> = [];
++  private current = 0;
++  private offs: Array<() => void> = [];
++  private resize: ResizeObserver | null = null;
++  private keyHandler = (e: KeyboardEvent) => this.onKey(e);
++
++  private services: CommandServices;
++  private actions: { print: () => void; pageSetup: () => void };
++
++  constructor(services: CommandServices, actions: { print: () => void; pageSetup: () => void }) {
++    this.services = services;
++    this.actions = actions;
++  }
++
++  static active: PrintPreviewView | null = null;
++
++  show(startPage: number): void {
++    PrintPreviewView.active?.close();
++    PrintPreviewView.active = this;
++    this.build();
++    document.body.appendChild(this.root);
++    this.capture();
++    this.current = Math.min(Math.max(0, startPage), this.pages.length - 1);
++    document.addEventListener('keydown', this.keyHandler, true);
++    const refresh = () => { this.capture(); this.current = Math.min(this.current, this.pages.length - 1); this.render(); };
++    this.offs = ['document-changed', 'document-mutated'].map((ev) => this.services.eventBus.on(ev as any, refresh));
++    this.resize = new ResizeObserver(() => this.render());
++    this.resize.observe(this.area);
++    this.render();
++  }
++
++  close(): void {
++    document.removeEventListener('keydown', this.keyHandler, true);
++    this.resize?.disconnect();
++    this.offs.forEach((off) => off());
++    this.offs = [];
++    this.root?.remove();
++    if (PrintPreviewView.active === this) PrintPreviewView.active = null;
++  }
++
++  private capture(): void {
++    const wasm = this.services.wasm;
++    this.pages = wasm.withPortableMetrics(() => Array.from({ length: wasm.pageCount }, (_, i) => {
++      const info = wasm.getPageInfo(i);
++      return { ...createPrintPage(wasm.renderPageSvgWithProfile(i, 'print'), info, i), width: info.width, height: info.height };
++    }));
++  }
++
++  private step(): number {
++    return PrintPreviewView.mode === 'facing' ? 2 : PrintPreviewView.mode === 'multi' ? 4 : 1;
++  }
++
++  private go(page: number): void {
++    this.current = Math.min(Math.max(0, page), this.pages.length - 1);
++    this.render();
++  }
++
++  private setMode(mode: Mode): void {
++    PrintPreviewView.mode = mode;
++    this.render();
++  }
++
++  private setZoom(zoom: number): void {
++    PrintPreviewView.zoom = Math.min(500, Math.max(10, Math.round(zoom)));
++    PrintPreviewView.mode = 'zoom';
++    this.render();
++  }
++
++  private fitZoom(): number {
++    const p = this.pages[this.current];
++    return Math.min((this.area.clientWidth - 40) / p.width, (this.area.clientHeight - 40) / p.height) * 100;
++  }
++
++  private editCurrent(): void {
++    const page = this.current;
++    this.close();
++    this.services.gotoPage(page);
++    const pos = this.services.wasm.getPositionOfPage(page);
++    const ih = this.services.getInputHandler();
++    if (pos.ok && ih) ih.moveCursorTo({ sectionIndex: pos.sec!, paragraphIndex: pos.para!, charOffset: pos.charOffset! });
++  }
++
++  private onKey(e: KeyboardEvent): void {
++    const mod = e.ctrlKey || e.metaKey;
++    const handled = (() => {
++      switch (e.key) {
++        case 'Escape': this.close(); return true;
++        case 'PageDown': case 'ArrowDown': case 'ArrowRight':
++          this.go(mod && e.key === 'PageDown' ? this.pages.length - 1 : this.current + this.step()); return true;
++        case 'PageUp': case 'ArrowUp': case 'ArrowLeft':
++          this.go(mod && e.key === 'PageUp' ? 0 : this.current - this.step()); return true;
++        case 'Enter': if (mod) { this.editCurrent(); return true; } return false;
++        default: break;
++      }
++      if (e.code === 'NumpadAdd') { this.setZoom((PrintPreviewView.mode === 'zoom' ? PrintPreviewView.zoom : this.fitZoom()) + 5); return true; }
++      if (e.code === 'NumpadSubtract') { this.setZoom((PrintPreviewView.mode === 'zoom' ? PrintPreviewView.zoom : this.fitZoom()) - 5); return true; }
++      return true;
++    })();
++    if (handled) { e.preventDefault(); e.stopPropagation(); }
++  }
++
++  private visiblePages(): number[] {
++    const n = this.pages.length;
++    switch (PrintPreviewView.mode) {
++      case 'facing': return facingPair(this.current, n);
++      case 'multi': {
++        const first = Math.floor(this.current / 4) * 4;
++        return [0, 1, 2, 3].map((i) => (first + i < n ? first + i : -1));
++      }
++      default: return [this.current];
++    }
++  }
++
++  private render(): void {
++    if (!this.root?.isConnected || this.pages.length === 0) return;
++    const mode = PrintPreviewView.mode;
++    const shown = this.visiblePages();
++    const cols = shown.length === 1 ? 1 : 2;
++    const rows = Math.ceil(shown.length / cols);
++    const ref = this.pages[this.current];
++    const gap = 20;
++    const scale = mode === 'zoom'
++      ? PrintPreviewView.zoom / 100
++      : Math.min((this.area.clientWidth - gap * (cols + 1)) / (ref.width * cols), (this.area.clientHeight - gap * (rows + 1)) / (ref.height * rows));
++    this.area.replaceChildren();
++    const grid = document.createElement('div');
++    grid.style.cssText = `display:grid;grid-template-columns:repeat(${cols},auto);gap:${gap}px;padding:${gap}px;justify-content:center;align-content:center;min-height:100%;box-sizing:border-box;`;
++    for (const idx of shown) {
++      const cell = document.createElement('div');
++      if (idx < 0) { grid.appendChild(cell); continue; }
++      const p = this.pages[idx];
++      cell.className = 'print-preview-page';
++      cell.dataset.page = String(idx);
++      cell.style.cssText = `width:${p.width * scale}px;height:${p.height * scale}px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.4);`
++        + `outline:${shown.length > 1 && idx === this.current ? '3px solid #2a6cf0' : 'none'};cursor:${shown.length > 1 ? 'pointer' : 'zoom-in'};`;
++      appendSvgPage(document, cell, p);
++      const svg = cell.querySelector('svg');
++      svg?.setAttribute('width', '100%');
++      svg?.setAttribute('height', '100%');
++      svg?.setAttribute('preserveAspectRatio', 'xMidYMid meet');
++      if (svg && !svg.getAttribute('viewBox')) svg.setAttribute('viewBox', `0 0 ${p.width} ${p.height}`);
++      cell.addEventListener('click', () => {
++        if (shown.length > 1) { this.go(idx); return; }
++        if (mode === 'zoom') this.setMode('fit'); else this.setZoom(100);
++      });
++      grid.appendChild(cell);
++    }
++    this.area.appendChild(grid);
++    this.area.style.filter = PrintPreviewView.grayscale ? 'grayscale(1)' : '';
++    const view = mode === 'zoom' ? `${PrintPreviewView.zoom}%` : mode === 'fit' ? '쪽 맞춤' : mode === 'facing' ? '맞쪽' : '2x2';
++    this.status.textContent = `${this.current + 1}/${this.pages.length}쪽 · ${paperName(pxToPrintMm(ref.width), pxToPrintMm(ref.height))} · ${view}`;
++    this.zoomSelect.value = mode === 'zoom' ? String(PrintPreviewView.zoom) : mode;
++    this.root.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
++    this.root.querySelector('[data-action="grayscale"]')?.classList.toggle('active', PrintPreviewView.grayscale);
++  }
++
++  private build(): void {
++    this.root = document.createElement('div');
++    this.root.className = 'print-preview';
++    this.root.style.cssText = 'position:fixed;inset:0;z-index:2000;display:flex;flex-direction:column;background:#7a7a7a;';
++    const bar = document.createElement('div');
++    bar.className = 'print-preview-toolbar';
++    bar.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;align-items:center;padding:6px 8px;background:var(--toolbar-bg,#f3f3f3);border-bottom:1px solid #999;';
++    const button = (text: string, action: string, onClick: () => void) => {
++      const b = document.createElement('button');
++      b.type = 'button';
++      b.className = 'dialog-btn';
++      b.textContent = text;
++      b.dataset.action = action;
++      b.addEventListener('click', onClick);
++      bar.appendChild(b);
++      return b;
++    };
++    const sep = () => { const s = document.createElement('span'); s.style.cssText = 'width:1px;height:20px;background:#aaa;margin:0 4px;'; bar.appendChild(s); };
++    button('이전 쪽', 'prev', () => this.go(this.current - this.step()));
++    button('다음 쪽', 'next', () => this.go(this.current + this.step()));
++    sep();
++    button('인쇄', 'print', () => { this.close(); this.actions.print(); });
++    button('편집 용지', 'page-setup', () => this.actions.pageSetup());
++    sep();
++    button('쪽 맞춤', 'fit', () => this.setMode('fit')).dataset.mode = 'fit';
++    button('맞쪽', 'facing', () => this.setMode('facing')).dataset.mode = 'facing';
++    button('여러 쪽', 'multi', () => this.setMode('multi')).dataset.mode = 'multi';
++    sep();
++    button('축소', 'zoom-out', () => this.setZoom((PrintPreviewView.mode === 'zoom' ? PrintPreviewView.zoom : this.fitZoom()) - 25));
++    this.zoomSelect = document.createElement('select');
++    this.zoomSelect.name = 'print-preview-zoom';
++    for (const [value, label] of [['multi', '여러 쪽'], ['facing', '맞쪽'], ['fit', '쪽 맞춤'], ...[100, 125, 150, 200, 300, 500].map((z) => [String(z), `${z}%`])]) {
++      const o = document.createElement('option');
++      o.value = value;
++      o.textContent = label;
++      this.zoomSelect.appendChild(o);
++    }
++    this.zoomSelect.addEventListener('change', () => {
++      const v = this.zoomSelect.value;
++      if (v === 'fit' || v === 'facing' || v === 'multi') this.setMode(v); else this.setZoom(Number(v));
++    });
++    bar.appendChild(this.zoomSelect);
++    button('확대', 'zoom-in', () => this.setZoom((PrintPreviewView.mode === 'zoom' ? PrintPreviewView.zoom : this.fitZoom()) + 25));
++    sep();
++    button('회색조', 'grayscale', () => { PrintPreviewView.grayscale = !PrintPreviewView.grayscale; this.render(); });
++    sep();
++    button('현재 쪽 편집', 'edit', () => this.editCurrent());
++    button('닫기', 'close', () => this.close());
++    this.area = document.createElement('div');
++    this.area.className = 'print-preview-area';
++    this.area.style.cssText = 'flex:1;overflow:auto;';
++    this.area.addEventListener('wheel', (e) => {
++      if (PrintPreviewView.mode === 'zoom' || Math.abs(e.deltaY) < 1) return;
++      e.preventDefault();
++      this.go(this.current + Math.sign(e.deltaY) * this.step());
++    }, { passive: false });
++    this.status = document.createElement('div');
++    this.status.className = 'print-preview-status';
++    this.status.style.cssText = 'padding:3px 10px;background:var(--toolbar-bg,#f3f3f3);border-top:1px solid #999;font-size:12px;';
++    this.root.append(bar, this.area, this.status);
++  }
++}
+diff --git a/rhwp-studio/src/view/canvas-view.ts b/rhwp-studio/src/view/canvas-view.ts
+index 121bc228..80207d60 100644
+--- a/rhwp-studio/src/view/canvas-view.ts
++++ b/rhwp-studio/src/view/canvas-view.ts
+@@ -18,6 +18,7 @@ import {
+ } from './renderer-session';
+ import { applyGridOverlayBox, createGridClipCornerOverlay, createGridOverlay } from './grid-overlay';
+ import { renderMemoOverlay } from './memo-overlay';
++import { renderHanjaPronounceOverlay } from './hanja-pronounce-overlay';
+ import { getGridViewSettings } from './grid-settings';
+ import { userSettings } from '@/core/user-settings';
+ import {
+@@ -243,6 +244,7 @@ export class CanvasView {
+         void this.refreshPagesForRevision();
+       }),
+       eventBus.on('grid-view-changed', () => this.refreshGridOverlays()),
++      eventBus.on('overlay-view-changed', () => this.refreshGridOverlays()),
+       eventBus.on('cursor-rect-updated', (payload) => {
+         const pageIndex = this.pageIndexFromPayload(payload);
+         if (pageIndex !== null) this.setEditingPageIndex(pageIndex);
+@@ -2311,6 +2313,7 @@ export class CanvasView {
+     this.removeGridOverlay(pageIdx);
+     // [docwork] 메모 상자도 쪽 오버레이와 같이 그리고 지운다.
+     renderMemoOverlay(this.scrollContent, pageIdx, canvas, this.viewportManager.getZoom(), this.wasm, this.eventBus);
++    renderHanjaPronounceOverlay(this.scrollContent, pageIdx, canvas, this.viewportManager.getZoom(), this.wasm);
+     const settings = getGridViewSettings();
+     if (!settings.visible) return;
+ 
+@@ -2340,13 +2343,13 @@ export class CanvasView {
+ 
+   private removeGridOverlay(pageIdx: number): void {
+     this.scrollContent
+-      .querySelectorAll(`[data-rhwp-grid-page="${pageIdx}"]`)
++      .querySelectorAll(`[data-rhwp-grid-page="${pageIdx}"], [data-rhwp-memo-page="${pageIdx}"], [data-rhwp-hanja-page="${pageIdx}"]`)
+       .forEach((el) => el.remove());
+   }
+ 
+   private removeAllGridOverlays(): void {
+     this.scrollContent
+-      .querySelectorAll('[data-rhwp-grid-page]')
++      .querySelectorAll('[data-rhwp-grid-page], [data-rhwp-memo-page], [data-rhwp-hanja-page]')
+       .forEach((el) => el.remove());
+   }
+ 
+diff --git a/rhwp-studio/src/view/hanja-pronounce-overlay.ts b/rhwp-studio/src/view/hanja-pronounce-overlay.ts
+new file mode 100644
+index 00000000..88319550
+--- /dev/null
++++ b/rhwp-studio/src/view/hanja-pronounce-overlay.ts
+@@ -0,0 +1,83 @@
++import type { WasmBridge } from '@/core/wasm-bridge';
++import type { LayerNode, LayerTextRunOp } from '@/core/types';
++import { applyGridOverlayBox } from './grid-overlay';
++import { hangulOf, isHangulSyllable, isHanja, isPolyphonic } from '@/engine/hanja';
++
++export interface HanjaPronounceSettings {
++  visible: boolean;
++  position: 'above' | 'below';
++  size: number;
++  color: string;
++  polyphonicMark: boolean;
++}
++
++const KEY = 'rhwp-studio.hanjaPronounce';
++const DEFAULTS: HanjaPronounceSettings = { visible: false, position: 'above', size: 50, color: '#3050c0', polyphonicMark: false };
++
++let visible = false;
++
++export function hanjaPronounceSettings(): HanjaPronounceSettings {
++  try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? '{}'), visible }; } catch { return { ...DEFAULTS, visible }; }
++}
++
++export function setHanjaPronounceSettings(next: HanjaPronounceSettings): void {
++  visible = next.visible;
++  const { visible: _ignored, ...kept } = next;
++  try { localStorage.setItem(KEY, JSON.stringify(kept)); } catch { /* 저장 못 하면 이번 실행만 */ }
++}
++
++export function hanjaReadings(text: string, polyphonicMark = false): Array<{ index: number; reading: string }> {
++  const chars = [...text];
++  const out: Array<{ index: number; reading: string }> = [];
++  chars.forEach((c, i) => {
++    if (!isHanja(c)) return;
++    const prev = chars[i - 1] ?? '';
++    const r = hangulOf(c, !(isHanja(prev) || isHangulSyllable(prev)));
++    if (r) out.push({ index: i, reading: polyphonicMark && isPolyphonic(c) ? `${r}+` : r });
++  });
++  return out;
++}
++
++function textRuns(node: LayerNode, out: LayerTextRunOp[]): void {
++  if (node.kind === 'group') node.children.forEach((c) => textRuns(c, out));
++  else if (node.kind === 'clipRect' || node.kind === 'clipPath') textRuns(node.child, out);
++  else for (const op of node.ops) if (op.type === 'textRun') out.push(op);
++}
++
++export function renderHanjaPronounceOverlay(
++  scrollContent: HTMLElement,
++  pageIdx: number,
++  canvas: HTMLCanvasElement,
++  zoom: number,
++  wasm: WasmBridge,
++): void {
++  const settings = hanjaPronounceSettings();
++  if (!settings.visible) return;
++  const runs: LayerTextRunOp[] = [];
++  try { textRuns(wasm.getPageLayerTreeObject(pageIdx).root, runs); } catch { return; }
++  const layer = document.createElement('div');
++  layer.className = 'hanja-pronounce-layer';
++  layer.dataset.rhwpHanjaPage = String(pageIdx);
++  applyGridOverlayBox(layer, canvas);
++  layer.style.zIndex = '5';
++  for (const run of runs) {
++    if (run.isVertical || run.rotation) continue;
++    const readings = hanjaReadings(run.text, settings.polyphonicMark);
++    if (readings.length === 0) continue;
++    const chars = [...run.text];
++    const pos = run.positions?.length === chars.length + 1 ? run.positions : null;
++    const fontSize = (run.style?.fontSize ?? run.bbox.height) * settings.size / 100;
++    for (const { index, reading } of readings) {
++      const x0 = pos ? pos[index] - pos[0] : (run.bbox.width / chars.length) * index;
++      const x1 = pos ? pos[index + 1] - pos[0] : (run.bbox.width / chars.length) * (index + 1);
++      const span = document.createElement('span');
++      span.textContent = reading;
++      const top = settings.position === 'above' ? run.bbox.y - fontSize * 1.15 : run.bbox.y + run.bbox.height;
++      span.style.cssText = `position:absolute;left:${(run.bbox.x + x0) * zoom}px;top:${top * zoom}px;width:${(x1 - x0) * zoom}px;`
++        + `text-align:center;white-space:nowrap;line-height:1.1;font-size:${fontSize * zoom}px;color:${settings.color};`
++        + `font-family:${run.style?.fontFamily ? `"${run.style.fontFamily}",` : ''}sans-serif;`;
++      layer.appendChild(span);
++    }
++  }
++  if (layer.childElementCount) scrollContent.appendChild(layer);
++}
+diff --git a/rhwp-studio/tests/hanja-pronounce.test.ts b/rhwp-studio/tests/hanja-pronounce.test.ts
+new file mode 100644
+index 00000000..3ffa7637
+--- /dev/null
++++ b/rhwp-studio/tests/hanja-pronounce.test.ts
+@@ -0,0 +1,9 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { isPolyphonic } from '../src/engine/hanja.ts';
++
++test('[docwork] 동자이음 한자(樂·車)는 + 표시 대상, 한 음뿐인 한자(國)는 아니다', () => {
++  assert.equal(isPolyphonic('樂'), true);
++  assert.equal(isPolyphonic('車'), true);
++  assert.equal(isPolyphonic('國'), false);
++});
+diff --git a/rhwp-studio/tests/mutation-routing-guard.test.ts b/rhwp-studio/tests/mutation-routing-guard.test.ts
+index fd486941..8255cf5e 100644
+--- a/rhwp-studio/tests/mutation-routing-guard.test.ts
++++ b/rhwp-studio/tests/mutation-routing-guard.test.ts
+@@ -249,13 +249,14 @@ const BASELINE: Readonly<Record<string, number>> = {
+   'src/command/commands/tool.ts': 6, // [docwork] +1: 변경 내용 모두 적용·취소(resolveAllTrackChanges) / 제목 차례 표시·차례 만들기·차례 새로 고침·색인 표시·색인 만들기(toggleTitleMark·insertToc·refreshToc·insertIndexMark·insertIndex) — executeOperation snapshot 내부
+   'src/command/commands/table.ts': 38, // +1 [#8262]: 칸 안 표 만들기 createTableInCellByPath — executeOperation snapshot 안 / [docwork] +1: 표마당(setCellProperties 일괄)은 executeOperation snapshot 안 / +1: 표 뒤집기(flipTable)는 executeOperation snapshot 안 / -1: 이관 진행 반영 // +1: 블록계산 이관 시 evaluateTableFormula dry-run(write=false, 검증) 추가 / +2: 표 나누기·붙이기(splitTable·mergeTableWithNext) — 둘 다 executeOperation snapshot 으로 라우팅 (undo 기록됨)
+   'src/ui/bookmark-dialog.ts': 3,
+-  'src/ui/cell-border-bg-dialog.ts': 5,
++  'src/ui/cell-border-bg-dialog.ts': 2,
+   'src/ui/chart-data-dialog.ts': 3, // [#4694] dryRun 선검증 1 + snapshot 라우팅 실쓰기 1 + services 미주입 폴백 1
+   'src/ui/column-settings-dialog.ts': 1,
+   'src/ui/endnote-shape-dialog.ts': 1,
+   'src/ui/equation-editor-dialog.ts': 2,
+   'src/ui/equation-props-dialog.ts': 2,
+   'src/ui/find-dialog.ts': 4,
++  'src/ui/personal-info-dialog.ts': 1, // [docwork] 개인 정보 보호(protectPersonalInfo) — executeOperation snapshot 내부
+   'src/ui/formula-dialog.ts': 4, // +1: [#2367] 쉼표 포맷이 원시 결과 위에 겹치지 않도록 deleteTextInCell 추가(commit() snapshot 내부 — 라우팅 유지)
+   'src/ui/new-number-dialog.ts': 1,
+   'src/ui/numbering-dialog.ts': 1,
+@@ -267,13 +268,14 @@ const BASELINE: Readonly<Record<string, number>> = {
+   'src/ui/style-edit-dialog.ts': 6,
+   'src/ui/table-cell-props-dialog.ts': 2,
+   'src/ui/toolbar.ts': 4,
++  'src/ui/autotext-dialog.ts': 1, // [docwork] 상용구 본문 넣기 pasteDocument — executeOperation snapshot 내부
+   // engine/input-handler* — 드래그/nudge 등 직접-뮤테이션 최고밀도 영역.
+-  'src/engine/input-handler.ts': 38, // +1: 누름틀 제거 이관 시 removeFieldAt 이 양식모드(직접 유지)/일반모드(snapshot) 두 분기로 분리 / +1: Edit 오버레이 커밋이 셀 내부는 setFormValueInCell 로 분기(CheckBox 와 동일 조건 — 기존 flat 호출은 표 컨트롤 슬롯을 가리켜 실패) / +1: 셀 블록 글자 서식이 applyCharFormatInCell 을 executeOperation snapshot 안에서 호출(여러 셀에 걸친 글자 서식 커맨드 부재) / +1: 중첩 셀 블록 글자 서식도 applyCharFormatInCellByPath 를 같은 snapshot 안에서 호출 / +2: 머리말·꼬리말(applyParaFormatInHf)과 각주(applyParaFormatInFootnote) 문단 서식 배선 — 둘 다 snapshot 라우팅 / +2: #4121 HF 범위 치환·부분 글자 서식을 SubmodeSelectionSnapshotCommand 안에서 원자 기록 / +2: #6741 셀 블록 내용 지우기가 deleteRangeInCell·deleteRangeInCellByPath 를 executeOperation snapshot 안에서 호출(선택 칸 전체를 한 엔트리로) / +3: 셀 블록 구조 삭제 deleteTableControl·deleteTableRow·deleteTableColumn 은 deleteCellBlock snapshot 안에서 원자 기록(부분 실패는 throw로 rollback)
++  'src/engine/input-handler.ts': 59, // +1: 누름틀 제거 이관 시 removeFieldAt 이 양식모드(직접 유지)/일반모드(snapshot) 두 분기로 분리 / +1: Edit 오버레이 커밋이 셀 내부는 setFormValueInCell 로 분기(CheckBox 와 동일 조건 — 기존 flat 호출은 표 컨트롤 슬롯을 가리켜 실패) / +1: 셀 블록 글자 서식이 applyCharFormatInCell 을 executeOperation snapshot 안에서 호출(여러 셀에 걸친 글자 서식 커맨드 부재) / +1: 중첩 셀 블록 글자 서식도 applyCharFormatInCellByPath 를 같은 snapshot 안에서 호출 / +2: 머리말·꼬리말(applyParaFormatInHf)과 각주(applyParaFormatInFootnote) 문단 서식 배선 — 둘 다 snapshot 라우팅 / +2: #4121 HF 범위 치환·부분 글자 서식을 SubmodeSelectionSnapshotCommand 안에서 원자 기록 / +2: #6741 셀 블록 내용 지우기가 deleteRangeInCell·deleteRangeInCellByPath 를 executeOperation snapshot 안에서 호출(선택 칸 전체를 한 엔트리로) / [docwork] +18: 겹쳐쓰기·로마자로 바꾸기 overwriteChars 4·논리 오프셋 insertTextLogical·표 만들기/지우기·셀 블록 지우기·정렬(reorderParagraphs·reorderCellParagraphs·reorderTableRows)·조판 부호 지우기 eraseControls 실행·문단 나누기 등은 executeOperation 내부. eraseControls(range, []) 개수 세기와 언어별 글꼴 id 사전 등록(findOrCreateFontIdForLang·findOrCreateFontIds)만 밖이며 문서 내용을 바꾸지 않는다 / [docwork] +3: 쪽 붙이기(insertPageBreak 2·pasteDocument 1)는 executeOperation snapshot 내부
+   // #8174: addressed form updates + text insertion, both inside one formAction SnapshotCommand.
+   'src/engine/input-handler-form-action.ts': 2,
+   'src/engine/input-handler-connector.ts': 1,
+-  'src/engine/input-handler-keyboard.ts': 21,
+-  'src/engine/input-handler-mouse.ts': 3,
++  'src/engine/input-handler-keyboard.ts': 25, // 원본 +1: 셀 안 도형 지우기(deleteCellShapeControlByPath, 7213ed1f 이관) / [docwork] 다음·이전 글꼴 findOrCreateFontIds(format.ts 와 같은 히스토리 밖 사전 등록), 문단 이동 moveParagraph·붙이기 pasteDocument·번호 새로 시작 setNumberingRestart(executeOperation 내부)
++  'src/engine/input-handler-mouse.ts': 2,
+   'src/engine/input-handler-picture.ts': 13, // #7375 셀 도형 삭제 + #8557 그림 재배치: 각각 기존 snapshot 안의 독립 호출 1개를 유지
+   'src/engine/input-handler-table.ts': 10, // +1 [#7189]: 중첩 표 확정이 resizeTableCellsByPath 로 갈라진다 (같은 executeOperation snapshot 안, 평면 호출과 배타) / -2: 한컴 3모드 셀 크기 조절의 직접 WASM 호출을 executeOperation snapshot 경로로 이관 (undo 기록됨) / +2 [#7442]: applyKeyboardResize·resizeTableProportional 도 중첩 ctx 에서 resizeTableCellsByPath 로 갈라진다 (같은 snapshot 안, 평면 호출과 배타)
+   'src/engine/input-handler-hyperlink-delete.ts': 3, // #6963: removeHyperlink + 본문/셀 deleteText는 모두 deleteHyperlink snapshot 안에서 실행. 실제 WASM runner가 원자 복구·undo/redo를 검증한다.
+diff --git a/rhwp-studio/tests/personal-info-dialog.test.ts b/rhwp-studio/tests/personal-info-dialog.test.ts
+new file mode 100644
+index 00000000..1f501f49
+--- /dev/null
++++ b/rhwp-studio/tests/personal-info-dialog.test.ts
+@@ -0,0 +1,10 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { readFileSync } from 'node:fs';
++
++test('개인 정보 보호하기 대화상자 기본값은 한/글 2022와 같다', () => {
++  const src = readFileSync(new URL('../src/ui/personal-info-dialog.ts', import.meta.url), 'utf8');
++  assert.match(src, /static kinds = new Set<string>\(\);/);
++  assert.match(src, /static custom = '';/);
++  assert.match(src, /static mask = '\*';/);
++});
+diff --git a/rhwp-studio/tests/print-preview-view.test.ts b/rhwp-studio/tests/print-preview-view.test.ts
+new file mode 100644
+index 00000000..a3388d83
+--- /dev/null
++++ b/rhwp-studio/tests/print-preview-view.test.ts
+@@ -0,0 +1,16 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { facingPair, paperName } from '../src/command/print-pages.ts';
++
++test('[docwork] 맞쪽은 오른쪽이 늘 홀수 쪽이다', () => {
++  assert.deepEqual(facingPair(0, 5), [-1, 0]); // 1쪽은 오른쪽 혼자
++  assert.deepEqual(facingPair(1, 5), [1, 2]); // 2·3쪽
++  assert.deepEqual(facingPair(2, 5), [1, 2]);
++  assert.deepEqual(facingPair(3, 4), [3, -1]); // 마지막 4쪽은 왼쪽 혼자
++});
++
++test('[docwork] 상황 선 용지 이름', () => {
++  assert.equal(paperName(210, 297), 'A4');
++  assert.equal(paperName(297, 210), 'A4 가로');
++  assert.equal(paperName(100, 150), '100×150mm');
++});

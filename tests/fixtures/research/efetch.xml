@@ -1,0 +1,23 @@
+<?xml version="1.0" ?>
+<PubmedArticleSet>
+  <PubmedArticle>
+    <MedlineCitation><PMID>900001</PMID><Article>
+      <Journal><Title>Virtual Journal of Policy</Title><JournalIssue><PubDate><Year>2025</Year></PubDate></JournalIssue></Journal>
+      <ArticleTitle>Synthetic outcomes of a physician-scientist program</ArticleTitle>
+      <Abstract><AbstractText Label="BACKGROUND">Virtual background.</AbstractText><AbstractText Label="RESULTS">Virtual results.</AbstractText></Abstract>
+      <AuthorList><Author><LastName>Kim</LastName><Initials>A</Initials></Author><Author><CollectiveName>Virtual Group</CollectiveName></Author></AuthorList>
+      <ELocationID EIdType="doi" ValidYN="Y">10.9999/VIRTUAL.1</ELocationID>
+    </Article></MedlineCitation>
+    <PubmedData><ArticleIdList><ArticleId IdType="pubmed">900001</ArticleId></ArticleIdList>
+      <ReferenceList><Reference><ArticleIdList><ArticleId IdType="doi">10.9999/reference</ArticleId></ArticleIdList></Reference></ReferenceList></PubmedData>
+  </PubmedArticle>
+  <PubmedArticle>
+    <MedlineCitation><PMID>900002</PMID><Article>
+      <Journal><Title>Virtual Medicine</Title><JournalIssue><PubDate><MedlineDate>2024 Jan-Feb</MedlineDate></PubDate></JournalIssue></Journal>
+      <ArticleTitle>Training grants and <i>retention</i>: a virtual cohort</ArticleTitle>
+      <Abstract><AbstractText>Unstructured virtual abstract.</AbstractText></Abstract>
+      <AuthorList><Author><LastName>Lee</LastName><Initials>B</Initials></Author></AuthorList>
+    </Article></MedlineCitation>
+    <PubmedData><ArticleIdList><ArticleId IdType="doi">10.9999/virtual.2</ArticleId></ArticleIdList></PubmedData>
+  </PubmedArticle>
+</PubmedArticleSet>

@@ -1,0 +1,13 @@
+diff --git a/src/renderer/typeset/inline_flow.rs b/src/renderer/typeset/inline_flow.rs
+index b315c56b..107dfd80 100644
+--- a/src/renderer/typeset/inline_flow.rs
++++ b/src/renderer/typeset/inline_flow.rs
+@@ -110,7 +110,7 @@ impl TypesetEngine {
+             // 않는다. 아직 inline plan의 부분 행 소유자가 없으므로, 제외 영역과
+             // 부동 도형에 의존하지 않는 경우 기존 문단 분할 소유자에게 맡긴다.
+             // 그 소유자는 측정한 줄 범위를 paint에도 전달한다.
+-            if picture_rows
++            if (picture_rows || table_text_rows)
+                 && !plan.carved
+                 && plan.floating_shapes.is_empty()
+                 && plan.rows.len() > 1

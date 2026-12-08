@@ -1,0 +1,20 @@
+# Only code and build inputs enter the Docker build context.
+**
+!Dockerfile
+!editor/
+!editor/**
+!pyproject.toml
+!src/
+!src/**
+!web/
+!web/package.json
+!web/package-lock.json
+!web/index.html
+!web/tsconfig.json
+!web/vite.config.js
+!web/src/
+!web/src/**
+!web/scripts/
+!web/scripts/**
+**/__pycache__/
+**/*.py[cod]

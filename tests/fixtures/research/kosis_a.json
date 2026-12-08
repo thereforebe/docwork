@@ -1,0 +1,2 @@
+[{"ORG_ID":"999","TBL_ID":"DT_VIRTUAL_A","TBL_NM":"가상 의사 수","C1_NM":"전국","C2_NM":"남자","ITM_NM":"의사 수","UNIT_NM":"명","PRD_SE":"Y","PRD_DE":"2023","DT":"120000","LST_CHN_DE":"2024-12-01"},
+ {"ORG_ID":"999","TBL_ID":"DT_VIRTUAL_A","TBL_NM":"가상 의사 수","C1_NM":"전국","ITM_NM":"증감률","UNIT_NM":"%","PRD_SE":"Y","PRD_DE":"2024","DT":"-1.5","LST_CHN_DE":"2025-06-30"}]

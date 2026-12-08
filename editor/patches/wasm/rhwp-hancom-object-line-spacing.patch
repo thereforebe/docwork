@@ -1,0 +1,383 @@
+diff --git a/src/renderer/composer.rs b/src/renderer/composer.rs
+index 989a48dd..04952c3e 100644
+--- a/src/renderer/composer.rs
++++ b/src/renderer/composer.rs
+@@ -358,6 +358,7 @@ mod picture_anchor_projection;
+ pub(crate) use line_breaking::{
+     control_is_square_float_object, control_is_width_neutral_marker, frame_metrics_for_line,
+     paragraph_end_font_size_px, text_word_ranges, text_word_ranges_with_storage,
++    object_line_spacing_for_row,
+ };
+ pub mod lineseg_compare;
+ 
+diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
+index 2ced3606..08e7cf93 100755
+--- a/src/renderer/composer/line_breaking.rs
++++ b/src/renderer/composer/line_breaking.rs
+@@ -6753,6 +6753,19 @@ fn try_reflow_line_segs_impl<S: Storage>(
+                 line_specs.into_iter().enumerate()
+             {
+                 let mut seg = make_line_seg(start_pos, paragraph_font_px);
++                if height_hwp > 0 {
++                    let line_end = line_starts.get(line_idx + 1).copied().unwrap_or(u32::MAX);
++                    if let Some(spacing) = object_line_spacing_for_row(
++                        para,
++                        styles,
++                        ls_type,
++                        ls_value,
++                        dpi,
++                        start_pos..line_end,
++                    ) {
++                        seg.line_spacing = spacing;
++                    }
++                }
+                 if let Some(template) = orig_line_segs
+                     .get(line_idx)
+                     .or_else(|| orig_line_segs.first())
+@@ -7150,6 +7163,7 @@ fn try_reflow_line_segs_impl<S: Storage>(
+     let floating_anchors = floating_anchor_char_font_sizes_with_storage(para, styles, storage)?;
+     let preserved_prefix_len = preserved_prefix.len();
+     let mut new_line_segs: Vec<LineSeg> = preserved_prefix;
++    let mut object_rows: Vec<usize> = storage.vec(0)?;
+     for (line_idx, lb) in line_breaks.iter().enumerate() {
+         storage.reserve(&mut new_line_segs, 3)?;
+         let utf16_start = if new_line_segs.is_empty() {
+@@ -7209,8 +7223,11 @@ fn try_reflow_line_segs_impl<S: Storage>(
+         if !field_led_row
+             && forced_inline_line.is_some_and(|(position, ..)| position == lb.start_idx)
+         {
+-            let (_, _, height_hwp, _) = forced_inline_line.expect("checked inline control");
++            let (_, _, height_hwp, suffix_row) = forced_inline_line.expect("checked inline control");
+             apply_inline_control_line_height(&mut text_seg, height_hwp);
++            if suffix_row {
++                storage.push(&mut object_rows, new_line_segs.len())?;
++            }
+         }
+         if let Some(control) = inline_controls
+             .iter()
+@@ -7256,6 +7273,7 @@ fn try_reflow_line_segs_impl<S: Storage>(
+             let mut control_seg = make_line_seg(control_start, fs);
+             apply_inline_control_line_height(&mut control_seg, height_hwp);
+             new_line_segs.push(control_seg);
++            storage.push(&mut object_rows, new_line_segs.len() - 1)?;
+         }
+         if let Some((position, _, _, true)) = forced_inline_line
+             .filter(|(position, ..)| control_after_text || *position == lb.start_idx)
+@@ -7267,6 +7285,20 @@ fn try_reflow_line_segs_impl<S: Storage>(
+         }
+     }
+ 
++    for row in object_rows {
++        let end = new_line_segs.get(row + 1).map_or(u32::MAX, |seg| seg.text_start);
++        if let Some(spacing) = object_line_spacing_for_row(
++            para,
++            styles,
++            ls_type,
++            ls_value,
++            dpi,
++            new_line_segs[row].text_start..end,
++        ) {
++            new_line_segs[row].line_spacing = spacing;
++        }
++    }
++
+     if new_line_segs.is_empty() {
+         storage.reserve(&mut new_line_segs, 1)?;
+         new_line_segs.push(make_line_seg(
+@@ -7609,6 +7641,30 @@ fn font_size_to_line_height(font_size_px: f64, dpi: f64) -> i32 {
+     round_px_to_hwpunit(font_size_px, dpi)
+ }
+ 
++pub(crate) fn object_line_spacing_for_row(
++    para: &Paragraph,
++    styles: &ResolvedStyleSet,
++    ls_type: LineSpacingType,
++    ls_value: f64,
++    dpi: f64,
++    utf16: Range<u32>,
++) -> Option<i32> {
++    if !matches!(ls_type, LineSpacingType::Percent) || para.char_shapes.is_empty() {
++        return None;
++    }
++    let end = utf16.end.min(para.char_count);
++    let size = para
++        .char_shapes
++        .iter()
++        .map(|shape| shape.start_pos)
++        .filter(|pos| *pos > utf16.start && *pos < end)
++        .chain([utf16.start])
++        .filter_map(|pos| styles.char_styles.get(find_active_char_shape(&para.char_shapes, pos) as usize))
++        .map(|style| style.font_size)
++        .reduce(f64::max)?;
++    Some(compute_line_spacing_hwp(ls_type, ls_value, round_px_to_hwpunit(size, dpi), dpi))
++}
++
+ /// [docwork W74] 문단 모양이 fontLineHeight=1인가.
+ fn font_line_height_paragraph(para: &Paragraph, styles: &ResolvedStyleSet) -> bool {
+     styles
+@@ -8888,6 +8944,49 @@ mod frame_reflow_tests {
+         assert_eq!(line.baseline_distance, 1089);
+     }
+ 
++    #[test]
++    fn percent_object_line_spacing_uses_its_line_char_shapes() {
++        use crate::model::shape::{CommonObjAttr, RectangleShape, ShapeObject};
++        let rect = || {
++            Control::Shape(Box::new(ShapeObject::Rectangle(RectangleShape {
++                common: CommonObjAttr {
++                    width: 3_000,
++                    height: 3_000,
++                    treat_as_char: true,
++                    ..Default::default()
++                },
++                ..Default::default()
++            })))
++        };
++        let mut styles = styles(&[300.0 * 96.0 / 7_200.0, 1_300.0 * 96.0 / 7_200.0, 1_500.0 * 96.0 / 7_200.0]);
++        styles.para_styles[0].line_spacing = 138.0;
++        let shape = |start_pos, char_shape_id| CharShapeRef { start_pos, char_shape_id };
++
++        let mut objects = Paragraph {
++            controls: vec![rect(), rect()],
++            char_count: 17,
++            char_shapes: vec![shape(0, 0), shape(8, 1)],
++            ..Default::default()
++        };
++        reflow_line_segs(&mut objects, ParagraphBox::content_width_px(50.0, 96.0), &styles, 96.0);
++        assert_eq!(objects.line_segs.iter().map(|line| line.text_start).collect::<Vec<_>>(), vec![0, 8]);
++        assert_eq!(objects.line_segs.iter().map(|line| line.line_height).collect::<Vec<_>>(), vec![3_000, 3_000]);
++        assert_eq!(objects.line_segs[1].line_spacing, 496);
++        assert_eq!(objects.line_segs[0].line_spacing, 116, "개체 줄 간격은 그 줄 글자 모양(300)으로 잰다");
++
++        let mut trailing = paragraph(" ", vec![shape(0, 2), shape(1, 0)]);
++        trailing.controls = vec![Control::Shape(Box::new(ShapeObject::Rectangle(RectangleShape {
++            common: CommonObjAttr { width: 3_750, height: 3_000, treat_as_char: true, ..Default::default() },
++            ..Default::default()
++        })))];
++        trailing.char_count = 10;
++        reflow_line_segs(&mut trailing, ParagraphBox::content_width_px(50.0, 96.0), &styles, 96.0);
++        assert_eq!(trailing.line_segs.iter().map(|line| line.text_start).collect::<Vec<_>>(), vec![0, 1]);
++        assert_eq!(trailing.line_segs.iter().map(|line| line.line_height).collect::<Vec<_>>(), vec![1_500, 3_000]);
++        assert_eq!(trailing.line_segs[0].line_spacing, 572);
++        assert_eq!(trailing.line_segs[1].line_spacing, 116, "끝 개체 줄 간격은 앞 글자 줄이 아니라 그 줄 글자 모양으로 잰다");
++    }
++
+     #[test]
+     fn eligible_scalar_reflow_projects_the_frozen_scalar_oracle() {
+         let styles = styles(&[12.0]);
+diff --git a/src/renderer/inline_flow.rs b/src/renderer/inline_flow.rs
+index 98e3ded6..262f4ba3 100644
+--- a/src/renderer/inline_flow.rs
++++ b/src/renderer/inline_flow.rs
+@@ -592,6 +592,8 @@ pub(crate) fn plan_with_storage<S: crate::storage::Storage>(
+                     &exclusions,
+                     style,
+                     frame.dpi,
++                    para,
++                    styles,
+                     RowEnding::Forced(&chars),
+                     float_tail_hung_from,
+                     storage,
+@@ -613,6 +615,8 @@ pub(crate) fn plan_with_storage<S: crate::storage::Storage>(
+                     &exclusions,
+                     style,
+                     frame.dpi,
++                    para,
++                    styles,
+                     RowEnding::Forced(&chars),
+                     float_tail_hung_from,
+                     storage,
+@@ -683,6 +687,8 @@ pub(crate) fn plan_with_storage<S: crate::storage::Storage>(
+                                     &exclusions,
+                                     style,
+                                     frame.dpi,
++                                    para,
++                                    styles,
+                                     RowEnding::Soft(&chars),
+                                     float_tail_hung_from,
+                                     storage,
+@@ -764,6 +770,8 @@ pub(crate) fn plan_with_storage<S: crate::storage::Storage>(
+                             &exclusions,
+                             style,
+                             frame.dpi,
++                            para,
++                            styles,
+                             RowEnding::Soft(&chars),
+                             float_tail_hung_from,
+                             storage,
+@@ -838,6 +846,8 @@ pub(crate) fn plan_with_storage<S: crate::storage::Storage>(
+                         &exclusions,
+                         style,
+                         frame.dpi,
++                        para,
++                        styles,
+                         RowEnding::Soft(&chars),
+                         float_tail_hung_from,
+                         storage,
+@@ -859,6 +869,8 @@ pub(crate) fn plan_with_storage<S: crate::storage::Storage>(
+         &exclusions,
+         style,
+         frame.dpi,
++        para,
++        styles,
+         RowEnding::ParagraphEnd(&chars),
+         float_tail_hung_from,
+         storage,
+@@ -888,6 +900,8 @@ fn finish_row_with_storage<S: crate::storage::Storage>(
+     exclusions: &[FrameExclusion],
+     style: &ResolvedParaStyle,
+     dpi: f64,
++    para: &Paragraph,
++    styles: &ResolvedStyleSet,
+     ending: RowEnding<'_>,
+     hung_from: Option<usize>,
+     storage: &S,
+@@ -972,6 +986,42 @@ fn finish_row_with_storage<S: crate::storage::Storage>(
+         .iter()
+         .filter_map(spacing_font)
+         .fold(row_font_size, f64::max);
++    let object_row_spacing = if !row.iter().any(|item| spacing_font(item).is_some())
++        && row.iter().any(|item| {
++            matches!(
++                item.content,
++                InlineFlowContent::Table { .. } | InlineFlowContent::Picture { .. }
++            )
++        }) {
++        let utf16 = para.control_utf16_positions_with_storage(storage)?;
++        let slots: Vec<u32> = row
++            .iter()
++            .filter_map(|item| match item.content {
++                InlineFlowContent::Table { control, .. }
++                | InlineFlowContent::Picture { control, .. }
++                | InlineFlowContent::FloatingTable { control, .. }
++                | InlineFlowContent::FloatingShape { control } => utf16.get(control).copied(),
++                InlineFlowContent::Text { .. } => None,
++            })
++            .collect();
++        let start = slots.iter().copied().min();
++        let end = match ending {
++            RowEnding::ParagraphEnd(_) => Some(u32::MAX),
++            _ => slots.iter().copied().max().map(|last| last + 8),
++        };
++        start.zip(end).and_then(|(start, end)| {
++            super::composer::object_line_spacing_for_row(
++                para,
++                styles,
++                style.line_spacing_type,
++                style.line_spacing,
++                dpi,
++                start..end,
++            )
++        })
++    } else {
++        None
++    };
+     let first_box = plan.boxes.len();
+     let row_x = x;
+     for (index, mut item) in row.drain(..).enumerate() {
+@@ -1009,7 +1059,7 @@ fn finish_row_with_storage<S: crate::storage::Storage>(
+         style.line_spacing,
+         dpi,
+     );
+-    let gap = hwpunit_to_px(metrics.line_spacing, dpi);
++    let gap = hwpunit_to_px(object_row_spacing.unwrap_or(metrics.line_spacing), dpi);
+     // 표도 Percent의 부호 있는 간격을 소비한다. 표의 실제 점유 높이는
+     // rows에 보존하므로 다음 줄 원점을 물리 하단으로 clamp하지 않는다.
+     let signed_gap =
+diff --git a/src/renderer/inline_flow/tests.rs b/src/renderer/inline_flow/tests.rs
+index 79f6e96b..d83e3615 100644
+--- a/src/renderer/inline_flow/tests.rs
++++ b/src/renderer/inline_flow/tests.rs
+@@ -249,3 +249,92 @@ fn empty_host_box_stays_on_overflowing_picture_row() {
+     );
+     assert_eq!(plan.rows.len(), 1, "host box shares the picture row: {detail}");
+ }
++
++#[test]
++fn percent_table_row_gap_uses_its_row_char_shapes() {
++    use crate::model::style::LineSpacingType;
++    use crate::model::table::{Table, TablePageBreak};
++    let table = Table {
++        common: CommonObjAttr {
++            width: 10_000,
++            height: 3_000,
++            treat_as_char: true,
++            ..Default::default()
++        },
++        ..Default::default()
++    };
++    let para = Paragraph {
++        text: "가\n".to_string(),
++        char_offsets: vec![0, 1],
++        char_shapes: vec![
++            CharShapeRef { start_pos: 0, char_shape_id: 0 },
++            CharShapeRef { start_pos: 2, char_shape_id: 1 },
++        ],
++        char_count: 2 + 8 + 1,
++        controls: vec![Control::Table(Box::new(table))],
++        ..Default::default()
++    };
++    assert_eq!(para.control_utf16_positions(), vec![2], "표 슬롯은 글자 뒤 [2, 10)");
++    let styles = ResolvedStyleSet {
++        char_styles: vec![
++            ResolvedCharStyle { font_size: FONT_PX, ..Default::default() },
++            ResolvedCharStyle { font_size: 4.0, ..Default::default() },
++        ],
++        para_styles: vec![ResolvedParaStyle {
++            alignment: Alignment::Left,
++            line_spacing_type: LineSpacingType::Percent,
++            line_spacing: 0.0,
++            ..Default::default()
++        }],
++        ..Default::default()
++    };
++    let measured = MeasuredTable {
++        para_index: 0,
++        control_index: 0,
++        total_height: 40.0,
++        row_heights: vec![40.0],
++        baseline_row_heights: None,
++        row_frame_heights: None,
++        fragment_block_frames: Vec::new(),
++        unwrapped_table_depth: 0,
++        caption_height: 0.0,
++        cell_spacing: 0.0,
++        cumulative_heights: vec![0.0, 40.0],
++        repeat_header: false,
++        has_header_cells: false,
++        cells: vec![],
++        page_break: TablePageBreak::None,
++        row_block_start: vec![],
++        row_block_end: vec![],
++    };
++    let column = LayoutRect {
++        x: 0.0,
++        y: 0.0,
++        width: hwpunit_to_px(COLUMN_HU, DPI),
++        height: 2_000.0,
++    };
++    let frame = ObjectPlacementFrame {
++        container: &column,
++        column: &column,
++        body: &column,
++        paper: &column,
++        paragraph_y: 0.0,
++        alignment: Alignment::Left,
++        dpi: DPI,
++    };
++    let plan = plan(&para, 0, &styles, &[measured], &frame, &[]).expect("table row plan");
++    assert_eq!(plan.rows.len(), 2, "{}", describe(&plan));
++    let table_row = &plan.rows[1];
++    assert!(
++        plan.boxes[table_row.boxes.clone()]
++            .iter()
++            .all(|b| matches!(b.content, InlineFlowContent::Table { .. })),
++        "둘째 줄은 표만 든다: {}",
++        describe(&plan)
++    );
++    let gap = plan.end - (table_row.y + table_row.height);
++    assert!(
++        (gap - -4.0).abs() < 1e-9,
++        "표 줄 간격은 그 줄 글자 모양(300 HU)으로 잰다: gap {gap} (기대 −4px)"
++    );
++}

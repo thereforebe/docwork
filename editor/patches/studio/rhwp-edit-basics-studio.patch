@@ -1,0 +1,1019 @@
+diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
+index 0b206ba4..25630603 100644
+--- a/rhwp-studio/index.html
++++ b/rhwp-studio/index.html
+@@ -353,9 +353,11 @@
+               <div class="md-item" data-cmd="page:footer-create"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.footerCreate.label">꼬리말 편집...</span></div>
+             </div>
+           </div>
++          <div class="md-item disabled" data-cmd="page:page-number"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.pageNumber.label">쪽 번호 매기기...</span><span class="md-shortcut">Ctrl+N,P</span></div>
+           <div class="md-item disabled" data-cmd="page:new-page-num"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.newPageNum.label">새 번호로 시작</span></div>
+           <div class="md-item disabled" data-cmd="page:hide-current"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.hideCurrent.label">현재 쪽만 감추기</span></div>
+           <div class="md-sep"></div>
++          <div class="md-item disabled" data-cmd="page:section-break"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.sectionBreak.label">구역 나누기</span><span class="md-shortcut">Alt+Shift+Enter</span></div>
+           <div class="md-item" data-cmd="page:break"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.break.label">쪽 나누기</span><span class="md-shortcut">Ctrl+Enter</span></div>
+           <div class="md-item disabled" data-cmd="page:column-break"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.columnBreak.label">단 나누기</span><span class="md-shortcut">Ctrl+Shift+Enter</span></div>
+           <div class="md-sep"></div>
+@@ -404,6 +406,12 @@
+           <div class="md-item disabled" data-cmd="table:block-sum"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.blockSum.label">블록 합계</span><span class="md-shortcut">Ctrl+Shift+S</span></div>
+           <div class="md-item disabled" data-cmd="table:block-avg"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.blockAvg.label">블록 평균</span><span class="md-shortcut">Ctrl+Shift+A</span></div>
+           <div class="md-item disabled" data-cmd="table:block-product"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.blockProduct.label">블록 곱</span><span class="md-shortcut">Ctrl+Shift+P</span></div>
++          <div class="md-item disabled" data-cmd="table:easy-sum-h"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.easySumH.label">가로 합계</span><span class="md-shortcut">Ctrl+Shift+H</span></div>
++          <div class="md-item disabled" data-cmd="table:easy-sum-v"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.easySumV.label">세로 합계</span><span class="md-shortcut">Ctrl+Shift+V</span></div>
++          <div class="md-item disabled" data-cmd="table:easy-avg-h"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.easyAvgH.label">가로 평균</span><span class="md-shortcut">Ctrl+Shift+J</span></div>
++          <div class="md-item disabled" data-cmd="table:easy-avg-v"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.easyAvgV.label">세로 평균</span><span class="md-shortcut">Ctrl+Shift+B</span></div>
++          <div class="md-item disabled" data-cmd="table:easy-product-h"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.easyProductH.label">가로 곱</span><span class="md-shortcut">Ctrl+Shift+K</span></div>
++          <div class="md-item disabled" data-cmd="table:easy-product-v"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.easyProductV.label">세로 곱</span><span class="md-shortcut">Ctrl+Shift+N</span></div>
+           <div class="md-item disabled" data-cmd="table:thousand-sep"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.thousandSep.label">1,000 단위 구분 쉼표</span></div>
+           <div class="md-item disabled" data-cmd="table:decimal-add"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.decimalAdd.label">자릿점 넣기</span></div>
+           <div class="md-item disabled" data-cmd="table:decimal-remove"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.decimalRemove.label">자릿점 빼기</span></div>
+diff --git a/rhwp-studio/src/command/commands/edit.ts b/rhwp-studio/src/command/commands/edit.ts
+index 52b73e4e..5f645bbc 100644
+--- a/rhwp-studio/src/command/commands/edit.ts
++++ b/rhwp-studio/src/command/commands/edit.ts
+@@ -211,6 +211,8 @@ export const editCommands: CommandDef[] = [
+       historyDialogInstance.show();
+     },
+   },
++      if (!counts) { showToast({ message: '본문 블록이나 블록 없이 실행하세요' }); return; }
++      if (!Object.keys(counts).length) { showToast({ message: '지울 조판 부호가 없습니다' }); return; }
+   {
+     id: 'edit:goto',
+     opensDialog: true,
+diff --git a/rhwp-studio/src/command/commands/format.ts b/rhwp-studio/src/command/commands/format.ts
+index 23db3919..5528f481 100644
+--- a/rhwp-studio/src/command/commands/format.ts
++++ b/rhwp-studio/src/command/commands/format.ts
+@@ -486,9 +486,13 @@ export const formatCommands: CommandDef[] = [
+       // 표 선택 시
+       if (ih.isInTableObjectSelection()) {
+         const pos = ih.getCursorPosition();
+-        if (pos.parentParaIndex === undefined || pos.controlIndex === undefined || pos.cellIndex === undefined) return;
+-        const tableCtx = { sec: pos.sectionIndex, ppi: pos.parentParaIndex, ci: pos.controlIndex };
+-        const dialog = new TableCellPropsDialog(services.wasm, services.eventBus, tableCtx, pos.cellIndex, 'table', services);
++        const ref = ih.getSelectedTableRef();
++        const top = ref && (ref.cellPath?.length ?? 0) <= 1 ? ref : null;
++        const inTable = pos.parentParaIndex !== undefined && pos.controlIndex !== undefined && pos.cellIndex !== undefined;
++        if (!top && !inTable) return;
++        const tableCtx = top ? { sec: top.sec, ppi: top.ppi, ci: top.ci } : { sec: pos.sectionIndex, ppi: pos.parentParaIndex!, ci: pos.controlIndex! };
++        const sameTable = inTable && pos.sectionIndex === tableCtx.sec && pos.parentParaIndex === tableCtx.ppi && pos.controlIndex === tableCtx.ci;
++        const dialog = new TableCellPropsDialog(services.wasm, services.eventBus, tableCtx, sameTable ? pos.cellIndex! : 0, 'table', services);
+         dialog.show();
+       }
+     },
+diff --git a/rhwp-studio/src/command/commands/insert.ts b/rhwp-studio/src/command/commands/insert.ts
+index d1041f7d..e29bc923 100644
+--- a/rhwp-studio/src/command/commands/insert.ts
++++ b/rhwp-studio/src/command/commands/insert.ts
+@@ -104,6 +104,9 @@ function insertNote(
+   if (result) enterNoteEditing(services, ih, pos.sectionIndex, result.paraIdx, result.controlIdx);
+ }
+ 
++  return new Date(d.getTime() + off * 60000).toISOString().slice(0, 19) + (off < 0 ? '-' : '+') + pad(off / 60) + ':' + pad(off % 60);
++}
++
+ export const insertCommands: CommandDef[] = [
+   {
+     id: 'insert:shape',
+@@ -271,16 +274,87 @@ export const insertCommands: CommandDef[] = [
+       fieldInsertDialog.show();
+     },
+   },
+-  stub('insert:caption-top', t('command.insert.captionTop.registryLabel')),
+-  stub('insert:caption-lt', t('command.insert.captionLt.registryLabel')),
+-  stub('insert:caption-lm', t('command.insert.captionLm.registryLabel')),
+-  stub('insert:caption-lb', t('command.insert.captionLb.registryLabel')),
+-  stub('insert:caption-rt', t('command.insert.captionRt.registryLabel')),
+-  stub('insert:caption-rm', t('command.insert.captionRm.registryLabel')),
+-  stub('insert:caption-rb', t('command.insert.captionRb.registryLabel')),
+-  stub('insert:caption-bottom', t('command.insert.captionBottom.registryLabel')),
+-  stub('insert:caption-none', t('command.insert.captionNone.label')),
+-  stub('insert:para-band', t('command.insert.paraBand.label')),
++  ...([
++    ['insert:caption-top', 'command.insert.captionTop.registryLabel', 'Top', 'Top'],
++    ['insert:caption-lt', 'command.insert.captionLt.registryLabel', 'Left', 'Top'],
++    ['insert:caption-lm', 'command.insert.captionLm.registryLabel', 'Left', 'Center'],
++    ['insert:caption-lb', 'command.insert.captionLb.registryLabel', 'Left', 'Bottom'],
++    ['insert:caption-rt', 'command.insert.captionRt.registryLabel', 'Right', 'Top'],
++    ['insert:caption-rm', 'command.insert.captionRm.registryLabel', 'Right', 'Center'],
++    ['insert:caption-rb', 'command.insert.captionRb.registryLabel', 'Right', 'Bottom'],
++    ['insert:caption-bottom', 'command.insert.captionBottom.registryLabel', 'Bottom', 'Top'],
++    ['insert:caption-none', 'command.insert.captionNone.label', '', ''],
++  ] as const).map(([id, key, direction, vertAlign]): CommandDef => ({
++    id,
++    label: t(key),
++    canExecute: (ctx) => ctx.inPictureObjectSelection || ctx.inTableObjectSelection || ctx.inTable,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (!ih) return;
++      const ref = ih.getSelectedPictureRef();
++      const fresh = { captionWidth: Math.round(30 * 283.46), captionSpacing: Math.round(3 * 283.46) };
++      if (ref) {
++        if (ref.type !== 'image' && ref.type !== 'shape') return;
++        let props: any;
++        try { props = getProps(services, ref); } catch { return; }
++        const patch = direction
++          ? { hasCaption: true, captionDirection: direction, captionVertAlign: vertAlign, ...(props?.hasCaption ? {} : fresh) }
++          : { hasCaption: false };
++        if (!direction && !props?.hasCaption) return;
++        recordObjectMutation(ih, 'captionPosition', (wasm) => { setObjectProps(wasm, ref, patch); });
++        return;
++      }
++      const tableRef = ih.getSelectedTableRef();
++      const pos = ih.getCursorPosition();
++      const target = tableRef ?? (pos.parentParaIndex !== undefined && pos.controlIndex !== undefined && (pos.cellPath?.length ?? 0) <= 1
++        ? { sec: pos.sectionIndex, ppi: pos.parentParaIndex, ci: pos.controlIndex } : null);
++      if (!target) return;
++      const dirCode = { Left: 0, Right: 1, Top: 2, Bottom: 3 }[direction as string];
++      const alignCode = { Top: 0, Center: 1, Bottom: 2 }[vertAlign as string];
++      let props: any;
++      try { props = services.wasm.getTableProperties(target.sec, target.ppi, target.ci); } catch { return; }
++      if (!direction && !props?.hasCaption) return;
++      ih.executeOperation({
++        kind: 'snapshot',
++        operationType: 'captionPosition',
++        operation: (wasm) => {
++          wasm.setTableProperties(target.sec, target.ppi, target.ci, direction
++            ? { hasCaption: true, captionDirection: dirCode, captionVertAlign: alignCode, ...(props?.hasCaption ? {} : fresh) }
++            : { hasCaption: false });
++          return pos;
++        },
++      });
++    },
++  })),
++  {
++    id: 'insert:para-band',
++    label: t('command.insert.paraBand.label'),
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode && !ctx.inTable,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (!ih) return;
++      const pos = ih.getCursorPosition();
++      if (pos.parentParaIndex !== undefined) return;
++      const page = services.wasm.getPageDef(pos.sectionIndex);
++      const width = Math.max(283, page.width - page.marginLeft - page.marginRight - page.marginGutter);
++      ih.executeOperation({
++        kind: 'snapshot',
++        operationType: 'insertParaBand',
++        operation: (wasm) => {
++          const r = wasm.createShapeControl({
++            sectionIdx: pos.sectionIndex, paraIdx: pos.paragraphIndex, charOffset: pos.charOffset,
++            width, height: 300, shapeType: 'rectangle', treatAsChar: false, textWrap: 'TopAndBottom',
++          });
++          if (!r.ok) return null;
++          wasm.setShapeProperties(pos.sectionIndex, r.paraIdx, r.controlIdx, {
++            horzRelTo: 'Para', vertRelTo: 'Para', horzOffset: 0, vertOffset: 0,
++            fillType: 'solid', fillBgColor: 0, lineType: 0, borderWidth: 0, widthRelTo: 'Para', widthPercent: 100,
++          });
++          return pos;
++        },
++      });
++    },
++  },
+   stub('insert:comment', t('command.insert.comment.label'), 'icon-comment'),
+   {
+     id: 'insert:footnote',
+@@ -583,6 +657,20 @@ export const insertCommands: CommandDef[] = [
+       changeZOrder(ih, ref, 'back');
+     },
+   },
++  ...([['insert:wrap-front', 'InFrontOfText', '글 앞으로'], ['insert:wrap-behind', 'BehindText', '글 뒤로']] as const).map(([id, wrap, label]): CommandDef => ({
++    id,
++    label,
++    canExecute: (ctx) => ctx.inPictureObjectSelection,
++    execute(services) {
++      const ih = services.getInputHandler();
++      const ref = ih?.getSelectedPictureRef();
++      if (!ih || !ref || ref.type === 'equation' || ref.type === 'group' || ref.type === 'line') return;
++      const props = getProps(services, ref);
++      if (props.treatAsChar) { showToast({ message: '글자처럼 취급한 개체는 배치를 바꿀 수 없습니다' }); return; }
++      if (props.textWrap === wrap) return;
++      applyAbsolutePropChange(services, ih, ref, 'objectTextWrap', { textWrap: props.textWrap }, { textWrap: wrap });
++    },
++  })),
+   {
+     id: 'insert:picture-delete',
+     label: t('command.insert.pictureDelete.label'),
+diff --git a/rhwp-studio/src/command/commands/page.ts b/rhwp-studio/src/command/commands/page.ts
+index 905adca0..9f9918db 100644
+--- a/rhwp-studio/src/command/commands/page.ts
++++ b/rhwp-studio/src/command/commands/page.ts
+@@ -5,6 +5,7 @@ import { PageBorderDialog } from '@/ui/page-border-dialog';
+ import { SectionSettingsDialog } from '@/ui/section-settings-dialog';
+ import { ColumnSettingsDialog } from '@/ui/column-settings-dialog';
+ import { NewNumberDialog } from '@/ui/new-number-dialog';
++import { PageNumberDialog } from '@/ui/page-number-dialog';
+ import { InsertFieldInHeaderFooterCommand } from '@/engine/command';
+ import { emitHeaderFooterModeChanged } from '@/engine/header-footer-mode';
+ 
+@@ -340,6 +341,27 @@ export const pageCommands: CommandDef[] = [
+       navigateHeaderFooter(services, 1);
+     },
+   },
++  {
++    id: 'page:page-number',
++    opensDialog: true,
++    label: t('command.page.pageNumber.label'),
++    canExecute: (ctx) => ctx.hasDocument,
++    execute(services) {
++      const ih = services.getInputHandler();
++      const pos = (ih as any)?.cursor?.getPosition();
++      if (!ih || !pos) return;
++      const sec = pos.sectionIndex;
++      const para = pos.parentParaIndex ?? pos.paragraphIndex;
++      const offset = pos.parentParaIndex === undefined ? pos.charOffset : 0;
++      new PageNumberDialog(services.wasm.getPageNumberPos(sec), (format, position) => {
++        ih.executeOperation({
++          kind: 'snapshot',
++          operationType: 'setPageNumberPos',
++          operation: (wasm) => { wasm.setPageNumberPos(sec, para, offset, format, position); return pos; },
++        });
++      }).show();
++    },
++  },
+   {
+     id: 'page:new-page-num',
+     opensDialog: true,
+@@ -443,6 +465,32 @@ export const pageCommands: CommandDef[] = [
+       applyHfTemplate(services, isHeader, applyTo, templateId);
+     },
+   },
++  // [docwork] 한글 2022 구역 나누기(Alt+Shift+Enter): 본문 커서에서 새 구역·새 쪽을 시작한다.
++  {
++    id: 'page:section-break',
++    label: t('command.page.sectionBreak.label'),
++    shortcutLabel: 'Alt+Shift+Enter',
++    canExecute: (ctx) => ctx.hasDocument && !ctx.inTable,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (!ih) return;
++      const pos = ih.getCursorPosition();
++      if (pos.parentParaIndex !== undefined) return;
++      try {
++        ih.executeOperation({
++          kind: 'snapshot',
++          operationType: 'sectionBreak',
++          operation: (wasm) => {
++            const result = JSON.parse(wasm.splitSection(pos.sectionIndex, pos.paragraphIndex, pos.charOffset));
++            return result.ok ? { sectionIndex: result.section, paragraphIndex: result.para, charOffset: result.charOffset } : pos;
++          },
++          meta: { actionId: 'page:section-break', domain: 'page', refresh: 'full', dirtyScope: 'document' },
++        });
++      } catch (err) {
++        console.warn('[page:section-break] 구역 나누기 실패:', err);
++      }
++    },
++  },
+   {
+     id: 'page:break',
+     label: t('command.page.break.label'),
+diff --git a/rhwp-studio/src/command/commands/table.ts b/rhwp-studio/src/command/commands/table.ts
+index 107bd7bb..3a3f7763 100644
+--- a/rhwp-studio/src/command/commands/table.ts
++++ b/rhwp-studio/src/command/commands/table.ts
+@@ -195,6 +195,38 @@ function blockCalcCommand(
+   };
+ }
+ 
++function easyCalcCommand(id: string, label: string, formula: string, shortcut: string): CommandDef {
++  return {
++    id,
++    label,
++    shortcutLabel: shortcut,
++    canExecute: inTable,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (!ih) return;
++      const pos = ih.getCursorPosition();
++      if (pos.parentParaIndex === undefined || pos.controlIndex === undefined || pos.cellIndex === undefined) return;
++      const tableContext = ih.getCellTableContext();
++      if (!tableContext || (tableContext.cellPath?.length ?? 0) > 1) return;
++      const { sec, ppi, ci } = tableContext;
++      try {
++        const { row, col } = services.wasm.getCellInfo(sec, ppi, ci, pos.cellIndex);
++        if (!JSON.parse(services.wasm.evaluateTableFormula(sec, ppi, ci, row, col, formula, false)).ok) return;
++        safeTableOp(() => ih.executeOperation({
++          kind: 'snapshot',
++          operationType: 'tableEasyCalc',
++          operation: (wasm) => {
++            if (!JSON.parse(wasm.evaluateTableFormula(sec, ppi, ci, row, col, formula, true)).ok) throw new Error(`쉬운 계산식 쓰기 실패: ${formula}`);
++            return pos;
++          },
++        }), '쉬운 계산식');
++      } catch (err) {
++        console.warn(`[${id}] 쉬운 계산식 실패:`, err);
++      }
++    },
++  };
++}
++
+ function openFormulaDialog(services: Parameters<CommandDef['execute']>[0]): void {
+   const ih = services.getInputHandler();
+   if (!ih) return;
+@@ -1009,6 +1041,12 @@ export const tableCommands: CommandDef[] = [
+   blockCalcCommand('table:block-sum', t('command.table.blockSum.label'), 'SUM', 'Ctrl+Shift+S'),
+   blockCalcCommand('table:block-avg', t('command.table.blockAvg.label'), 'AVERAGE', 'Ctrl+Shift+A'),
+   blockCalcCommand('table:block-product', t('command.table.blockProduct.label'), 'PRODUCT', 'Ctrl+Shift+P'),
++  easyCalcCommand('table:easy-sum-h', t('command.table.easySumH.label'), '=SUM(LEFT)', 'Ctrl+Shift+H'),
++  easyCalcCommand('table:easy-sum-v', t('command.table.easySumV.label'), '=SUM(ABOVE)', 'Ctrl+Shift+V'),
++  easyCalcCommand('table:easy-avg-h', t('command.table.easyAvgH.label'), '=AVG(LEFT)', 'Ctrl+Shift+J'),
++  easyCalcCommand('table:easy-avg-v', t('command.table.easyAvgV.label'), '=AVG(ABOVE)', 'Ctrl+Shift+B'),
++  easyCalcCommand('table:easy-product-h', t('command.table.easyProductH.label'), '=PRODUCT(LEFT)', 'Ctrl+Shift+K'),
++  easyCalcCommand('table:easy-product-v', t('command.table.easyProductV.label'), '=PRODUCT(ABOVE)', 'Ctrl+Shift+N'),
+   {
+     id: 'table:thousand-sep',
+     label: t('command.table.thousandSep.label'),
+diff --git a/rhwp-studio/src/command/hancom-shortcuts.ts b/rhwp-studio/src/command/hancom-shortcuts.ts
+index 601b0f87..2b25124b 100644
+--- a/rhwp-studio/src/command/hancom-shortcuts.ts
++++ b/rhwp-studio/src/command/hancom-shortcuts.ts
+@@ -15,7 +15,7 @@ export const hancomSingles: Record<string, HancomTarget> = {
+   'C+S+w': cmd('format:line-spacing-increase'), 'C+S+q': cmd('format:line-spacing-decrease'),
+   'A+S+b': cmd('format:bold'), 'A+S+i': cmd('format:italic'), 'A+S+u': cmd('format:underline'),
+   'A+S+p': cmd('format:superscript'), 'A+S+s': cmd('format:subscript'),
+-  'C+S+insert': cmd('format:toggle-numbering'), 'C+S+delete': cmd('format:toggle-bullet'),
++  'C+S+insert': cmd('format:toggle-numbering'), 'A+S+insert': action('numbering-restart'), 'C+S+delete': cmd('format:toggle-bullet'),
+   'C+num-': cmd('format:level-increase'), 'C+num+': cmd('format:level-decrease'),
+   'S+num+': cmd('view:zoom-in'), 'S+num-': cmd('view:zoom-out'),
+   'C+y': action('delete-line'), 'A+y': action('delete-line-end'),
+@@ -27,6 +27,7 @@ export const hancomSingles: Record<string, HancomTarget> = {
+   'C+pageup': action('document-start'), 'C+pagedown': action('document-end'),
+   'A+pageup': action('page-backward'), 'A+pagedown': action('page-forward'),
+   'A+S+arrowleft': action('word-backward'), 'A+S+arrowright': action('word-forward'),
++  'C+A+arrowleft': action('column-left'), 'C+A+arrowright': action('column-right'),
+   'C+S+e': action('margin-left-decrease'), 'C+A+f5': action('margin-left-decrease'),
+   'C+S+g': action('margin-left-increase'), 'C+A+f6': action('margin-left-increase'),
+   'C+S+d': action('margin-right-increase'), 'C+A+f7': action('margin-right-increase'),
+@@ -38,15 +39,20 @@ export const hancomSingles: Record<string, HancomTarget> = {
+   'A+S+f': action('next-font'), 'A+S+g': action('previous-font'),
+   'C+-': action('clear-char-style'), 'C+S+-': action('insert-soft-hyphen'),
+   'A+ ': action('insert-fixed-space'), 'C+A+ ': action('insert-nonbreaking-space'),
++  // [docwork] 문서 닫기 Ctrl+F4, 빠른 메뉴 Shift+F10(단축키 일람 '파일'·'기타').
++  'C+f4': cmd('file:close'), 'S+f10': action('context-menu'),
+   'C+o': action('insert-document'), 'C+S+tab': action('hanging-indent'), 'S+tab': action('hanging-indent'),
+ };
+ export const hancomChords: Record<string, Record<string, HancomTarget>> = {
+   n: { t: cmd('table:create'), a: cmd('table:split'), z: cmd('table:attach'), f: cmd('table:formula'),
+     n: cmd('insert:footnote'), e: cmd('insert:endnote'), i: cmd('insert:image'), b: cmd('insert:textbox'),
+-    m: cmd('insert:equation'), c: cmd('insert:caption-toggle'), h: cmd('page:header-create'),
+-    s: cmd('page:hide'), g: cmd('page:section-settings'), k: cmd('format:object-properties') },
+-  k: { h: cmd('insert:hyperlink'), b: cmd('insert:bookmark'), n: cmd('format:para-num-shape'),
+-    e: cmd('insert:field'), d: action('date-text') },
++    m: cmd('insert:equation'), c: cmd('insert:caption-toggle'), l: cmd('insert:para-band'), h: cmd('page:header-create'),
++    p: cmd('page:page-number'), s: cmd('page:hide'), g: cmd('page:section-settings'), k: cmd('edit:modify') },
++  k: { h: cmd('insert:hyperlink'), b: cmd('insert:bookmark'), n: cmd('format:para-num-shape'), o: cmd('format:outline-numbering'),
++    e: cmd('insert:field'), d: action('date-text'), c: cmd('insert:date-code'), f: action('date-format'), r: cmd('insert:cross-ref'),
++    t: cmd('tool:title-mark'), s: cmd('tool:toc-hide'), i: cmd('tool:index-mark'), m: cmd('tool:mail-merge-mark'),
++    // [docwork] 책갈피 바로 넣기(위치 기억)·기억된 위치로 이동: Ctrl+K,1..0 / Ctrl+Q,1..0.
++    ...Object.fromEntries([...'1234567890'].map(d => [d, action(`quick-mark:${d}`)])) },
+   g: { c: cmd('view:ctrl-mark'), t: cmd('view:para-mark'), p: cmd('view:zoom-fit-page'),
+     w: cmd('view:zoom-fit-width'), q: cmd('view:zoom-100'), l: cmd('view:toggle-clip'), z: action('fullscreen') },
+   q: { f: cmd('edit:find'), a: cmd('edit:find-replace'), l: { command: 'edit:find-again', params: { backward: true } },
+@@ -68,7 +74,7 @@ export function hancomKey(e: Pick<KeyboardEvent, 'code' | 'key'>): string {
+ export function resolveHancomShortcut(
+   e: Pick<KeyboardEvent, 'code' | 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>,
+   pending: string | null,
+-  context: { inCell: boolean; cellBlock: boolean; object: boolean },
++  context: { inCell: boolean; cellBlock: boolean; object: boolean; tableObject?: boolean },
+ ): { target?: HancomTarget; prefix?: string } | null {
+   const key = hancomKey(e), control = e.ctrlKey || e.metaKey;
+   if (['Shift', 'Control', 'Meta', 'Alt'].includes(e.key)) return null;
+@@ -82,14 +88,29 @@ export function resolveHancomShortcut(
+   if (context.inCell && stroke === 'C+enter') return { target: cmd('table:insert-row-below') };
+   if (context.inCell && stroke === 'C+backspace') return { target: cmd('table:delete-row') };
+   if (context.inCell && stroke === 'C+tab') return { target: action('insert-tab') };
++  const easyCalc = context.inCell ? ({ 'C+S+h': 'table:easy-sum-h', 'C+S+v': 'table:easy-sum-v',
++    'C+S+j': 'table:easy-avg-h', 'C+S+b': 'table:easy-avg-v', 'C+S+k': 'table:easy-product-h',
++    'C+S+n': 'table:easy-product-v' } as Record<string, string>)[stroke] : undefined;
++  if (easyCalc) return { target: cmd(easyCalc) };
+   if (context.cellBlock && !control && !e.altKey && !e.shiftKey) {
+     const command = ({ l: 'table:border-each', c: 'table:border-each', b: 'table:border-one', f: 'table:border-one',
+       h: 'table:cell-height-equal', w: 'table:cell-width-equal', m: 'table:cell-merge', s: 'table:cell-split' } as Record<string, string>)[key];
+     if (command) return { target: cmd(command) };
+   }
++  // [docwork] 개체 선택 상태 P(개체 속성), 표 선택 상태 F5(첫째 셀 선택).
++  if (context.object && !control && !e.altKey && !e.shiftKey && key === 'p') return { target: cmd('format:object-properties') };
++  if (context.tableObject && stroke === 'f5') return { target: action('table-first-cell') };
++  // [docwork] 개체 선택 상태: Tab/Shift+Tab 다음/이전 개체, L 선(표는 테두리)·C 채우기(표는 배경) 탭으로 개체 속성.
++  if (context.object && stroke === 'tab') return { target: action('object-next') };
++  if (context.object && stroke === 'S+tab') return { target: action('object-prev') };
++  if (context.object && (stroke === 'l' || stroke === 'c')) {
++    const tab = context.tableObject ? (stroke === 'l' ? 'border' : 'background') : (stroke === 'l' ? 'line' : 'fill');
++    return { target: action(`object-tab:${tab}`) };
++  }
+   if (context.object && !control && !e.altKey) {
+     const command = ({ g: 'insert:group-shapes', u: 'insert:ungroup-shapes',
+-      'S+pageup': 'insert:arrange-front', 'S+pagedown': 'insert:arrange-back' } as Record<string, string>)[stroke];
++      'S+pageup': 'insert:arrange-front', 'S+pagedown': 'insert:arrange-back',
++      ...(context.tableObject ? {} : { 'S+home': 'insert:wrap-front', 'S+end': 'insert:wrap-behind' }) } as Record<string, string>)[stroke];
+     if (command) return { target: cmd(command) };
+   }
+   if (control && !e.shiftKey && !e.altKey && /^\d$/.test(key)) return { target: { command: 'format:apply-style', params: { styleId: key === '0' ? 9 : Number(key) - 1 } } };
+@@ -103,7 +124,7 @@ export function resolveHancomShortcut(
+ 
+ export function hancomCommandLabel(command: string): string | undefined {
+   const stroke = Object.entries(hancomSingles).find(([, target]) => 'command' in target && target.command === command && !target.params)?.[0];
+-  if (stroke) return stroke.replace('C+', 'Ctrl+').replace('A+', 'Alt+').replace('S+', 'Shift+').replace(/([a-z0-9-]+)$/, s => s.toUpperCase());
++  if (stroke) return stroke.replace('C+', 'Ctrl+').replace('A+', 'Alt+').replace('S+', 'Shift+').replace(/([a-z0-9-]+)$/, s => s.length === 1 || /^f\d+$/.test(s) ? s.toUpperCase() : s[0].toUpperCase() + s.slice(1));
+   for (const [prefix, values] of Object.entries(hancomChords)) {
+     const key = Object.entries(values).find(([, target]) => 'command' in target && target.command === command && !target.params)?.[0];
+     if (key) return `Ctrl+${prefix.toUpperCase()},${key.toUpperCase()}`;
+diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
+index 145ebe01..b62da9b5 100644
+--- a/rhwp-studio/src/core/wasm-bridge.ts
++++ b/rhwp-studio/src/core/wasm-bridge.ts
+@@ -3033,6 +3033,27 @@ export class WasmBridge {
+ 
+   /** [docwork] 논리 오프셋 [from, to) 안의 글자처럼 취급 개체(컨트롤 순서). 옛 WASM이면 빈 목록. */
+   /** [docwork] 본문 문단을 위·아래 이웃과 바꾼다(한글 2022 Alt+Shift+↑/↓). */
++  /** [docwork] 정렬: 셀(cellPathJson) 문단 first.. 을 order 순서로 바꾼다. */
++  reorderCellParagraphs(sec: number, ppi: number, cellPathJson: string, first: number, order: number[]): string {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return (this.doc as any).reorderCellParagraphs(sec, ppi, cellPathJson, first, JSON.stringify(order));
++  }
++
++  splitSection(sec: number, para: number, charOffset: number): string {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return (this.doc as any).splitSection(sec, para, charOffset);
++  }
++
++  setPageNumberPos(sec: number, para: number, charOffset: number, format: number, position: number): string {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return (this.doc as any).setPageNumberPos(sec, para, charOffset, format, position);
++  }
++
++  getPageNumberPos(sec: number): { format: number; position: number } | null {
++    if (!this.doc) return null;
++    return JSON.parse((this.doc as any).getPageNumberPos(sec));
++  }
++
+   moveParagraph(sec: number, para: number, up: boolean): { ok: boolean; paraIdx?: number; reason?: string } {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+     return JSON.parse((this.doc as any).moveParagraph(sec, para, up));
+diff --git a/rhwp-studio/src/engine/hancom-date.ts b/rhwp-studio/src/engine/hancom-date.ts
+new file mode 100644
+index 00000000..89f267cd
+--- /dev/null
++++ b/rhwp-studio/src/engine/hancom-date.ts
+@@ -0,0 +1,31 @@
++/**
++ * [docwork] 한글 2022 날짜/시간 형식(Ctrl+K,F)의 '한국' 기본 형식 목록(도움말 `insert/date/date(format).htm`).
++ */
++const p2 = (n: number) => String(n).padStart(2, '0');
++const KO = '일월화수목금토', ZH = '日一二三四五六', JA = '日月火水木金土';
++const ampm = (d: Date) => `${d.getHours() % 12 || 12}:${p2(d.getMinutes())}`;
++export const DATE_FORMATS: ((d: Date) => string)[] = [
++  (d) => `${d.getFullYear()}년 ${p2(d.getMonth() + 1)}월 ${p2(d.getDate())}일`,
++  (d) => `${d.getFullYear()}년 ${p2(d.getMonth() + 1)}월 ${p2(d.getDate())}일 (${KO[d.getDay()]})`,
++  (d) => `${p2(d.getFullYear() % 100)}년 ${p2(d.getMonth() + 1)}월 ${p2(d.getDate())}일`,
++  (d) => `${d.getFullYear()}. ${p2(d.getMonth() + 1)}. ${p2(d.getDate())}.`,
++  (d) => `${p2(d.getFullYear() % 100)}/${p2(d.getMonth() + 1)}/${p2(d.getDate())}`,
++  (d) => `${p2(d.getFullYear() % 100)}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${d.getHours() < 12 ? '오전' : '오후'} ${ampm(d)}`,
++  (d) => `${p2(d.getFullYear() % 100)}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${ampm(d)} ${d.getHours() < 12 ? 'A.M' : 'P.M'}`,
++  (d) => `${d.getFullYear()}年 ${p2(d.getMonth() + 1)}月 ${p2(d.getDate())}日`,
++  (d) => `${d.getFullYear()}年 ${p2(d.getMonth() + 1)}月 ${p2(d.getDate())}日 (${ZH[d.getDay()]})`,
++  (d) => `${d.getFullYear()}年 ${p2(d.getMonth() + 1)}月 ${p2(d.getDate())}日 (${JA[d.getDay()]})`,
++  (d) => `${p2(d.getFullYear() % 100)}年 ${p2(d.getMonth() + 1)}月 ${p2(d.getDate())}日`,
++  (d) => `${d.getFullYear()}년 ${p2(d.getMonth() + 1)}월 ${p2(d.getDate())}일 ${KO[d.getDay()]}요일`,
++  (d) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`,
++  (d) => `${p2(d.getHours())}:${p2(d.getMinutes())}`,
++  (d) => `${d.getHours() < 12 ? '오전' : '오후'} ${ampm(d)}`,
++];
++const KEY = 'rhwp-hancom-date-format';
++export function dateFormatIndex(): number {
++  try { const i = Number(localStorage.getItem(KEY)); return DATE_FORMATS[i] ? i : 0; } catch { return 0; }
++}
++export function hancomDateText(d = new Date()): string { return DATE_FORMATS[dateFormatIndex()](d); }
++export function setDateFormatIndex(i: number): void {
++  try { localStorage.setItem(KEY, String(i)); } catch { /* 저장 못 하면 이번 실행만 기본 형식 */ }
++}
+diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
+index d2dde2ca..a8f287d1 100755
+--- a/rhwp-studio/src/engine/input-handler-keyboard.ts
++++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
+@@ -27,6 +27,8 @@ import { inlineOfficeClipboardImages, liftImagesToBlockLevel, needsRtfImageInlin
+ import { sanitizeOfficeHtmlForCore } from './office-html-sanitize';
+ import { scrollByPageStep, type PageScrollDirection } from '@/view/page-scroll';
+ import { emitHeaderFooterModeChanged } from './header-footer-mode';
++import { DateFormatDialog } from '@/ui/date-format-dialog';
++import { hancomDateText } from './hancom-date';
+ import { showToast } from '@/ui/toast';
+ 
+ const RHWP_CLIPBOARD_MARKER_RE = /<!--\s*rhwp-studio-clipboard:([A-Za-z0-9._:-]+)\s*-->/;
+@@ -760,8 +762,9 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+   }
+ 
+   // [iOS] 이름 있는 편집·이동 키는 아래에서 문서·캐럿을 직접 바꾼다. 글자 키(조합 중 229·Unidentified)와
+-  // 수식 키는 iOS 입력 묶음을 이어 간다.
+-  if (this._isIOS && e.key.length > 1 && !(e.isComposing || e.keyCode === 229)
++  // 수식 키는 iOS 입력 묶음을 이어 간다. [docwork] ⌘·Ctrl 조합(⌘A 등)도 글자를 쓰지 않으므로 묶음을 끝낸다
++  // (고치기 전: abc ⌘A x = abcx, 열린 묶음이 새 블록을 못 봤다).
++  if (this._isIOS && (e.key.length > 1 || e.metaKey || e.ctrlKey) && !(e.isComposing || e.keyCode === 229)
+     && !IOS_SESSION_KEEP_KEYS.has(e.key) && !(e as any).iosTrackpad) {
+     this.endIosInputSession();
+   }
+@@ -2305,6 +2308,7 @@ function pasteExternalHtml(this: any, html: string, text: string, hasSelection:
+ 
+ /** 클립보드의 이미지 파일을 커서 위치에 삽입한다. */
+ async function pasteImageFile(this: any, file: File, hasSelection: boolean): Promise<void> {
++  const generation = this.wasm.documentGeneration;
+   try {
+     const data = new Uint8Array(await file.arrayBuffer());
+     const ext = (file.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+@@ -2337,6 +2341,7 @@ async function pasteImageFile(this: any, file: File, hasSelection: boolean): Pro
+ 
+     const natW = img.naturalWidth;
+     const natH = img.naturalHeight;
++    if (generation !== this.wasm.documentGeneration) return;
+ 
+     // 스냅샷으로 삽입 (Undo 지원)
+     this.executeOperation({ kind: 'snapshot', operationType: 'pasteImage', operation: (wasm: WasmBridge) => {
+@@ -2596,6 +2601,7 @@ function handleHancomKey(this: any, e: KeyboardEvent): boolean {
+   const resolved = resolveHancomShortcut(e, pending, {
+     inCell: c.isInCell() && !c.isInTextBox(), cellBlock: c.isInCellSelectionMode(),
+     object: c.isInPictureObjectSelection() || c.isInTableObjectSelection(),
++    tableObject: c.isInTableObjectSelection(),
+   });
+   if (!modifier) this._hancomChord = null;
+   if (!resolved) return false;
+@@ -2633,10 +2639,67 @@ function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
+   const isMovement = /^(word-|paragraph-|screen-|document-|page-)/.test(action);
+   if (!isMovement && this.isFormMode?.()) return;
+   if (action === 'fullscreen') { document.documentElement.requestFullscreen?.(); return; }
+-  if (action === 'document-info') {
+-    alert(`${this.wasm.fileName}\n${this.wasm.pageCount}쪽`); return;
++  if (action === 'context-menu') {
++    const caret = this.container.querySelector('.caret') as HTMLElement | null;
++    const box = caret && caret.offsetParent ? caret.getBoundingClientRect() : this.container.getBoundingClientRect();
++    const x = caret && caret.offsetParent ? box.left : box.left + box.width / 2;
++    const y = caret && caret.offsetParent ? box.bottom : box.top + box.height / 2;
++    this.onContextMenu(new MouseEvent('contextmenu', { clientX: x, clientY: y, cancelable: true }));
++    return;
+   }
+   if (action === 'hanging-indent') { this.applyHangingIndentAtCursor(); return; }
++  if (action === 'column-left' || action === 'column-right') {
++    const p = c.getPosition();
++    if (p.parentParaIndex !== undefined || c.isInHeaderFooter() || c.isInFootnote()) return;
++    const r = this.wasm.getCursorRect(p.sectionIndex, p.paragraphIndex, p.charOffset);
++    const cols = this.wasm.getPageInfo(r.pageIndex).columns ?? [];
++    const k = cols.findIndex((col: { x: number; width: number }) => r.x >= col.x - 1 && r.x <= col.x + col.width + 1);
++    const to = k < 0 ? undefined : cols[k + (action === 'column-left' ? -1 : 1)];
++    if (!to) return;
++    const hit = this.wasm.hitTest(r.pageIndex, to.x + Math.min(Math.max(0, r.x - cols[k].x), to.width - 1), r.y + r.height / 2);
++    if (hit.parentParaIndex !== undefined) return;
++    c.clearSelection();
++    c.moveTo({ sectionIndex: hit.sectionIndex, paragraphIndex: hit.paragraphIndex, charOffset: hit.charOffset });
++    this.updateCaret(); return;
++  }
++  if (action === 'object-next') { handleShiftF11.call(this); return; }
++  if (action === 'object-prev') { handleF11.call(this); return; }
++  if (action.startsWith('object-tab:')) {
++    this.dispatcher?.dispatch('format:object-properties');
++    ([...document.querySelectorAll(`.dialog-tab[data-tab="${action.slice(11)}"]`)].pop() as HTMLElement | undefined)?.click();
++    return;
++  }
++  if (action === 'date-format') { new DateFormatDialog().show(); return; }
++  if (action === 'table-first-cell') {
++    const ref = c.getSelectedTableRef();
++    if (!ref || (ref.cellPath?.length ?? 0) > 1) return;
++    c.exitTableObjectSelection();
++    this.eventBus.emit('table-object-selection-changed', false);
++    c.moveTo({ sectionIndex: ref.sec, paragraphIndex: 0, charOffset: 0, parentParaIndex: ref.ppi,
++      controlIndex: ref.ci, cellIndex: 0, cellParaIndex: 0 });
++    if (c.enterCellSelectionMode()) { this.caret.hide(); this.selectionRenderer.clear(); this.updateCellSelection(); }
++    return;
++  }
++  // [docwork] 한글 2022 문단 번호 새 번호로 시작(Alt+Shift+Insert): 본문 현재 문단의 번호를 1부터 다시 매긴다.
++  if (action === 'numbering-restart') {
++    const p = c.getPosition();
++    if (p.parentParaIndex !== undefined || c.isInHeaderFooter() || c.isInFootnote()) return;
++    this.executeOperation({ kind: 'snapshot', operationType: 'numberingRestart', operation: (wasm: WasmBridge) => {
++      wasm.setNumberingRestart(p.sectionIndex, p.paragraphIndex, 2, 1); return p;
++    }});
++    return;
++  }
++  if (action.startsWith('quick-mark:')) {
++    (this._hancomMarks ??= new Map()).set(action.slice(11), { ...c.getPosition() });
++    showToast({ message: `위치 ${action.slice(11)} 기억` }); return;
++  }
++  if (action.startsWith('quick-goto:')) {
++    const mark = this._hancomMarks?.get(action.slice(11));
++    if (!mark) { showToast({ message: `기억된 위치 ${action.slice(11)} 없음` }); return; }
++    c.clearSelection();
++    try { c.moveTo(mark); } catch { showToast({ message: '기억된 위치로 이동할 수 없습니다' }); return; }
++    this.updateCaret(); return;
++  }
+   // [docwork] 한글 2022 문단 이동(Alt+Shift+↑/↓). 본문 문단만, 캐럿은 문단과 함께 옮긴다.
+   if (action === 'move-paragraph-up' || action === 'move-paragraph-down') {
+     const p = c.getPosition();
+@@ -2726,7 +2789,7 @@ function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
+     this.applyParaFormat(mods); return;
+   }
+   const texts: Record<string, string> = { 'insert-tab': '\t', 'insert-soft-hyphen': '\u00ad',
+-    'insert-fixed-space': '\u2007', 'insert-nonbreaking-space': '\u00a0', 'date-text': new Date().toLocaleDateString('sv-SE') }; // 로컬 날짜 YYYY-MM-DD(ISO는 UTC라 오전 9시 전 전날)
++    'insert-fixed-space': '\u2007', 'insert-nonbreaking-space': '\u00a0', 'date-text': hancomDateText() }; // [docwork] 날짜/시간 형식(Ctrl+K,F)에서 고른 형식, 기본 'YYYY년 MM월 DD일'
+   if (action in texts) {
+     if (c.isInHeaderFooter()) this.replaceHeaderFooterSelection(texts[action], { operationType: 'hancomText', allowCollapsed: true });
+     else pastePlainText.call(this, texts[action], c.hasSelection());
+diff --git a/rhwp-studio/src/engine/input-handler-text.ts b/rhwp-studio/src/engine/input-handler-text.ts
+index 1947522d..2c1b4210 100644
+--- a/rhwp-studio/src/engine/input-handler-text.ts
++++ b/rhwp-studio/src/engine/input-handler-text.ts
+@@ -706,6 +706,18 @@ export function onInput(this: any, e?: InputEvent): void {
+     text = stripped;
+     // 앵커 설정 (첫 입력 시)
+     if (!this._iosAnchor) {
++      if (this.cursor.isInHeaderFooter() && this.getNonEmptyHeaderFooterSelection()) {
++        if (!this.replaceHeaderFooterSelection('', { operationType: 'replaceSelectionInHeaderFooter' })) {
++          this.textarea.value = '';
++          return;
++        }
++      } else if (!this.cursor.isInHeaderFooter() && this.cursor.hasSelection()) {
++        if (!this.canDeleteSelectionInFormMode?.()) {
++          this.textarea.value = '';
++          return;
++        }
++        this.deleteSelection();
++      }
+       this._iosRequiresFullRefresh = false;
+       this._iosBeforePageIndex = this.cursor.getRect()?.pageIndex;
+       if (this.cursor.isInHeaderFooter()) {
+diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
+index 2ce1027e..2a44288d 100644
+--- a/rhwp-studio/src/engine/input-handler.ts
++++ b/rhwp-studio/src/engine/input-handler.ts
+@@ -571,6 +571,8 @@ export class InputHandler {
+   private _hancomChord: string | null = null;
+   private _hancomChordAt = 0;
+   private _hancomAfterIme: (() => void) | null = null;
++  /** [docwork] 한글 2022 책갈피 바로 넣기(Ctrl+K,1..0)로 기억한 위치. 문서마다 새로 시작한다. */
++  private _hancomMarks: Map<string, DocumentPosition> | undefined;
+   private _pendingShortcutAfterIME: string | null = null;
+   private _cellBlockLetterImeGuard = new CellBlockLetterImeGuard();
+   // iOS 폴백: composition 이벤트 없이 input만으로 한글 조합 처리
+@@ -2629,6 +2631,43 @@ export class InputHandler {
+     return true;
+   }
+ 
++  /** [docwork] 정렬: 한 셀 안 블록이 걸친 셀 문단을 정렬한다(중첩 표 셀 포함). */
++  private sortCellParagraphs(sel: { start: any; end: any }, keys: SortKey[], opt: SortOptions): true | string {
++    const { start, end } = sel;
++    const same = start.parentParaIndex === end.parentParaIndex && start.controlIndex === end.controlIndex
++      && start.cellIndex === end.cellIndex && JSON.stringify(start.cellPath?.slice(0, -1) ?? []) === JSON.stringify(end.cellPath?.slice(0, -1) ?? []);
++    if (!same) return '한 셀 안의 문단만 정렬할 수 있습니다';
++    const sec = start.sectionIndex, ppi = start.parentParaIndex;
++    const pathAt = (cpi: number) => {
++      const path = start.cellPath?.length ? start.cellPath.map((e: any) => ({ ...e }))
++        : [{ controlIndex: start.controlIndex, cellIndex: start.cellIndex, cellParaIndex: cpi }];
++      path[path.length - 1].cellParaIndex = cpi;
++      return JSON.stringify(path);
++    };
++    const first = start.cellParaIndex as number;
++    const last = end.charOffset === 0 && end.cellParaIndex > first ? end.cellParaIndex - 1 : end.cellParaIndex as number;
++    if (last <= first) return '두 문단 이상을 블록으로 지정하세요';
++    const texts: string[] = [];
++    for (let p = first; p <= last; p++) {
++      const len = this.wasm.getCellParagraphLengthByPath(sec, ppi, pathAt(p));
++      texts.push(len > 0 ? this.wasm.getTextInCellByPath(sec, ppi, pathAt(p), 0, len) : '');
++    }
++    const order = planSort(texts, keys, opt);
++    if (order.every((v, i) => v === i)) return '이미 정렬되어 있습니다';
++    const cursorAfter = { ...start, cellParaIndex: first, charOffset: 0,
++      ...(start.cellPath?.length ? { cellPath: JSON.parse(pathAt(first)) } : {}) };
++    this.executeOperation({
++      kind: 'snapshot',
++      operationType: 'sort',
++      operation: (wasm) => { wasm.reorderCellParagraphs(sec, ppi, pathAt(first), first, order); return cursorAfter; },
++    });
++    return true;
++  }
++
++    // 셀·머리말 안 블록을 문서 전체로 넓히지 않는다.
++    if (sel && !inBody) return null;
++    if (sel && sel.start.parentParaIndex !== undefined && sel.end.parentParaIndex !== undefined
++      && !this.cursor.isInHeaderFooter() && !this.cursor.isInFootnote()) return this.sortCellParagraphs(sel, keys, opt);
+   private getParaFormatTargetsAtCursor(): ParaFormatTarget[] {
+     const block = this.getSelectedCellBlock();
+     if (block) return this.getParaFormatTargetsForCellBlock(block);
+@@ -4702,6 +4741,12 @@ export class InputHandler {
+     this.textarea.value = '';
+     this.caret.hide();
+     this.fieldMarker.hide();
++    if (this.cursor.isInCellSelectionMode()) this.cursor.exitCellSelectionMode();
++    if (this.cursor.isInBlockSelectionMode()) this.cursor.exitBlockSelectionMode();
++    if (this.cursor.isInTableObjectSelection()) this.cursor.exitTableObjectSelection();
++    if (this.cursor.isInPictureObjectSelection()) this.cursor.exitPictureObjectSelection();
++    this.cellSelectionRenderer?.clear();
++    this._hancomMarks = undefined;
+     this.cursor.clearSelection();
+     this.selectionRenderer.clear();
+     this.history.clear(this.wasm);
+diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
+index 2e6f962d..f6a5514c 100644
+--- a/rhwp-studio/src/i18n/locales/en.ts
++++ b/rhwp-studio/src/i18n/locales/en.ts
+@@ -329,6 +329,8 @@ const catalog = {
+   "command.page.insertFieldTotalpage.registryLabel": "Insert Total Pages",
+   "command.page.insertFieldTotalpage.toolbarLabel": "Total pages",
+   "command.page.insertFieldTotalpage.tooltip": "Insert Total Pages",
++  "command.page.sectionBreak.label": "Section Break",
++  "command.page.pageNumber.label": "Page Numbering",
+   "command.page.newPageNum.label": "Restart Numbering",
+   "command.page.pageBorder.label": "Page Borders/Background",
+   "command.page.sectionSettings.label": "Section Settings",
+@@ -338,6 +340,12 @@ const catalog = {
+   "command.table.blockFormula.label": "Block Formula",
+   "command.table.blockProduct.label": "Block Product",
+   "command.table.blockSum.label": "Block Sum",
++  "command.table.easySumH.label": "Horizontal Sum",
++  "command.table.easySumV.label": "Vertical Sum",
++  "command.table.easyAvgH.label": "Horizontal Average",
++  "command.table.easyAvgV.label": "Vertical Average",
++  "command.table.easyProductH.label": "Horizontal Product",
++  "command.table.easyProductV.label": "Vertical Product",
+   "command.table.borderEach.label": "Apply to each cell",
+   "command.table.borderEach.registryLabel": "Apply to Each Cell(E)...",
+   "command.table.borderOne.label": "Apply as a single cell",
+diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
+index 5af33bd9..5b342873 100644
+--- a/rhwp-studio/src/i18n/locales/ko.ts
++++ b/rhwp-studio/src/i18n/locales/ko.ts
+@@ -329,6 +329,8 @@ const catalog = {
+   "command.page.insertFieldTotalpage.registryLabel": "총 쪽수 삽입",
+   "command.page.insertFieldTotalpage.toolbarLabel": "총쪽수",
+   "command.page.insertFieldTotalpage.tooltip": "총 쪽수 삽입",
++  "command.page.sectionBreak.label": "구역 나누기",
++  "command.page.pageNumber.label": "쪽 번호 매기기",
+   "command.page.newPageNum.label": "새 번호로 시작",
+   "command.page.pageBorder.label": "쪽 테두리/배경",
+   "command.page.sectionSettings.label": "구역 설정",
+@@ -338,6 +340,12 @@ const catalog = {
+   "command.table.blockFormula.label": "블록 계산식",
+   "command.table.blockProduct.label": "블록 곱",
+   "command.table.blockSum.label": "블록 합계",
++  "command.table.easySumH.label": "가로 합계",
++  "command.table.easySumV.label": "세로 합계",
++  "command.table.easyAvgH.label": "가로 평균",
++  "command.table.easyAvgV.label": "세로 평균",
++  "command.table.easyProductH.label": "가로 곱",
++  "command.table.easyProductV.label": "세로 곱",
+   "command.table.borderEach.label": "각 셀마다 적용",
+   "command.table.borderEach.registryLabel": "각 셀마다 적용(E)...",
+   "command.table.borderOne.label": "하나의 셀처럼 적용",
+diff --git a/rhwp-studio/src/ui/date-format-dialog.ts b/rhwp-studio/src/ui/date-format-dialog.ts
+new file mode 100644
+index 00000000..d0baa58b
+--- /dev/null
++++ b/rhwp-studio/src/ui/date-format-dialog.ts
+@@ -0,0 +1,27 @@
++import { ModalDialog } from './dialog';
++import { DATE_FORMATS, dateFormatIndex, setDateFormatIndex } from '@/engine/hancom-date';
++
++export class DateFormatDialog extends ModalDialog {
++  private chosen = dateFormatIndex();
++  constructor() { super('날짜/시간 형식', 340); }
++
++  protected createBody(): HTMLElement {
++    const body = document.createElement('div');
++    body.style.padding = '8px 16px';
++    const now = new Date();
++    DATE_FORMATS.forEach((format, i) => {
++      const row = document.createElement('label');
++      row.style.display = 'block'; row.style.padding = '2px 0';
++      const input = document.createElement('input');
++      input.type = 'radio'; input.name = 'date-format'; input.value = String(i); input.checked = i === this.chosen;
++      input.addEventListener('change', () => { this.chosen = i; });
++      row.append(input, ` ${format(now)}`);
++      body.appendChild(row);
++    });
++    return body;
++  }
++
++  protected onConfirm(): void {
++    setDateFormatIndex(this.chosen);
++  }
++}
+diff --git a/rhwp-studio/src/ui/page-number-dialog.ts b/rhwp-studio/src/ui/page-number-dialog.ts
+new file mode 100644
+index 00000000..d262dd6d
+--- /dev/null
++++ b/rhwp-studio/src/ui/page-number-dialog.ts
+@@ -0,0 +1,42 @@
++import { ModalDialog } from './dialog';
++
++export const PAGE_NUMBER_POSITIONS: [number, string][] = [
++  [1, '왼쪽 위'], [2, '가운데 위'], [3, '오른쪽 위'], [4, '왼쪽 아래'], [5, '가운데 아래'], [6, '오른쪽 아래'],
++  [7, '바깥쪽 위'], [8, '바깥쪽 아래'], [9, '안쪽 위'], [10, '안쪽 아래'], [0, '쪽 번호 없음'],
++];
++export const PAGE_NUMBER_FORMATS: [number, string][] = [
++  [0, '1, 2, 3'], [1, '①, ②, ③'], [2, 'I, II, III'], [3, 'i, ii, iii'], [4, 'A, B, C'], [5, 'a, b, c'],
++  [6, '가, 나, 다'], [7, '일, 이, 삼'], [8, '一, 二, 三'],
++];
++
++export class PageNumberDialog extends ModalDialog {
++  private position: HTMLSelectElement | null = null;
++  private format: HTMLSelectElement | null = null;
++
++  constructor(private current: { format: number; position: number } | null,
++    private onApply: (format: number, position: number) => void) {
++    super('쪽 번호 매기기', 320);
++  }
++
++  protected createBody(): HTMLElement {
++    const body = document.createElement('div');
++    body.style.padding = '12px 16px';
++    const select = (label: string, name: string, items: [number, string][], value: number) => {
++      const row = document.createElement('label');
++      row.style.display = 'flex'; row.style.gap = '8px'; row.style.alignItems = 'center'; row.style.margin = '4px 0';
++      const el = document.createElement('select');
++      el.name = name;
++      for (const [v, text] of items) el.add(new Option(text, String(v), false, v === value));
++      row.append(label, el);
++      body.appendChild(row);
++      return el;
++    };
++    this.position = select('번호 위치', 'page-number-position', PAGE_NUMBER_POSITIONS, this.current?.position ?? 5);
++    this.format = select('번호 모양', 'page-number-format', PAGE_NUMBER_FORMATS, this.current?.format ?? 0);
++    return body;
++  }
++
++  protected onConfirm(): void {
++    this.onApply(Number(this.format!.value), Number(this.position!.value));
++  }
++}
+diff --git a/rhwp-studio/tests/clipboard-object-cut-safety.test.ts b/rhwp-studio/tests/clipboard-object-cut-safety.test.ts
+index bdee21fe..c4f2f5d3 100644
+--- a/rhwp-studio/tests/clipboard-object-cut-safety.test.ts
++++ b/rhwp-studio/tests/clipboard-object-cut-safety.test.ts
+@@ -101,6 +101,8 @@ function fixture(keyboard: any, picture: any, tableObjectClipboardTarget: any, m
+       getSelectedTableRef: () => state.mode === 'table' ? state.ref : null,
+       getPosition: () => position,
+       clearSelection: noop,
++      isInCellSelectionMode: () => false, isInBlockSelectionMode: () => false,
++      exitTableObjectSelection: noop, exitPictureObjectSelection: noop,
+       moveOutOfSelectedPicture: () => { state.mode = 'none'; calls.push('exit-picture'); },
+       moveOutOfSelectedTable: () => { state.mode = 'none'; calls.push('exit-table'); },
+     },
+diff --git a/rhwp-studio/tests/hancom-2022-edit-keys.test.ts b/rhwp-studio/tests/hancom-2022-edit-keys.test.ts
+index 9f9a0a4b..2e29620e 100644
+--- a/rhwp-studio/tests/hancom-2022-edit-keys.test.ts
++++ b/rhwp-studio/tests/hancom-2022-edit-keys.test.ts
+@@ -22,6 +22,18 @@ test('편집: 오려 두기·복사하기·붙이기의 Insert·Delete 조합',
+   assert.deepEqual(press('ArrowDown', { altKey: true, shiftKey: true }), { action: 'move-paragraph-down' });
+ });
+ 
++test('문서 닫기 Ctrl+F4·빠른 메뉴 Shift+F10·개체 글 앞으로/뒤로', () => {
++  assert.deepEqual(press('F4', { ctrlKey: true }), { command: 'file:close' });
++  assert.deepEqual(press('F4', { metaKey: true }), { command: 'file:close' });
++  assert.deepEqual(press('F10', { shiftKey: true }), { action: 'context-menu' });
++  const object = (key: string, tableObject = false) => resolveHancomShortcut({ key, code: key,
++    ctrlKey: false, metaKey: false, altKey: false, shiftKey: true }, null, { ...context, object: true, tableObject })?.target;
++  assert.deepEqual(object('Home'), { command: 'insert:wrap-front' });
++  assert.deepEqual(object('End'), { command: 'insert:wrap-behind' });
++  // 표 개체는 배치 명령이 없어 기존 Shift+Home(줄 처음까지 블록)으로 간다.
++  assert.notDeepEqual(object('Home', true), { command: 'insert:wrap-front' });
++});
++
+ test('지우기: 단어·줄·줄 끝까지', () => {
+   assert.deepEqual(press('t', { ctrlKey: true }), { action: 'delete-word' });
+   assert.deepEqual(press('Delete', { ctrlKey: true }), { action: 'delete-word' });
+@@ -41,3 +53,28 @@ test('커서 이동: 단어·문단·화면·쪽·문서', () => {
+   assert.deepEqual(press('PageUp', { ctrlKey: true }), { action: 'document-start' });
+   assert.deepEqual(press('PageDown', { ctrlKey: true }), { action: 'document-end' });
+ });
++
++test('표 뒤집기는 머리말·꼬리말·각주·글상자 안 표를 거절한다(본문 주소로 다른 표를 뒤집지 않음)', async () => {
++  const { readFileSync } = await import('node:fs');
++  const src = readFileSync(new URL('../src/command/commands/table.ts', import.meta.url), 'utf8');
++  const flip = src.slice(src.indexOf("id: 'table:flip'"), src.indexOf("id: 'table:delete'"));
++  assert.match(flip, /isInHeaderFooter\?\.\(\) \|\| cursor\?\.isInFootnote\?\.\(\) \|\| cursor\?\.isInTextBox\?\.\(\)/);
++  assert.match(flip, /if \(!target \|\| target\.nested \|\| outside\) \{ showToast/);
++});
++
++test('개체 선택 상태: Tab/Shift+Tab 다음/이전 개체, L·C 속성 탭', () => {
++  const obj = (key: string, shiftKey = false, tableObject = false) => resolveHancomShortcut({ key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key,
++    ctrlKey: false, metaKey: false, altKey: false, shiftKey }, null, { ...context, object: true, tableObject })?.target;
++  assert.deepEqual(obj('Tab'), { action: 'object-next' });
++  assert.deepEqual(obj('Tab', true), { action: 'object-prev' });
++  assert.deepEqual(obj('l'), { action: 'object-tab:line' });
++  assert.deepEqual(obj('c'), { action: 'object-tab:fill' });
++  assert.deepEqual(obj('l', false, true), { action: 'object-tab:border' });
++  assert.deepEqual(obj('c', false, true), { action: 'object-tab:background' });
++  assert.deepEqual(press('Tab', { shiftKey: true }), { action: 'hanging-indent' });
++});
++
++test('왼쪽/오른쪽 단으로: Ctrl+Alt+←/→', () => {
++  assert.deepEqual(press('ArrowLeft', { ctrlKey: true, altKey: true }), { action: 'column-left' });
++  assert.deepEqual(press('ArrowRight', { metaKey: true, altKey: true }), { action: 'column-right' });
++});
+diff --git a/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts b/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts
+new file mode 100644
+index 00000000..e0887739
+--- /dev/null
++++ b/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts
+@@ -0,0 +1,59 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { resolveHancomShortcut, hancomCommandLabel } from '../src/command/hancom-shortcuts.ts';
++
++type Mods = Partial<Record<'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey', boolean>>;
++const ev = (key: string, mods: Mods = {}) => ({ key, code: /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : /^\d$/.test(key) ? `Digit${key}` : key,
++  ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods });
++const press = (key: string, mods: Mods = {}, inCell = false) =>
++  resolveHancomShortcut(ev(key, mods), null, { inCell, cellBlock: false, object: false })?.target;
++const chord = (prefix: string, key: string) =>
++  resolveHancomShortcut(ev(key), prefix, { inCell: false, cellBlock: false, object: false })?.target;
++
++test('쉬운 계산식: 표 안에서만 Ctrl+Shift+H/V/J/B/K/N', () => {
++  const expected = { h: 'table:easy-sum-h', v: 'table:easy-sum-v', j: 'table:easy-avg-h',
++    b: 'table:easy-avg-v', k: 'table:easy-product-h', n: 'table:easy-product-v' };
++  for (const [key, command] of Object.entries(expected)) {
++    assert.deepEqual(press(key, { ctrlKey: true, shiftKey: true }, true), { command });
++    assert.deepEqual(press(key, { metaKey: true, shiftKey: true }, true), { command });
++    assert.notDeepEqual(press(key, { ctrlKey: true, shiftKey: true }, false), { command });
++  }
++});
++
++test('쪽 번호 매기기: Ctrl+N,P와 메뉴 표시', () => {
++  assert.deepEqual(chord('n', 'p'), { command: 'page:page-number' });
++  assert.deepEqual(chord('n', 'l'), { command: 'insert:para-band' });
++  assert.equal(hancomCommandLabel('page:page-number'), 'Ctrl+N,P');
++});
++
++test('구역 나누기: Alt+Shift+Enter', () => {
++  assert.deepEqual(press('Enter', { altKey: true, shiftKey: true }), { command: 'page:section-break' });
++  assert.equal(hancomCommandLabel('page:section-break'), 'Alt+Shift+Enter');
++  assert.equal(hancomCommandLabel('edit:cut'), 'Shift+Delete');
++  assert.equal(hancomCommandLabel('insert:symbols'), 'Ctrl+F10');
++});
++
++test('문단 번호 새 번호로 시작: Alt+Shift+Insert', () => {
++  assert.deepEqual(press('Insert', { altKey: true, shiftKey: true }), { action: 'numbering-restart' });
++  assert.deepEqual(press('Insert', { ctrlKey: true, shiftKey: true }), { command: 'format:toggle-numbering' });
++});
++
++test('개체 선택 P·표 선택 F5', () => {
++  const pick = (key: string, tableObject: boolean) =>
++    resolveHancomShortcut(ev(key), null, { inCell: false, cellBlock: false, object: true, tableObject })?.target;
++  assert.deepEqual(pick('p', false), { command: 'format:object-properties' });
++  assert.deepEqual(pick('p', true), { command: 'format:object-properties' });
++  assert.deepEqual(pick('F5', true), { action: 'table-first-cell' });
++  assert.equal(pick('F5', false), undefined);
++  assert.equal(press('p'), undefined);
++});
++
++test('책갈피 바로 넣기·기억된 위치로 이동: Ctrl+K,1..0 / Ctrl+Q,1..0', () => {
++  for (const d of '1234567890') {
++    assert.deepEqual(chord('k', d), { action: `quick-mark:${d}` });
++    assert.deepEqual(chord('q', d), { action: `quick-goto:${d}` });
++  }
++  // 기존 겹글쇠는 그대로다.
++  assert.deepEqual(chord('k', 'b'), { command: 'insert:bookmark' });
++  assert.deepEqual(chord('q', 'f'), { command: 'edit:find' });
++});
+diff --git a/rhwp-studio/tests/hancom-date-format.test.ts b/rhwp-studio/tests/hancom-date-format.test.ts
+new file mode 100644
+index 00000000..05619411
+--- /dev/null
++++ b/rhwp-studio/tests/hancom-date-format.test.ts
+@@ -0,0 +1,14 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { DATE_FORMATS, hancomDateText } from '../src/engine/hancom-date.ts';
++
++test('날짜/시간 형식 15가지와 기본값', () => {
++  const d = new Date(2026, 9, 9, 16, 59);
++  assert.deepEqual(DATE_FORMATS.map((f) => f(d)), [
++    '2026년 10월 09일', '2026년 10월 09일 (금)', '26년 10월 09일', '2026. 10. 09.', '26/10/09',
++    '26-10-09 오후 4:59', '26-10-09 4:59 P.M', '2026年 10月 09日', '2026年 10月 09日 (五)', '2026年 10月 09日 (金)',
++    '26年 10月 09日', '2026년 10월 09일 금요일', '2026-10-09', '16:59', '오후 4:59',
++  ]);
++  assert.equal(DATE_FORMATS[14](new Date(2026, 9, 9, 0, 5)), '오전 12:05');
++  assert.equal(hancomDateText(d), '2026년 10월 09일');
++});
+diff --git a/rhwp-studio/tests/hancom-shortcuts.test.ts b/rhwp-studio/tests/hancom-shortcuts.test.ts
+index ddd9f9f3..4148013e 100644
+--- a/rhwp-studio/tests/hancom-shortcuts.test.ts
++++ b/rhwp-studio/tests/hancom-shortcuts.test.ts
+@@ -24,7 +24,7 @@ test('겹글쇠는 한글 IME의 물리 code·취소·지원되지 않는 둘째
+   assert.deepEqual(key('Process', { code: 'KeyT' }, 'n'), { target: { command: 'table:create' } });
+   assert.equal(key('Shift', {}, 'n'), null);
+   assert.deepEqual(key('Escape', {}, 'n'), { target: { action: 'cancel-chord' } });
+-  assert.deepEqual(key('p', {}, 'n'), { target: { action: 'unsupported:n,p' } });
++  assert.deepEqual(key('o', {}, 'n'), { target: { action: 'unsupported:n,o' } });
+   assert.deepEqual(key('r', {}, 'm'), { target: { action: 'color:#ff0000' } });
+   assert.deepEqual(key('l', {}, 'q'), { target: { command: 'edit:find-again', params: { backward: true } } });
+ });
+diff --git a/rhwp-studio/tests/table-props-undo.test.ts b/rhwp-studio/tests/table-props-undo.test.ts
+index 16c71774..f0c86090 100644
+--- a/rhwp-studio/tests/table-props-undo.test.ts
++++ b/rhwp-studio/tests/table-props-undo.test.ts
+@@ -65,7 +65,7 @@ test('두 다이얼로그 진입점 모두 CommandServices를 전달한다', ()
+   );
+   assert.match(
+     format,
+-    /new TableCellPropsDialog\(services\.wasm, services\.eventBus, tableCtx, pos\.cellIndex, 'table', services\)/,
++    /new TableCellPropsDialog\(services\.wasm, services\.eventBus, tableCtx, sameTable \? pos\.cellIndex! : 0, 'table', services\)/,
+     'format:object-properties 진입점에서 services 전달 필요',
+   );
+   const borderDialogCalls = table.match(/new CellBorderBgDialog\([\s\S]*?\);/g) ?? [];

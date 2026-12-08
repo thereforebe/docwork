@@ -1,0 +1,1098 @@
+diff --git a/src/document_core/commands/header_footer_ops.rs b/src/document_core/commands/header_footer_ops.rs
+index f8d7af7f..d138d4f2 100644
+--- a/src/document_core/commands/header_footer_ops.rs
++++ b/src/document_core/commands/header_footer_ops.rs
+@@ -1423,7 +1423,7 @@ impl DocumentCore {
+                 raw_data: None,
+                 attr: 0,
+                 tabs: vec![TabItem {
+-                    position: text_width as u32,
++                    position: text_width as u32 * 2,
+                     tab_type: 1, // 오른쪽 정렬 탭
+                     fill_type: 0,
+                 }],
+diff --git a/src/document_core/html_table_import.rs b/src/document_core/html_table_import.rs
+index 6baa3bec..bc5cde8c 100644
+--- a/src/document_core/html_table_import.rs
++++ b/src/document_core/html_table_import.rs
+@@ -1209,3 +1209,21 @@ mod nested_table_cell_boundary_tests {
+         );
+     }
+ }
++
++#[cfg(test)]
++mod docwork_border_fill_pattern_tests {
++    use crate::document_core::DocumentCore;
++
++    #[test]
++    fn solid_fill_without_pattern_is_minus_one() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        let id = core.create_border_fill_from_json(r##"{"fillType":"solid","fillColor":"#b8cce4"}"##);
++        let bf = &core.document.doc_info.border_fills[id as usize - 1];
++        assert_eq!(bf.fill.solid.as_ref().unwrap().pattern_type, -1);
++        let id = core.create_border_fill_from_json(r##"{"fillType":"solid","fillColor":"#b8cce4","patternType":0}"##);
++        assert_eq!(core.document.doc_info.border_fills[id as usize - 1].fill.solid.as_ref().unwrap().pattern_type, 0);
++        let id = core.create_border_fill_from_json(r##"{"fillType":"solid","fillColor":"#b8cce4","patternType":2}"##);
++        assert_eq!(core.document.doc_info.border_fills[id as usize - 1].fill.solid.as_ref().unwrap().pattern_type, 2);
++    }
++}
+diff --git a/src/model/document.rs b/src/model/document.rs
+index 679870b6..5162be08 100644
+--- a/src/model/document.rs
++++ b/src/model/document.rs
+@@ -255,6 +255,7 @@ pub struct DocInfo {
+     /// 라운드트립 시 refList에 재방출되지 않아, memoPr(메모 테두리/색상 모양)이
+     /// 통째로 소실되는 문제를 splice 보존으로 막는다. 원본에 없으면 None.
+     pub memo_properties_xml: Option<String>,
++    pub track_changes_xml: Option<String>,
+     /// DISTRIBUTE_DOC_DATA 레코드 제거 플래그 (serializer에서 raw_stream surgical remove 수행)
+     pub distribute_doc_data_removed: bool,
+     /// raw_stream이 model 변경과 동기화되지 않음 (serializer에서 재생성 필요)
+diff --git a/src/model/paragraph.rs b/src/model/paragraph.rs
+index 4035de24..bdb4ee06 100644
+--- a/src/model/paragraph.rs
++++ b/src/model/paragraph.rs
+@@ -524,9 +524,88 @@ pub struct MarkpenMark {
+     pub color: Option<String>,
+     /// 확장 제어를 포함한 HWP5 UTF-16 위치. 표 앞뒤의 같은 char_idx를 구분한다.
+     pub utf16_pos: Option<u32>,
++    pub track: Option<TrackMark>,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
++pub enum TrackMarkKind {
++    InsertBegin,
++    InsertEnd,
++    DeleteBegin,
++    DeleteEnd,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
++pub struct TrackMark {
++    pub kind: TrackMarkKind,
++    pub id: u32,
++    pub tc_id: u32,
++    pub para_end: bool,
++}
++
++pub const CHAR_TC_RANGE_KIND: u32 = 0xD7;
++
++pub fn char_tc_range_tag(tc_id: u32) -> u32 {
++    (CHAR_TC_RANGE_KIND << 24) | (tc_id & 0x00FF_FFFF)
++}
++
++impl Paragraph {
++    pub fn track_change_ranges(&self) -> Vec<(usize, usize, bool)> {
++        let len = self.text.chars().count();
++        let mut open: Vec<(u32, usize, bool)> = Vec::new();
++        let mut out = Vec::new();
++        for m in &self.markpen_marks {
++            let Some(t) = &m.track else { continue };
++            let at = m.char_idx.min(len);
++            match t.kind {
++                TrackMarkKind::InsertBegin | TrackMarkKind::DeleteBegin => {
++                    open.push((t.id, at, t.kind == TrackMarkKind::DeleteBegin));
++                }
++                TrackMarkKind::InsertEnd | TrackMarkKind::DeleteEnd => {
++                    let deleted = t.kind == TrackMarkKind::DeleteEnd;
++                    let start = match open.iter().position(|o| o.0 == t.id && o.2 == deleted) {
++                        Some(i) => open.remove(i).1,
++                        None => 0,
++                    };
++                    out.push((start, at, deleted));
++                }
++            }
++        }
++        out.extend(open.into_iter().map(|(_, start, deleted)| (start, len, deleted)));
++        out.retain(|r| r.0 < r.1);
++        out.sort_unstable();
++        out
++    }
+ }
+ 
+ impl MarkpenMark {
++    pub(crate) fn hwpx_element(&self) -> String {
++        if let Some(t) = &self.track {
++            let name = match t.kind {
++                TrackMarkKind::InsertBegin => "insertBegin",
++                TrackMarkKind::InsertEnd => "insertEnd",
++                TrackMarkKind::DeleteBegin => "deleteBegin",
++                TrackMarkKind::DeleteEnd => "deleteEnd",
++            };
++            return match t.kind {
++                TrackMarkKind::InsertEnd | TrackMarkKind::DeleteEnd => format!(
++                    r#"<hp:{name} Id="{}" TcId="{}" paraend="{}"/>"#,
++                    t.id,
++                    t.tc_id,
++                    u8::from(t.para_end)
++                ),
++                _ => format!(r#"<hp:{name} Id="{}" TcId="{}"/>"#, t.id, t.tc_id),
++            };
++        }
++        match &self.color {
++            Some(color) => format!(
++                r#"<hp:markpenBegin color="{}"/>"#,
++                crate::serializer::hwpx::utils::xml_escape(color)
++            ),
++            None => "<hp:markpenEnd/>".to_string(),
++        }
++    }
++
+     pub(crate) fn stream_position(&self, para: &Paragraph) -> u32 {
+         self.utf16_pos.unwrap_or_else(|| {
+             para.char_offsets
+@@ -679,6 +758,7 @@ impl Paragraph {
+                 char_idx: self.char_offsets.partition_point(|&offset| offset < pos),
+                 color,
+                 utf16_pos: Some(pos),
++                track: None,
+             })
+             .collect();
+         self.markpen_marks.sort_by_key(|m| m.utf16_pos);
+@@ -694,13 +774,19 @@ impl Paragraph {
+         &self,
+         storage: &S,
+     ) -> Result<Vec<RangeTag>, S::Error> {
+-        if self.markpen_marks.is_empty() {
+-            return storage.collect(self.range_tags.iter().cloned());
++        let public = |r: &&RangeTag| r.tag >> 24 != CHAR_TC_RANGE_KIND;
++        if self.markpen_marks.iter().all(|m| m.track.is_some()) {
++            return storage.collect(self.range_tags.iter().filter(public).cloned());
+         }
+-        let mut ranges: Vec<_> =
+-            storage.collect(self.range_tags.iter().filter(|r| r.tag >> 24 != 2).cloned())?;
++        let mut ranges: Vec<_> = storage.collect(
++            self.range_tags
++                .iter()
++                .filter(public)
++                .filter(|r| r.tag >> 24 != 2)
++                .cloned(),
++        )?;
+         let mut open = storage.vec(0)?;
+-        for mark in &self.markpen_marks {
++        for mark in self.markpen_marks.iter().filter(|m| m.track.is_none()) {
+             let pos = mark.stream_position(self);
+             if let Some(color) = &mark.color {
+                 let rgb = color
+@@ -2285,6 +2371,7 @@ impl Paragraph {
+                 char_idx: m.char_idx - split_pos,
+                 color: m.color.clone(),
+                 utf16_pos: m.utf16_pos.map(|pos| pos.saturating_sub(utf16_split)),
++                track: m.track.clone(),
+             })
+             .collect();
+         self.markpen_marks.retain(|m| m.char_idx < split_pos);
+@@ -2690,6 +2777,7 @@ impl Paragraph {
+                 char_idx: m.char_idx + self_text_len,
+                 color: m.color.clone(),
+                 utf16_pos: m.utf16_pos.map(|pos| pos + utf16_end),
++                track: m.track.clone(),
+             }),
+         )?;
+         for m in &other.title_marks {
+diff --git a/src/model/paragraph/tests.rs b/src/model/paragraph/tests.rs
+index 202148c6..fa1fbac1 100644
+--- a/src/model/paragraph/tests.rs
++++ b/src/model/paragraph/tests.rs
+@@ -1682,6 +1682,19 @@ fn shift_for_inline_control_insert_leaves_earlier_lines_alone() {
+     assert_eq!(para.line_segs[2].text_start, 16);
+ }
+ 
++#[test]
++fn hancom_hwpx_first_paragraph_with_only_section_and_column_heads_is_on_hwp5_axis() {
++    let load = |rel: &str| {
++        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel);
++        crate::parser::parse_document(&std::fs::read(path).unwrap()).unwrap().sections[0].paragraphs[0].clone()
++    };
++    let (hwpx, hwp) = (load("samples/hwpx/para-001.hwpx"), load("samples/para-001.hwp"));
++    assert_eq!(hwpx.hwpx_axis_shift, 0);
++    let starts = |p: &Paragraph| (0..p.line_segs.len()).map(|i| p.line_seg_text_start(i)).collect::<Vec<_>>();
++    assert_eq!(starts(&hwpx)[..3], starts(&hwp)[..3]);
++    assert_eq!(hwpx.line_seg_text_start(1), 66);
++}
++
+ /// [docwork] 한글 2022 참조 D2: 편집 문서에서도 칸을 편집하지 않은 표는 저장 형상을 믿는다.
+ /// 표 뒤 본문 입력은 표를 건드리지 않고, 칸 글자 입력·행 추가는 표를 편집한 것으로 본다.
+ #[test]
+diff --git a/src/model/raw_provenance.rs b/src/model/raw_provenance.rs
+index 7892c22d..ffea453e 100644
+--- a/src/model/raw_provenance.rs
++++ b/src/model/raw_provenance.rs
+@@ -145,6 +145,7 @@ pub fn doc_info_model_digest(doc_info: &DocInfo, doc_props: &DocProperties) -> [
+         bullet_count,
+         memo_shape_count,
+         memo_properties_xml,
++        track_changes_xml,
+         distribute_doc_data_removed: _,
+         raw_stream_dirty: _,
+         hwpx_head_tail,
+@@ -167,6 +168,7 @@ pub fn doc_info_model_digest(doc_info: &DocInfo, doc_props: &DocProperties) -> [
+         bullet_count: u32,
+         memo_shape_count: u32,
+         memo_properties_xml: &'a Option<String>,
++        track_changes_xml: &'a Option<String>,
+         hwpx_head_tail: &'a Option<String>,
+         hwpml_version: &'a Option<String>,
+         props: &'a DocProperties,
+@@ -186,6 +188,7 @@ pub fn doc_info_model_digest(doc_info: &DocInfo, doc_props: &DocProperties) -> [
+         bullet_count: *bullet_count,
+         memo_shape_count: *memo_shape_count,
+         memo_properties_xml,
++        track_changes_xml,
+         hwpx_head_tail,
+         hwpml_version,
+         props: doc_props,
+diff --git a/src/parser/body_text.rs b/src/parser/body_text.rs
+index 0065fa44..df933824 100644
+--- a/src/parser/body_text.rs
++++ b/src/parser/body_text.rs
+@@ -1083,6 +1083,13 @@ fn section_def_ctrl_data_index(child_records: &[Record], ctrl_level: u16) -> Opt
+ /// ctrl_level: SectionDef CTRL_HEADER의 record level
+ /// 구역 정의 추가 바이트(`SectionDef::raw_ctrl_extra`) 안 메모 모양 번호의 자리.
+ pub(crate) const MEMO_SHAPE_ID_AT: usize = 6;
++pub(crate) fn section_direction_code(text_direction: u8) -> u8 {
++    match text_direction {
++        1 => 0x02,
++        2 => 0x04,
++        _ => 0,
++    }
++}
+ 
+ fn parse_section_def(ctrl_data: &[u8], child_records: &[Record], ctrl_level: u16) -> SectionDef {
+     let mut sd = SectionDef::default();
+@@ -1112,6 +1119,11 @@ fn parse_section_def(ctrl_data: &[u8], child_records: &[Record], ctrl_level: u16
+     {
+         sd.memo_shape_id = u16::from_le_bytes([id[0], id[1]]);
+     }
++    sd.text_direction = match sd.raw_ctrl_extra.get(8).map(|b| b & 0x06) {
++        Some(0x02) => 1,
++        Some(0x04) => 2,
++        _ => 0,
++    };
+ 
+     // 숨기기 플래그 (flags에서 추출)
+     // HWP 5.0 spec table 119: bit 0..5 are first-page hide flags.
+@@ -1260,11 +1272,12 @@ fn parse_master_pages_from_raw(raw_records: &[RawRecord], section_flags: u32) ->
+         // Task #347: ext_flags 비트로 확장 여부 판별 (bit 1) — 휴리스틱(같은 apply_to 중복)
+         // 단독으로는 ext_flags=0x03 같은 케이스(첫 등록 + 확장 표시)를 놓침.
+         // 비트 + 휴리스틱 OR 조합으로 보강.
+-        let overlap = master_attr & 0x01 != 0;
+         let is_extension = (ext_flags & 0x02 != 0)
+             || master_pages
+                 .iter()
+                 .any(|m: &MasterPage| m.apply_to == apply_to);
++        let duplicate = master_attr & 0x01 != 0;
++        let overlap = is_extension || ext_flags & 0x01 != 0;
+ 
+         // 이 LIST_HEADER에 속하는 문단 레코드 범위 결정
+         let end = if mp_idx + 1 < list_header_positions.len() {
+@@ -1296,7 +1309,7 @@ fn parse_master_pages_from_raw(raw_records: &[RawRecord], section_flags: u32) ->
+             apply_to,
+             is_extension,
+             overlap,
+-            replace_base: is_extension && !overlap,
++            replace_base: is_extension && !duplicate,
+             ext_flags,
+             page_front: master_attr & 0x02 != 0,
+             text_direction: 0, // HWP5 바이너리 바탕쪽엔 textDirection 개념 없음
+@@ -1421,7 +1434,6 @@ fn parse_page_def(data: &[u8]) -> PageDef {
+ /// 각주/미주 모양 파싱 (HWPTAG_FOOTNOTE_SHAPE)
+ ///
+ /// 스펙 문서는 26바이트로 기술하지만, 실제 레코드는 28바이트.
+-/// note_spacing과 separator_line_type 사이에 미문서화된 2바이트 필드가 있음.
+ fn parse_footnote_shape_record(data: &[u8]) -> FootnoteShape {
+     let mut fs = FootnoteShape::default();
+     let mut r = ByteReader::new(data);
+@@ -1443,8 +1455,6 @@ fn parse_footnote_shape_record(data: &[u8]) -> FootnoteShape {
+     fs.separator_margin_top = 0;
+     fs.separator_margin_bottom = r.read_i16().unwrap_or(0);
+     fs.note_spacing = r.read_i16().unwrap_or(0);
+-
+-    // 미문서화 2바이트 (스펙에는 없지만 실제 데이터에 존재)
+     fs.raw_unknown = r.read_u16().unwrap_or(0);
+ 
+     fs.separator_line_type = r.read_u8().unwrap_or(0);
+diff --git a/src/parser/body_text/tests.rs b/src/parser/body_text/tests.rs
+index 2731ab86..a2b9e0de 100644
+--- a/src/parser/body_text/tests.rs
++++ b/src/parser/body_text/tests.rs
+@@ -60,6 +60,11 @@ fn hancom_single_odd_master_flag_is_not_parsed_as_both() {
+     // 비트 수와 목록 수가 다르면 목록 차례로 정한다.
+     assert_eq!(master_page_apply_to(0x2008_0000, 2, 0), None);
+     assert_eq!(master_page_apply_to(0x0008_0000, 1, 0), None);
++    assert_eq!(master_page_apply_to(0x2008_0000, 1, 0), Some(HeaderFooterApply::Both));
++    assert_eq!(master_page_apply_to(0xc008_0000, 2, 0), Some(HeaderFooterApply::Even));
++    assert_eq!(master_page_apply_to(0xe008_0000, 3, 1), Some(HeaderFooterApply::Even));
++    assert_eq!(master_page_apply_to(0xe008_0000, 3, 2), Some(HeaderFooterApply::Odd));
++    assert_eq!(master_page_apply_to(0x2008_0000, 2, 0), None, "비트 수와 목록 수가 다르면 종전 순서");
+ }
+ 
+ #[test]
+@@ -1575,3 +1580,18 @@ fn shallow_table_nesting_is_preserved() {
+         "정상 깊이(5겹) 표 중첩이 보존되지 않았다 — 가드 과잉 차단"
+     );
+ }
++
++#[test]
++fn footnote_shape_reads_hancom_i32_length_layout() {
++    let bytes = hex_bytes("000000000000000029000100f82fe000520337020000010100000000");
++    let fs = parse_footnote_shape_record(&bytes);
++    assert_eq!(fs.separator_length, 14692344);
++    assert_eq!(fs.separator_above_margin_hu(), 850);
++    assert_eq!(fs.separator_below_margin_hu(), 567);
++    assert_eq!(fs.between_notes_margin_hu(), 0);
++    assert_eq!((fs.separator_line_type, fs.separator_line_width), (1, 1));
++}
++
++fn hex_bytes(s: &str) -> Vec<u8> {
++    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
++}
+diff --git a/src/parser/hwpx/header.rs b/src/parser/hwpx/header.rs
+index 5a6fc19a..d4273758 100644
+--- a/src/parser/hwpx/header.rs
++++ b/src/parser/hwpx/header.rs
+@@ -255,10 +255,29 @@ pub(super) fn parse_hwpx_header_with_plain_margin_units(
+     // 설정이라 헤더 재생성 시 splice 로 무손실 복원한다.
+     doc_info.hwpx_head_tail = extract_head_tail(xml);
+     doc_info.memo_properties_xml = extract_memo_properties(xml);
++    doc_info.track_changes_xml = extract_track_changes(xml);
+ 
+     Ok((doc_info, doc_props))
+ }
+ 
++fn extract_track_changes(xml: &str) -> Option<String> {
++    let block = |name: &str| -> Option<&str> {
++        let open = format!("<hh:{name}");
++        let start = xml.match_indices(&open).map(|(i, _)| i).find(|&i| {
++            matches!(xml.as_bytes().get(i + open.len()), Some(b' ' | b'>' | b'/'))
++        })?;
++        let tail = &xml[start..];
++        let first_close = tail.find('>')?;
++        if tail.as_bytes()[first_close - 1] == b'/' {
++            return Some(&tail[..=first_close]);
++        }
++        let close = format!("</hh:{name}>");
++        Some(&tail[..tail.find(&close)? + close.len()])
++    };
++    let out: String = ["trackChanges", "trackChangeAuthors"].iter().filter_map(|n| block(n)).collect();
++    (!out.is_empty()).then_some(out)
++}
++
+ /// HWPX 헤더 원문에서 `<hh:memoProperties>...</hh:memoProperties>`
+ /// (또는 자기닫힘 `<hh:memoProperties .../>`) 블록을 그대로 추출한다.
+ /// `parse_memo_shape`가 만드는 HWPTAG_MEMO_SHAPE 바이너리는 hwpx→hwp5
+diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
+index f18ce832..233e92f1 100644
+--- a/src/parser/hwpx/section.rs
++++ b/src/parser/hwpx/section.rs
+@@ -433,7 +433,7 @@ fn parse_section_def_start(e: &quick_xml::events::BytesStart, sec_def: &mut Sect
+         match attr.key.as_ref().as_bytes() {
+             b"textDirection" => {
+                 let val = attr_str(&attr);
+-                sec_def.text_direction = if val == "VERTICAL" { 1 } else { 0 };
++                sec_def.text_direction = match val.as_str() { "VERTICAL" => 1, "VERTICALALL" => 2, _ => 0 };
+             }
+             b"tabStop" => {
+                 sec_def.default_tab_spacing = parse_u32(&attr);
+@@ -724,6 +724,7 @@ fn parse_paragraph_body(
+     let mut nb_space_parts: Vec<(usize, usize)> = Vec::new();
+     let mut current_char_shape_id: u32 = 0;
+     let mut char_shape_changes: Vec<(u32, u32)> = Vec::new(); // (utf16_pos, char_shape_id)
++    let mut run_tc_starts: Vec<(u32, u32)> = Vec::new(); // [docwork] (utf16_pos, charTcId)
+                                                               // 템플릿 첫 run 의 secPr/colPr 뒤에는 같은 charPrIDRef 의 텍스트 run 이 한 번 더
+                                                               // 올 수 있다. 이 경우만 HWP PARA_CHAR_SHAPE 의 단일 시작 entry 로 정규화한다.
+                                                               // 일반 동일-ID run 경계는 위치 자체가 IR이 보존할 정보이므로 제거하면 안 된다 (#3739).
+@@ -779,6 +780,9 @@ fn parse_paragraph_body(
+                         }
+                         // 현재 UTF-16 위치에서 글자모양 변경 기록
+                         let utf16_pos = calc_utf16_len_from_parts(&text_parts);
++                        if let Some(tc) = ce.attributes().flatten().find(|a| a.key.as_ref().as_bytes() == b"charTcId") {
++                            run_tc_starts.push((utf16_pos, parse_u32(&tc)));
++                        }
+                         let template_sec_pr_handoff = preceding_run_had_sec_pr
+                             && preceding_run_char_shape_id == Some(current_char_shape_id);
+                         if !template_sec_pr_handoff {
+@@ -999,6 +1003,9 @@ fn parse_paragraph_body(
+                         let utf16_pos = calc_utf16_len_from_parts(&text_parts);
+                         char_shape_changes.push((utf16_pos, current_char_shape_id));
+                     }
++                    b"insertBegin" | b"insertEnd" | b"deleteBegin" | b"deleteEnd" => {
++                        text_parts.extend(track_mark_part(local, ce));
++                    }
+                     b"lineBreak" | b"softHyphen" => {
+                         text_parts.push("\n".to_string());
+                     }
+@@ -1143,7 +1150,18 @@ fn parse_paragraph_body(
+                         color: (p != MARKPEN_END_PART)
+                             .then(|| p[MARKPEN_BEGIN_PART_PREFIX.len()..].to_string()),
+                         utf16_pos: Some(utf16_pos),
++                        track: None,
++                    });
++            }
++            p if p.starts_with(TRACK_PART_PREFIX) => {
++                if let Some(track) = parse_track_mark_part(p) {
++                    para.markpen_marks.push(crate::model::paragraph::MarkpenMark {
++                        char_idx: visual_text.chars().count(),
++                        color: None,
++                        utf16_pos: Some(utf16_pos),
++                        track: Some(track),
+                     });
++                }
+             }
+             "\u{0012}" => {
+                 // [Task #1050] AUTO_NUMBER (0x12) — HWP PARA_TEXT 정합:
+@@ -1201,6 +1219,20 @@ fn parse_paragraph_body(
+             char_shape_id: id,
+         })
+         .collect();
++    for (start, tc) in run_tc_starts {
++        let start = if axis_5251 { hwpx_map_std_pos_to_5251_axis(&text_parts, start) } else { start };
++        let end = para
++            .char_shapes
++            .iter()
++            .map(|c| c.start_pos)
++            .find(|&p| p > start)
++            .unwrap_or(para.char_count.saturating_sub(1));
++        para.range_tags.push(crate::model::paragraph::RangeTag {
++            start,
++            end,
++            tag: crate::model::paragraph::char_tc_range_tag(tc),
++        });
++    }
+ 
+     // [Task #1058 후속] column_type/raw_break_type — HWP 정합 (스펙 표 59):
+     //   bit 0 (0x01) = 구역 나누기, bit 1 (0x02) = 다단 나누기,
+@@ -2166,6 +2198,50 @@ fn parse_lineseg_element(e: &quick_xml::events::BytesStart) -> LineSeg {
+ const MARKPEN_BEGIN_PART_PREFIX: &str = "\u{0007}B";
+ /// [#6956] 형광펜 닫는 표지 sentinel.
+ const MARKPEN_END_PART: &str = "\u{0007}E";
++const TRACK_PART_PREFIX: &str = "\u{0007}T";
++
++fn track_mark_part(local: &[u8], e: &quick_xml::events::BytesStart) -> Option<String> {
++    let kind = match local {
++        b"insertBegin" => 'I',
++        b"insertEnd" => 'i',
++        b"deleteBegin" => 'D',
++        b"deleteEnd" => 'd',
++        _ => return None,
++    };
++    let attr = |name: &[u8]| -> String {
++        e.attributes()
++            .flatten()
++            .find(|a| a.key.as_ref().as_bytes() == name)
++            .map(|a| attr_str(&a))
++            .unwrap_or_default()
++    };
++    Some(format!("{TRACK_PART_PREFIX}{kind}|{}|{}|{}", attr(b"Id"), attr(b"TcId"), attr(b"paraend")))
++}
++
++fn parse_track_mark_part(part: &str) -> Option<crate::model::paragraph::TrackMark> {
++    use crate::model::paragraph::{TrackMark, TrackMarkKind};
++    let body = part.strip_prefix(TRACK_PART_PREFIX)?;
++    let mut fields = body.split('|');
++    let kind = match fields.next()? {
++        "I" => TrackMarkKind::InsertBegin,
++        "i" => TrackMarkKind::InsertEnd,
++        "D" => TrackMarkKind::DeleteBegin,
++        "d" => TrackMarkKind::DeleteEnd,
++        _ => return None,
++    };
++    let id = fields.next()?.parse().unwrap_or(0);
++    let tc_id = fields.next()?.parse().unwrap_or(0);
++    let para_end = matches!(fields.next(), Some("1" | "true"));
++    Some(TrackMark { kind, id, tc_id, para_end })
++}
++
++fn cell_text_direction(value: &str) -> u8 {
++    match value {
++        "VERTICAL" => 1,
++        "VERTICALALL" => 2,
++        _ => 0,
++    }
++}
+ 
+ const TITLE_MARK_PART_IGNORE: &str = "\u{0008}1";
+ /// `text_parts` 안의 제목 차례 표시 센티널 — `ignore="0"` 쪽.
+@@ -2181,7 +2257,7 @@ fn read_text_content(reader: &mut Reader<&[u8]>) -> Result<String, HwpxError> {
+         .parts
+         .into_iter()
+         .filter(|p| p != TITLE_MARK_PART_IGNORE && p != TITLE_MARK_PART_KEEP)
+-        .filter(|p| !p.starts_with(MARKPEN_BEGIN_PART_PREFIX) && p.as_str() != MARKPEN_END_PART)
++        .filter(|p| !p.starts_with('\u{0007}'))
+         .collect())
+ }
+ 
+@@ -2328,6 +2404,12 @@ fn read_text_content_with_tabs(reader: &mut Reader<&[u8]>) -> Result<ParsedTextC
+                             parts.push(format!("{MARKPEN_BEGIN_PART_PREFIX}{color}"));
+                         }
+                     }
++                    b"insertBegin" | b"insertEnd" | b"deleteBegin" | b"deleteEnd" => {
++                        if !text.is_empty() {
++                            parts.push(std::mem::take(&mut text));
++                        }
++                        parts.extend(track_mark_part(local, ce));
++                    }
+                     // 소프트 하이픈 — 줄바꿈 자리에서만 보인다. 리터럴 '-' 와 구별해야
+                     // 저장 왕복에서 단어가 갈라지지 않는다.
+                     // [#7993] 한/글은 이 요소를 `hp:hypen` 으로 적는다(스키마 문서의 `hyphen`
+@@ -7089,6 +7171,7 @@ fn calc_utf16_len_from_parts(parts: &[String]) -> u32 {
+             TITLE_MARK_PART_IGNORE | TITLE_MARK_PART_KEEP => 8,
+             // [#6956] 형광펜 표지는 글자 축을 소비하지 않는다.
+             p if p.starts_with(MARKPEN_BEGIN_PART_PREFIX) || p == MARKPEN_END_PART => 0,
++            p if p.starts_with(TRACK_PART_PREFIX) => 0,
+             PAGE_FOOTER_SLOT_PART => 8,
+             _ => s.chars().map(hwpx_char_utf16_width).sum(),
+         })
+diff --git a/src/parser/pdf/allocation.rs b/src/parser/pdf/allocation.rs
+index 7ff5d4bc..028d5254 100644
+--- a/src/parser/pdf/allocation.rs
++++ b/src/parser/pdf/allocation.rs
+@@ -320,6 +320,7 @@ impl Allocation<'_> {
+             bullet_count: _,
+             memo_shape_count: _,
+             memo_properties_xml,
++            track_changes_xml,
+             distribute_doc_data_removed: _,
+             raw_stream_dirty: _,
+             hwpx_head_tail,
+@@ -339,6 +340,7 @@ impl Allocation<'_> {
+             extra_records,
+             raw_stream,
+             memo_properties_xml,
++            track_changes_xml,
+             hwpx_head_tail,
+             hwpml_version,
+         );
+diff --git a/src/renderer/typeset/notes/endnotes/prepare.rs b/src/renderer/typeset/notes/endnotes/prepare.rs
+index 7b4d2c49..8514fc5f 100644
+--- a/src/renderer/typeset/notes/endnotes/prepare.rs
++++ b/src/renderer/typeset/notes/endnotes/prepare.rs
+@@ -57,6 +57,11 @@ impl TypesetEngine {
+             }
+         }
+         if !emitted_endnote_separator {
++            if st.current_footnote_height > 0.0
++                && endnote_shape.is_some_and(|shape| !shape.print_inline_after_text)
++            {
++                st.force_new_page();
++            }
+             if let (Some(shape), Some(profile)) = (endnote_shape, endnote_flow_profile) {
+                 let sep_height = profile.separator_height_px(self.dpi);
+                 // 새 쪽 첫 미주는 본문과 나눌 경계가 없다. 같은 쪽 본문 뒤에만
+diff --git a/src/serializer/cfb_writer.rs b/src/serializer/cfb_writer.rs
+index 14377784..da3ce1c9 100644
+--- a/src/serializer/cfb_writer.rs
++++ b/src/serializer/cfb_writer.rs
+@@ -337,6 +337,9 @@ where
+ 
+     // 6. CFB 컨테이너 조립
+     let mut content_loss = ContentLossReport::new(SerializedFormat::Hwp);
++    if doc.doc_info.track_changes_xml.is_some() {
++        content_loss.record(super::content_loss::ContentLoss::track_changes_dropped());
++    }
+     let mut extra_streams = storage
+         .clone_record(&doc.extra_streams)
+         .map_err(storage_error)?;
+@@ -661,6 +664,13 @@ where
+         .map_err(storage_error)?;
+ 
+     // 2. /DocInfo (조건부 압축)
++    let with_block;
++    let doc_info_bytes = if password.is_some() {
++        with_block = with_password_block(doc_info_bytes);
++        with_block.as_slice()
++    } else {
++        doc_info_bytes
++    };
+     let doc_info_data = if compressed {
+         compress_stream_with_storage(doc_info_bytes, storage)?
+     } else {
+@@ -851,8 +861,7 @@ where
+             .map_err(storage_error)?;
+     }
+ 
+-    // 5. 미리보기 데이터 (PrvImage, PrvText)
+-    if let Some(ref prv) = preview {
++    if let Some(prv) = preview.as_ref().filter(|_| password.is_none()) {
+         if let Some(ref image) = prv.image {
+             storage
+                 .push(
+@@ -910,6 +919,32 @@ where
+         .map_err(SerializeError::CfbError)
+ }
+ 
++fn with_password_block(doc_info: &[u8]) -> Vec<u8> {
++    let Some(header) = doc_info.get(..4).map(|h| u32::from_le_bytes(h.try_into().unwrap())) else {
++        return doc_info.to_vec();
++    };
++    let (tag, size) = (header & 0x3ff, (header >> 20) as usize);
++    if tag != tags::HWPTAG_DOCUMENT_PROPERTIES as u32 || size >= 0xfff - 256 || doc_info.len() < 4 + size {
++        return doc_info.to_vec();
++    }
++    let mut seed = doc_info.len() as u32 ^ 0x6363_6363;
++    let mut rand = || {
++        seed = seed.wrapping_mul(214013).wrapping_add(2531011);
++        (seed >> 16) & 0x7fff
++    };
++    let mut block = Vec::with_capacity(256);
++    while block.len() < 256 {
++        let value = rand() as u8;
++        let run = (rand() & 0x0f) as usize + 1;
++        block.extend(std::iter::repeat(value).take(run.min(256 - block.len())));
++    }
++    let mut out = Vec::with_capacity(doc_info.len() + 256);
++    out.extend_from_slice(&((header & 0x000f_ffff) | (((size + 256) as u32) << 20)).to_le_bytes());
++    out.extend_from_slice(&block);
++    out.extend_from_slice(&doc_info[4..]);
++    out
++}
++
+ fn encrypt_if_password(data: Vec<u8>, password: Option<&[u8]>) -> Vec<u8> {
+     match password {
+         Some(value) => encrypt_hwp5_stream(&data, value),
+diff --git a/src/serializer/cfb_writer/tests.rs b/src/serializer/cfb_writer/tests.rs
+index 9f77f952..f82c4d7e 100644
+--- a/src/serializer/cfb_writer/tests.rs
++++ b/src/serializer/cfb_writer/tests.rs
+@@ -1831,3 +1831,29 @@ fn test_compressed_ole_storage_payload_is_deflated() {
+     );
+     assert_eq!(&payload[4..], &ole_cfb[..]);
+ }
++
++#[test]
++fn password_hwp_document_properties_block() {
++    let props = serialize_document_properties_for_test();
++    let mut doc_info = (u32::from(tags::HWPTAG_DOCUMENT_PROPERTIES) | ((props.len() as u32) << 20)).to_le_bytes().to_vec();
++    doc_info.extend_from_slice(&props);
++    doc_info.extend_from_slice(&[0xAA, 0xBB]);
++    let out = with_password_block(&doc_info);
++    let header = u32::from_le_bytes(out[..4].try_into().unwrap());
++    assert_eq!((header & 0x3ff, header >> 20), (u32::from(tags::HWPTAG_DOCUMENT_PROPERTIES), 282));
++    assert_eq!(&out[4 + 256..], &doc_info[4..]);
++    let mut core = crate::document_core::DocumentCore::new_empty();
++    core.create_blank_document_native().unwrap();
++    core.insert_text_native(0, 0, 0, "FX-B3").unwrap();
++    let bytes = serialize_hwp_with_password(&core.document, b"fxpassA1").unwrap();
++    let back = crate::parser::parse_hwp_with_password(&bytes, b"fxpassA1").unwrap();
++    assert_eq!(back.doc_properties.section_count, 1);
++    assert_eq!(back.sections[0].paragraphs[0].text, "FX-B3");
++    assert!(crate::parser::parse_hwp_with_password(&bytes, b"fxpassB2").is_err());
++}
++
++fn serialize_document_properties_for_test() -> Vec<u8> {
++    let mut v = vec![1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0];
++    v.extend_from_slice(&[0; 12]);
++    v
++}
+diff --git a/src/serializer/content_loss.rs b/src/serializer/content_loss.rs
+index e37e3a09..4a60caa1 100644
+--- a/src/serializer/content_loss.rs
++++ b/src/serializer/content_loss.rs
+@@ -46,6 +46,7 @@ pub enum ContentLossSubject {
+     BinaryData,
+     Control,
+     FieldParameters,
++    TrackChanges,
+ }
+ 
+ /// 손실이 필요해진 원인.
+@@ -109,6 +110,18 @@ impl ContentLoss {
+     }
+ }
+ 
++impl ContentLoss {
++    pub fn track_changes_dropped() -> Self {
++        Self {
++            code: ContentLossCode::MetadataReduced,
++            subject: ContentLossSubject::TrackChanges,
++            path: "변경 추적 기록".into(),
++            reason: ContentLossReason::UnsupportedByOutputFormat,
++            resource_id: None,
++        }
++    }
++}
++
+ impl fmt::Display for ContentLoss {
+     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+         match self.code {
+diff --git a/src/serializer/control.rs b/src/serializer/control.rs
+index d5f21335..3f9905fc 100644
+--- a/src/serializer/control.rs
++++ b/src/serializer/control.rs
+@@ -563,11 +563,7 @@ fn try_serialize_section_def<S: crate::storage::Storage>(
+ 
+     // HWPX 출처 바탕쪽은 raw child record가 없으므로 MasterPage 모델에서 HWP5 LIST_HEADER
+     // + 문단 목록을 materialize한다. HWP 출처는 raw 바탕쪽 LIST_HEADER가 있으면 중복 출력하지 않는다.
+-    let has_raw_master_page_records = sd
+-        .extra_child_records
+-        .iter()
+-        .any(|raw| raw.tag_id == tags::HWPTAG_LIST_HEADER && raw.level == level + 1);
+-    if !has_raw_master_page_records {
++    if !has_raw_master_page_records(sd) {
+         // [docwork] 한글 2022 HWP 바탕쪽 순서(양쪽→짝수→홀수, 2026-10-24 참조 파일 B1).
+         for master_page in crate::model::master_edit::hwp_master_order(sd) {
+             try_serialize_master_page(master_page, level + 1, records, storage)?;
+@@ -585,6 +581,15 @@ fn master_page_kind_flag(apply_to: HeaderFooterApply) -> u32 {
+     }
+ }
+ 
++fn has_raw_master_page_records(sd: &SectionDef) -> bool {
++    let Some(top) = sd.extra_child_records.iter().map(|raw| raw.level).min() else {
++        return false;
++    };
++    sd.extra_child_records
++        .iter()
++        .any(|raw| raw.tag_id == tags::HWPTAG_LIST_HEADER && raw.level == top)
++}
++
+ fn write_section_def<W: std::io::Write>(
+     sd: &SectionDef,
+     w: &mut ByteWriter<W>,
+@@ -597,11 +602,9 @@ fn write_section_def<W: std::io::Write>(
+     // 모델이 저장하는 기본 바탕쪽은 한컴처럼 bit 29·30·31에 양 쪽·짝수 쪽·홀수 쪽이 있는지 적는다.
+     // 한컴 12.30은 이 비트가 목록과 맞지 않는 HWP를 손상된 파일로 거절한다. 원본 레코드를 다시 쓰는
+     // 바탕쪽은 원본의 비트를 그대로 둔다.
+-    if !sd
+-        .extra_child_records
+-        .iter()
+-        .any(|raw| raw.tag_id == tags::HWPTAG_LIST_HEADER)
+-    {
++    let raw_master_pages = has_raw_master_page_records(sd);
++    let (_, ext_count) = crate::model::master_edit::hwp_master_flags(sd);
++    if !raw_master_pages {
+         flags = (flags & !MASTER_PAGE_KIND_FLAGS)
+             | sd.master_pages
+                 .iter()
+@@ -639,6 +642,12 @@ fn write_section_def<W: std::io::Write>(
+         }
+         extra[at..at + 2].copy_from_slice(&sd.memo_shape_id.to_le_bytes());
+     }
++    if !raw_master_pages && extra.len() >= 4 {
++        extra[2..4].copy_from_slice(&ext_count.to_le_bytes());
++    }
++    if let Some(b) = extra.get_mut(8) {
++        *b = (*b & !0x06) | crate::parser::body_text::section_direction_code(sd.text_direction);
++    }
+     w.write_bytes(&extra)?;
+     // 대표Language 다음 UINT16(구역 끝 바탕쪽 목록 수)은 구역을 다 쓴 뒤 실제로 쓴 목록 수로 채운다
+     // (serializer::body_text::set_tail_master_count).
+diff --git a/src/serializer/doc_info.rs b/src/serializer/doc_info.rs
+index fd35d9af..7355818a 100644
+--- a/src/serializer/doc_info.rs
++++ b/src/serializer/doc_info.rs
+@@ -770,7 +770,7 @@ fn serialize_fill<W: std::io::Write>(
+             if let Some(ref solid) = fill.solid {
+                 w.write_color_ref(solid.background_color)?;
+                 w.write_color_ref(solid.pattern_color)?;
+-                w.write_i32(solid.pattern_type)?;
++                w.write_i32(crate::model::style::pattern_to_hwp(solid.pattern_type))?;
+             }
+             // 추가 채우기 속성: size(u32) = 0, 이어서 미확인 바이트로 alpha(u8).
+             // hwplib 및 parse_fill(additional_size 만큼 skip 후 종류별 1바이트를
+diff --git a/src/serializer/hwpx/header.rs b/src/serializer/hwpx/header.rs
+index 10368715..93e77499 100644
+--- a/src/serializer/hwpx/header.rs
++++ b/src/serializer/hwpx/header.rs
+@@ -131,6 +131,11 @@ where
+             .write_all(memo_properties.as_bytes())
+             .map_err(|e| SerializeError::XmlError(format!("memoProperties splice: {e}")))?;
+     }
++    if let Some(track) = &doc.doc_info.track_changes_xml {
++        w.get_mut()
++            .write_all(track.as_bytes())
++            .map_err(|e| SerializeError::XmlError(format!("trackChanges splice: {e}")))?;
++    }
+     end_tag(&mut w, "hh:refList", storage)?;
+ 
+     // 문서 설정 tail: 원본 HWPX 가 있으면 그대로 splice(compatibleDocument/
+diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
+index e50528ba..086ee06d 100644
+--- a/src/serializer/hwpx/section.rs
++++ b/src/serializer/hwpx/section.rs
+@@ -208,16 +208,22 @@ where
+     // (parser/hwpx/section.rs) 직렬화기는 이 필드를 재출력하지 않아, 세로쓰기 구역이
+     // .hwpx 저장 시 HORIZONTAL 로 유실됐다. text_direction==1 일 때만 치환한다
+     // (기본 0 문서는 템플릿 HORIZONTAL 유지). 템플릿엔 secPr 에만 등장하므로 replacen(1) 안전.
+-    let out = if sd.text_direction == 1 {
+-        xml_replacen(
++    let out = match sd.text_direction {
++        1 => xml_replacen(
+             out,
+             r#"textDirection="HORIZONTAL""#,
+             r#"textDirection="VERTICAL""#,
+             1,
+             storage,
+-        )?
+-    } else {
+-        out
++        )?,
++        2 => xml_replacen(
++            out,
++            r#"textDirection="HORIZONTAL""#,
++            r#"textDirection="VERTICALALL""#,
++            1,
++            storage,
++        )?,
++        _ => out,
+     };
+     let out = xml_replacen(
+         out,
+@@ -1366,23 +1372,9 @@ impl InlineCursor<'_> {
+                 break;
+             }
+             flush_buf_with_storage(t_xml, buf, storage)?;
+-            match &m.color {
+-                Some(color) => storage
+-                    .push_str(
+-                        t_xml,
+-                        &xml_value(
+-                            storage,
+-                            format_args!(
+-                                r#"<hp:markpenBegin color="{}"/>"#,
+-                                xml_escape_with_storage(color, storage)?
+-                            ),
+-                        )?,
+-                    )
+-                    .map_err(xml_error)?,
+-                None => storage
+-                    .push_str(t_xml, "<hp:markpenEnd/>")
+-                    .map_err(xml_error)?,
+-            }
++            storage
++                .push_str(t_xml, &m.hwpx_element())
++                .map_err(xml_error)?;
+             self.markpen_idx += 1;
+         }
+         while let Some(m) = self.title_marks.get(self.mark_idx) {
+@@ -1444,23 +1436,9 @@ impl InlineCursor<'_> {
+                 break;
+             }
+             flush_buf_with_storage(t_xml, buf, storage)?;
+-            match &m.color {
+-                Some(color) => storage
+-                    .push_str(
+-                        t_xml,
+-                        &xml_value(
+-                            storage,
+-                            format_args!(
+-                                r#"<hp:markpenBegin color="{}"/>"#,
+-                                xml_escape_with_storage(color, storage)?
+-                            ),
+-                        )?,
+-                    )
+-                    .map_err(xml_error)?,
+-                None => storage
+-                    .push_str(t_xml, "<hp:markpenEnd/>")
+-                    .map_err(xml_error)?,
+-            }
++            storage
++                .push_str(t_xml, &m.hwpx_element())
++                .map_err(xml_error)?;
+             self.markpen_idx += 1;
+         }
+ 
+@@ -1678,6 +1656,7 @@ struct RunSplitter {
+     /// 지금까지 복원한 안내문 잔재의 UTF-16 길이(#3545). `segs` 는 IR 축이고 잔재는 IR 에
+     /// 없는 방출 전용 글이라, 잔재 뒤 직렬화 위치는 IR 위치보다 이만큼 크다(#8998).
+     residue_shift: u32,
++    tc_starts: Vec<(u32, u32)>,
+ }
+ 
+ impl RunSplitter {
+@@ -1708,12 +1687,21 @@ impl RunSplitter {
+         if segs.is_empty() {
+             storage.push(&mut segs, (0, 0)).map_err(xml_error)?; // 규칙 3
+         }
++        let tc_starts = storage
++            .collect(
++                para.range_tags
++                    .iter()
++                    .filter(|r| r.tag >> 24 == crate::model::paragraph::CHAR_TC_RANGE_KIND)
++                    .map(|r| (r.start, r.tag & 0x00FF_FFFF)),
++            )
++            .map_err(xml_error)?;
+         Ok(Self {
+             segs,
+             next: 1,
+             runs: String::new(),
+             content: String::new(),
+             residue_shift: 0,
++            tc_starts,
+         })
+     }
+ 
+@@ -1786,14 +1774,16 @@ impl RunSplitter {
+     where
+         S::Error: std::fmt::Display,
+     {
++        let (start, shape) = self.segs[self.next - 1];
++        let run = match self.tc_starts.iter().find(|(pos, _)| *pos == start) {
++            Some((_, tc)) => xml_value(
++                storage,
++                format_args!(r#"<hp:run charPrIDRef="{shape}" charTcId="{tc}">"#),
++            )?,
++            None => xml_value(storage, format_args!(r#"<hp:run charPrIDRef="{shape}">"#))?,
++        };
+         storage
+-            .push_str(
+-                &mut self.runs,
+-                &xml_value(
+-                    storage,
+-                    format_args!(r#"<hp:run charPrIDRef="{}">"#, self.segs[self.next - 1].1),
+-                )?,
+-            )
++            .push_str(&mut self.runs, &run)
+             .map_err(xml_error)?;
+         if self.content.is_empty() {
+             // 규칙 5 — 빈 run 도 <hp:t></hp:t> 로 방출해 재파싱 시 entry 보존
+@@ -2219,23 +2209,9 @@ impl PositionedMarkpens<'_> {
+             storage
+                 .push_str(&mut splitter.content, "<hp:t>")
+                 .map_err(xml_error)?;
+-            match &mark.color {
+-                Some(color) => storage
+-                    .push_str(
+-                        &mut splitter.content,
+-                        &xml_value(
+-                            storage,
+-                            format_args!(
+-                                r#"<hp:markpenBegin color="{}"/>"#,
+-                                xml_escape_with_storage(color, storage)?
+-                            ),
+-                        )?,
+-                    )
+-                    .map_err(xml_error)?,
+-                None => storage
+-                    .push_str(&mut splitter.content, "<hp:markpenEnd/>")
+-                    .map_err(xml_error)?,
+-            }
++            storage
++                .push_str(&mut splitter.content, &mark.hwpx_element())
++                .map_err(xml_error)?;
+             storage
+                 .push_str(&mut splitter.content, "</hp:t>")
+                 .map_err(xml_error)?;
+diff --git a/src/serializer/hwpx/table.rs b/src/serializer/hwpx/table.rs
+index 55cad145..e2c56678 100644
+--- a/src/serializer/hwpx/table.rs
++++ b/src/serializer/hwpx/table.rs
+@@ -947,6 +947,20 @@ mod tests {
+             table2.cells[0].text_direction, 1,
+             "세로쓰기 셀 방향(textDirection)이 HWPX 왕복에서 보존돼야 함"
+         );
++        for section in &mut doc.sections {
++            for para in &mut section.paragraphs {
++                for control in &mut para.controls {
++                    if let Control::Table(table) = control {
++                        table.cells[0].text_direction = 2;
++                    }
++                }
++            }
++        }
++        let bytes = crate::serializer::hwpx::serialize_hwpx(&doc).expect("직렬화");
++        let doc3 = crate::parser::hwpx::parse_hwpx(&bytes).expect("재파싱");
++        let upright = doc3.sections.iter().flat_map(|s| &s.paragraphs).flat_map(|p| &p.controls)
++            .find_map(|c| match c { Control::Table(t) => Some(t.cells[0].text_direction), _ => None });
++        assert_eq!(upright, Some(2));
+     }
+ 
+     fn serialize(table: &Table) -> String {
+diff --git a/tests/cases/cell_boundary_object_cut.rs b/tests/cases/cell_boundary_object_cut.rs
+index 1bbfed35..2a85e6cd 100644
+--- a/tests/cases/cell_boundary_object_cut.rs
++++ b/tests/cases/cell_boundary_object_cut.rs
+@@ -283,11 +283,13 @@ fn reject_boundary_metadata(
+                 char_idx: 0,
+                 color: Some("#00ff00".into()),
+                 utf16_pos: Some(0),
++                track: None,
+             },
+             MarkpenMark {
+                 char_idx: 3,
+                 color: None,
+                 utf16_pos: Some(end),
++                track: None,
+             },
+         ];
+     }
+diff --git a/tests/cases/form_inline_editing.rs b/tests/cases/form_inline_editing.rs
+index 703465d4..028c9a60 100644
+--- a/tests/cases/form_inline_editing.rs
++++ b/tests/cases/form_inline_editing.rs
+@@ -548,11 +548,13 @@ fn cross_paragraph_form_metadata_and_mixed_object_guards_run_before_mutation() {
+                         char_idx: 0,
+                         color: Some("#FFFF00".into()),
+                         utf16_pos: Some(0),
++                        track: None,
+                     },
+                     MarkpenMark {
+                         char_idx: 2,
+                         color: None,
+                         utf16_pos: Some(27),
++                        track: None,
+                     },
+                 ]
+             }
+diff --git a/tests/cases/inline_control_move.rs b/tests/cases/inline_control_move.rs
+index 82e71e89..e5a8fb81 100644
+--- a/tests/cases/inline_control_move.rs
++++ b/tests/cases/inline_control_move.rs
+@@ -622,16 +622,19 @@ fn markpen_object_ranges_move_between_paragraphs_and_preserve_unpaired_metadata(
+             char_idx: 1,
+             color: Some("#FF0000".into()),
+             utf16_pos: Some(1),
++            track: None,
+         },
+         MarkpenMark {
+             char_idx: 1,
+             color: None,
+             utf16_pos: Some(9),
++            track: None,
+         },
+         MarkpenMark {
+             char_idx: 2,
+             color: Some("unknown".into()),
+             utf16_pos: Some(10),
++            track: None,
+         },
+     ];
+     p.range_tags.push(RangeTag {
+@@ -728,21 +731,25 @@ fn nested_markpen_colors_keep_outer_inner_order_when_moved() {
+             char_idx: 1,
+             color: Some("#FF0000".into()),
+             utf16_pos: Some(1),
++            track: None,
+         },
+         MarkpenMark {
+             char_idx: 1,
+             color: Some("#0000FF".into()),
+             utf16_pos: Some(2),
++            track: None,
+         },
+         MarkpenMark {
+             char_idx: 1,
+             color: None,
+             utf16_pos: Some(8),
++            track: None,
+         },
+         MarkpenMark {
+             char_idx: 1,
+             color: None,
+             utf16_pos: Some(9),
++            track: None,
+         },
+     ];
+     let mut core = core(vec![p, paragraph("XY", vec![])]);
+diff --git a/tests/cases/styled_text_clipboard_field_affinity.rs b/tests/cases/styled_text_clipboard_field_affinity.rs
+index 208b400e..1a29385a 100644
+--- a/tests/cases/styled_text_clipboard_field_affinity.rs
++++ b/tests/cases/styled_text_clipboard_field_affinity.rs
+@@ -630,6 +630,7 @@ fn styled_text_query_rejects_annotations_and_real_tab_extensions() {
+                 char_idx: 1,
+                 color: Some("#ffff00".into()),
+                 utf16_pos: None,
++                track: None,
+             }),
+             3 => p.orphan_field_ends.push(OrphanFieldEnd {
+                 char_idx: 1,

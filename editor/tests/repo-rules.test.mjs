@@ -1,0 +1,60 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const read = (path) => readFileSync(join(root, path), 'utf8');
+
+function electronCheckLists(cli, ci) {
+  const fromCli = [...cli.matchAll(/for\(const file of \[([^\]]*)\]\)run\(/g)].map((m) => [...m[1].matchAll(/'([\w-]+)\.cjs'/g)].map((f) => f[1]));
+  const fromCi = [...ci.matchAll(/for f in ([\w -]+); do [^\n]*electron "(?:scripts|Checks)\/\$f\.cjs"/g)].map((m) => m[1].trim().split(/\s+/));
+  return { fromCli, fromCi };
+}
+
+test('verify-local과 CI macos 작업은 같은 Electron 점검을 같은 순서로 돌린다', () => {
+  const { fromCli, fromCi } = electronCheckLists(read('editor/cli.mjs'), read('.github/workflows/ci.yml'));
+  assert.equal(fromCli.length, 2, 'editor/cli.mjs verify-local에서 macOS·iPad Electron 점검 목록 두 줄을 찾지 못함');
+  assert.deepEqual(fromCi, fromCli, '앱 화면 점검을 더하거나 빼면 editor/cli.mjs verify-local 목록과 .github/workflows/ci.yml macos 작업 목록을 함께 고친다');
+});
+
+function hardcodedHomePaths(files) {
+  return files.filter(({ text }) => /\/Users\/[a-z]|\/home\/[a-z]|[A-Z]:\\\\?Users\\/i.test(text)).map(({ path }) => path);
+}
+
+test('추적하는 코드에 설치 위치(사용자 홈 절대 경로)를 적지 않는다', () => {
+  const paths = execFileSync('git', ['ls-files', '*.mjs', '*.cjs', '*.js', '*.ts', '*.py', '*.ps1', '*.sh', '*.swift', ':!editor/patches'], { cwd: root })
+    .toString().split('\n').filter(Boolean).filter((p) => p !== 'editor/tests/repo-rules.test.mjs');
+  const found = hardcodedHomePaths(paths.map((path) => ({ path, text: read(path) })));
+  assert.deepEqual(found, [], '저장소 설치 위치를 하드코딩하지 말고 PowerShell은 $PSScriptRoot, Python은 __file__, Node는 import.meta.url·__dirname 기준으로 계산한다');
+});
+
+test('규칙 판정기는 실제 위반을 잡는다', () => {
+  const cli = "for(const file of ['a-check.cjs','b-check.cjs'])run(x);\nfor(const file of ['c.cjs'])run(y);";
+  const ci = 'for f in a-check; do npx electron "scripts/$f.cjs"; done\nfor f in c; do e "Checks/$f.cjs"; done';
+  const { fromCli, fromCi } = electronCheckLists(cli, ci);
+  assert.deepEqual(fromCli, [['a-check', 'b-check'], ['c']]);
+  assert.notDeepEqual(fromCi, fromCli);
+  assert.deepEqual(hardcodedHomePaths([{ path: 'a.py', text: "p = '/Users/kim/docwork'" }, { path: 'b.ps1', text: 'C:\\Users\\kim' },
+    { path: 'c.mjs', text: "join(root, 'Users')" }]), ['a.py', 'b.ps1']);
+});
+
+// 공개 저장소(2026-12-08부터): 비공개 경로(.gitignore 목록)와 개인 정보는 추적하지 않는다.
+const PERSONAL = /@(?:icloud|gmail|naver|me|hotmail|outlook)\.com\b|\/Users\/(?!runner\b)[a-z][\w.-]*\/|[A-Z]:\\{1,2}Users\\{1,2}[A-Za-z]|\bwindows-(?:f|bc)\b|NightAgain_mac/;
+function personalLines(files) {
+  return files.flatMap(({ path, text }) => text.split('\n').flatMap((line, i) => (PERSONAL.test(line) ? [`${path}:${i + 1}`] : [])));
+}
+
+test('Git 제외 목록의 비공개 경로는 추적하지 않는다', () => {
+  const tracked = execFileSync('git', ['ls-files', '-ci', '--exclude-standard'], { cwd: root }).toString().split('\n').filter(Boolean);
+  assert.deepEqual(tracked, [], '비공개 경로가 추적됨: agent-memory projects/docwork/로 옮기고 git rm --cached 한다');
+});
+
+test('추적하는 텍스트에 개인 이메일·홈 경로·기기 이름을 적지 않는다', () => {
+  const paths = execFileSync('git', ['ls-files', '-z', '--', ':!editor/tests/repo-rules.test.mjs'], { cwd: root }).toString().split('\0').filter(Boolean);
+  const files = paths.flatMap((path) => { const buf = readFileSync(join(root, path)); return buf.includes(0) ? [] : [{ path, text: buf.toString('utf8') }]; });
+  assert.deepEqual(personalLines(files), [], '개인 정보는 agent-memory projects/docwork/에 둔다');
+  assert.deepEqual(personalLines([{ path: 'a.md', text: 'x\nkim@icloud.com' }, { path: 'b.md', text: '/Users/kim/x' }, { path: 'c.yml', text: '/Users/runner/x' }, { path: 'd.md', text: 'ssh windows-f' }]), ['a.md:2', 'b.md:1', 'd.md:1']);
+});

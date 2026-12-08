@@ -1,0 +1,450 @@
+diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
+index efacfe6a..0e54d190 100644
+--- a/src/document_core/commands/footnote_ops.rs
++++ b/src/document_core/commands/footnote_ops.rs
+@@ -1105,6 +1105,60 @@ mod tests {
+         assert!(core.render_page_svg_native(0).is_ok());
+     }
+ 
++    /// [docwork] 글자 바꾸기: 제자리에서 바꾸고 글자 모양 경계를 지키며, 폭이 다른 글자는 건너뛴다.
++    #[test]
++    fn overwrite_chars_keeps_shapes() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "abc def").unwrap();
++        let shapes = core.document.sections[0].paragraphs[0].char_shapes.clone();
++        assert!(core.overwrite_chars_native(0, 0, "", 0, "ABC").unwrap().contains("\"changed\":3"));
++        assert_eq!(core.document.sections[0].paragraphs[0].text, "ABC def");
++        assert_eq!(core.document.sections[0].paragraphs[0].char_shapes.len(), shapes.len());
++        assert!(core.overwrite_chars_native(0, 0, "", 4, "\u{1D400}ef").unwrap().contains("\"changed\":0"));
++        assert_eq!(core.document.sections[0].paragraphs[0].text, "ABC def");
++        core.overwrite_chars_native(0, 0, "", 4, "ｄｅｆ").unwrap();
++        assert_eq!(core.document.sections[0].paragraphs[0].text, "ABC ｄｅｆ");
++        let back = DocumentCore::from_bytes(&core.export_hwpx_native().unwrap()).unwrap();
++        assert_eq!(back.document.sections[0].paragraphs[0].text, "ABC ｄｅｆ");
++    }
++
++        core.insert_endnote_native(0, 0, 3).unwrap();
++        assert_eq!(core.page_count(), 1);
++        core.insert_footnote_native(0, 0, 1).unwrap();
++        assert_eq!(core.page_count(), 2);
++    }
++
++    #[test]
++    fn erase_controls_by_kind_and_range() {
++        use crate::model::control::Control;
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "abcd").unwrap();
++        core.add_bookmark_native(0, 0, 1, "앞").unwrap();
++        core.insert_footnote_native(0, 0, 3).unwrap();
++        core.split_paragraph_native(0, 0, 5, None).unwrap();
++        core.create_table_native(0, 1, 0, 1, 1).unwrap();
++        let all = (0, 0, 0);
++        let max = (usize::MAX, usize::MAX, usize::MAX);
++        let counted = core.erase_controls_native(all, max, &[]).unwrap();
++        assert!(counted.contains("\"bookmark\":1") && counted.contains("\"footnote\":1") && counted.contains("\"table\":1"), "{counted}");
++        let r = core.erase_controls_native((0, 1, 0), max, &["bookmark".into(), "table".into()]).unwrap();
++        assert!(r.contains("\"deleted\":1"), "{r}");
++        let r = core.erase_controls_native(all, max, &["bookmark".into(), "footnote".into()]).unwrap();
++        assert!(r.contains("\"deleted\":2"), "{r}");
++        let kinds = |core: &DocumentCore| core.document.sections[0].paragraphs.iter()
++            .flat_map(|p| p.controls.iter()).filter_map(DocumentCore::erasable_control_kind).count();
++        assert_eq!(kinds(&core), 0);
++        assert_eq!(core.document.sections[0].paragraphs[0].text, "abcd");
++        assert!(matches!(core.document.sections[0].paragraphs[0].controls.first(), Some(Control::SectionDef(_))));
++        for bytes in [core.export_hwp_native().unwrap(), core.export_hwpx_native().unwrap()] {
++            let back = DocumentCore::from_bytes(&bytes).unwrap();
++            assert_eq!(kinds(&back), 0);
++            assert_eq!(back.document.sections[0].paragraphs[0].text, "abcd");
++        }
++    }
++
+     /// [docwork] 조판 부호 지우기: 표 셀(중첩 표 포함) 안 책갈피도 세고 지운다. 표를 함께 지우면 안쪽은 따로 세지 않는다.
+     #[test]
+     fn erase_controls_inside_table_cells() {
+@@ -1142,6 +1196,49 @@ mod tests {
+         }
+     }
+ 
++    /// [docwork] 정렬: 구역 첫 문단을 포함해 바꿔도 구역 정의가 새 첫 문단에 남고, 표 줄 내용도 바꾼다.
++    #[test]
++    fn reorder_paragraphs_and_table_rows() {
++        use crate::model::control::Control;
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        for (i, t) in ["c", "a", "b"].iter().enumerate() {
++            if i > 0 { core.split_paragraph_native(0, i - 1, 1, None).unwrap(); }
++            core.insert_text_native(0, i, 0, t).unwrap();
++        }
++        assert!(core.reorder_paragraphs_native(0, 0, &[1, 2, 0]).unwrap().contains("\"ok\":true"));
++        let texts = |core: &DocumentCore| core.document.sections[0].paragraphs.iter().map(|p| p.text.clone()).collect::<Vec<_>>();
++        assert_eq!(texts(&core), vec!["a", "b", "c"]);
++        let head = &core.document.sections[0].paragraphs[0];
++        assert!(matches!(head.controls.first(), Some(Control::SectionDef(_))));
++        assert!(!core.document.sections[0].paragraphs[2].controls.iter().any(|c| matches!(c, Control::SectionDef(_))));
++        for bytes in [core.export_hwp_native().unwrap(), core.export_hwpx_native().unwrap()] {
++            let back = DocumentCore::from_bytes(&bytes).unwrap();
++            assert_eq!(texts(&back), vec!["a", "b", "c"]);
++        }
++        assert!(core.reorder_paragraphs_native(0, 0, &[0, 0, 1]).is_err());
++        core.insert_text_native(0, 0, 1, "x").unwrap();
++        assert_eq!(texts(&core)[0], "ax");
++
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.create_table_native(0, 0, 0, 3, 2).unwrap();
++        let (ppi, ti) = core.document.sections[0].paragraphs.iter().enumerate()
++            .find_map(|(pi, p)| p.controls.iter().position(|c| matches!(c, Control::Table(_))).map(|ci| (pi, ci))).unwrap();
++        let cell_of = |core: &DocumentCore, r: u16, c: u16| match &core.document.sections[0].paragraphs[ppi].controls[ti] {
++            Control::Table(t) => t.cells.iter().position(|x| x.row == r && x.col == c).unwrap(),
++            _ => unreachable!(),
++        };
++        for (r, c, t) in [(0, 0, "이름"), (1, 0, "나"), (1, 1, "2"), (2, 0, "가"), (2, 1, "1")] {
++            let ci = cell_of(&core, r, c);
++            core.insert_text_in_cell_native(0, ppi, ti, ci, 0, 0, t).unwrap();
++        }
++        assert!(core.reorder_table_rows_native(0, ppi, ti, 1, 0, 1, &[1, 0]).unwrap().contains("\"ok\":true"));
++        let cell_text = |core: &DocumentCore, r, c| match &core.document.sections[0].paragraphs[ppi].controls[ti] {
++            Control::Table(t) => t.cells[cell_of(core, r, c)].paragraphs[0].text.clone(),
++            _ => unreachable!(),
++        };
++        assert_eq!([cell_text(&core, 0, 0), cell_text(&core, 1, 0), cell_text(&core, 1, 1), cell_text(&core, 2, 0)], ["이름", "가", "1", "나"]);
+         // 셀 안 문단 정렬: (0,0) 셀에 문단 셋.
+         let c00 = cell_of(&core, 0, 0);
+         core.split_paragraph_in_cell_native(0, ppi, ti, c00, 0, 2, None).unwrap();
+@@ -1160,6 +1257,13 @@ mod tests {
+         core.reorder_cell_paragraphs_native(0, ppi, &path, 1, &[1, 0]).unwrap();
+         assert_eq!(cell_paras(&core), "이름|다|가");
+         core.reorder_cell_paragraphs_native(0, ppi, &path, 1, &[1, 0]).unwrap();
++        core.reorder_table_rows_native(0, ppi, ti, 1, 1, 1, &[1, 0]).unwrap();
++        assert_eq!([cell_text(&core, 1, 0), cell_text(&core, 1, 1)], ["가", "2"]);
++        core.reorder_table_rows_native(0, ppi, ti, 1, 1, 1, &[1, 0]).unwrap();
++        let back = DocumentCore::from_bytes(&core.export_hwpx_native().unwrap()).unwrap();
++        assert!(back.document.sections[0].paragraphs.iter().any(|p| p.controls.iter().any(|c| matches!(c, Control::Table(t) if t.cells.iter().any(|x| x.row == 1 && x.col == 0 && x.paragraphs[0].text == "가")))));
++    }
++
+     /// [docwork] HTML 붙여넣기 공백: white-space normal 은 접고 앞뒤를 빼며, pre-wrap 은 그대로 둔다.
+     #[test]
+     fn html_paste_collapses_source_whitespace() {
+diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core/commands/object_ops/common.rs
+index d04fb99a..e639d8af 100644
+--- a/src/document_core/commands/object_ops/common.rs
++++ b/src/document_core/commands/object_ops/common.rs
+@@ -829,8 +829,217 @@ impl crate::document_core::DocumentCore {
+         Ok("{\"ok\":true}".to_string())
+     }
+ }
++
++impl crate::document_core::DocumentCore {
++    pub fn overwrite_chars_native(
++        &mut self,
++        section_idx: usize,
++        para_idx: usize,
++        cell_path_json: &str,
++        logical_start: usize,
++        new_text: &str,
++    ) -> Result<String, crate::error::HwpError> {
++        use crate::error::HwpError;
++        let path = if cell_path_json.is_empty() { Vec::new() } else { Self::parse_cell_path(cell_path_json)? };
++        let para = if path.is_empty() {
++            self.document
++                .sections
++                .get_mut(section_idx)
++                .and_then(|s| s.paragraphs.get_mut(para_idx))
++                .ok_or_else(|| HwpError::RenderError("문단 범위 초과".into()))?
++        } else {
++            self.get_cell_paragraph_mut_by_path(section_idx, para_idx, &path)?
++        };
++        let (start, _) = crate::document_core::helpers::logical_to_text_offset(para, logical_start);
++        let mut chars: Vec<char> = para.text.chars().collect();
++        let mut changed = 0usize;
++        for (i, next) in new_text.chars().enumerate() {
++            let Some(old) = chars.get_mut(start + i) else { break };
++            if *old != next && old.len_utf16() == next.len_utf16() {
++                *old = next;
++                changed += 1;
++            }
++        }
++        if changed == 0 {
++            return Ok("{\"ok\":true,\"changed\":0}".to_string());
++        }
++        para.text = chars.into_iter().collect();
++        para.stored_text_partition_dirty = true;
++        if path.is_empty() {
++            self.reflow_paragraph(section_idx, para_idx);
++        } else {
++            let inner = path.last().map(|entry| entry.2).unwrap_or(0);
++            self.reflow_cell_paragraph_by_path(section_idx, para_idx, &path, inner);
++            self.recalculate_cell_paragraph_vpos_by_path(section_idx, para_idx, &path, inner, None);
++            self.mark_cell_control_dirty(section_idx, para_idx, path[0].0);
++        }
++        self.document.sections[section_idx].raw_stream = None;
++        self.recompose_section(section_idx);
++        self.mark_section_dirty(section_idx);
++        self.paginate_if_needed();
++        self.invalidate_page_tree_cache();
++        Ok(format!("{{\"ok\":true,\"changed\":{}}}", changed))
++    }
++}
++
++impl crate::document_core::DocumentCore {
++    pub fn reorder_paragraphs_native(
++        &mut self,
++        section_idx: usize,
++        first: usize,
++        order: &[usize],
++    ) -> Result<String, crate::error::HwpError> {
++        use crate::error::HwpError;
++        use crate::model::control::Control;
++        let n = order.len();
++        let mut seen = vec![false; n];
++        if n < 2 || order.iter().any(|&i| i >= n || std::mem::replace(&mut seen[i], true)) {
++            return Err(HwpError::RenderError("정렬 순서가 올바르지 않음".into()));
++        }
++        let section = self
++            .document
++            .sections
++            .get_mut(section_idx)
++            .ok_or_else(|| HwpError::RenderError("구역 범위 초과".into()))?;
++        if first + n > section.paragraphs.len() {
++            return Err(HwpError::RenderError("문단 범위 초과".into()));
++        }
++        let is_def = |c: &Control| matches!(c, Control::SectionDef(_) | Control::ColumnDef(_));
++        if section.paragraphs[first + 1..first + n].iter().any(|p| p.controls.iter().any(is_def)) {
++            return Ok("{\"ok\":false,\"reason\":\"column-def\"}".to_string());
++        }
++        let head = &mut section.paragraphs[first];
++        head.align_ctrl_data_records();
++        let leading = head.controls.iter().take_while(|c| is_def(c)).count();
++        let defs: Vec<_> = head.controls.drain(..leading).collect();
++        let records: Vec<_> = head.ctrl_data_records.drain(..leading).collect();
++        if leading > 0 {
++            head.release_leading_extended_control_slots(leading);
++            head.char_count = head.char_count.saturating_sub(8 * leading as u32);
++            head.stored_text_partition_dirty = true;
++        }
++        let mut block: Vec<Option<crate::model::paragraph::Paragraph>> =
++            section.paragraphs.drain(first..first + n).map(Some).collect();
++        let sorted: Vec<_> = order.iter().map(|&i| block[i].take().unwrap()).collect();
++        section.paragraphs.splice(first..first, sorted);
++        if leading > 0 {
++            let new_head = &mut section.paragraphs[first];
++            new_head.align_ctrl_data_records();
++            for (i, (control, record)) in defs.into_iter().zip(records).enumerate() {
++                new_head.controls.insert(i, control);
++                new_head.ctrl_data_records.insert(i, record);
++            }
++            new_head.reserve_leading_extended_control_slots(leading);
++            new_head.char_count += 8 * leading as u32;
++            new_head.control_mask |= 1u32 << 0x0002;
++            new_head.has_para_text = true;
++            new_head.stored_text_partition_dirty = true;
++        }
++        section.raw_stream = None;
++        self.rebuild_section(section_idx);
++        Ok("{\"ok\":true}".to_string())
++    }
++
++    pub fn reorder_table_rows_native(
++        &mut self,
++        section_idx: usize,
++        parent_para_idx: usize,
++        control_idx: usize,
++        first_row: usize,
++        first_col: usize,
++        last_col: usize,
++        order: &[usize],
++    ) -> Result<String, crate::error::HwpError> {
++        use crate::error::HwpError;
++        use crate::model::control::Control;
++        let n = order.len();
++        let mut seen = vec![false; n];
++        if n < 2 || order.iter().any(|&i| i >= n || std::mem::replace(&mut seen[i], true)) {
++            return Err(HwpError::RenderError("정렬 순서가 올바르지 않음".into()));
++        }
++        let table = match self
++            .document
++            .sections
++            .get_mut(section_idx)
++            .and_then(|s| s.paragraphs.get_mut(parent_para_idx))
++            .and_then(|p| p.controls.get_mut(control_idx))
++        {
++            Some(Control::Table(t)) => t,
++            _ => return Err(HwpError::RenderError("표 컨트롤이 아님".into())),
++        };
++        let rows = first_row..first_row + n;
++        let cols = first_col..last_col + 1;
++        let touches = |c: &crate::model::table::Cell| {
++            let (r, rs) = (c.row as usize, c.row_span.max(1) as usize);
++            let (k, cs) = (c.col as usize, c.col_span.max(1) as usize);
++            r < rows.end && r + rs > rows.start && k < cols.end && k + cs > cols.start
++        };
++        if table.cells.iter().any(|c| touches(c) && (c.row_span > 1 || c.col_span > 1)) {
++            return Ok("{\"ok\":false,\"reason\":\"merged\"}".to_string());
++        }
++        if cols.end > table.col_count as usize || cols.is_empty() {
++            return Err(HwpError::RenderError("칸 범위 초과".into()));
++        }
++        let mut index = vec![vec![usize::MAX; cols.len()]; n];
++        for (i, c) in table.cells.iter().enumerate() {
++            if rows.contains(&(c.row as usize)) && cols.contains(&(c.col as usize)) {
++                index[c.row as usize - first_row][c.col as usize - first_col] = i;
++            }
++        }
++        if index.iter().flatten().any(|&i| i == usize::MAX) {
++            return Ok("{\"ok\":false,\"reason\":\"shape\"}".to_string());
++        }
++        let mut contents: Vec<Vec<Vec<crate::model::paragraph::Paragraph>>> = index
++            .iter()
++            .map(|row| row.iter().map(|&i| std::mem::take(&mut table.cells[i].paragraphs)).collect())
++            .collect();
++        for (k, &src) in order.iter().enumerate() {
++            for (col, &cell_idx) in index[k].iter().enumerate() {
++                table.cells[cell_idx].paragraphs = std::mem::take(&mut contents[src][col]);
++            }
++        }
++        self.mark_cell_control_dirty(section_idx, parent_para_idx, control_idx);
++        self.document.sections[section_idx].raw_stream = None;
++        self.rebuild_section(section_idx);
++        Ok("{\"ok\":true}".to_string())
++    }
++}
++
++impl crate::document_core::DocumentCore {
++    pub(crate) fn erasable_control_kind(control: &crate::model::control::Control) -> Option<&'static str> {
++        use crate::model::control::Control::*;
++        Some(match control {
++            Table(_) => "table",
++            Shape(_) => "shape",
++            Picture(_) => "picture",
++            Equation(_) => "equation",
++            Header(_) => "header",
++            Footer(_) => "footer",
++            Footnote(_) => "footnote",
++            Endnote(_) => "endnote",
++            AutoNumber(_) => "autoNumber",
++            NewNumber(_) => "newNumber",
++            PageNumberPos(_) => "pageNumberPos",
++            Bookmark(_) => "bookmark",
++            IndexMark(_) => "indexMark",
++            PageNumCtrl(_) => "pageNumCtrl",
++            PageHide(_) => "pageHide",
++            HiddenComment(_) => "hiddenComment",
++            Form(_) => "form",
++            _ => return None,
++        })
++    }
++
+     /// 범위 안 표의 셀(중첩 표 포함) 안 컨트롤도 센다. 표 자체를 지우면 그 안쪽은 따로 지우지 않는다.
+     /// ponytail: 글상자 안은 보지 않는다.
++    pub fn erase_controls_native(
++        &mut self,
++        start: (usize, usize, usize),
++        end: (usize, usize, usize),
++        kinds: &[String],
++    ) -> Result<String, crate::error::HwpError> {
++        let mut counts: std::collections::BTreeMap<&'static str, usize> = Default::default();
++        let mut targets: Vec<(usize, usize, usize)> = Vec::new();
+         let mut cell_targets: Vec<(usize, usize, String, usize)> = Vec::new();
+             path: &mut Vec<(usize, usize, usize)>,
+             kinds: &[String],
+@@ -847,14 +1056,38 @@ impl crate::document_core::DocumentCore {
+                 path.pop();
+             }
+         }
++        for (si, section) in self.document.sections.iter().enumerate() {
++            for (pi, para) in section.paragraphs.iter().enumerate() {
++                if (si, pi) < (start.0, start.1) || (si, pi) > (end.0, end.1) {
++                    continue;
++                }
++                let positions = para.logical_control_positions();
++                for (ci, control) in para.controls.iter().enumerate() {
++                    let logical = positions.get(ci).copied().unwrap_or(0);
++                    let Some(kind) = Self::erasable_control_kind(control) else { continue };
++                    let at = (si, pi, logical);
++                    if at < start || at >= end {
++                        continue;
++                    }
++                    *counts.entry(kind).or_default() += 1;
+                     let erase = kinds.iter().any(|k| k == kind);
+                     if erase {
++                        targets.push((si, pi, ci));
+                         let mut inner = Vec::new();
+                         cell_targets.extend(inner.into_iter().map(|(path, ci)| (si, pi, path, ci)));
+                     }
++                }
++            }
++        }
+         for (si, pi, path, ci) in cell_targets.iter().rev() {
+             self.delete_cell_control_by_path_native(*si, *pi, path, *ci, |c| Self::erasable_control_kind(c).is_some(), "조판 부호가")?;
++        }
++        for &(si, pi, ci) in targets.iter().rev() {
++            self.delete_control_native(si, pi, ci)?;
++        }
+         Ok(serde_json::json!({ "counts": counts, "deleted": targets.len() + cell_targets.len() }).to_string())
++    }
++}
+ 
+ impl crate::document_core::DocumentCore {
+     /// [docwork] 한글 2022 정렬(셀 안): cell_path_json 이 가리키는 셀의 문단 first.. 을 order 순서로 바꾼다.
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index e57a1489..43ca694a 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -3130,12 +3130,55 @@ impl HwpDocument {
+     }
+ 
+     /// 새 번호 지정 컨트롤 삽입 (쪽 > 새 번호로 시작)
++    /// [docwork] 조판 부호 지우기. range_json `[s0,p0,o0,s1,p1,o1]`(끝 제외), kinds_json 종류 이름 배열(빈 배열이면 세기만).
++    #[wasm_bindgen(js_name = eraseControls)]
++    pub fn erase_controls(&mut self, range_json: &str, kinds_json: &str) -> Result<String, JsValue> {
++        let r: [usize; 6] = serde_json::from_str(range_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
++        let kinds: Vec<String> = serde_json::from_str(kinds_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
++        self.erase_controls_native((r[0], r[1], r[2]), (r[3], r[4], r[5]), &kinds).map_err(|e| e.into())
++    }
++
++    #[wasm_bindgen(js_name = reorderParagraphs)]
++    pub fn reorder_paragraphs(&mut self, section_idx: u32, first: u32, order_json: &str) -> Result<String, JsValue> {
++        let order: Vec<usize> = serde_json::from_str(order_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
++        self.reorder_paragraphs_native(section_idx as usize, first as usize, &order).map_err(|e| e.into())
++    }
++
+     #[wasm_bindgen(js_name = reorderCellParagraphs)]
+     pub fn reorder_cell_paragraphs(&mut self, section_idx: u32, parent_para_idx: u32, cell_path_json: &str, first: u32, order_json: &str) -> Result<String, JsValue> {
+         let order: Vec<usize> = serde_json::from_str(order_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+         self.reorder_cell_paragraphs_native(section_idx as usize, parent_para_idx as usize, cell_path_json, first as usize, &order).map_err(|e| e.into())
+     }
+ 
++    #[wasm_bindgen(js_name = reorderTableRows)]
++    pub fn reorder_table_rows(
++        &mut self,
++        section_idx: u32,
++        parent_para_idx: u32,
++        control_idx: u32,
++        first_row: u32,
++        first_col: u32,
++        last_col: u32,
++        order_json: &str,
++    ) -> Result<String, JsValue> {
++        let order: Vec<usize> = serde_json::from_str(order_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
++        self.reorder_table_rows_native(section_idx as usize, parent_para_idx as usize, control_idx as usize, first_row as usize, first_col as usize, last_col as usize, &order)
++            .map_err(|e| e.into())
++    }
++
++    #[wasm_bindgen(js_name = overwriteChars)]
++    pub fn overwrite_chars(
++        &mut self,
++        section_idx: u32,
++        para_idx: u32,
++        cell_path_json: &str,
++        logical_start: u32,
++        new_text: &str,
++    ) -> Result<String, JsValue> {
++        self.overwrite_chars_native(section_idx as usize, para_idx as usize, cell_path_json, logical_start as usize, new_text)
++            .map_err(|e| e.into())
++    }
++
+     #[wasm_bindgen(js_name = insertMulticolumnBreak)]
+     pub fn insert_multicolumn_break(&mut self, section_idx: u32, para_idx: u32, char_offset: u32) -> Result<String, JsValue> {
+         self.insert_multicolumn_break_native(section_idx as usize, para_idx as usize, char_offset as usize)

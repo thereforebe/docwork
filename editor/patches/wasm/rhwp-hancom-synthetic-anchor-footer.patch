@@ -1,0 +1,98 @@
+diff --git a/src/renderer/typeset/table/block/entry.rs b/src/renderer/typeset/table/block/entry.rs
+index 645337f1..151b01b8 100644
+--- a/src/renderer/typeset/table/block/entry.rs
++++ b/src/renderer/typeset/table/block/entry.rs
+@@ -929,16 +929,37 @@ impl TypesetEngine {
+                 });
+                 // 저장 줄 없이 합성한 줄도 그리는 표 높이를 담는다(#8507). 그 문단이 있는 쪽도
+                 // 같은 흐름 좌표로 판정한다.
+-                let host_line_advance = first_footer_of_host
++                let host_line = first_footer_of_host
+                     .then(|| crate::renderer::layout::control_line_seg_index(para, ctrl_idx))
+-                    .flatten()
+-                    .and_then(|line| para.line_segs.get(line))
+-                    .filter(|seg| !crate::renderer::typeset::is_synthetic_line_seg(seg))
+-                    .map(|seg| {
+-                        hwpunit_to_px(seg.line_height.max(0) + seg.line_spacing.max(0), self.dpi)
++                    .flatten();
++                let line_holds_inline_object = |line: usize| {
++                    para.controls.iter().enumerate().any(|(index, control)| {
++                        control.is_treat_as_char_object()
++                            && crate::renderer::layout::control_line_seg_index(para, index)
++                                == Some(line)
++                    })
++                };
++                let host_line_advance = host_line
++                    .and_then(|line| para.line_segs.get(line).map(|seg| (line, seg)))
++                    .filter(|(line, seg)| {
++                        !crate::renderer::typeset::is_synthetic_line_seg(seg)
++                            || !line_holds_inline_object(*line)
++                    })
++                    .map(|(_, seg)| {
++                        hwpunit_to_px(
++                            page_bottom_anchor_line_hu(
++                                seg,
++                                table.common.prevent_page_break != 0,
++                            ),
++                            self.dpi,
++                        )
+                     })
+                     .unwrap_or(0.0);
+-                if sync_h + host_line_advance + uncertain_anchor_margin <= avail_after {
++                if fits_in_whole_hwpunits(
++                    avail_after,
++                    sync_h + host_line_advance + uncertain_anchor_margin,
++                    self.dpi,
++                ) {
+                     // 현재 쪽 하단에 배치 — 본문 흐름은 vpos 동기 위치까지만 전진.
+                     st.align_flow_to(sync_h);
+                 } else if !st.current_items.is_empty() {
+@@ -3215,3 +3236,48 @@ fn stored_frame_inside_tac_host_line(
+         .max()
+         .is_some_and(|host_end| origin < host_end)
+ }
++
++fn fits_in_whole_hwpunits(available_px: f64, used_px: f64, dpi: f64) -> bool {
++    ((available_px - used_px) * crate::renderer::HWPUNIT_PER_INCH / dpi).round() >= 0.0
++}
++
++fn page_bottom_anchor_line_hu(
++    seg: &crate::model::paragraph::LineSeg,
++    hold_anchor_and_so: bool,
++) -> i32 {
++    let spacing = if hold_anchor_and_so { seg.line_spacing.max(0) } else { 0 };
++    seg.line_height.max(0) + spacing
++}
++
++#[cfg(test)]
++mod whole_hwpunit_fit_tests {
++    use super::{fits_in_whole_hwpunits, page_bottom_anchor_line_hu};
++
++    #[test]
++    fn page_bottom_anchor_line_counts_spacing_only_when_held() {
++        let seg = crate::model::paragraph::LineSeg {
++            line_height: 1200,
++            line_spacing: 720,
++            ..Default::default()
++        };
++        let dpi = 96.0;
++        let px = |hu: i32| hu as f64 * dpi / crate::renderer::HWPUNIT_PER_INCH;
++        assert_eq!(page_bottom_anchor_line_hu(&seg, true), 1920);
++        assert_eq!(page_bottom_anchor_line_hu(&seg, false), 1200);
++        let unheld = px(page_bottom_anchor_line_hu(&seg, false));
++        assert!(fits_in_whole_hwpunits(px(1200), unheld, dpi));
++        assert!(!fits_in_whole_hwpunits(px(1199), unheld, dpi));
++        let held = px(page_bottom_anchor_line_hu(&seg, true));
++        assert!(!fits_in_whole_hwpunits(px(1470), held, dpi));
++    }
++
++    #[test]
++    fn page_bottom_fit_compares_whole_hwpunits() {
++        let dpi = 96.0;
++        let used = 619.266_666_666_666_7 + 25.6;
++        assert!(!fits_in_whole_hwpunits(used - 1.0 / 75.0, used, dpi));
++        assert!(fits_in_whole_hwpunits(used, used, dpi));
++        assert!(fits_in_whole_hwpunits(used - 3.2e-13, used, dpi));
++        assert!(fits_in_whole_hwpunits(used + 1.0 / 75.0, used, dpi));
++    }
++}

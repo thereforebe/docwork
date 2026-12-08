@@ -1,0 +1,172 @@
+diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
+index 0e54d190..803e380d 100644
+--- a/src/document_core/commands/footnote_ops.rs
++++ b/src/document_core/commands/footnote_ops.rs
+@@ -1124,6 +1124,41 @@ mod tests {
+         assert_eq!(back.document.sections[0].paragraphs[0].text, "ABC ｄｅｆ");
+     }
+ 
++    /// [docwork] 각주↔미주: 종류·안쪽 번호 종류가 바뀌고 번호를 다시 매기며 저장 왕복 뒤에도 유지된다.
++    #[test]
++    fn convert_notes_between_footnote_and_endnote() {
++        use crate::model::control::{AutoNumberType, Control};
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "abc").unwrap();
++        core.insert_footnote_native(0, 0, 1).unwrap();
++        core.insert_endnote_native(0, 0, 3).unwrap();
++        let kinds = |core: &DocumentCore| core.document.sections[0].paragraphs[0].controls.iter().filter_map(|c| match c {
++            Control::Footnote(f) => Some(format!("F{}", f.number)),
++            Control::Endnote(e) => Some(format!("E{}", e.number)),
++            _ => None,
++        }).collect::<Vec<_>>().join(",");
++        assert_eq!(kinds(&core), "F1,E1");
++        assert!(core.convert_notes_native("swap").unwrap().contains("\"changed\":2"));
++        assert_eq!(kinds(&core), "E1,F1");
++        assert!(core.convert_notes_native("toEndnote").unwrap().contains("\"changed\":1"));
++        assert_eq!(kinds(&core), "E1,E2");
++        let Some(Control::Endnote(e)) = core.document.sections[0].paragraphs[0].controls.iter().rev().find(|c| matches!(c, Control::Endnote(_))) else { panic!() };
++        assert!(e.paragraphs[0].controls.iter().any(|c| matches!(c, Control::AutoNumber(a) if a.number_type == AutoNumberType::Endnote && a.number == 2)));
++        for bytes in [core.export_hwp_native().unwrap(), core.export_hwpx_native().unwrap()] {
++            let back = DocumentCore::from_bytes(&bytes).unwrap();
++            assert_eq!(kinds(&back), "E1,E2");
++        }
++        assert!(core.convert_notes_native("toFootnote").unwrap().contains("\"changed\":2"));
++        assert_eq!(kinds(&core), "F1,F2");
++        assert_eq!(core.document.sections[0].paragraphs[0].text, "abc");
++    }
++
++    #[test]
++    fn endnotes_start_new_page_after_footnote_page() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "abc").unwrap();
+         core.insert_endnote_native(0, 0, 3).unwrap();
+         assert_eq!(core.page_count(), 1);
+         core.insert_footnote_native(0, 0, 1).unwrap();
+diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core/commands/object_ops/common.rs
+index e639d8af..614902b4 100644
+--- a/src/document_core/commands/object_ops/common.rs
++++ b/src/document_core/commands/object_ops/common.rs
+@@ -1100,6 +1100,104 @@ impl crate::document_core::DocumentCore {
+     }
+ }
+ 
++impl crate::document_core::DocumentCore {
++    pub fn convert_notes_native(&mut self, mode: &str) -> Result<String, crate::error::HwpError> {
++        use crate::model::control::{AutoNumberType, Control};
++        use crate::model::footnote::{Endnote, Footnote};
++        use crate::model::paragraph::Paragraph;
++        let (to_end, to_foot) = match mode {
++            "toEndnote" => (true, false),
++            "toFootnote" => (false, true),
++            "swap" => (true, true),
++            _ => return Err(crate::error::HwpError::RenderError("변환 방법이 올바르지 않음".into())),
++        };
++        let style_of = |local: &str, english: &str| {
++            self.document.doc_info.styles.iter().position(|s| s.local_name == local || s.english_name.eq_ignore_ascii_case(english))
++                .map(|i| (i.min(u8::MAX as usize) as u8, self.document.doc_info.styles[i].para_shape_id))
++        };
++        let foot_style = style_of("각주", "Footnote");
++        let end_style = style_of("미주", "Endnote");
++
++        fn retag(paras: &mut [Paragraph], kind: AutoNumberType, from: Option<(u8, u16)>, to: Option<(u8, u16)>) {
++            for p in paras {
++                if let (Some(f), Some(t)) = (from, to) {
++                    if p.style_id == f.0 {
++                        p.style_id = t.0;
++                        if p.para_shape_id == f.1 { p.para_shape_id = t.1; }
++                    }
++                }
++                for c in &mut p.controls {
++                    if let Control::AutoNumber(a) = c {
++                        if matches!(a.number_type, AutoNumberType::Footnote | AutoNumberType::Endnote) { a.number_type = kind; }
++                    }
++                }
++            }
++        }
++        fn number_notes(paras: &mut [Paragraph], kind: AutoNumberType, n: u16) {
++            for p in paras {
++                for c in &mut p.controls {
++                    if let Control::AutoNumber(a) = c {
++                        if a.number_type == kind { a.number = n; a.assigned_number = n; }
++                    }
++                }
++            }
++        }
++        struct Walk { to_end: bool, to_foot: bool, foot: Option<(u8, u16)>, end: Option<(u8, u16)>, changed: usize, foot_n: u16, end_n: u16 }
++        impl Walk {
++            fn paras(&mut self, paras: &mut [Paragraph]) {
++                for p in paras { self.controls(&mut p.controls); }
++            }
++            fn controls(&mut self, controls: &mut [Control]) {
++                for c in controls.iter_mut() {
++                    let replaced = match c {
++                        Control::Footnote(f) if self.to_end => {
++                            let mut paras = std::mem::take(&mut f.paragraphs);
++                            retag(&mut paras, AutoNumberType::Endnote, self.foot, self.end);
++                            Some(Control::Endnote(Box::new(Endnote {
++                                number: f.number, paragraphs: paras, before_decoration_letter: f.before_decoration_letter,
++                                after_decoration_letter: f.after_decoration_letter, number_shape: f.number_shape,
++                                instance_id: f.instance_id, list_header_property: f.list_header_property,
++                                decoration_is_user_char: f.decoration_is_user_char,
++                            })))
++                        }
++                        Control::Endnote(e) if self.to_foot => {
++                            let mut paras = std::mem::take(&mut e.paragraphs);
++                            retag(&mut paras, AutoNumberType::Footnote, self.end, self.foot);
++                            Some(Control::Footnote(Box::new(Footnote {
++                                number: e.number, paragraphs: paras, before_decoration_letter: e.before_decoration_letter,
++                                after_decoration_letter: e.after_decoration_letter, number_shape: e.number_shape,
++                                instance_id: e.instance_id, list_header_property: e.list_header_property,
++                                decoration_is_user_char: e.decoration_is_user_char,
++                            })))
++                        }
++                        _ => None,
++                    };
++                    if let Some(new) = replaced { *c = new; self.changed += 1; }
++                    match c {
++                        Control::Footnote(f) => { self.foot_n += 1; f.number = self.foot_n; number_notes(&mut f.paragraphs, AutoNumberType::Footnote, self.foot_n); }
++                        Control::Endnote(e) => { self.end_n += 1; e.number = self.end_n; number_notes(&mut e.paragraphs, AutoNumberType::Endnote, self.end_n); }
++                        Control::Table(t) => for cell in &mut t.cells { self.paras(&mut cell.paragraphs); },
++                        Control::Shape(shape) => {
++                            if let Some(tb) = shape.drawing_mut().and_then(|d| d.text_box.as_mut()) { self.paras(&mut tb.paragraphs); }
++                        }
++                        _ => {}
++                    }
++                }
++            }
++        }
++        let mut walk = Walk { to_end, to_foot, foot: foot_style, end: end_style, changed: 0, foot_n: 0, end_n: 0 };
++        for section in &mut self.document.sections {
++            walk.paras(&mut section.paragraphs);
++            section.raw_stream = None;
++        }
++        let changed = walk.changed;
++        if changed > 0 {
++            self.rebuild_derived_state();
++        }
++        Ok(format!("{{\"changed\":{}}}", changed))
++    }
++}
++
+ impl crate::document_core::DocumentCore {
+     /// [docwork] 한글 2022 정렬(셀 안): cell_path_json 이 가리키는 셀의 문단 first.. 을 order 순서로 바꾼다.
+     /// 경로 마지막 칸의 cellParaIndex 는 보지 않는다. 결과 `{"ok":true}`.
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index 43ca694a..8bf4956d 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -3130,6 +3130,12 @@ impl HwpDocument {
+     }
+ 
+     /// 새 번호 지정 컨트롤 삽입 (쪽 > 새 번호로 시작)
++    /// [docwork] 각주↔미주. mode `toEndnote`·`toFootnote`·`swap`.
++    #[wasm_bindgen(js_name = convertNotes)]
++    pub fn convert_notes(&mut self, mode: &str) -> Result<String, JsValue> {
++        self.convert_notes_native(mode).map_err(|e| e.into())
++    }
++
+     /// [docwork] 조판 부호 지우기. range_json `[s0,p0,o0,s1,p1,o1]`(끝 제외), kinds_json 종류 이름 배열(빈 배열이면 세기만).
+     #[wasm_bindgen(js_name = eraseControls)]
+     pub fn erase_controls(&mut self, range_json: &str, kinds_json: &str) -> Result<String, JsValue> {

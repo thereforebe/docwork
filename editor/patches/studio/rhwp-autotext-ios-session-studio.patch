@@ -1,0 +1,296 @@
+diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
+index 3e027afd..e644b78b 100755
+--- a/rhwp-studio/src/engine/input-handler-keyboard.ts
++++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
+@@ -749,6 +749,13 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+     return;
+   }
+ 
++  if (this._isIOS && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key === 'c' || e.key === 'x')
++    && this.cursor.hasSelection() && !this.cursor.isInPictureObjectSelection() && !this.cursor.isInTableObjectSelection()) {
++    e.preventDefault();
++    if (e.keyCode !== 229) this.dispatcher?.dispatch(e.key === 'c' ? 'edit:copy' : 'edit:cut');
++    return;
++  }
++
+   // [iOS] 이름 있는 편집·이동 키는 아래에서 문서·캐럿을 직접 바꾼다. 글자 키(조합 중 229·Unidentified)와
+   // 수식 키는 iOS 입력 묶음을 이어 간다.
+   if (this._isIOS && e.key.length > 1 && !(e.isComposing || e.keyCode === 229)
+@@ -2088,9 +2095,12 @@ export function onPaste(this: any, e: ClipboardEvent): void {
+     this.wasm.clipboardHasControl?.() === true &&
+     !!internalClipboardText &&
+     text === internalClipboardText;
++  const lines = (s: string) => s.replace(/\r\n?/g, '\n');
++  const hasMatchingIosWrittenText = this._isIOS && !!text && this._iosClipboardText !== null
++    && lines(text) === lines(this._iosClipboardText) && lines(text) === lines(internalClipboardText);
+   const useInternalClipboard =
+     this.wasm.hasInternalClipboard() &&
+-    (!clipboardData || hasCurrentInternalMarker || hasMatchingInternalControlText);
++    (!clipboardData || hasCurrentInternalMarker || hasMatchingInternalControlText || hasMatchingIosWrittenText);
+ 
+   // 내부 복사 marker가 있으면 내부 클립보드를 사용한다.
+   // 이미지 컨트롤은 브라우저가 marker 없는 plain text만 paste 이벤트에 넘기는 경우가 있어
+diff --git a/rhwp-studio/src/engine/input-handler-text.ts b/rhwp-studio/src/engine/input-handler-text.ts
+index ea949238..1947522d 100644
+--- a/rhwp-studio/src/engine/input-handler-text.ts
++++ b/rhwp-studio/src/engine/input-handler-text.ts
+@@ -27,6 +27,7 @@ import type { DocumentPosition } from '@/core/types';
+ import { showConfirm } from '@/ui/confirm-dialog';
+ import { tryConfirmDeleteHyperlink } from './input-handler-hyperlink-delete';
+ import { tryDeleteInlineObjectAtCursor } from './inline-object-delete';
++import { stripIosStaleSyllable } from './ios-stale-syllable';
+ import type { NavigationKeyInput } from './navigation-keymap';
+ 
+ /**
+@@ -584,7 +585,7 @@ export function onInput(this: any, e?: InputEvent): void {
+   }
+ 
+   // [iOS] 입력 요소가 contentEditable이라 끝에 친 공백이 U+00A0으로 들어온다. 그대로 넣으면 한/글에서 묶음 빈칸이 된다.
+-  const text = normalizeTextNewlines(this._isIOS ? this.textarea.value.replace(/\u00a0/g, ' ') : this.textarea.value);
++  let text = normalizeTextNewlines(this._isIOS ? this.textarea.value.replace(/\u00a0/g, ' ') : this.textarea.value);
+   // const inputType = e?.inputType ?? 'unknown';
+   // const inputData = e?.data ?? '';
+   // const isComp = e?.isComposing ?? false;
+@@ -697,6 +698,9 @@ export function onInput(this: any, e?: InputEvent): void {
+   // 주의: afterEdit() 호출 시 document-changed 이벤트가 Canvas를 재렌더링하면서
+   // div의 focus/textContent를 교란하므로, 렌더링은 디바운스하여 마지막에 한 번만 수행.
+   if (this._isIOS && !this.isComposing) {
++    const stripped = stripIosStaleSyllable(text, this._iosStaleSyllable);
++    if (text && stripped === text && (!this._iosAnchor || this._iosLength === 0)) this._iosStaleSyllable = null;
++    text = stripped;
+     // 앵커 설정 (첫 입력 시)
+     if (!this._iosAnchor) {
+       this._iosRequiresFullRefresh = false;
+diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
+index b768c312..34a3ec11 100644
+--- a/rhwp-studio/src/engine/input-handler.ts
++++ b/rhwp-studio/src/engine/input-handler.ts
+@@ -13,6 +13,7 @@ import { CursorState } from './cursor';
+ import { CaretRenderer } from './caret-renderer';
+ import { bindTouchSelection } from './touch-selection';
+ import { bindIosTrackpad, unpadInput, PAD_STYLE, type IosTrackpad } from './ios-trackpad';
++import { lastHangulSyllable } from './ios-stale-syllable';
+ import { resolveGlyphStartRect, isCompositionBoxRepresentable } from './line-start-affinity';
+ import { FieldMarkerRenderer } from './field-marker-renderer';
+ import { SelectionRenderer } from './selection-renderer';
+@@ -573,6 +574,8 @@ export class InputHandler {
+   private _cellBlockLetterImeGuard = new CellBlockLetterImeGuard();
+   // iOS 폴백: composition 이벤트 없이 input만으로 한글 조합 처리
+   private _iosComposing = false;
++  private _iosStaleSyllable: string | null = null;
++  private _iosClipboardText: string | null = null;
+   private _iosAnchor: DocumentPosition | null = null;
+   private _iosBeforePageIndex: number | undefined = undefined;
+   private _iosLength = 0;
+@@ -3562,9 +3565,15 @@ export class InputHandler {
+    * iOS 입력 묶음을 끝낸다. iOS 폴백은 묶음 기준점부터 textarea 값 전체를 다시 쓰므로, Studio가
+    * 문서·캐럿을 직접 바꾼 뒤(Enter·Backspace·방향키·탭)에도 묶음이 이어지면 다음 글자가 옛 기준점에
+    * 이전 묶음+새 글자를 다시 써 앞 줄로 돌아가거나 지운 글자가 되살아난다. textarea도 비워 iOS
+-   * 키보드의 조합 문맥을 새 캐럿 위치에 맞춘다.
++   * 키보드의 조합 문맥을 새 캐럿 위치에 맞춘다. [docwork] 상용구처럼 명령이 문서를 바꿀 때도 부른다.
++   * keyboardSyllable: iPad 한글 자판은 조합 중이던 음절(세)을 계속 쥐고 다음 자모를 거기에 붙인다(셉).
++   * 그 음절을 기억해 다음 묶음 값에서 뗀다(ios-stale-syllable.ts). 포커스를 뺐다 줘도 실기기 자판은 확정하지 않았다.
++   * 기억한 음절은 Studio가 묶음을 끝내도(Enter 등) 자판이 계속 쥐므로 남기고, 그 음절이 붙어 온 묶음이 끝날 때 지운다
++   * (실기기 기록: 치환 → Enter → ㅅ ㅔ 가 셋 → 세세 로 들어온다).
+    */
+-  private endIosInputSession(): void {
++  endIosInputSession(keyboardSyllable = false): void {
++    if (keyboardSyllable) this._iosStaleSyllable = this._isIOS ? lastHangulSyllable(this.textarea.value) : null;
++    else if (this._iosAnchor) this._iosStaleSyllable = null;
+     if (!this._iosAnchor) return;
+     this._iosAnchor = null;
+     this._iosLength = 0;
+@@ -4683,6 +4692,7 @@ export class InputHandler {
+     this._iosAnchor = null;
+     this._iosBeforePageIndex = undefined;
+     this._iosComposing = false;
++    this._iosStaleSyllable = null;
+     this._iosLength = 0;
+     this._iosPrevText = '';
+     this._iosRequiresFullRefresh = false;
+@@ -4746,6 +4756,7 @@ export class InputHandler {
+     this._iosAnchor = null;
+     this._iosBeforePageIndex = undefined;
+     this._iosComposing = false;
++    this._iosStaleSyllable = null;
+     this._iosLength = 0;
+     this._iosPrevText = '';
+     this._iosRequiresFullRefresh = false;
+@@ -5739,6 +5750,10 @@ export class InputHandler {
+       });
+       return;
+     }
++    if (this._isIOS) {
++      this.writeSelectionToClipboardIOS(false);
++      return;
++    }
+     // 텍스트 선택 → textarea 포커스 후 execCommand
+     this.focusTextarea();
+     document.execCommand('copy');
+@@ -5802,6 +5817,26 @@ export class InputHandler {
+     return false;
+   }
+ 
++  /**
++   * [docwork] iPad 텍스트 복사·잘라내기. WKWebView는 DOM 선택이 범위일 때만 copy:·cut:을 켜는데(WebKit
++   * WKContentViewInteraction canPerformActionForWebView), Studio 선택은 캔버스에만 있어 copy·cut 이벤트가 오지 않는다
++   * (실기기 기록: ⌘C·⌘X는 keydown만 온다). 같은 처리기(onCopy·onCut)가 만든 내용을 사용자 동작 안에서
++   * 비동기 클립보드 API로 쓴다(WebKit: 사용자 동작 밖의 쓰기는 거부, text/plain·text/html 지원).
++   */
++  private writeSelectionToClipboardIOS(cut: boolean): void {
++    const data: Record<string, string> = {};
++    const event = {
++      preventDefault() {},
++      clipboardData: { setData: (type: string, value: string) => { data[type] = value; } },
++    } as unknown as ClipboardEvent;
++    if (cut) _keyboard.onCut.call(this, event);
++    else _keyboard.onCopy.call(this, event);
++    if (data['text/plain'] === undefined && data['text/html'] === undefined) return;
++    this._iosClipboardText = data['text/plain'] ?? null;
++    _keyboard.writeTextHtmlToClipboard(data['text/plain'] ?? '', data['text/html'] ?? '')
++      .catch((err) => console.warn('[InputHandler] iOS 클립보드 쓰기 실패:', err));
++  }
++
+   /** 붙이기 (커맨드 시스템용 — 컨텍스트 메뉴/도구 상자에서 호출) */
+   performPaste(): boolean {
+     if (this.editMode === 'form') return false;
+@@ -5818,6 +5853,10 @@ export class InputHandler {
+       });
+       return;
+     }
++    if (this._isIOS) {
++      this.writeSelectionToClipboardIOS(true);
++      return;
++    }
+     // 텍스트 선택 → textarea 포커스 후 execCommand
+     this.focusTextarea();
+     document.execCommand('cut');
+diff --git a/rhwp-studio/src/engine/ios-stale-syllable.ts b/rhwp-studio/src/engine/ios-stale-syllable.ts
+new file mode 100644
+index 00000000..319f7b07
+--- /dev/null
++++ b/rhwp-studio/src/engine/ios-stale-syllable.ts
+@@ -0,0 +1,73 @@
++const BASE = 0xac00;
++const LAST = 0xd7a3;
++const INITIALS = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
++const MEDIALS = 'ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ';
++const FINALS = ' ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ';
++const PAIRS: Record<string, string> = {
++  ㅘ: 'ㅗㅏ', ㅙ: 'ㅗㅐ', ㅚ: 'ㅗㅣ', ㅝ: 'ㅜㅓ', ㅞ: 'ㅜㅔ', ㅟ: 'ㅜㅣ', ㅢ: 'ㅡㅣ',
++  ㄳ: 'ㄱㅅ', ㄵ: 'ㄴㅈ', ㄶ: 'ㄴㅎ', ㄺ: 'ㄹㄱ', ㄻ: 'ㄹㅁ', ㄼ: 'ㄹㅂ', ㄽ: 'ㄹㅅ', ㄾ: 'ㄹㅌ', ㄿ: 'ㄹㅍ', ㅀ: 'ㄹㅎ', ㅄ: 'ㅂㅅ',
++};
++const JOIN: Record<string, string> = Object.fromEntries(Object.entries(PAIRS).map(([k, v]) => [v, k]));
++
++const isSyllable = (c: string) => c.length === 1 && c.charCodeAt(0) >= BASE && c.charCodeAt(0) <= LAST;
++const isVowel = (c: string) => MEDIALS.includes(c);
++const isConsonant = (c: string) => INITIALS.includes(c) || FINALS.slice(1).includes(c);
++
++function keys(text: string): string[] {
++  const out: string[] = [];
++  for (const c of text) {
++    if (!isSyllable(c)) {
++      out.push(...(PAIRS[c] ?? c));
++      continue;
++    }
++    const n = c.charCodeAt(0) - BASE;
++    const t = FINALS[n % 28];
++    out.push(INITIALS[Math.floor(n / 588)], ...(PAIRS[MEDIALS[Math.floor(n / 28) % 21]] ?? MEDIALS[Math.floor(n / 28) % 21]));
++    if (t !== ' ') out.push(...(PAIRS[t] ?? t));
++  }
++  return out;
++}
++
++function compose(input: string[]): string {
++  let out = '';
++  let l = '', v = '', t = '';
++  const flush = () => {
++    if (l && v) out += String.fromCharCode(BASE + (INITIALS.indexOf(l) * 21 + MEDIALS.indexOf(v)) * 28 + FINALS.indexOf(t || ' '));
++    else out += l + v + t;
++    l = v = t = '';
++  };
++  for (const k of input) {
++    if (isVowel(k)) {
++      if (t) {
++        const moved = PAIRS[t] ? PAIRS[t][1] : t;
++        t = PAIRS[t] ? PAIRS[t][0] : '';
++        flush();
++        l = moved; v = k;
++      } else if (v && JOIN[v + k] && isVowel(JOIN[v + k])) v = JOIN[v + k];
++      else if (l && !v) v = k;
++      else { flush(); v = k; }
++    } else if (isConsonant(k)) {
++      if (l && v && !t && FINALS.includes(k)) t = k;
++      else if (t && JOIN[t + k] && FINALS.includes(JOIN[t + k])) t = JOIN[t + k];
++      else { flush(); l = INITIALS.includes(k) ? k : ''; if (!l) out += k; }
++    } else {
++      flush();
++      out += k;
++    }
++  }
++  flush();
++  return out;
++}
++
++export function lastHangulSyllable(value: string): string | null {
++  const last = value.slice(-1);
++  return isSyllable(last) ? last : null;
++}
++
++export function stripIosStaleSyllable(text: string, stale: string | null): string {
++  if (!stale || !text) return text;
++  const head = keys(stale);
++  const all = keys(text);
++  if (all.length < head.length || head.some((k, i) => all[i] !== k)) return text;
++  return compose(all.slice(head.length));
++}
+diff --git a/rhwp-studio/src/ui/autotext-dialog.ts b/rhwp-studio/src/ui/autotext-dialog.ts
+index 61e7beac..8123f86c 100644
+--- a/rhwp-studio/src/ui/autotext-dialog.ts
++++ b/rhwp-studio/src/ui/autotext-dialog.ts
+@@ -41,6 +41,9 @@ function textAt(wasm: WasmBridge, pos: DocumentPosition, charOffset: number, cou
+ export function insertAutotext(services: CommandServices, entry: AutotextEntry, abbrLength = 0): void {
+   const ih = services.getInputHandler();
+   if (!ih) return;
++  // [docwork] iPad 자판 조합과 입력 묶음을 먼저 끝낸다(조합 확정이 캐럿을 옮길 수 있어 위치를 읽기 전에).
++  // 남기면 다음 글자가 치환 전 준말에 붙어 다시 써지거나(세 → 치환 → ㅂ = 셉) 조합 글자와 합쳐진다(▴셉).
++  ih.endIosInputSession(true);
+   const pos = ih.getCursorPosition();
+   if (entry.kind === 'body' && pos.parentParaIndex !== undefined) {
+     toast('본문 상용구는 표 칸 밖 본문에서만 넣을 수 있습니다');
+diff --git a/rhwp-studio/tests/ios-stale-syllable.test.ts b/rhwp-studio/tests/ios-stale-syllable.test.ts
+new file mode 100644
+index 00000000..95ee91dd
+--- /dev/null
++++ b/rhwp-studio/tests/ios-stale-syllable.test.ts
+@@ -0,0 +1,30 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++
++import { lastHangulSyllable, stripIosStaleSyllable } from '../src/engine/ios-stale-syllable.ts';
++
++test('[docwork] 상용구 치환 뒤 자판이 쥔 음절의 키를 새 묶음에서 빼고 다시 조합한다', () => {
++  assert.equal(stripIosStaleSyllable('셉', '세'), 'ㅂ');
++  assert.equal(stripIosStaleSyllable('세바', '세'), '바');
++  assert.equal(stripIosStaleSyllable('세', '세'), '');
++  assert.equal(stripIosStaleSyllable('셊', '세'), 'ㅂㅅ');
++  assert.equal(stripIosStaleSyllable('세세', '세'), '세');
++  assert.equal(stripIosStaleSyllable('세 a', '세'), ' a');
++  assert.equal(stripIosStaleSyllable('가바', '갑'), 'ㅏ');
++  assert.equal(stripIosStaleSyllable('가반', '갑'), 'ㅏㄴ');
++  assert.equal(stripIosStaleSyllable('갑a', '갑'), 'a');
++  assert.equal(stripIosStaleSyllable('값', '갑'), 'ㅅ');
++  assert.equal(stripIosStaleSyllable('갑사', '값'), 'ㅏ');
++  assert.equal(stripIosStaleSyllable('과', '고'), 'ㅏ');
++  assert.equal(stripIosStaleSyllable('고가', '고'), '가');
++  assert.equal(stripIosStaleSyllable('바', '세'), '바');
++  assert.equal(stripIosStaleSyllable('x', '세'), 'x');
++  assert.equal(stripIosStaleSyllable('셉', null), '셉');
++});
++
++test('[docwork] 값 끝의 한글 음절만 조합 후보로 본다', () => {
++  assert.equal(lastHangulSyllable('앞 세'), '세');
++  assert.equal(lastHangulSyllable('ab'), null);
++  assert.equal(lastHangulSyllable(''), null);
++  assert.equal(lastHangulSyllable('ㅂ'), null);
++});

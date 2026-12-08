@@ -1,0 +1,147 @@
+"""국가법령정보 공동활용 API 조회와 SQLite 응답 보관.
+
+브라우저 대신 서버가 호출해 인증 ID(OC)를 숨기고, 본문처럼 판(MST)별로 바뀌지 않는 응답은 계속 재사용한다.
+"""
+from collections.abc import Callable
+from urllib.parse import urlencode
+import re
+
+from .remote import DAY, RemoteCache, RemoteError, as_list, http_fetch
+
+BASE = "https://www.law.go.kr/DRF/"
+LawError = RemoteError  # kept for existing imports
+
+
+def flatten(value) -> str:
+    """Join paragraph/item/subitem text that the API nests in lists of lists."""
+    if isinstance(value, list):
+        return "\n".join(filter(None, (flatten(item) for item in value)))
+    return str(value or "").strip()
+
+
+def break_items(text: str) -> str:
+    """thdCmp 조내용에는 줄바꿈이 없고 항·호·목 번호 뒤에 공백 두 칸만 있어 그 앞에서 줄을 나눈다."""
+    return re.sub(r"(?<=\S)(?=(?:[①-⑳]|(?<![\d의])\d+(?:의\d+)?\.|[가나다라마바사아자차카타파하]\.) {2})", "\n", text)
+
+
+def article_label(number, branch="") -> str:
+    branch = str(branch or "").lstrip("0")
+    return f"제{int(number)}조" + (f"의{branch}" if branch else "") if str(number).isdigit() else str(number)
+
+
+class LawClient:
+    def __init__(self, oc: str, index, fetch: Callable[[str], bytes] = http_fetch):
+        self.oc, self.index, self.cache = oc, index, RemoteCache(index, fetch)
+
+    @property
+    def fetch(self):
+        return self.cache.fetch
+
+    @fetch.setter
+    def fetch(self, value):
+        self.cache.fetch = value
+
+    def _get(self, service: str, params: dict, ttl: float | None) -> dict:
+        params = {"target": params.pop("target"), "type": "JSON", **params}
+        return self.cache.get(service + "?" + urlencode(sorted(params.items())),
+                              BASE + service + "?" + urlencode({"OC": self.oc, **params}), ttl,
+                              failure="법령 API에 연결하지 못했습니다. NAS 인터넷 연결과 OPEN API 신청 상태를 확인하세요")
+
+    def search(self, query: str) -> dict:
+        body = self._get("lawSearch.do", {"target": "eflaw", "query": query, "nw": "1,2,3", "display": "100"}, DAY)
+        laws = [{"id": law.get("법령ID", ""), "mst": law.get("법령일련번호", ""), "name": law.get("법령명한글", ""),
+                 "kind": law.get("법령구분명", ""), "state": law.get("현행연혁코드", ""), "effective": law.get("시행일자", ""),
+                 "promulgated": law.get("공포일자", ""), "change": law.get("제개정구분명", ""),
+                 "ministry": law.get("소관부처명", "")}
+                for law in as_list(body.get("LawSearch", {}).get("law"))]
+        laws.sort(key=lambda law: (law["name"], law["effective"]), reverse=True)
+        return {"laws": laws, "stale": body.get("_stale", False)}
+
+    def text(self, mst: str, effective: str) -> dict:
+        # A numbered version (MST) at a given effective date never changes, so it is kept without expiry.
+        body = self._get("lawService.do", {"target": "eflaw", "MST": mst, "efYd": effective}, None).get("법령")
+        if not body:
+            raise LawError("법령 본문이 없습니다", 404)
+        info = body.get("기본정보", {})
+        articles = []
+        for unit in as_list(body.get("조문", {}).get("조문단위")):
+            lines = [unit.get("조문내용", "")]
+            for paragraph in as_list(unit.get("항")):
+                lines.append(paragraph.get("항내용", ""))
+                for item in as_list(paragraph.get("호")):
+                    lines.append(item.get("호내용", ""))
+                    lines += [sub.get("목내용", "") for sub in as_list(item.get("목"))]
+            articles.append({"number": unit.get("조문번호", ""), "branch": unit.get("조문가지번호", ""),
+                             "label": article_label(unit.get("조문번호", ""), unit.get("조문가지번호", "")),
+                             "title": unit.get("조문제목", ""), "heading": unit.get("조문여부") != "조문",
+                             "effective": unit.get("조문시행일자", ""), "note": flatten(unit.get("조문참고자료")),
+                             "text": "\n".join(filter(None, (flatten(line) for line in lines)))})
+        return {"id": info.get("법령ID", ""), "mst": mst, "name": info.get("법령명_한글", ""),
+                "kind": info.get("법종구분", {}).get("content", "") if isinstance(info.get("법종구분"), dict) else "",
+                "effective": info.get("시행일자", effective), "promulgated": info.get("공포일자", ""),
+                "articles": articles}
+
+    def delegated(self, law_id: str) -> dict:
+        body = self._get("lawService.do", {"target": "lsDelegated", "ID": law_id}, DAY)
+        by_article: dict[str, list] = {}
+        for entry in as_list(body.get("lsDelegated", {}).get("법령", {}).get("위임조문정보")):
+            article = entry.get("조정보", {})
+            label = article_label(article.get("조문번호", ""), article.get("조문가지번호", ""))
+            for group in as_list(entry.get("위임정보")):
+                titles, kinds = as_list(group.get("위임법령제목")), as_list(group.get("위임구분"))
+                # Several cited laws share one detail list, so a link to one specific law would be a guess.
+                law = titles[0] if len(titles) == 1 else " · ".join(titles)
+                for detail in as_list(group.get("위임법령조문정보")):
+                    number = detail.get("위임법령조문번호", "0")
+                    by_article.setdefault(label, []).append({
+                        "kind": kinds[0] if len(set(kinds)) == 1 else "인용법령", "law": law,
+                        "article": "" if number in ("", "0") else article_label(number, detail.get("위임법령조문가지번호", "")),
+                        "title": detail.get("위임법령조문제목", ""), "ref": detail.get("조항호목", ""),
+                        "line": detail.get("라인텍스트", "")})
+        return {"articles": by_article, "stale": body.get("_stale", False)}
+
+    def compare(self, mst: str) -> dict:
+        body = self._get("lawService.do", {"target": "thdCmp", "MST": mst, "knd": "2"}, None)
+        root = body.get("LspttnThdCmpLawXService", {})
+        rows = []
+        for article in as_list(root.get("위임조문삼단비교", {}).get("법률조문")):
+            lower = {kind: [{"law": item.get("법령명", ""), "title": item.get("조제목", ""), "text": break_items(item.get("조내용", ""))}
+                            for item in as_list(article.get(f"{kind}조문"))] for kind in ("시행령", "시행규칙")}
+            if lower["시행령"] or lower["시행규칙"]:
+                rows.append({"title": article.get("조제목", ""), "text": break_items(article.get("조내용", "")),
+                             "decree": lower["시행령"], "rule": lower["시행규칙"]})
+        return {"name": root.get("기본정보", {}).get("법령명", ""), "rows": rows}
+
+
+    def admrul_search(self, query: str) -> dict:
+        body = self._get("lawSearch.do", {"target": "admrul", "query": query, "display": "100"}, DAY)
+        rules = [{"id": rule.get("행정규칙ID", ""), "mst": rule.get("행정규칙일련번호", ""), "name": rule.get("행정규칙명", ""),
+                  "kind": rule.get("행정규칙종류", ""), "state": rule.get("현행연혁구분", ""),
+                  "effective": rule.get("시행일자", ""), "promulgated": rule.get("발령일자", ""),
+                  "change": rule.get("제개정구분명", ""), "ministry": rule.get("소관부처명", "")}
+                 for rule in as_list(body.get("AdmRulSearch", {}).get("admrul"))]
+        return {"laws": rules, "stale": body.get("_stale", False)}
+
+    def admrul_text(self, serial: str) -> dict:
+        # A serial number identifies one issued version, so it is kept without expiry.
+        body = self._get("lawService.do", {"target": "admrul", "ID": serial}, None).get("AdmRulService")
+        if not body:
+            raise LawError("행정규칙 본문이 없습니다", 404)
+        info = body.get("행정규칙기본정보", {})
+        files = body.get("첨부파일", {}) or {}
+        attachments = [{"name": name, "url": url} for name, url in
+                       zip(as_list(files.get("첨부파일명")), as_list(files.get("첨부파일링크")))
+                       if str(url).startswith(("http://law.go.kr/", "https://law.go.kr/", "http://www.law.go.kr/", "https://www.law.go.kr/"))]
+        appendix = [flatten(item.get("부칙내용")) for item in as_list(body.get("부칙"))]
+        return {"name": info.get("행정규칙명", ""), "kind": info.get("행정규칙종류", ""), "mst": serial,
+                "effective": info.get("시행일자", ""), "promulgated": info.get("발령일자", ""),
+                "number": info.get("발령번호", ""), "ministry": info.get("소관부처명", ""),
+                "department": info.get("담당부서기관명", ""), "current": info.get("현행여부", "") == "Y",
+                "articles": [flatten(line) for line in as_list(body.get("조문내용")) if flatten(line)],
+                "appendix": [text for text in appendix if text], "attachments": attachments}
+
+
+def checked(value: str, pattern: str, name: str) -> str:
+    if not re.fullmatch(pattern, value):
+        raise LawError(f"{name} 값을 확인하세요", 400)
+    return value

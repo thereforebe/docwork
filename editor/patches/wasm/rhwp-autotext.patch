@@ -1,0 +1,132 @@
+diff --git a/src/document_core/commands/clipboard.rs b/src/document_core/commands/clipboard.rs
+index 4e5baf56..cdf81f88 100644
+--- a/src/document_core/commands/clipboard.rs
++++ b/src/document_core/commands/clipboard.rs
+@@ -514,14 +514,15 @@ impl DocumentCore {
+         self.copy_selection_range(section_idx, start_para_idx, start, end_para_idx, end)
+     }
+ 
+-    fn copy_selection_range(
+-        &mut self,
++    /// 선택 범위의 문단을 서식·개체째 복제한다(구역 정의 등 구조 컨트롤은 뺀다).
++    fn selection_paragraphs(
++        &self,
+         section_idx: usize,
+         start_para_idx: usize,
+         start: (usize, bool),
+         end_para_idx: usize,
+         end: (usize, bool),
+-    ) -> Result<String, HwpError> {
++    ) -> Result<Vec<Paragraph>, HwpError> {
+         // 인덱스 범위 검증
+         if section_idx >= self.document.sections.len() {
+             return Err(HwpError::RenderError(format!(
+@@ -585,6 +586,20 @@ impl DocumentCore {
+             strip_structural_controls_for_text_clipboard(para);
+         }
+ 
++        Ok(clip_paragraphs)
++    }
++
++    fn copy_selection_range(
++        &mut self,
++        section_idx: usize,
++        start_para_idx: usize,
++        start: (usize, bool),
++        end_para_idx: usize,
++        end: (usize, bool),
++    ) -> Result<String, HwpError> {
++        let clip_paragraphs =
++            self.selection_paragraphs(section_idx, start_para_idx, start, end_para_idx, end)?;
++
+         // 플레인 텍스트 추출
+         let plain_text: String = clip_paragraphs
+             .iter()
+@@ -603,6 +618,39 @@ impl DocumentCore {
+         super::super::helpers::json_ok_with(&format!("\"text\":\"{}\"", escaped))
+     }
+ 
++    /// 선택 범위를 서식·개체째 담은 HWPX 문서를 만든다(본문 상용구 등록). 내부 클립보드는 바꾸지 않는다.
++    /// 경계는 `copy_selection_native` 와 같다(끝이 문단 끝이면 뒤에 붙은 개체도 담는다).
++    pub fn export_selection_hwpx_native(
++        &self,
++        section_idx: usize,
++        start_para_idx: usize,
++        start_char_offset: usize,
++        end_para_idx: usize,
++        end_char_offset: usize,
++    ) -> Result<Vec<u8>, HwpError> {
++        let end_after_control = self
++            .document
++            .sections
++            .get(section_idx)
++            .and_then(|section| section.paragraphs.get(end_para_idx))
++            .is_some_and(|para| end_char_offset >= para.text.chars().count());
++        let paragraphs = self.selection_paragraphs(
++            section_idx,
++            start_para_idx,
++            (start_char_offset, false),
++            end_para_idx,
++            (end_char_offset, end_after_control),
++        )?;
++        let mut document = self.document.clone();
++        let mut section = document.sections[section_idx].clone();
++        section.paragraphs = paragraphs;
++        section.raw_stream = None;
++        section.raw_provenance = None;
++        document.sections = vec![section];
++        crate::serializer::serialize_hwpx(&document)
++            .map_err(|e| HwpError::RenderError(format!("선택 범위 HWPX 직렬화 실패: {}", e)))
++    }
++
+     /// 표 셀 내부 선택 영역을 내부 클립보드에 복사한다.
+     pub fn copy_selection_in_cell_native(
+         &mut self,
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index 80882ecd..eba63331 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -10058,6 +10058,43 @@ impl HwpDocument {
+         .map_err(|e| e.into())
+     }
+ 
++    #[wasm_bindgen(js_name = pasteDocument)]
++    pub fn paste_document(
++        &mut self,
++        section_idx: u32,
++        para_idx: u32,
++        char_offset: u32,
++        data: &[u8],
++    ) -> Result<String, JsValue> {
++        let foreign = crate::parser::parse_document(data)
++            .map_err(|e| JsValue::from(crate::error::HwpError::from(e)))?;
++        let result = self
++            .paste_foreign_document_native(section_idx as usize, para_idx as usize, char_offset as usize, foreign)
++            .map_err(JsValue::from)?;
++        self.document.doc_info.raw_stream_dirty = true;
++        Ok(result)
++    }
++
++    /// 선택 범위를 서식·표째 담은 HWPX 바이트를 만든다(본문 상용구 등록). 내부 클립보드는 바꾸지 않는다.
++    #[wasm_bindgen(js_name = exportSelectionHwpx)]
++    pub fn export_selection_hwpx(
++        &self,
++        section_idx: u32,
++        start_para_idx: u32,
++        start_char_offset: u32,
++        end_para_idx: u32,
++        end_char_offset: u32,
++    ) -> Result<Vec<u8>, JsValue> {
++        self.export_selection_hwpx_native(
++            section_idx as usize,
++            start_para_idx as usize,
++            start_char_offset as usize,
++            end_para_idx as usize,
++            end_char_offset as usize,
++        )
++        .map_err(|e| e.into())
++    }
++
+     /// 한글 클립보드 문서모델(hwpjson)을 캐럿 위치에 삽입한다 (본문).
+     ///
+     /// 한글은 Ctrl+C 시 클립보드 HTML 끝 주석에 문서 모델 전체를 싣는다. HTML 에는 없는

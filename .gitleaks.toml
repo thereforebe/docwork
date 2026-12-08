@@ -1,0 +1,8 @@
+# gitleaks 기본 규칙에 오탐 허용만 더한다.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "편집기 입력 시나리오의 키 이름('key:Enter', 'key:Shift+ArrowLeft')"
+regexTarget = "line"
+regexes = ['''['"]key:[A-Za-z]+(\+[A-Za-z]+)*['"]''']
