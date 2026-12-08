@@ -64,6 +64,7 @@ FROM rhwp-source AS rust-lint
 WORKDIR /build
 COPY editor/rust-source.mjs editor/rust-lint.mjs ./editor/
 ARG DOCWORK_CLIPPY_WARN_ONLY=
+ARG DOCWORK_CLIPPY_SET=
 RUN --mount=type=cache,id=docwork-cargo-registry,target=/opt/cargo/registry,sharing=locked --mount=type=cache,id=docwork-cargo-git,target=/opt/cargo/git,sharing=locked --mount=type=cache,id=docwork-rhwp-target-lint,target=/build/rhwp/target,sharing=locked node /build/editor/rust-lint.mjs
 
 # editor-tested는 Node용 WASM(pkg-node)이 없어 이 두 행위 시험을 건너뛴다. 여기서 실제로 실행한다(제품 이미지에는 들어가지 않음).

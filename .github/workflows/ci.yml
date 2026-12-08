@@ -136,7 +136,13 @@ jobs:
         run: docker build --target rust-tests $CACHE_FROM --cache-to type=gha,mode=max,scope=rust .
 
   # clippy(-D warnings)는 원본 rhwp CI와 같은 세 명령이다(editor/rust-lint.mjs). target 캐시를 따로 쓰므로 `rust`와 같은 실행기 디스크에 두지 않고 나란히 돈다.
+  # 세 명령은 각각 약 3분이라 한 작업에서 차례로 돌면 10분이다(48058993323: 607초). 명령마다 작업을 나눠 동시에 돈다.
   rust-lint:
+    strategy:
+      fail-fast: false
+      matrix:
+        set: [root, wasm, workspace]
+    name: rust-lint (${{ matrix.set }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -155,7 +161,7 @@ jobs:
       - run: echo "BUILDX_BUILDER=${{ steps.buildx.outputs.name }}" >> "$GITHUB_ENV"
       # Clippy 층도 캐시에 남긴다: rhwp 원본·패치·검사 스크립트가 그대로인 PR(대부분)은 9~11분 걸리던 clippy를 다시 돌리지 않는다.
       - name: Clippy
-        run: docker build --target rust-lint $CACHE_FROM --cache-from type=gha,scope=lint --cache-to type=gha,mode=max,scope=lint .
+        run: docker build --target rust-lint --build-arg DOCWORK_CLIPPY_SET=${{ matrix.set }} $CACHE_FROM --cache-from type=gha,scope=lint-${{ matrix.set }} --cache-to type=gha,mode=max,scope=lint-${{ matrix.set }} .
 
   # native 프로필(두 앱 자원)은 Docker가 있는 ubuntu에서 빌드한다. 호스팅 macOS 실행기에는 Docker가 없다.
   native:
