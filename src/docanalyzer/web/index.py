@@ -381,12 +381,13 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
     enumeration_errors = []
 
     def stamp(relative: str):
+        # inode and ctime too: a replacement keeping size and a restored mtime still changes one of them.
         stat = (storage.root / relative).stat()
-        return stat.st_size, stat.st_mtime_ns
+        return stat.st_size, stat.st_mtime_ns, stat.st_ino, stat.st_ctime_ns
 
     def hash_now(relative: str):
         """Hash outside the write lock: a 1 GiB file held it for about 30 s and logins failed with 'database is locked'.
-        Inside the lock, unchanged() compares size and time instead of hashing again."""
+        Inside the lock, unchanged() compares size, times and inode instead of hashing again."""
         before = stamp(relative)
         return storage.hash_path(relative, limit)[1], before
 

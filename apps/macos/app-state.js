@@ -56,6 +56,7 @@ function addRecent(list, filePath, at, limit) {
 // 파일을 열 창 고르기: 이미 그 파일을 보여 주는 창이 있으면 그 창(두 창에서 고치면 나중 저장이 앞 수정을 지운다),
 // 없으면 다시 쓸 빈 창(앞 순서가 우선), 둘 다 없으면 새 창. Studio 안에서 다른 문서로 바꾼 창은 __file이 남아도
 // 문서 이름(__docName)이 달라 고르지 않는다. 아직 이름을 받지 못한(여는 중인) 창은 그 파일의 창으로 본다.
+// shortcut: 다른 폴더의 같은 이름 파일을 Studio 안에서 열면 구별하지 못한다(Studio가 경로를 알리지 않음, main.js 열기 지름길과 같은 한계), Studio 열기를 호스트로 넘기는 패치가 생기면 경로로 비교한다.
 function windowForOpen(filePath, windows) {
   const name = path.basename(filePath);
   const open = windows.find((w) => w.__file === filePath && (w.__docName == null || w.__docName === name));

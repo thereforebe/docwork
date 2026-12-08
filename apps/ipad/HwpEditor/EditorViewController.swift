@@ -27,6 +27,8 @@ final class EditorViewController: UIViewController {
     var pageReadyAt = Date.distantPast // 지금 화면이 준비된 시각(이 뒤에 생긴 자동 저장본은 이 화면의 편집)
     /// 웹 화면을 다시 불러온 이유와 그 전 화면의 문서. 새 화면이 준비되면 복구본·원본 중 무엇을 보일지 정한다.
     var restart: (doc: Doc?, since: Date, terminated: Bool, oldOrigin: String?)?
+    /// 서버가 멈춘 사이라 다시 불러오기를 미뤘다. 서버가 다시 뜨면 startServer가 부른다.
+    var reloadDeferred = false
 
     // 진단 기록
     var webContentTerminations = 0
@@ -158,7 +160,7 @@ final class EditorViewController: UIViewController {
             switch result {
             case .success:
                 // 포트가 바뀌었으면(=origin 변경) 다시 불러오고, 열려 있던 문서를 다시 넘긴다.
-                if self.loadedOrigin != self.server.origin { self.reloadPage(terminated: false) }
+                if self.reloadDeferred || self.loadedOrigin != self.server.origin { self.reloadPage(terminated: false) }
             case .failure(let error):
                 // 시작하는 중에 백그라운드로 가서 멈춘 것은 오류가 아니다. 앞으로 돌아오면 sceneWillEnterForeground가 다시 시작한다.
                 if (error as? LoopbackServer.ServerError) == .stopped { return }
@@ -170,9 +172,15 @@ final class EditorViewController: UIViewController {
     func reloadPage(terminated: Bool) {
         // 처음 여는 것이 아니면(웹 프로세스 종료·포트 변경) 다시 불러온 화면은 빈 상태다. 원본을 바로 다시 넘기지 않고
         // 새 화면이 준비된 뒤 resumeAfterRestart가 정한다.
-        if !loadedOrigin.isEmpty {
+        if reloadDeferred, var r = restart {
+            // 미뤘던 다시 불러오기: 처음 기록(웹 프로세스 종료 여부)은 두고, 서버가 다른 포트로 떴으면 옛 origin만 적는다
+            // (자동 저장본은 origin별이라 옛 origin을 잃으면 복구본을 못 찾고 원본을 다시 연다).
+            if loadedOrigin != server.origin { r.oldOrigin = loadedOrigin }
+            restart = r
+        } else if !loadedOrigin.isEmpty {
             restart = (lastLoaded, pageReadyAt, terminated, loadedOrigin == server.origin ? nil : loadedOrigin)
         }
+        reloadDeferred = false
         pageReady = false
         loadedOrigin = server.origin
         // 남은 서비스 워커·캐시가 있으면 앱을 갱신해도 옛 Studio 코드를 계속 쓴다(2026-10-16 시뮬레이터: 디스크 캐시의 옛 index.html).
@@ -182,8 +190,8 @@ final class EditorViewController: UIViewController {
         webView.configuration.websiteDataStore.removeData(ofTypes: types, modifiedSince: .distantPast) { [weak self] in
             guard let self else { return }
             // 백그라운드에서 웹 프로세스가 죽으면 서버가 멈춘 사이에 여기 온다. 지금 불러오면 연결이 거부되고, 서버가 같은 포트로
-            // 돌아와도 startServer는 origin이 같다고 다시 부르지 않아 빈 화면에 갇힌다. 비워 두면 startServer가 다시 부른다.
-            guard self.server.isRunning else { self.loadedOrigin = ""; return }
+            // 돌아와도 startServer는 origin이 같다고 다시 부르지 않아 빈 화면에 갇힌다. 미뤘다고 적어 두면 startServer가 다시 부른다.
+            guard self.server.isRunning else { self.reloadDeferred = true; return }
             self.webView.load(URLRequest(url: URL(string: "\(self.server.origin)/index.html")!))
         }
     }
