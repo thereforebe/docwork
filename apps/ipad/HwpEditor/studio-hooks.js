@@ -35,7 +35,7 @@
   }
 
   // 단축키: Studio보다 먼저(캡처 단계) 받아 네이티브로 보낸다. 실행 취소 등 편집 키는 Studio에 맡긴다.
-  // 네이티브 UIKeyCommand도 같은 키를 받을 수 있어 네이티브에서 중복을 거른다(시제품에서 어느 쪽이 받는지 기록).
+  // 네이티브 UIKeyCommand도 같은 키를 받을 수 있어 네이티브에서 중복을 거른다.
   // e.key는 한글 자판에서 'ㅐ' 등으로 바뀌므로 물리 키(e.code)로 판별한다.
   window.addEventListener('keydown', (e) => {
     if (e.ctrlKey) return;

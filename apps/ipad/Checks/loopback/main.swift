@@ -1,4 +1,4 @@
-// LoopbackServer 시작·중지 수명(리뷰 R09)과 HTTP 응답 점검.
+// LoopbackServer 시작·중지 수명과 HTTP 응답 점검.
 // 실행(Mac): swiftc HwpEditor/WebPathRules.swift HwpEditor/LoopbackServer.swift Checks/loopback/main.swift -o /tmp/loopcheck && /tmp/loopcheck
 // 네트워크 소켓을 열므로 샌드박스 밖에서 실행한다. 시험 포트는 앱의 47823 대신 높은 임의 포트를 쓴다.
 import Foundation

@@ -18,7 +18,7 @@ for pair in rules["resolve"] as! [[Any]] {
 for blocked in rules["blocked"] as! [String] { expect("/" + blocked, nil) }
 precondition(WebPathRules.blocked == Set(rules["blocked"] as! [String]))
 precondition(WebPathRules.contentSecurityPolicy == (rules["csp"] as! [String]).joined(separator: "; "))
-// jpeg는 벡터에 없다: 여기는 image/jpeg, macOS는 기본값으로 서로 다르다(기존 동작 보존).
+// jpeg는 벡터에 없다: 여기는 image/jpeg, macOS는 기본값으로 서로 다르다.
 for (ext, type) in rules["mime"] as! [String: String] { precondition(WebPathRules.mimeType(forExtension: ext) == type, ext) }
 let ok = "GET / HTTP/1.1\r\nHost: 127.0.0.1:47823\r\n"
 precondition(WebPathRules.allowsRequest(head: ok, port: 47823))

@@ -1,4 +1,4 @@
-// SaveRules 점검(리뷰 R03·R06의 네이티브 쪽 규칙). 실행(Mac):
+// SaveRules 점검(네이티브 쪽 저장 규칙). 실행(Mac):
 //   swiftc HwpEditor/SaveRules.swift Checks/saverules/main.swift -o /tmp/saverules && /tmp/saverules
 import Foundation
 
@@ -20,7 +20,7 @@ precondition(!SaveRules.adoptsAsRecoveryBaseline(reply: nil)) // 응답을 못 �
 precondition(!SaveRules.adoptsAsRecoveryBaseline(reply: ["matched": "true"])) // 형식이 다르면 믿지 않는다
 print("SaveRules 점검 통과")
 
-// 인쇄·PDF 공유 파일 이름(2026-11-10).
+// 인쇄·PDF 공유 파일 이름.
 precondition(SaveRules.pdfFileName(title: "보고서") == "보고서.pdf")
 precondition(SaveRules.pdfFileName(title: "a/b\\c:d\n.PDF") == "a_b_c_d_.pdf")
 precondition(SaveRules.pdfFileName(title: "  ") == "문서.pdf")

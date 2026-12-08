@@ -110,7 +110,6 @@ extension EditorViewController {
             return
         }
         // 오래된 북마크는 open(url:)의 읽기 성공 때 새 북마크로 바뀐다.
-        _ = stale
         open(url: url)
     }
 

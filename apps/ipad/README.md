@@ -169,13 +169,15 @@ HWP_SIMULATOR_UDID=<같은 ID> npm run test:ipad -- -only-testing:EditorUITests/
 
 먼저 공통 자원을 준비하고(`npm run prepare:native`), 시험 전용 시뮬레이터의 언어를 한국어로 설정하고 두벌식 한글 키보드를 추가한다. Simulator의 I/O → Keyboard에서 Connect Hardware Keyboard를 꺼 화면 자판이 나오게 한다. 기존 사용자 데이터가 있는 시뮬레이터·실기기에 실행하지 않는다. 테스트가 미저장 복구본을 버리며, 진단에 가상 입력 문자를 남긴다.
 
-실행기는 자원 일치를 검사하고 전체 14개를 순차 실행하며, 매번 새 `output/ipad-ui/run.*/tests.xcresult`에 결과를 남긴다. 진단 문자열과 실패 화면을 XCTest 첨부로 보존한다. 종료 코드가 0이어도 TESTS.md에 명시된 실기기 경계를 통과한 것으로 해석하지 않는다.
+실행기는 자원 일치를 검사하고 전체 15개를 순차 실행하며, 매번 새 `output/ipad-ui/run.*/tests.xcresult`에 결과를 남긴다. 진단 문자열과 실패 화면을 XCTest 첨부로 보존한다. 종료 코드가 0이어도 TESTS.md에 명시된 실기기 경계를 통과한 것으로 해석하지 않는다.
 
-확인 2026-10-26: 이 Mac의 iOS 26.5 Simulator에서 `testHancomHardwareKeys`는 단독 통과한 실행도 있었지만, 반복 실행에서 수정키가 빠져 일반 문자 `kd`가 입력됐다. Simulator 창·키보드 캡처·새 XCTest 세션으로도 일관된 통과를 확보하지 못했다. 기대값은 유지하고 TESTS.md에 `unverified`로 둔다. 전체 명령은 이 실패도 그대로 반환한다. 나머지 경계만 따로 재현할 때는 다음 필터를 사용할 수 있다.
+`testHancomHardwareKeys`는 전체 명령에서 건너뛰고(skip), Mac 키 입력으로 따로 실행한다. XCTest `typeKey`는 이 시뮬레이터에서 ⌘·⌥·⇧를 빠뜨려(2026-10-26·12-08 반복 확인) 쓰지 않는다.
 
 ```bash
-HWP_SIMULATOR_UDID=<시험 전용 ID> npm run test:ipad -- -skip-testing:EditorUITests/EditorUITests/testHancomHardwareKeys
+HWP_SIMULATOR_UDID=<시험 전용 ID> bash apps/ipad/scripts/test-ui-host-keys.sh
 ```
+
+이 스크립트는 Simulator를 다시 시작하고 하드웨어 키보드를 연결한 뒤, 시험이 준비 파일을 쓰면 osascript로 ⌥⇧↑·⌘K·D를 보낸다. 실행 동안 Simulator의 ⌘K(Toggle Software Keyboard) 단축키를 바꿔 두고, 끝나면 단축키와 하드웨어 키보드 연결을 되돌린다. 실행하는 앱의 손쉬운 사용 권한과 화면 잠금 해제가 필요하고, 시험 중 다른 창을 앞으로 가져오면 키가 그 창으로 간다. Simulator의 Send Keyboard Input to Device(가로채기)를 켜면 합성 키가 기기에 닿지 않는다. 확인 2026-12-08: 3회 반복 3회 통과, 이어서 `testKoreanSoftwareKeyboard` 3회 통과. 화면이 잠긴 동안에는 Simulator 창이 열리지 않아 두 방식 모두 실패한다.
 
 단축키 검증은 실기기에서 문단 이동·날짜 삽입 결과와 진단 키 경로를 함께 확인한다.
 

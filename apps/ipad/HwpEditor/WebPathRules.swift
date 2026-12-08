@@ -28,7 +28,7 @@ enum WebPathRules {
 
     /// HTTP 요청 대상("/a/b?x")을 root 아래 파일 URL로 바꾼다. 거부하면 nil.
     static func resolve(root: URL, target: String) -> URL? {
-        let pathPart = String(target.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
+        let pathPart = String(target.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)[0])
         guard pathPart.hasPrefix("/"),
               let decoded = pathPart.removingPercentEncoding,
               !decoded.contains("\0") else { return nil }
@@ -85,7 +85,7 @@ enum WebPathRules {
 
     /// 요청 머리의 첫 줄("GET /path HTTP/1.1")에서 메서드와 대상을 꺼낸다.
     static func parseRequestLine(_ head: String) -> (method: String, target: String)? {
-        guard let line = head.split(separator: "\r\n", maxSplits: 1, omittingEmptySubsequences: false).first else { return nil }
+        let line = head.split(separator: "\r\n", maxSplits: 1, omittingEmptySubsequences: false)[0]
         let parts = line.split(separator: " ")
         guard parts.count == 3, parts[2].hasPrefix("HTTP/1.") else { return nil }
         return (String(parts[0]), String(parts[1]))

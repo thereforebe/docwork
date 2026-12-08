@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 
 AUDIT = Path(__file__).resolve().parents[1] / "tools/audit_git_documents.py"
 
@@ -18,9 +19,8 @@ def repo(tmp_path):
 
 
 def audit(root, *args):
-    import sys
     result = subprocess.run([sys.executable, str(AUDIT), "--repo", str(root), *args],
-                            check=False, capture_output=True, text=True, encoding="utf-8")
+                            capture_output=True, text=True, encoding="utf-8")
     return result.returncode, json.loads(result.stdout)
 
 

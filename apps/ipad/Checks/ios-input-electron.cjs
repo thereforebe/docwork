@@ -1,6 +1,6 @@
 // iOS 입력 경로 점검(Chromium/Electron, iPad 사용자 에이전트). Studio의 iOS 폴백은 textarea 값 전체를 입력 묶음
 // 기준점부터 다시 쓴다. 새 문서마다 시나리오(Enter·Backspace·방향키·Home·공백)를 치고 문단 내용을 본다(고치기 전 "abc"→Enter→"def"는 "abcdef"·"").
-// 실행: npx --prefix ../macos electron Checks/ios-input-electron.cjs   (hwp-ipad 폴더에서, HWP_STATIC=<정적 폴더>로 바꿀 수 있음)
+// 실행: npx --prefix ../macos electron Checks/ios-input-electron.cjs   (apps/ipad 폴더에서, HWP_STATIC=<정적 폴더>로 바꿀 수 있음)
 // 한계: WebKit·iOS 키보드가 아니라 Chromium 키 이벤트다. 한글 조합은 실기기에서 따로 확인한다.
 'use strict';
 const { app, BrowserWindow } = require('electron');
@@ -175,10 +175,10 @@ app.whenReady().then(() => server.listen(0, '127.0.0.1', async () => {
           await wait(150);
           continue;
         }
-        // Return은 char('\r')까지 보내야 브라우저가 insertParagraph를 낸다(iOS 키보드와 같은 경로).
         const padMove = name?.match(/^Pad(Left|Right|Up|Down)(\d+)$/);
         if (padMove) await pad(padMove[1], Number(padMove[2]));
         else if (name === 'Wait') await wait(500);
+        // Return은 char('\r')까지 보내야 브라우저가 insertParagraph를 낸다(iOS 키보드와 같은 경로).
         else if (name) await key(name === 'HardwareReturn' ? 'Return' : name, name === 'Return' ? '\r' : undefined);
         else await key(ch === ' ' ? 'Space' : ch, ch);
       }
@@ -228,7 +228,6 @@ app.whenReady().then(() => server.listen(0, '127.0.0.1', async () => {
       })()`);
       await wait(800);
       const got = await paragraphsOf();
-      // 전체 선택을 붙여넣은 내용으로 바꾼다.
       const clip = await frame.executeJavaScript('window.__clip');
       results.push({ input: 'ios-paste-sanitized-html', ok: JSON.stringify(before) === '["a","","b"]' && JSON.stringify(got) === JSON.stringify(before), before, got, clip });
     }
