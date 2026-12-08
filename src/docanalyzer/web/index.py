@@ -81,10 +81,11 @@ class Index:
                 db.execute("DELETE FROM document_fts WHERE rowid NOT IN (SELECT fts_rowid FROM documents WHERE fts_rowid IS NOT NULL)")
             # Older versions marked slow files 'timeout'; they now wait in the idle queue.
             db.execute(f"UPDATE documents SET status='deferred', error='{DEFERRED_NOTE}' WHERE status='timeout'")
-            # Version 1 keeps 묶음·고정폭 빈칸 as spaces in HWP·HWPX text. Clearing the hash once makes the next refresh
-            # re-read those files; unchanged files are otherwise skipped by size and time.
+            # Version 1 keeps 묶음·고정폭 빈칸 as spaces in HWP·HWPX text. The next refresh must re-read those files:
+            # unchanged files are skipped by hash, and large ones by size and time, so both are cleared once.
             if db.execute("PRAGMA user_version").fetchone()[0] < 1:
-                db.execute("UPDATE documents SET hash='' WHERE lower(path) LIKE '%.hwp' OR lower(path) LIKE '%.hwpx'")
+                db.execute(f"""UPDATE documents SET hash='', size=CASE WHEN size > {LARGE_BYTES} THEN -1 ELSE size END
+                    WHERE lower(path) LIKE '%.hwp' OR lower(path) LIKE '%.hwpx'""")
                 db.execute("PRAGMA user_version=1")
 
     @contextmanager

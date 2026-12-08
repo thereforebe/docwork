@@ -109,6 +109,9 @@ async function openInWindow(win, filePath) {
     app.addRecentDocument(filePath);
     writeJson(RECENT_FILE, addRecent(recentDocuments(), filePath, Date.now(), settings().recentLimit));
   } catch (e) {
+    // 열지 못한 창은 빈 창으로 되돌린다: 남겨 두면 같은 파일을 다시 열 때 다시 읽지 않고 빈 창만 앞으로 가져온다.
+    win.__file = null;
+    win.__blank = true;
     dialog.showErrorBox('파일을 열 수 없습니다', `${filePath}\n${e.message}`);
   }
 }
@@ -133,6 +136,7 @@ function openPath(filePath) {
   // 읽기가 비동기라 여기서 바로 표시한다: 여러 파일을 한꺼번에 열면 다음 파일이 같은 빈 창을 다시 써서 저장 대상이 엇갈린다.
   blank.__blank = false;
   blank.__file = filePath;
+  blank.__docName = null; // Studio가 새 문서 이름을 알릴 때까지 여는 중(windowForOpen)
   openInWindow(blank, filePath);
   blank.focus();
 }

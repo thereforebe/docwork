@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from docanalyzer.web.app import Settings, create_app
 from docanalyzer.web.auth import password_hash
-from docanalyzer.web.index import Index, refresh, document_id
+from docanalyzer.web.index import LARGE_BYTES, Index, refresh, document_id
 from docanalyzer.web.storage import Storage, StorageError
 
 
@@ -769,10 +769,11 @@ def test_backups_keep_only_the_newest(storage, monkeypatch):
 def test_old_index_rereads_hwp_text_once(tmp_path):
     index = Index(tmp_path)
     index.upsert("a.hwp", "h1", 1, "x", "ready", "")
+    index.upsert("big.hwpx", "h3", LARGE_BYTES + 1, "x", "ready", "")
     index.upsert("b.pdf", "h2", 1, "x", "ready", "")
     with index.connection() as db:
         db.execute("PRAGMA user_version=0")
     Index(tmp_path)
     with index.connection() as db:
-        assert dict(db.execute("SELECT path, hash FROM documents").fetchall()) == {"a.hwp": "", "b.pdf": "h2"}
+        assert {r[0]: (r[1], r[2]) for r in db.execute("SELECT path, hash, size FROM documents")} == {"a.hwp": ("", 1), "big.hwpx": ("", -1), "b.pdf": ("h2", 1)}
         assert db.execute("PRAGMA user_version").fetchone()[0] == 1

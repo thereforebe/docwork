@@ -39,4 +39,8 @@ test('열기는 그 파일을 연 창, 다시 쓸 빈 창, 새 창 순서로 고
   assert.deepStrictEqual(windowForOpen('/a/x.hwp', [blank, doc]), { open: doc });
   assert.deepStrictEqual(windowForOpen('/a/y.hwp', [loading, doc, blank]), { blank });
   assert.deepStrictEqual(windowForOpen('/a/y.hwp', [doc]), {});
+  // Studio 안에서 다른 문서로 바꾼 창은 원래 파일의 창이 아니다. 이름을 받은 창·여는 중인 창은 그 파일의 창이다.
+  assert.deepStrictEqual(windowForOpen('/a/x.hwp', [{ ...doc, __docName: 'other.hwp' }]), {});
+  const named = { ...doc, __docName: 'x.hwp' };
+  assert.deepStrictEqual(windowForOpen('/a/x.hwp', [named]), { open: named });
 });
