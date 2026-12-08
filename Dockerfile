@@ -34,7 +34,12 @@ RUN npm ci
 
 FROM editor-toolchain AS editor-tested
 WORKDIR /build
-COPY editor ./editor
+# editor 폴더 전체를 복사하면 이 단계와 무관한 파일(Rust 검사 스크립트·저장소 시험)만 바뀐 PR도 Studio 사슬을 다시 빌드한다.
+# 이 단계가 읽는 것만 복사한다(pipeline.mjs·artifacts.mjs·patches/wasm은 앞 단계에 있다).
+COPY editor/upstream.lock.json editor/check-toolchain.mjs editor/native.mjs ./editor/
+COPY editor/patches/sdk ./editor/patches/sdk
+COPY editor/patches/studio ./editor/patches/studio
+COPY editor/tests/rhwp-font-lang-ids.test.mjs editor/tests/artifacts.test.mjs editor/tests/native.test.mjs editor/tests/sdk-patch.test.mjs ./editor/tests/
 RUN node editor/check-toolchain.mjs && node editor/pipeline.mjs patch-studio
 
 FROM editor-tested AS editor-nas
@@ -64,6 +69,7 @@ FROM rhwp-source AS rust-lint
 WORKDIR /build
 COPY editor/rust-source.mjs editor/rust-lint.mjs ./editor/
 ARG DOCWORK_CLIPPY_WARN_ONLY=
+ARG DOCWORK_CLIPPY_SET=
 RUN --mount=type=cache,id=docwork-cargo-registry,target=/opt/cargo/registry,sharing=locked --mount=type=cache,id=docwork-cargo-git,target=/opt/cargo/git,sharing=locked --mount=type=cache,id=docwork-rhwp-target-lint,target=/build/rhwp/target,sharing=locked node /build/editor/rust-lint.mjs
 
 # editor-tested는 Node용 WASM(pkg-node)이 없어 이 두 행위 시험을 건너뛴다. 여기서 실제로 실행한다(제품 이미지에는 들어가지 않음).
