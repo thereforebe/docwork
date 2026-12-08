@@ -1,4 +1,8 @@
 #!/bin/sh
+case "$(git var GIT_AUTHOR_IDENT)" in
+  *@users.noreply.github.com\>*) ;;
+  *) echo "커밋 작성자 이메일은 GitHub noreply 주소(<id>+<login>@users.noreply.github.com)를 쓴다: git config user.email <noreply 주소>" >&2; exit 1 ;;
+esac
 if python3 --version >/dev/null 2>&1; then
   exec python3 tools/audit_git_documents.py
 fi
