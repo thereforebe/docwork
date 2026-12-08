@@ -182,6 +182,9 @@ final class EditorViewController: UIViewController {
                                   WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
         webView.configuration.websiteDataStore.removeData(ofTypes: types, modifiedSince: .distantPast) { [weak self] in
             guard let self else { return }
+            // 백그라운드에서 웹 프로세스가 죽으면 서버가 멈춘 사이에 여기 온다. 지금 불러오면 연결이 거부되고, 서버가 같은 포트로
+            // 돌아와도 startServer는 origin이 같다고 다시 부르지 않아 빈 화면에 갇힌다. 비워 두면 startServer가 다시 부른다.
+            guard self.server.isRunning else { self.loadedOrigin = ""; return }
             self.webView.load(URLRequest(url: URL(string: "\(self.server.origin)/index.html")!))
         }
     }
