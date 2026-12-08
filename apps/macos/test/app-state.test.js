@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { DEFAULT_SETTINGS, readJson, writeJson, cleanSettings, cleanRecent, addRecent } = require('../app-state');
+const { DEFAULT_SETTINGS, readJson, writeJson, cleanSettings, cleanRecent, addRecent, windowForOpen } = require('../app-state');
 
 test('설정은 허용 값만 남기고 나머지는 기본값이다', () => {
   assert.deepStrictEqual(cleanSettings(null), DEFAULT_SETTINGS);
@@ -32,4 +32,11 @@ test('JSON 읽기·쓰기 실패는 예외 없이 넘어간다', () => {
   fs.writeFileSync(file, '{broken');
   assert.strictEqual(readJson(file), null);
   assert.strictEqual(writeJson(path.join(dir, 'none', 'x.json'), {}), false);
+});
+
+test('열기는 그 파일을 연 창, 다시 쓸 빈 창, 새 창 순서로 고른다', () => {
+  const doc = { __file: '/a/x.hwp', __loaded: true }, blank = { __blank: true, __loaded: true }, loading = { __blank: true };
+  assert.deepStrictEqual(windowForOpen('/a/x.hwp', [blank, doc]), { open: doc });
+  assert.deepStrictEqual(windowForOpen('/a/y.hwp', [loading, doc, blank]), { blank });
+  assert.deepStrictEqual(windowForOpen('/a/y.hwp', [doc]), {});
 });

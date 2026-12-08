@@ -10,7 +10,7 @@ const { listen, isOriginUrl } = require('./server');
 const { guardNavigation, reloadOnCrash } = require('./window-guard');
 const { runCommandInWindow, attachDownloadSave, writeOpenedFile, exportPdf } = require('./host-save');
 const { saveOpenDocuments, loadOpenDocuments } = require('./open-state');
-const { readJson, writeJson, cleanSettings, cleanRecent, addRecent } = require('./app-state');
+const { readJson, writeJson, cleanSettings, cleanRecent, addRecent, windowForOpen } = require('./app-state');
 
 // macOS 번들·실행 파일 이름(productName)은 영문 HwpEditor다. 한글이면 Electron이 시작 단계에서 SIGTRAP으로 죽는다.
 // 화면 이름과 기존 사용자 데이터(자동 저장·설정) 폴더는 한글 이름을 그대로 쓴다.
@@ -121,11 +121,17 @@ function openPath(filePath) {
   // 문서가 있는 창은 덮어쓰지 않도록 새 창에 연다. 앱을 켜면 생기는 빈 창만 다시 쓴다(빈 창이 남지 않게).
   // 빈 새 문서를 고친 채 남겨 두었으면 Studio가 열기 전에 저장 여부를 묻는다.
   const focused = BrowserWindow.getFocusedWindow();
-  const blank = [focused, ...windows].find((w) => windows.has(w) && w.__blank && w.__loaded);
+  const { open, blank } = windowForOpen(filePath, [focused, ...windows].filter((w) => windows.has(w)));
+  if (open) {
+    open.focus();
+    return;
+  }
   if (!blank) {
     createWindow(filePath);
     return;
   }
+  // 읽기가 비동기라 여기서 바로 표시한다: 여러 파일을 한꺼번에 열면 다음 파일이 같은 빈 창을 다시 써서 저장 대상이 엇갈린다.
+  blank.__blank = false;
   blank.__file = filePath;
   openInWindow(blank, filePath);
   blank.focus();

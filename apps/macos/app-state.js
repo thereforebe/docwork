@@ -53,4 +53,13 @@ function addRecent(list, filePath, at, limit) {
   return cleanRecent([{ path: filePath, at }, ...list.filter((x) => x.path !== filePath)], limit);
 }
 
-module.exports = { DEFAULT_SETTINGS, readJson, writeJson, cleanSettings, cleanRecent, addRecent };
+// 파일을 열 창 고르기: 이미 그 파일을 연 창이 있으면 그 창(두 창에서 고치면 나중 저장이 앞 수정을 지운다),
+// 없으면 다시 쓸 빈 창(앞 순서가 우선), 둘 다 없으면 새 창.
+function windowForOpen(filePath, windows) {
+  const open = windows.find((w) => w.__file === filePath);
+  if (open) return { open };
+  const blank = windows.find((w) => w.__blank && w.__loaded);
+  return blank ? { blank } : {};
+}
+
+module.exports = { DEFAULT_SETTINGS, readJson, writeJson, cleanSettings, cleanRecent, addRecent, windowForOpen };
