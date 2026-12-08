@@ -142,6 +142,25 @@ def test_save_during_parse_keeps_new_index(storage, monkeypatch):
     assert storage.index.search("옛")["total"] == 0
 
 
+def test_save_between_hash_and_lock_keeps_new_index(storage, monkeypatch):
+    # A save that lands after refresh hashed the parsed file but before it takes the write lock already indexed the file.
+    first = storage.save("late.hwpx", hwpx("옛 본문"), report=REPORT)
+    storage.index.upsert("late.hwpx", "", 0, "", "pending")
+    original = Storage.hash_path
+    calls = []
+
+    def hash_path(self, relative, *args, **kwargs):
+        result = original(self, relative, *args, **kwargs)
+        calls.append(relative)
+        if relative == "late.hwpx" and len(calls) == 2:  # the re-hash after parsing
+            storage.save("late.hwpx", hwpx("새 본문"), first["hash"], REPORT)
+        return result
+    monkeypatch.setattr(Storage, "hash_path", hash_path)
+    refresh(str(storage.root), str(storage.data_dir), "late")
+    assert storage.index.search("새 본문")["total"] == 1
+    assert storage.index.search("옛")["total"] == 0
+
+
 def test_save_backup_restore_conflict(storage):
     first = storage.save("new.hwpx", hwpx("처음"), report=REPORT)
     with pytest.raises(StorageError) as duplicate:

@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { DEFAULT_SETTINGS, readJson, writeJson, cleanSettings, cleanRecent, addRecent, windowForOpen } = require('../app-state');
+const { DEFAULT_SETTINGS, readJson, writeJson, cleanSettings, cleanRecent, addRecent, windowForOpen, DOC_NAME_MAX } = require('../app-state');
 
 test('설정은 허용 값만 남기고 나머지는 기본값이다', () => {
   assert.deepStrictEqual(cleanSettings(null), DEFAULT_SETTINGS);
@@ -43,4 +43,7 @@ test('열기는 그 파일을 연 창, 다시 쓸 빈 창, 새 창 순서로 고
   assert.deepStrictEqual(windowForOpen('/a/x.hwp', [{ ...doc, __docName: 'other.hwp' }]), {});
   const named = { ...doc, __docName: 'x.hwp' };
   assert.deepStrictEqual(windowForOpen('/a/x.hwp', [named]), { open: named });
+  // 긴 이름은 main.js가 잘라 둔 이름과 비교한다.
+  const long = '/a/' + '가'.repeat(DOC_NAME_MAX) + '.hwp', longWin = { __file: long, __docName: '가'.repeat(DOC_NAME_MAX) };
+  assert.deepStrictEqual(windowForOpen(long, [longWin]), { open: longWin });
 });

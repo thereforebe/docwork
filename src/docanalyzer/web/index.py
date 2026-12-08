@@ -397,6 +397,16 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
         except OSError:
             return False
 
+    def locked_hash(relative: str, digest, before):
+        """Inside the lock: the hash taken outside, or a fresh one if a save replaced the file meanwhile (rare, so hashing
+        under the lock is acceptable there). The fresh hash lets the caller see that the save already indexed the file."""
+        if unchanged(relative, before):
+            return digest
+        try:
+            return storage.hash_path(relative, limit)[1]
+        except Exception:
+            return None
+
     def index_file(relative: str, old: dict | None):
         size, digest, mtime = 0, "", 0
 
@@ -408,8 +418,8 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
                 now, before = None, None
             with index.connection() as db:
                 db.execute("BEGIN IMMEDIATE")
-                if now is not None and not unchanged(relative, before):
-                    now = None
+                if now is not None:
+                    now = locked_hash(relative, now, before)
                 row = db.execute("SELECT hash FROM documents WHERE id=?", (document_id(relative),)).fetchone()
                 if now is not None and now != digest and row and row[0] == now:
                     progress["skipped"] += 1
@@ -428,8 +438,7 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
             current_hash, before = hash_now(relative)
             with index.connection() as db:
                 db.execute("BEGIN IMMEDIATE")
-                if not unchanged(relative, before):
-                    current_hash = None
+                current_hash = locked_hash(relative, current_hash, before)
                 if current_hash != digest:
                     current = db.execute("SELECT hash FROM documents WHERE id=?", (document_id(relative),)).fetchone()
                     if not current or current[0] != current_hash:
