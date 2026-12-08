@@ -37,8 +37,15 @@ final class EditorUITests: XCTestCase {
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 15), "화면 자판이 없음: Simulator 하드웨어 키보드 연결·모드 확인 필요")
         // 올라오는 중인 자판은 접근성 트리에만 있고 화면 아래(밖)에 있어 키를 누를 수 없다. 키가 눌릴 수 있을 때까지 기다린다.
-        let presented = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in keyboard.keys.firstMatch.isHittable }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [presented], timeout: 15), .completed, "화면 자판 키를 누를 수 없음: Simulator 하드웨어 키보드 연결·모드 확인 필요")
+        // 전체 실행 중에는 올라오던 자판이 다시 내려가기도 한다(단독 실행은 통과). 그러면 편집 영역을 한 번 더 누른다.
+        func presented() -> XCTWaiter.Result {
+            let hittable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in keyboard.keys.firstMatch.isHittable }, object: nil)
+            return XCTWaiter.wait(for: [hittable], timeout: 15)
+        }
+        if presented() != .completed {
+            app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+            XCTAssertEqual(presented(), .completed, "화면 자판 키를 누를 수 없음: Simulator 하드웨어 키보드 연결·모드 확인 필요")
+        }
         func selected() -> Bool {
             korean ? keyboard.keys["ㅎ"].exists : keyboard.keys["a"].exists || keyboard.keys["A"].exists
         }
