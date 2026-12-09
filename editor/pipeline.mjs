@@ -24,6 +24,8 @@ if(action==='checkout'){
   run('git',['checkout','--detach','FETCH_HEAD'],{cwd:source});
   const r=spawnSync('git',['rev-parse','HEAD'],{cwd:source,encoding:'utf8'});
   if(r.status!==0||r.stdout.trim()!==lock.rhwpCommit)throw new Error('rhwp source mismatch');
+  const version=readFileSync(join(source,'Cargo.toml'),'utf8').split(/^\[/m).find(t=>t.startsWith('package]'))?.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+  if(version!==lock.rhwpVersion)throw new Error(`rhwp Cargo.toml version ${version} != editor/upstream.lock.json rhwpVersion ${lock.rhwpVersion}: rhwpCommit와 함께 rhwpVersion을 고친다(repo-rules 시험이 앱 표기를 맞추게 한다)`);
 }else if(action==='patch-wasm'){
   apply(lock.wasmPatches);
 }else if(action==='wasm'){

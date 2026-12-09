@@ -97,3 +97,26 @@ test('TESTS.md의 TEST-ID는 모두 REGRESSION.md 영향 범위에 있다', () =
   const listed = ids('REGRESSION.md');
   assert.deepEqual([...ids('TESTS.md')].filter((id) => !listed.has(id)), [], 'REGRESSION.md의 해당 영역 Related test points에 더한다');
 });
+
+// 앱이 알리는 rhwp 버전은 lock의 rhwpVersion 하나에서 온다. pipeline.mjs가 그 값을 원본 Cargo.toml과 대조한다.
+const RHWP_VERSION_MENTIONS = [
+  ['apps/macos/NOTICE.md', /rhwp (\d+\.\d+\.\d+)/g],
+  ['apps/macos/README.md', /rhwp (\d+\.\d+\.\d+)/g],
+  ['apps/macos/main.js', /rhwp (\d+\.\d+\.\d+)/g],
+  ['docs/patch-stack.md', /태그 v(\d+\.\d+\.\d+)/g],
+];
+
+function staleRhwpVersions(version, files) {
+  return files.flatMap(([path, re, text]) => {
+    const found = [...text.matchAll(re)].map((m) => m[1]);
+    return found.length ? found.filter((v) => v !== version).map((v) => `${path}: ${v}`) : [`${path}: 표기 없음`];
+  });
+}
+
+test('앱·문서의 rhwp 버전 표기는 lock의 rhwpVersion과 같다', () => {
+  const { rhwpVersion } = JSON.parse(read('editor/upstream.lock.json'));
+  assert.match(rhwpVersion, /^\d+\.\d+\.\d+$/);
+  assert.deepEqual(staleRhwpVersions('0.9.2', [['a.md', /rhwp (\d+\.\d+\.\d+)/g, 'rhwp 0.9.1']]), ['a.md: 0.9.1'], '판정기가 낡은 표기를 잡아야 한다');
+  const files = RHWP_VERSION_MENTIONS.map(([path, re]) => [path, re, read(path)]);
+  assert.deepEqual(staleRhwpVersions(rhwpVersion, files), [], `rhwp 버전 표기를 editor/upstream.lock.json의 rhwpVersion(${rhwpVersion})으로 고친다`);
+});
