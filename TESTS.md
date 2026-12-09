@@ -42,7 +42,7 @@ HWP/HWPX 왕복의 현재 범위는 본문이며 모든 서식의 동일성을 �
 
 ## Studio 필수 검증점
 
-확인 2026-10-26 · Mac · Docker Node 24.21.0. 원 요구·위험은 Studio 회귀 검사 범위(비공개: `agent-memory projects/docwork/worklog/studio-regression.md#범위`)와 기존 `canvas-view-load-reselection.test.ts`, `undo-nested-cell-merge-offset.test.ts`의 결함 설명을 따른다. 실행 코드는 `editor/upstream.lock.json`의 `studioPatches`에 있는 Studio 패치에 포함하며 고정 원본과 기존 패치 순서를 유지한다. 기존 소스 가드를 보존한다.
+확인 2026-10-26 · Mac · Docker Node 24.21.0. 원 요구·위험은 기존 `canvas-view-load-reselection.test.ts`, `undo-nested-cell-merge-offset.test.ts`의 결함 설명을 따른다. 실행 코드는 `editor/upstream.lock.json`의 `studioPatches`에 있는 Studio 패치에 포함하며 고정 원본과 기존 패치 순서를 유지한다. 기존 소스 가드를 보존한다.
 
 | TEST-ID | 상태 | 대표 입력·관찰 | 수준·목적·경계 | 시험 파일·근거 |
 |---|---|---|---|---|
