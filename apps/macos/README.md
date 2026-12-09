@@ -1,6 +1,6 @@
 # 한글 문서 편집기 (macOS Intel)
 
-HWP·HWPX 문서를 열고 편집·저장하는 macOS 앱. 문서 엔진과 편집 화면은 오픈소스 rhwp 0.9.0(MIT)이고,
+HWP·HWPX 문서를 열고 편집·저장하는 macOS 앱. 문서 엔진과 편집 화면은 오픈소스 rhwp 0.9.1(MIT)이고,
 이 폴더는 그것을 macOS 앱으로 묶는 Electron 껍데기다.
 
 본 제품은 한컴의 HWP 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다. 자세한 고지는 [NOTICE.md](NOTICE.md).
@@ -29,6 +29,8 @@ HWP·HWPX 문서를 열고 편집·저장하는 macOS 앱. 문서 엔진과 편�
 | 경로 | 내용 |
 |---|---|
 | `main.js` | 앱 수명, 메뉴, Finder 열기, 권한, 닫기 확인 |
+| `window-guard.js` | 앱 창·자식 창의 새 창·탐색 정책(인쇄 미리보기만 허용, 외부 주소는 기본 브라우저로) |
+| `host-save.js` | 메뉴 명령 실행과 다운로드 저장의 호스트 쪽 처리 |
 | `open-state.js` | 종료 때 열린 문서 목록 저장·다시 열기(사용자 자료 폴더 `open-documents.json`) |
 | `app-state.js` | 앱 설정·최근 문서 목록 정리와 저장(`settings.json`·`recent-documents.json`) |
 | `settings.html`, `settings.js`, `settings-preload.cjs` | 설정 창(⌘,) 화면과 그 창에만 여는 IPC |
@@ -37,6 +39,7 @@ HWP·HWPX 문서를 열고 편집·저장하는 macOS 앱. 문서 엔진과 편�
 | `static/studio/` | rhwp Studio 빌드 결과(글꼴 포함, 외부 웹폰트 끔) |
 | `static/sdk/` | `@rhwp/editor` SDK |
 | `scripts/sync-studio.mjs` | 공통 manifest를 검사하고 두 앱 자원을 함께 준비 |
+| `scripts/*-check.cjs` | Electron으로 앱을 띄워 돌리는 점검(편집·입력·글꼴·창·메뉴 저장 등, 아래 '실행 점검') |
 
 ## Mac에서 빌드 (Intel, macOS Tahoe)
 
@@ -127,7 +130,7 @@ npx electron scripts/menu-save-check.cjs
   - 옛 한컴 이름: 한컴바탕·Haansoft Batang은 `HBATANG`, 한컴돋움·Haansoft Dotum은 `HDOTUM`이 갖는다(2026-10-29 사용자 결정). 그 파일이 없을 때와 새바탕·새돋움만 함초롬(`HANBatang*`·`HANDotum*`)의 별칭으로 붙인다(`OLD_NAME_FILES`, 2026-10-22 결정). 2026-10-22 점검(표본 300개)에서 이 이름들이 글꼴 없이 Noto Sans KR로 그려진 문서는 한컴바탕 17·Haansoft Batang 8·한컴돋움 7·Haansoft Dotum 9개였다
   - HFT: 한컴 HFT 이름 209개 중 202개에 변환본이 있다(없음: HY둥근고딕·고딕·시스템 간자/약자·한글 풀어쓰기는 비트맵 전용 또는 원본 없음, 한양궁서 Oblique·한양중고딕 Italic은 별도 face 없음). '#'로 시작하는 이름은 영문·기호용 짝 글꼴, `…V`는 일본어 세로쓰기용, `…간자/약자`는 한자 전용이라 원래 한글·영문 글자가 없다
   - 1995년 한양 글꼴은 cmap 마지막 구간 값이 잘못돼(0xFFFF→65535) Chromium이 글꼴 전체를 거부한다. 앱에 넣는 사본만 그 값 하나를 표준값으로 고친다(원본 불변).
-- 압축: `~/docwork/.venv/bin/python scripts/compress-hancom-fonts.py static/hancom-fonts ../analysis/hft/out/woff2-<새 이름>`으로 새 폴더를 만든다(`fonttools[woff]` 필요). TTF는 WOFF2로, TTC와 30MiB를 넘는 TTF는 그대로 복사하며 메트릭·문자표·이름을 재검증한다. 기존 출력 폴더는 거부하고 원본은 바꾸지 않는다. 앱에 반영할 때 기존 `static/hancom-fonts`를 휴지통으로 옮긴 뒤 새 폴더를 그 자리에 옮긴다. 저장·전송 크기만 줄며 압축 해제 뒤 상주 메모리 감소를 보장하지 않는다. 30MiB 기준은 CanvasKit의 FreeType이 풀었을 때 그보다 큰 WOFF2를 열지 못해서다(HBATANG, 검증 문서 5.28).
+- 압축: `~/docwork/.venv/bin/python scripts/compress-hancom-fonts.py static/hancom-fonts ../../output/hft/woff2-<새 이름>`으로 새 폴더를 만든다(`fonttools[woff]` 필요). TTF는 WOFF2로, TTC와 30MiB를 넘는 TTF는 그대로 복사하며 메트릭·문자표·이름을 재검증한다. 기존 출력 폴더는 거부하고 원본은 바꾸지 않는다. 앱에 반영할 때 기존 `static/hancom-fonts`를 휴지통으로 옮긴 뒤 새 폴더를 그 자리에 옮긴다. 저장·전송 크기만 줄며 압축 해제 뒤 상주 메모리 감소를 보장하지 않는다. 30MiB 기준은 CanvasKit의 FreeType이 풀었을 때 그보다 큰 WOFF2를 열지 못해서다(HBATANG, 검증 문서 5.28).
 - 화면: `static/host.js`가 Studio의 호스트 글꼴 공급자(`rhwpStudio.fonts.setProvider`)에 목록을 등록한다. 문서가 쓰는 글꼴만 필요할 때 읽는다.
 - 인쇄·PDF: `preload.cjs`가 Studio의 `print.html`에 `fonts.css`를 붙인다. Studio는 인쇄 전에 `document.fonts.ready`를 기다린다.
 - PDF로 내보내기(2026-11-12): macOS 인쇄 창은 쪽 방향을 따르지 않고 기본 용지(A4 세로)에 가로 쪽을 돌려 찍는다. 그래서 `preload.cjs`가 인쇄 미리보기 창이 아닌 `print.html`의 `window.print()`를 가로채 화면 HTML을 메인 프로세스로 넘기고, `host-save.js`의 `exportPdf`가 보이지 않는 창에서 `printToPDF({ preferCSSPageSize: true })`로 쪽마다 Studio가 정한 크기·방향의 PDF를 만들어 저장 대화상자로 저장한다(iPad `PrintPDF.swift`와 같은 방식). 이 경로는 macOS 인쇄 창을 열지 않으므로 Studio PDF 안내 문구('대상 → PDF로 저장')는 Mac에서 맞지 않는다. 인쇄(⌘P)는 그대로 macOS 인쇄 창을 쓴다.
@@ -140,7 +143,7 @@ npx electron scripts/menu-save-check.cjs
 - `biz_plan.hwp` 6쪽: 열기·화면 표시·HWPX 저장 후 재열기 6쪽
 - `form-002.hwpx` 10쪽: 열기·HWPX 저장 후 재열기 10쪽
 - 한컴 글꼴: 화면에서 함초롬바탕·HY헤드라인M으로 그려짐(화면 캡처 비교), 인쇄 화면에서 31개 글꼴 계열 모두 읽힘
-- Mac 추가 확인(2026-10-15): 77쪽 열기·HWP/HWPX 저장, 휴먼명조 표시, HFT 패치 WASM으로 새 HFT 종류 저장·기존 글꼴 레코드 보존. HCI·BT 영문 글꼴 치환과 전체 HFT 화면 일치는 남아 있다(상태 원본: `../../worklog/editor-consolidation.md`).
+- Mac 추가 확인(2026-10-15): 77쪽 열기·HWP/HWPX 저장, 휴먼명조 표시, HFT 패치 WASM으로 새 HFT 종류 저장·기존 글꼴 레코드 보존. HCI·BT 영문 글꼴 치환과 전체 HFT 화면 일치는 남아 있다(상태 원본: 비공개: agent-memory `projects/docwork/worklog/editor-consolidation.md`).
 - Mac 확인(2026-10-16): 패키징 앱(`HwpEditor.app`) 77쪽 열기·HWP/HWPX 저장·인쇄 글꼴 230개 로딩. 편집 점검 5개 시나리오 통과. 한글 입력: 새 문서 30자 2.3초(화면 반영 p90 24ms), 77쪽 문서 글자 단계 처리 평균 17ms·반영 중앙값 64ms(수정 전 861ms·1,753ms)
 - Mac 확인(2026-10-16 오후): 편집 점검 11개 시나리오 통과(실사용 6개 추가). 실제 한글 입력기 키 코드 입력은 새 문서·77쪽 문서 문장 입력만 통과(실사용 시나리오는 화면 잠금으로 미실행). HFT 이름 209개를 글꼴 메뉴 경로로 적용·저장하면 208개가 HWPX·HWP 모두 HFT 종류로 저장(휴먼옛체는 한컴 TTF로도 설치되는 이름이라 의도대로 TTF). 화면: 변환본이 있는 202개 모두 글꼴에 있는 한글·영문을 공급 글꼴로 그림(rhwp 대체표 대상은 별칭·Calibri로, 필기는 합본으로 해결. 변경 전후 209·48·9·77쪽 문서의 쪽 수·쪽 SVG 글자 좌표 동일). 12개 글꼴×보통·굵게·기울임·굵은기울임 48쪽 중 46쪽 공급 글꼴(남은 2쪽은 영문 전용 글꼴의 한글 줄)
 - 상용구 실제 입력기(2026-10-16): 입력기가 Option+I를 글자로 넣어(한글 조합 중 'i', 영문 자판 데드 키 'ˆ') 처음엔 바뀌지 않던 것을 고쳐 조합 중·확정 뒤·영문 자판·되돌리기 통과. 입력 소스 전환(한영)은 자동 시험으로 믿을 만하게 재현되지 않아 결과만 기록한다

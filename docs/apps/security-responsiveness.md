@@ -1,4 +1,4 @@
-> 이관(2026-10-18): 현재 소스는 docwork `apps/macos`, `apps/ipad`, `packages/native-host`, `editor`다. 아래 날짜별 측정·명령은 당시 기록이다. 현재 실행 절차는 `editor/README.md`, 진행 상태는 `agent-memory projects/docwork/worklog/editor-consolidation.md`를 따른다.
+> 이관(2026-10-18): 현재 소스는 docwork `apps/macos`, `apps/ipad`, `packages/native-host`, `editor`다. 아래 날짜별 측정·명령은 당시 기록이다. 현재 실행 절차는 `editor/README.md`, 진행 상태는 `agent-memory projects/docwork/worklog/editor-consolidation.md`를 따른다. 1장·5장의 작업 지시(`~/rea`, `docs/작업노트.md`)도 이관 전 지시라 지금은 쓰지 않는다.
 
 # Claude Code 작업 지시: macOS·iPadOS 앱 보안·반응성 개선
 

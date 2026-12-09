@@ -188,7 +188,7 @@ function showAbout() {
     message: `한글 문서 편집기 ${app.getVersion()}`,
     detail:
       '본 제품은 한컴의 HWP 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다.\n\n' +
-      '문서 엔진·편집 화면: rhwp 0.9.0 (MIT License, Copyright (c) 2025-2026 Edward Kim)\n' +
+      '문서 엔진·편집 화면: rhwp 0.9.1 (MIT License, Copyright (c) 2025-2026 Edward Kim)\n' +
       '"한글", "한컴오피스"는 한글과컴퓨터의 상표이며 이 앱은 한글과컴퓨터와 관계없습니다.',
   });
 }

@@ -1,7 +1,7 @@
 # 한글 편집기 리팩터링 설계서
 
 - 작성 2026-11-10 · Mac · Claude Code. 확인 기준 커밋 `209590d`(main).
-- 상태: 설계안. 이 문서는 코드·패치·설정을 바꾸지 않는다. 각 단계는 사용자 승인 뒤 별도 작업으로 실행한다.
+- 상태: R0~R6 실행됨(R2.4 `editor/patches/index.json`은 실행하지 않음, R4의 `packages/editor-host/`는 `packages/native-host/`가 됨). 아래는 설계 당시 기록이다.
 - 진행: 단계별 진행 상태는 `agent-memory projects/docwork/worklog/editor-consolidation.md`의 현재 상태가 정본이다. 3절의 수치는 `209590d` 시점 값이며 이후 정리로 달라진다.
 - 현행 구조의 정본은 `docs/design.md`, 패치 목록·절차의 정본은 `docs/patch-stack.md`다. 이 문서는 그 구조를 어떻게 정리할지와 그 이유만 다룬다.
 

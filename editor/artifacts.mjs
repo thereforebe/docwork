@@ -21,7 +21,7 @@ export function inventory(root){
     for(const name of readdirSync(dir).sort()){
       if(name==='.DS_Store'||name.startsWith('._'))continue;
       const relative=prefix+name, full=join(dir,name), st=lstatSync(full);
-      if(st.isSymbolicLink())throw new Error(`symlink is not an artifact: ${relative}`);
+      if(st.isSymbolicLink())throw new Error(`symlink is not an artifact: ${relative} (링크 대신 복사본을 둔다. 용량을 아끼려면 macOS APFS에서 cp -c)`);
       if(st.isDirectory())visit(full,relative+'/');
       else if(st.isFile()&&relative!=='manifest.json')result.push({path:relative,size:st.size,sha256:sha256(readFileSync(full))});
       else if(!st.isFile())throw new Error(`unsupported artifact: ${relative}`);

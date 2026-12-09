@@ -16,7 +16,7 @@ iPad Pro 13"(M4)에서 rhwp Studio로 HWP·HWPX 문서를 여는 시제품. 설�
 | 손가락 탭으로 커서 이동, 두 번 탭으로 줄 선택, 길게 끌어 블록 선택, 핀치 확대/축소 | |
 | 진단: 쪽 수·내보내기 시간·WebGL2·렌더러·글꼴·메모리·단축키 경로·웹 프로세스 종료 횟수 | |
 
-손가락으로 글 위치를 짧게 탭하면 커서를 옮기고, 같은 곳을 빠르게 두 번 탭하면 화면에 보이는 해당 줄을 선택한다. 약 0.4초 누른 뒤 끌면 블록을 잡는다. 짧게 밀면 스크롤하고, 두 손가락을 벌리거나 오므리면 문서 배율을 바꾼다(화면 도구는 그대로). 실기기 검증 상태는 `../../worklog/editor-consolidation.md`가 원본이다.
+손가락으로 글 위치를 짧게 탭하면 커서를 옮기고, 같은 곳을 빠르게 두 번 탭하면 화면에 보이는 해당 줄을 선택한다. 약 0.4초 누른 뒤 끌면 블록을 잡는다. 짧게 밀면 스크롤하고, 두 손가락을 벌리거나 오므리면 문서 배율을 바꾼다(화면 도구는 그대로). 실기기 검증 상태는 작업노트(비공개: agent-memory `projects/docwork/worklog/editor-consolidation.md`)가 원본이다.
 
 ## 구성
 
@@ -27,6 +27,7 @@ iPad Pro 13"(M4)에서 rhwp Studio로 HWP·HWPX 문서를 여는 시제품. 설�
 | `HwpEditor/EditorViewController+*.swift` | 같은 클래스의 extension: `Open`(열기·최근 문서), `Save`(복사본 저장), `Diagnostics`(진단), `Print`(인쇄·PDF), `Reload`(로컬 서버 시작·웹 화면 다시 불러오기), `WebMessages`(웹 메시지), `Navigation`(탐색·다운로드·대화상자·파일 선택기) |
 | `HwpEditor/LoopbackServer.swift` | 127.0.0.1 정적 서버(NWListener, 포트 47823~47832) |
 | `HwpEditor/WebPathRules.swift` | 요청 경로 규칙(macOS `server.js`와 동일) |
+| `HwpEditor/SaveRules.swift` | 저장 계약의 순수 규칙(`Checks/saverules/`가 시험) |
 | `HwpEditor/host-adapter.js` | 호스트 페이지에 `window.hwpHost` 제공(Electron preload 대신) |
 | `HwpEditor/studio-hooks.js` | Studio의 열기·단축키·인쇄를 네이티브로 돌림(인쇄 화면은 쪽 SVG가 든 HTML을 넘김) |
 | `HwpEditor/PrintPDF.swift` | 인쇄 화면 HTML을 화면 밖 웹뷰에 그려 쪽마다 PDF로 떠서 합침(0.75배 확대로 PDF 쪽 = 인쇄 화면 mm 크기, 앱의 한컴 글꼴 `fonts.css` 적용) |
@@ -34,6 +35,7 @@ iPad Pro 13"(M4)에서 rhwp Studio로 HWP·HWPX 문서를 여는 시제품. 설�
 | `web/` | 루트 `prepare:native`가 검증된 `.generated/native`에서 만든다(Git 제외) |
 | `Checks/` | 경로 규칙(Swift), 저장 규칙(`saverules/`)·서버 수명(`loopback/`) Swift 점검, 저장 계약 Chromium 점검(`save-contract-electron.cjs`), 주입 스크립트(Node), Chromium 통합 점검, iOS 입력 경로 점검(`ios-input-electron.cjs`: iPad 사용자 에이전트로 "abc"→Enter→"def"가 두 문단인지, `HWP_IOS_TIMING=1`이면 입력 처리 시간) |
 | `HwpEditor/Assets.xcassets` | 앱 아이콘(1024px 한 장, `scripts/make-icon.swift`로 생성) |
+| `scripts/` | 웹 자원 준비·검사(`sync-web.sh`·`check-web.sh`), 시뮬레이터 UI 시험(`test-ui.sh`, 하드웨어 키는 `test-ui-host-keys.sh`, 시험 본문 `checks/ipad-ui/`) |
 
 ## Mac에서 할 일
 
