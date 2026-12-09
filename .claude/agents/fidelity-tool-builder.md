@@ -10,7 +10,7 @@ effort: high
 
 ## 먼저 읽을 원본
 - `AGENTS.md`의 '경로와 이관'.
-- `agent-memory projects/docwork/worklog/hancom-fidelity-plan.md`의 '서브에이전트 운영' 절(역할, 단위, 브리프, 관문)과 '지표' 절(M1~M11, LY·LX 정의).
+- `agent-memory projects/docwork/worklog/hancom-fidelity-plan.md`의 '검증 관문' 절과 '지표' 절(M1~M11, LY·LX 정의).
 - 고칠 도구의 머리말 docstring(형식·정의). 정의를 바꾸면 머리말도 같은 변경에서 고친다.
 
 ## 작업 방법

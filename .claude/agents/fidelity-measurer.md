@@ -11,7 +11,7 @@ effort: medium
 ## 먼저 읽을 원본
 - 브리프가 가리키는 등록 문서(예: `output/hancom-fidelity/rules/<단위>/categories.md`·`rules.md`·`prediction.md`). 모집단·관문·부류·출력 형식은 이 문서가 정본이다. 이 문서를 고치지 않는다.
 - 브리프가 가리키는 기존 스크립트와 그 머리말 docstring(사용법, 입력·출력 형식).
-- 운영 규칙은 `agent-memory projects/docwork/worklog/hancom-fidelity-plan.md`의 '서브에이전트 운영' 절이 정본이다.
+- 공통 관문은 `agent-memory projects/docwork/worklog/hancom-fidelity-plan.md`의 '검증 관문' 절이 정본이다.
 
 ## 실행 방법
 1. 브리프의 출력 폴더와 입력 경로가 있는지 확인한다. 없거나 브리프와 등록 문서가 어긋나면 측정하지 말고 무엇이 어긋났는지 보고한다.
