@@ -81,12 +81,6 @@ class Index:
                 db.execute("DELETE FROM document_fts WHERE rowid NOT IN (SELECT fts_rowid FROM documents WHERE fts_rowid IS NOT NULL)")
             # Older versions marked slow files 'timeout'; they now wait in the idle queue.
             db.execute(f"UPDATE documents SET status='deferred', error='{DEFERRED_NOTE}' WHERE status='timeout'")
-            # Version 1 keeps 묶음·고정폭 빈칸 as spaces in HWP·HWPX text. The next refresh must re-read those files:
-            # unchanged files are skipped by hash, and large ones by size and time, so both are cleared once.
-            if db.execute("PRAGMA user_version").fetchone()[0] < 1:
-                db.execute(f"""UPDATE documents SET hash='', size=CASE WHEN size > {LARGE_BYTES} THEN -1 ELSE size END
-                    WHERE lower(path) LIKE '%.hwp' OR lower(path) LIKE '%.hwpx'""")
-                db.execute("PRAGMA user_version=1")
 
     @contextmanager
     def connection(self):
@@ -487,6 +481,15 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
         # (with its text) and a commit per file took about 8 ms each on the NAS, minutes over 21,000 unchanged files.
         with index.connection() as db:
             known = {row["path"]: dict(row) for row in db.execute("SELECT path,hash,size,mtime,status FROM documents")}
+            version = db.execute("PRAGMA user_version").fetchall()[0][0]
+        if version < 1:
+            # Version 1 keeps 묶음·고정폭 빈칸 as spaces in HWP·HWPX text, so this pass re-reads those files: their hash and,
+            # for large ones, size are dropped from the basis here. Not by an UPDATE at startup: rewriting 25,017 NAS rows
+            # filled the container's /tmp with SQLite's journal, the app did not start and the 2026-12-08 deploy rolled back.
+            # shortcut: a pass that is cancelled or fails re-reads every HWP again next time; record progress if that recurs.
+            for relative, row in known.items():
+                if relative.lower().endswith((".hwp", ".hwpx")):
+                    row["hash"], row["size"] = "", -1 if row["size"] > LARGE_BYTES else row["size"]
         reported = time.monotonic()
         for directory, dirs, files in os.walk(storage.root, followlinks=False, onerror=enumeration_errors.append):
             dirs[:] = [name for name in dirs if name not in SKIP_DIRS and not name.startswith(".")
@@ -534,6 +537,9 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
                             pass
                         index.drop_text(db, row["id"])
                         db.execute("DELETE FROM documents WHERE id=?", (row["id"],))
+        if version < 1 and not enumeration_errors:  # files in an unreadable folder still need the re-read
+            with index.connection() as db:
+                db.execute("PRAGMA user_version=1")
         index.set_job(job_id, "completed", progress)
     except Cancelled:
         index.set_job(job_id, "cancelled", progress)

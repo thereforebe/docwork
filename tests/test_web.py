@@ -782,14 +782,46 @@ def test_backups_keep_only_the_newest(storage, monkeypatch):
     assert kept == sorted(ids[2:])
 
 
-def test_old_index_rereads_hwp_text_once(tmp_path):
-    index = Index(tmp_path)
-    index.upsert("a.hwp", "h1", 1, "x", "ready", "")
-    index.upsert("big.hwpx", "h3", LARGE_BYTES + 1, "x", "ready", "")
-    index.upsert("b.pdf", "h2", 1, "x", "ready", "")
-    with index.connection() as db:
+def test_old_index_rereads_hwp_on_the_next_refresh_and_not_at_startup(storage):
+    # Startup must not rewrite document rows: on the NAS (25,017 HWP rows, 128 MiB /tmp) that UPDATE filled /tmp with
+    # SQLite's journal, the app did not start and the 2026-12-08 deploy rolled back.
+    storage.save("a.hwpx", hwpx("새 본문"), report=REPORT)
+    with storage.index.connection() as db:
+        db.execute("UPDATE documents SET text='옛 본문'")
         db.execute("PRAGMA user_version=0")
-    Index(tmp_path)
-    with index.connection() as db:
-        assert {r[0]: (r[1], r[2]) for r in db.execute("SELECT path, hash, size FROM documents")} == {"a.hwp": ("", 1), "big.hwpx": ("", -1), "b.pdf": ("h2", 1)}
+        before = [tuple(r) for r in db.execute("SELECT hash, size FROM documents")]
+    Index(storage.data_dir)
+    with storage.index.connection() as db:
+        assert [tuple(r) for r in db.execute("SELECT hash, size FROM documents")] == before
+    refresh(str(storage.root), str(storage.data_dir), "reread")
+    with storage.index.connection() as db:
+        assert db.execute("SELECT text FROM documents").fetchone()[0] == "새 본문"
         assert db.execute("PRAGMA user_version").fetchone()[0] == 1
+
+
+def test_old_index_stays_pending_after_unreadable_folder(storage, monkeypatch):
+    storage.save("a.hwpx", hwpx("본문"), report=REPORT)
+    with storage.index.connection() as db:
+        db.execute("PRAGMA user_version=0")
+    real_walk = os.walk
+    def walk(top, **kwargs):
+        kwargs["onerror"](PermissionError("unreadable"))
+        yield from real_walk(top, **kwargs)
+    monkeypatch.setattr("docanalyzer.web.index.os.walk", walk)
+    refresh(str(storage.root), str(storage.data_dir), "partial")
+    with storage.index.connection() as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 0  # files in the skipped folder still need the re-read
+
+
+@pytest.mark.parametrize("version, status", [(0, "deferred"), (1, "ready")])
+def test_old_index_queues_unchanged_large_hwp_for_reread(storage, monkeypatch, version, status):
+    import docanalyzer.web.index as index_module
+
+    storage.save("big.hwpx", hwpx("본문"), report=REPORT)
+    path = storage.root / "big.hwpx"
+    with storage.index.connection() as db:
+        db.execute("UPDATE documents SET size=?, mtime=?", (path.stat().st_size, path.stat().st_mtime))
+        db.execute(f"PRAGMA user_version={version}")
+    monkeypatch.setattr(index_module, "LARGE_BYTES", 10)
+    refresh(str(storage.root), str(storage.data_dir), "large")
+    assert storage.index.get(document_id("big.hwpx"))["status"] == status
