@@ -799,6 +799,20 @@ def test_old_index_rereads_hwp_on_the_next_refresh_and_not_at_startup(storage):
         assert db.execute("PRAGMA user_version").fetchone()[0] == 1
 
 
+def test_old_index_stays_pending_after_unreadable_folder(storage, monkeypatch):
+    storage.save("a.hwpx", hwpx("본문"), report=REPORT)
+    with storage.index.connection() as db:
+        db.execute("PRAGMA user_version=0")
+    real_walk = os.walk
+    def walk(top, **kwargs):
+        kwargs["onerror"](PermissionError("unreadable"))
+        yield from real_walk(top, **kwargs)
+    monkeypatch.setattr("docanalyzer.web.index.os.walk", walk)
+    refresh(str(storage.root), str(storage.data_dir), "partial")
+    with storage.index.connection() as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 0  # files in the skipped folder still need the re-read
+
+
 @pytest.mark.parametrize("version, status", [(0, "deferred"), (1, "ready")])
 def test_old_index_queues_unchanged_large_hwp_for_reread(storage, monkeypatch, version, status):
     import docanalyzer.web.index as index_module

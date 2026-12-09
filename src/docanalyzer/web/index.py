@@ -537,7 +537,7 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
                             pass
                         index.drop_text(db, row["id"])
                         db.execute("DELETE FROM documents WHERE id=?", (row["id"],))
-        if version < 1:
+        if version < 1 and not enumeration_errors:  # files in an unreadable folder still need the re-read
             with index.connection() as db:
                 db.execute("PRAGMA user_version=1")
         index.set_job(job_id, "completed", progress)
