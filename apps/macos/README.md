@@ -29,6 +29,8 @@ HWP·HWPX 문서를 열고 편집·저장하는 macOS 앱. 문서 엔진과 편�
 | 경로 | 내용 |
 |---|---|
 | `main.js` | 앱 수명, 메뉴, Finder 열기, 권한, 닫기 확인 |
+| `window-guard.js` | 앱 창·자식 창의 새 창·탐색 정책(인쇄 미리보기만 허용, 외부 주소는 기본 브라우저로) |
+| `host-save.js` | 메뉴 명령 실행과 다운로드 저장의 호스트 쪽 처리 |
 | `open-state.js` | 종료 때 열린 문서 목록 저장·다시 열기(사용자 자료 폴더 `open-documents.json`) |
 | `app-state.js` | 앱 설정·최근 문서 목록 정리와 저장(`settings.json`·`recent-documents.json`) |
 | `settings.html`, `settings.js`, `settings-preload.cjs` | 설정 창(⌘,) 화면과 그 창에만 여는 IPC |
@@ -37,6 +39,7 @@ HWP·HWPX 문서를 열고 편집·저장하는 macOS 앱. 문서 엔진과 편�
 | `static/studio/` | rhwp Studio 빌드 결과(글꼴 포함, 외부 웹폰트 끔) |
 | `static/sdk/` | `@rhwp/editor` SDK |
 | `scripts/sync-studio.mjs` | 공통 manifest를 검사하고 두 앱 자원을 함께 준비 |
+| `scripts/*-check.cjs` | Electron으로 앱을 띄워 돌리는 점검(편집·입력·글꼴·창·메뉴 저장 등, 아래 '실행 점검') |
 
 ## Mac에서 빌드 (Intel, macOS Tahoe)
 
@@ -127,7 +130,7 @@ npx electron scripts/menu-save-check.cjs
   - 옛 한컴 이름: 한컴바탕·Haansoft Batang은 `HBATANG`, 한컴돋움·Haansoft Dotum은 `HDOTUM`이 갖는다(2026-10-29 사용자 결정). 그 파일이 없을 때와 새바탕·새돋움만 함초롬(`HANBatang*`·`HANDotum*`)의 별칭으로 붙인다(`OLD_NAME_FILES`, 2026-10-22 결정). 2026-10-22 점검(표본 300개)에서 이 이름들이 글꼴 없이 Noto Sans KR로 그려진 문서는 한컴바탕 17·Haansoft Batang 8·한컴돋움 7·Haansoft Dotum 9개였다
   - HFT: 한컴 HFT 이름 209개 중 202개에 변환본이 있다(없음: HY둥근고딕·고딕·시스템 간자/약자·한글 풀어쓰기는 비트맵 전용 또는 원본 없음, 한양궁서 Oblique·한양중고딕 Italic은 별도 face 없음). '#'로 시작하는 이름은 영문·기호용 짝 글꼴, `…V`는 일본어 세로쓰기용, `…간자/약자`는 한자 전용이라 원래 한글·영문 글자가 없다
   - 1995년 한양 글꼴은 cmap 마지막 구간 값이 잘못돼(0xFFFF→65535) Chromium이 글꼴 전체를 거부한다. 앱에 넣는 사본만 그 값 하나를 표준값으로 고친다(원본 불변).
-- 압축: `~/docwork/.venv/bin/python scripts/compress-hancom-fonts.py static/hancom-fonts ../analysis/hft/out/woff2-<새 이름>`으로 새 폴더를 만든다(`fonttools[woff]` 필요). TTF는 WOFF2로, TTC와 30MiB를 넘는 TTF는 그대로 복사하며 메트릭·문자표·이름을 재검증한다. 기존 출력 폴더는 거부하고 원본은 바꾸지 않는다. 앱에 반영할 때 기존 `static/hancom-fonts`를 휴지통으로 옮긴 뒤 새 폴더를 그 자리에 옮긴다. 저장·전송 크기만 줄며 압축 해제 뒤 상주 메모리 감소를 보장하지 않는다. 30MiB 기준은 CanvasKit의 FreeType이 풀었을 때 그보다 큰 WOFF2를 열지 못해서다(HBATANG, 검증 문서 5.28).
+- 압축: `~/docwork/.venv/bin/python scripts/compress-hancom-fonts.py static/hancom-fonts ../../output/hft/woff2-<새 이름>`으로 새 폴더를 만든다(`fonttools[woff]` 필요). TTF는 WOFF2로, TTC와 30MiB를 넘는 TTF는 그대로 복사하며 메트릭·문자표·이름을 재검증한다. 기존 출력 폴더는 거부하고 원본은 바꾸지 않는다. 앱에 반영할 때 기존 `static/hancom-fonts`를 휴지통으로 옮긴 뒤 새 폴더를 그 자리에 옮긴다. 저장·전송 크기만 줄며 압축 해제 뒤 상주 메모리 감소를 보장하지 않는다. 30MiB 기준은 CanvasKit의 FreeType이 풀었을 때 그보다 큰 WOFF2를 열지 못해서다(HBATANG, 검증 문서 5.28).
 - 화면: `static/host.js`가 Studio의 호스트 글꼴 공급자(`rhwpStudio.fonts.setProvider`)에 목록을 등록한다. 문서가 쓰는 글꼴만 필요할 때 읽는다.
 - 인쇄·PDF: `preload.cjs`가 Studio의 `print.html`에 `fonts.css`를 붙인다. Studio는 인쇄 전에 `document.fonts.ready`를 기다린다.
 - PDF로 내보내기(2026-11-12): macOS 인쇄 창은 쪽 방향을 따르지 않고 기본 용지(A4 세로)에 가로 쪽을 돌려 찍는다. 그래서 `preload.cjs`가 인쇄 미리보기 창이 아닌 `print.html`의 `window.print()`를 가로채 화면 HTML을 메인 프로세스로 넘기고, `host-save.js`의 `exportPdf`가 보이지 않는 창에서 `printToPDF({ preferCSSPageSize: true })`로 쪽마다 Studio가 정한 크기·방향의 PDF를 만들어 저장 대화상자로 저장한다(iPad `PrintPDF.swift`와 같은 방식). 이 경로는 macOS 인쇄 창을 열지 않으므로 Studio PDF 안내 문구('대상 → PDF로 저장')는 Mac에서 맞지 않는다. 인쇄(⌘P)는 그대로 macOS 인쇄 창을 쓴다.

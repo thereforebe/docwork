@@ -91,3 +91,9 @@ test('iPad EditorViewController 본체는 커지지 않는다', () => {
   assert.ok(lines <= IPAD_BASE_MAX_LINES,
     `EditorViewController.swift ${lines}줄 > ${IPAD_BASE_MAX_LINES}: 새 기능은 apps/ipad/HwpEditor/EditorViewController+<역할>.swift 확장에 넣는다`);
 });
+
+test('TESTS.md의 TEST-ID는 모두 REGRESSION.md 영향 범위에 있다', () => {
+  const ids = (path) => new Set(read(path).match(/TEST-[A-Z0-9-]*[A-Z0-9]/g));
+  const listed = ids('REGRESSION.md');
+  assert.deepEqual([...ids('TESTS.md')].filter((id) => !listed.has(id)), [], 'REGRESSION.md의 해당 영역 Related test points에 더한다');
+});

@@ -100,4 +100,4 @@ HMKSM.HFT에서 관찰한 HFT 1.0 구조와 윤곽선은 분석 보고서(비공
 - `.generated/`: 프로필별 빌드·공통 자원·교체 전 백업(Git 제외).
 - `local/hancom-fonts/`: 개인 기기의 한컴 글꼴(Git·NAS 빌드 제외).
 
-공통 엔진/앱 빌드는 [editor/README.md](editor/README.md), 운영 전환 상태와 미완료 검증은 작업노트(비공개: `agent-memory projects/docwork/worklog/editor-consolidation.md`)가 원본이다. REA 도구와 HFT 조사 스크립트는 REA 저장소에 남는다.
+공통 엔진/앱 빌드는 [editor/README.md](editor/README.md), 운영 전환 상태와 미완료 검증은 작업노트(비공개: `agent-memory projects/docwork/worklog/editor-consolidation.md`)가 원본이다. HFT 변환 도구는 `tools/hft_*.py`에 있고, REA(한컴 바이너리 분석) 도구는 이 저장소에 두지 않는다.
