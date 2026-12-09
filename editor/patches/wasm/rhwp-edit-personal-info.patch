@@ -1,8 +1,8 @@
 diff --git a/src/document_core/queries/pii_scan.rs b/src/document_core/queries/pii_scan.rs
-index 30abd7af..56a6b842 100644
+index 30abd7af..e2831061 100644
 --- a/src/document_core/queries/pii_scan.rs
 +++ b/src/document_core/queries/pii_scan.rs
-@@ -39,6 +39,11 @@ pub enum PiiKind {
+@@ -39,6 +39,13 @@ pub enum PiiKind {
      Phone,
      /// 이메일 주소.
      Email,
@@ -11,10 +11,12 @@ index 30abd7af..56a6b842 100644
 +    Ip,
 +    Birth,
 +    Foreigner,
++    /// 편집기 찾기의 주민등록번호: 검사 숫자를 보지 않는다.
++    EditorSsn,
  }
  
  impl PiiKind {
-@@ -49,6 +54,11 @@ impl PiiKind {
+@@ -49,6 +56,12 @@ impl PiiKind {
              PiiKind::Card => "card",
              PiiKind::Phone => "phone",
              PiiKind::Email => "email",
@@ -23,27 +25,43 @@ index 30abd7af..56a6b842 100644
 +            PiiKind::Ip => "ip",
 +            PiiKind::Birth => "birth",
 +            PiiKind::Foreigner => "foreigner",
++            PiiKind::EditorSsn => "ssn",
          }
      }
  
-@@ -309,6 +319,147 @@ fn scan_phone(chars: &[char], start: usize) -> Option<usize> {
+@@ -309,6 +322,162 @@ fn scan_phone(chars: &[char], start: usize) -> Option<usize> {
      None
  }
  
-+fn scan_foreigner(chars: &[char], start: usize) -> Option<usize> {
++/// 붙임표 꼴 6-7자리를 읽고, 성별 자리가 `codes` 안이면 `(끝, 숫자열, 가중합)`.
++fn read_ssn_like(chars: &[char], start: usize, codes: std::ops::RangeInclusive<u8>) -> Option<(usize, [u8; 13], u32)> {
 +    let (end, digits) = read_digit_groups(chars, start, &[6, 7])?;
-+    if chars[start + 6] != '-' || !digit_boundary_ok(chars, start, end) || !matches!(digits[6], 5..=8) {
++    if chars[start + 6] != '-' || !digit_boundary_ok(chars, start, end) || !codes.contains(&digits[6]) {
 +        return None;
 +    }
 +    let mut d = [0u8; 13];
 +    d.copy_from_slice(&digits);
 +    const WEIGHTS: [u32; 12] = [2, 3, 4, 5, 6, 7, 8, 9, 2, 3, 4, 5];
-+    let sum: u32 = d.iter().zip(WEIGHTS).map(|(x, w)| u32::from(*x) * w).sum();
-+    if u32::from(d[12]) != (13 - sum % 11) % 10 {
-+        return None;
-+    }
++    let sum = d.iter().zip(WEIGHTS).map(|(x, w)| u32::from(*x) * w).sum();
++    Some((end, d, sum))
++}
++
++/// 날짜·성별 자리만 본다: 검사 숫자를 맞춘 사본을 `ssn_is_valid` 에 넘긴다.
++fn date_and_code_ok(mut d: [u8; 13], sum: u32) -> bool {
 +    d[12] = ((11 - sum % 11) % 10) as u8;
-+    ssn_is_valid(&d).then_some(end)
++    ssn_is_valid(&d)
++}
++
++fn scan_foreigner(chars: &[char], start: usize) -> Option<usize> {
++    let (end, d, sum) = read_ssn_like(chars, start, 5..=8)?;
++    (u32::from(d[12]) == (13 - sum % 11) % 10 && date_and_code_ok(d, sum)).then_some(end)
++}
++
++/// 2020-10-05부터 새로 받은 번호는 뒷자리가 임의번호라 검사 숫자가 맞지 않을 수 있어 보지 않는다.
++/// 한/글 2022는 검사 숫자가 틀리면 찾지 않는다(검증 문서의 차이).
++fn scan_editor_ssn(chars: &[char], start: usize) -> Option<usize> {
++    let (end, d, sum) = read_ssn_like(chars, start, 1..=4)?;
++    date_and_code_ok(d, sum).then_some(end)
 +}
 +
 +fn scan_area_phone(chars: &[char], start: usize) -> Option<usize> {
@@ -174,11 +192,12 @@ index 30abd7af..56a6b842 100644
  /// 위치 `at` 의 `@` 를 중심으로 이메일 주소 범위를 넓힌다.
  ///
  /// 성공하면 `(시작, 끝)` 문자 위치.
-@@ -419,6 +570,20 @@ fn detect(text: &str, kinds: &[PiiKind]) -> Vec<Candidate> {
+@@ -419,6 +588,21 @@ fn detect(text: &str, kinds: &[PiiKind]) -> Vec<Candidate> {
                      });
                  }
              }
-+            let extra: [(PiiKind, fn(&[char], usize) -> Option<usize>); 5] = [
++            let extra: [(PiiKind, fn(&[char], usize) -> Option<usize>); 6] = [
++                (PiiKind::EditorSsn, scan_editor_ssn),
 +                (PiiKind::Foreigner, scan_foreigner),
 +                (PiiKind::AreaPhone, scan_area_phone),
 +                (PiiKind::Ip, scan_ip),
@@ -195,7 +214,7 @@ index 30abd7af..56a6b842 100644
              if let Some(c) = hit {
                  i = c.start + c.len;
                  found.push(c);
-@@ -447,6 +612,43 @@ pub fn detect_values(text: &str, kinds: &[PiiKind]) -> Vec<(PiiKind, String)> {
+@@ -447,6 +631,39 @@ pub fn detect_values(text: &str, kinds: &[PiiKind]) -> Vec<(PiiKind, String)> {
          .collect()
  }
  
@@ -203,7 +222,7 @@ index 30abd7af..56a6b842 100644
 +    let mut wanted: Vec<PiiKind> = Vec::new();
 +    for k in kinds {
 +        match *k {
-+            "ssn" => wanted.push(PiiKind::Ssn),
++            "ssn" => wanted.push(PiiKind::EditorSsn),
 +            "foreigner" => wanted.push(PiiKind::Foreigner),
 +            "phone" => wanted.extend([PiiKind::Phone, PiiKind::AreaPhone]),
 +            "email" => wanted.push(PiiKind::Email),
@@ -214,13 +233,9 @@ index 30abd7af..56a6b842 100644
 +            _ => {}
 +        }
 +    }
-+    let chars: Vec<char> = text.chars().collect();
 +    let mut out: Vec<(&'static str, usize, usize)> = detect(text, &wanted)
 +        .into_iter()
 +        .filter_map(|c| {
-+            if c.kind == PiiKind::Ssn && (chars[c.start + 6] != '-' || matches!(chars[c.start + 7], '5'..='8')) {
-+                return None;
-+            }
 +            let kind = c.kind.as_str();
 +            kinds.contains(&kind).then_some((kind, c.start, c.len))
 +        })
@@ -239,7 +254,7 @@ index 30abd7af..56a6b842 100644
  /// 문단·표 셀·글상자 텍스트를 문서 순서로 모은다 (읽기 전용).
  fn collect_texts(doc: &DocumentCore) -> Vec<String> {
      let mut texts: Vec<String> = Vec::new();
-@@ -770,4 +972,70 @@ mod tests {
+@@ -770,4 +987,74 @@ mod tests {
          assert_eq!(mask_value("900101-1234568", '*'), "******-*******");
          assert_eq!(mask_value("hong@example.com", '*'), "****@*******.***");
      }
@@ -275,6 +290,10 @@ index 30abd7af..56a6b842 100644
 +        assert!(spans("9001011234568 900101 1234568", &["ssn", "foreigner"], "").is_empty());
 +        assert!(spans("900101 5123467", &["foreigner"], "").is_empty());
 +        assert_eq!(spans("201231-3123452", &["ssn"], ""), vec![("ssn", "201231-3123452".into())]);
++        assert_eq!(spans("900101-1234567", &["ssn"], ""), vec![("ssn", "900101-1234567".into())], "검사 숫자는 보지 않는다");
++        assert!(spans("901301-1234567 900230-2234567 9001011234567", &["ssn"], "").is_empty(), "없는 날짜·붙임표 없음");
++        assert!(spans("900101-9234567 900101-0234567", &["ssn"], "").is_empty(), "성별 자리 1~4만");
++        assert!(spans("1900101-1234567 900101-12345678", &["ssn"], "").is_empty(), "더 긴 숫자열의 일부는 찾지 않는다");
 +        assert_eq!(
 +            spans("홍길동 010-1234-5678 홍길동", &["phone"], "홍길동"),
 +            vec![("custom", "홍길동".into()), ("phone", "010-1234-5678".into()), ("custom", "홍길동".into())]
@@ -311,7 +330,7 @@ index 30abd7af..56a6b842 100644
 +    }
  }
 diff --git a/src/document_core/queries/search_query.rs b/src/document_core/queries/search_query.rs
-index 150474cd..d20d3bc5 100644
+index fcf630c3..ad0ae452 100644
 --- a/src/document_core/queries/search_query.rs
 +++ b/src/document_core/queries/search_query.rs
 @@ -170,8 +170,7 @@ fn push_container_hits(
@@ -499,10 +518,10 @@ index 150474cd..d20d3bc5 100644
      /// 문서 텍스트 검색
      ///
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 0f283936..af14b044 100644
+index dd5bde04..a0e2926a 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -6814,6 +6814,17 @@ impl HwpDocument {
+@@ -6787,6 +6787,17 @@ impl HwpDocument {
              .map_err(|e| e.into())
      }
  
