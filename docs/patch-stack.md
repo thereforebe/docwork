@@ -209,4 +209,4 @@ python3 tools/audit_git_documents.py
 5. 실제 입력·글꼴·저장 동작이 바뀌면 해당 TESTS.md·REGRESSION.md 관문을 추가 실행한다. 순수 통합에서 소스가 같더라도 빌드 입력 해시(engineId)는 달라지므로 산출물을 재생성한다. 기존 `.generated` manifest를 손으로 고치지 않는다.
 6. 공용 스택 재구성 승인 뒤 패치·lock·목록 문서·관련 시험을 한 논리 단위로 커밋한다. 제품 push와 NAS 자동 배포는 별도 승인 범위를 확인한다. 실패 시 원본 버전을 바꾸거나 검사를 느슨하게 하지 말고, 백업과 새 정비 커밋의 역변경을 검토한다.
 
-정비별 검증 결과·승인 상태·Git 이력 검토 기록은 `agent-memory projects/docwork/worklog/patch-stack-maintenance.md`가 정본이다. 공통 관리 원칙은 agent-memory `AGENTS.md` 11절이며 이 문서에는 프로젝트 절차만 둔다.
+정비 진행 상태는 비공개 작업노트 `agent-memory projects/docwork/worklog/patch-stack-maintenance.md`가 원본이다(지난 정비의 검증·검토 기록은 agent-memory Git 이력). 공통 관리 원칙은 agent-memory `AGENTS.md` §8(Git·패치 스택)이며 이 문서에는 프로젝트 절차만 둔다.
