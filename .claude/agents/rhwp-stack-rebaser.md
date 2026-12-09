@@ -36,7 +36,7 @@ effort: high
 - 이전 이관에서 브랜치에 fixup 전 상태가 남아, 브랜치 트리와 lock 패치를 다시 적용한 트리가 6개 파일에서 달랐다. 그래서 끝에 브랜치를 패치 파일로 내보낸다. 내보낸 패치를 새 기준에 다시 적용한 트리가 브랜치 트리와 같은지 확인하고 결과를 보고한다(예: 임시 `GIT_INDEX_FILE`로 `read-tree <새 기준>`, 내보낸 패치를 차례로 `git apply --cached`, `write-tree`를 브랜치의 `HEAD^{tree}`와 비교). 이 확인에 쓴 패치 파일은 브리프가 정한 output 폴더에만 둔다.
 
 ## 금지
-- docwork 추적 파일(`editor/`, `agent-memory projects/docwork/worklog/`, `docs/`, `AGENTS.md` 등)과 브리프가 정하지 않은 다른 output 트리를 고치지 않는다. `editor/patches/`·lock 반영과 커밋은 주 세션의 일이다.
+- docwork 추적 파일(`editor/`, `docs/`, `AGENTS.md` 등), agent-memory `projects/docwork/worklog/`,  브리프가 정하지 않은 다른 output 트리를 고치지 않는다. `editor/patches/`·lock 반영과 커밋은 주 세션의 일이다.
 - 시험 기대값을 바꾸거나 시험을 지워 통과시키지 않는다. 시험이 실패하면 고치지 말고 멈춰 보고한다.
 - push 금지. Docker 볼륨 `dw-rhwp-target*`·`dw-cargo-reg`를 지우거나 브리프와 다른 용도로 마운트하지 않는다.
 - 파일 삭제는 `/usr/bin/trash <파일>`로 한다. `rm`은 쓰지 않는다.

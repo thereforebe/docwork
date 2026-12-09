@@ -2,7 +2,7 @@
 
 ## 기준과 판정
 
-- 확인: 2026-10-26 · Mac · Codex. 최초 추가 검증 기준은 `03b60d2`이고, 공통 엔진의 직전 성공 근거 `c725268`(Studio suite·native/NAS 빌드)을 전체 앱 정상 기준으로 확대하지 않는다. 비교: `git diff --name-only 03b60d2 HEAD`, `git diff --name-only`, `git diff --cached --name-only`, `git status -s`. 후속 수정 기준 `73478da`: 시험 어댑터·위치를 추적하는 진단 전용 새 캐럿 표지·자판 표시 조건 대기를 보완하고 Node WASM 검사를 CI에 연결했다. 실제 문서 저장 형식·공유 엔진 제품 동작은 변경하지 않음.
+- 확인: 2026-10-26 · Mac · Codex. 커밋 해시는 비공개 docwork-archive(공개 저장소 이전 전 이력) 기준이다. 최초 추가 검증 기준은 `03b60d2`이고, 공통 엔진의 직전 성공 근거 `c725268`(Studio suite·native/NAS 빌드)을 전체 앱 정상 기준으로 확대하지 않는다. 비교: `git diff --name-only 03b60d2 HEAD`, `git diff --name-only`, `git diff --cached --name-only`, `git status -s`. 후속 수정 기준 `73478da`: 시험 어댑터·위치를 추적하는 진단 전용 새 캐럿 표지·자판 표시 조건 대기를 보완하고 Node WASM 검사를 CI에 연결했다. 실제 문서 저장 형식·공유 엔진 제품 동작은 변경하지 않음.
 - TEST-ID·기대 동작·누락은 TESTS.md가 원본이다. 로그·종료 코드·남은 작업은 agent-memory projects/docwork/worklog/editor-validation.md를 참조한다. 통과는 실제 실행한 경계에 한정하며 미실행·기존 실패가 있으면 전체 정상으로 판정하지 않는다.
 - 아래 명령은 저장소 루트에서 실행한다. Docker 빌드는 공개 의존성 네트워크·캐시를 사용하며 live API는 호출하지 않는다. 로컬 검사·UI 검사는 가상 문서를 사용한다. 사용자 데이터가 없는 전용 시뮬레이터만 사용한다. 시험 실행 중 자원을 교체하지 않는다.
 

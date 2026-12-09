@@ -15,7 +15,7 @@
 | `checks/ipad-ui/` | E2E | critical path, regression protection | 전용: `HWP_SIMULATOR_UDID=<ID> npm run test:ipad` | 실제 앱·WKWebView·로컬 서버·시뮬레이터, 가상 문서 | required |
 | `checks/nas-smoke.py`, Rust toolchain 검사 | integration | specialized protection | CI: `.github/workflows/ci.yml` | Docker 격리 볼륨·실제 runtime/패치 엔진. 운영 NAS 아님 | required |
 
-현재 자산 평가: required 9개 묶음, missing 0개 묶음, possibly duplicate 0개, possibly stale 0개. 이는 자동 검증의 충분성을 뜻하지 않으며 아래 누락 검증점과 구분한다. CI는 Node·Python·Docker 검사를 실행하지만 XCUITest는 별도 실행이다.
+현재 자산 평가: required 8개 묶음, missing 0개 묶음, possibly duplicate 0개, possibly stale 0개. 이는 자동 검증의 충분성을 뜻하지 않으며 아래 누락 검증점과 구분한다. CI는 Node·Python·Docker 검사를 실행하지만 XCUITest는 별도 실행이다.
 
 ## iPadOS 필수 검증점
 
@@ -42,7 +42,7 @@ HWP/HWPX 왕복의 현재 범위는 본문이며 모든 서식의 동일성을 �
 
 ## Studio 필수 검증점
 
-확인 2026-10-26 · Mac · Docker Node 24.21.0. 원 요구·위험은 Studio 회귀 검사 범위(비공개: `agent-memory projects/docwork/worklog/studio-regression.md#범위`)와 기존 `canvas-view-load-reselection.test.ts`, `undo-nested-cell-merge-offset.test.ts`의 결함 설명을 따른다. 실행 코드는 마지막 `editor/patches/studio/rhwp-hancom-2022-studio.patch`에 포함하며 고정 원본과 기존 패치 순서를 유지한다. 기존 소스 가드를 보존한다.
+확인 2026-10-26 · Mac · Docker Node 24.21.0. 원 요구·위험은 Studio 회귀 검사 범위(비공개: `agent-memory projects/docwork/worklog/studio-regression.md#범위`)와 기존 `canvas-view-load-reselection.test.ts`, `undo-nested-cell-merge-offset.test.ts`의 결함 설명을 따른다. 실행 코드는 `editor/upstream.lock.json`의 `studioPatches`에 있는 Studio 패치에 포함하며 고정 원본과 기존 패치 순서를 유지한다. 기존 소스 가드를 보존한다.
 
 | TEST-ID | 상태 | 대표 입력·관찰 | 수준·목적·경계 | 시험 파일·근거 |
 |---|---|---|---|---|
@@ -151,7 +151,7 @@ Studio 전체 검증: `docker build --target editor-tested -t docwork-studio-reg
 | TEST-NAS-LIVE | 사용자 제공 HTTPS에서 health·로그인·문서/편집기 인증 전 401 확인. 사용자 직접 로그인 뒤 UI로 새 가상 문서 생성·HWPX/HWP 저장·재열기·HWP 수정 저장 성공. `nas-live-first-save.json`, `nas-artifacts.json`, `nas-independent-parser.log` | 실제 NAS·HTTPS·Studio·저장 API. 저장/재열기 sourceFormat·clean과 본문 확인, 저장 HWPX·수정 HWP·재내보낸 HWPX를 독립 Python 파서로 대조. 업무 문서 접근 없음. 상태 covered, 수준 integration, 목적 critical path, regression protection. 원본: agent-memory projects/docwork/docs/docwork-web.md·web/src/main.ts |
 | TEST-NAS-LIVE-CONFLICT-RESTORE | 사용자 명시 승인 후 대상 파일·복원 버전 hash 재확인. 낡은 If-Match PUT은 412·현재 hash 무변경. 복원 POST 200·최초 바이트 hash 일치. UI 재열기 sourceFormat=hwp·clean·최초 본문 및 HWP/HWPX 독립 파서 일치. `nas-approved-conflict.json`, `nas-approved-restore.json`, `nas-approved-final.json`, `nas-approved-parser.log` | 실제 NAS의 승인한 가상 HWP 한 개만 변경. 최초 자동 승인 거부 뒤 사용자의 추가 승인으로 실행한 이력은 `nas-contract-approval.json`. 로컬 격리 NAS 근거와 구분. 상태 covered, 수준 integration, 목적 regression protection |
 
-위 표와 iPadOS 표의 `UI-20261026`·`run.*` 표기는 2026-10-26 실행 이력을 가리킨다. 당시 명령·종료 코드·실패 재검증 서술은 이 파일에서 지웠고 `git show 67674e3:TESTS.md`의 "이번 실행 근거"부터 "실패 수정과 재검증"까지 네 절에 원문이 있다.
+위 표와 iPadOS 표의 `UI-20261026`·`run.*` 표기는 2026-10-26 실행 이력을 가리킨다. 당시 명령·종료 코드·실패 재검증 서술은 이 파일에서 지웠고 비공개 docwork-archive(공개 저장소 이전 전 이력)의 `git show 67674e3:TESTS.md` "이번 실행 근거"부터 "실패 수정과 재검증"까지 네 절에 원문이 있다.
 
 ## 인터페이스와 수동 검증
 
