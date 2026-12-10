@@ -25,6 +25,12 @@ test('lock의 패치는 목록에 맞는 폴더에만 있다', () => {
   assert.deepEqual(readdirSync(new URL('../patches/', import.meta.url)).filter(n => n.endsWith('.patch')), [], 'editor/patches/ 바로 아래 패치는 어느 단계에도 적용되지 않는다');
 });
 
+test('Studio 패치 이름만 -studio.patch로 끝난다', () => {
+  const lock = readLock();
+  const wrong = [...lock.studioPatches.filter(n => !n.endsWith('-studio.patch')), ...lock.wasmPatches.filter(n => n.endsWith('-studio.patch'))];
+  assert.deepEqual(wrong, [], 'Rust 패치는 editor/patches/wasm/<이름>.patch, 같은 기능의 화면 패치는 editor/patches/studio/<이름>-studio.patch로 나눈다');
+});
+
 test('Docker WASM 단계는 Rust 패치 폴더만 복사한다', () => {
   const docker = readFileSync(new URL('../../Dockerfile', import.meta.url), 'utf8');
   const beforeWasm = docker.slice(0, docker.indexOf('node editor/pipeline.mjs wasm'));

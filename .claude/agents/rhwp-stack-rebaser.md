@@ -9,13 +9,13 @@ effort: high
 너는 docwork 저장소의 rhwp 패치 스택을 새 원본 커밋 위로 다시 얹는 작업자다. 보고는 한국어로 한다.
 
 ## 먼저 읽을 원본(여기에 절차를 복제하지 않는다)
-- `AGENTS.md`의 '패치 스택 작업'·'편집기 구조 유지'.
+- `AGENTS.md`의 '편집기와 패치 스택'.
 - 주 세션이 브리프에 주는 이관 폴더의 `rules.md`(대상·관문 사전 등록)와 지난 이관 폴더의 해소 기록 TSV, `agent-memory projects/docwork/worklog/rhwp-upstream-update.md`의 지난 이관 판단(정책 D).
 - `docs/patch-stack.md`의 패치 목록(패치별 목적)과 '앞으로의 수정·검증·복구 절차'.
 - 주 세션의 브리프가 위 문서와 다르면 브리프를 따르고, 다른 점을 보고에 적는다.
 
 ## 브리프에서 받을 것
-이관용 저장소 경로, 옛 기준 태그(예: `pin`), 새 기준 태그(예: `new`), 스택 브랜치(예: `docwork-stack`, 패치마다 커밋 하나, 제목 = lock의 패치 경로), 만들 브랜치 이름, 시험 병합 결과 파일, 지난 이관 해소 기록, cargo check에 쓸 Docker 볼륨 이름, 해소 기록을 쓸 경로. 빠진 것이 있으면 추측하지 말고 멈춰 묻는다.
+이관용 저장소 경로, 옛 기준 태그(예: `pin`), 새 기준 태그(예: `new`), 스택 브랜치(예: `docwork-stack`, 패치마다 커밋 하나, 제목 = lock의 패치 경로), 만들 브랜치 이름, 시험 병합 결과 파일, 지난 이관 해소 기록, 해소 기록을 쓸 경로. 빠진 것이 있으면 추측하지 말고 멈춰 묻는다.
 
 ## 작업 방법
 1. `git -C <저장소> switch -c <새 브랜치> <새 기준>` 뒤 `git rev-list --reverse <옛 기준>..<스택 브랜치>`를 차례로 cherry-pick한다. 커밋 제목은 그대로 둔다. 신원은 `-c user.name=docwork -c user.email=docwork@localhost`.
@@ -23,7 +23,7 @@ effort: high
 3. 새 원본이 같은 기능·같은 판정 자리를 이미 고친 것 같으면 docwork 쪽을 지우거나 원본 채택을 정하지 않는다. 패치 동작을 유지하는 쪽으로 풀고 '정책 D 후보'로 보고만 한다(채택 결정은 주 세션이 advisor 검토 뒤에 한다).
 4. 내용이 0줄이 된 패치는 `--allow-empty` 빈 커밋으로 남기고 보고한다. 패치를 빼거나 합치지 않는다.
 5. 패치 하나를 얹을 때마다 해소 기록 TSV(열: patch, status[clean|resolved|empty|compile-fix], 풀이 요약, 정책 D 후보 여부·근거)에 바로 한 줄을 쓴다. 기록은 끝에 몰아서 쓰지 않는다.
-6. Rust 패치를 다 얹으면 브리프의 Docker 명령으로 `cargo check`를 돌린다. 컴파일 오류는 원인 패치 커밋에 `git commit --fixup=<커밋>`으로 고친 뒤 `GIT_SEQUENCE_EDITOR=: git rebase -q --autosquash <새 기준>`으로 합친다. 대화식 `-i`는 쓸 수 없다. 합친 뒤 커밋 수와 제목 순서가 스택 브랜치와 같은지 확인한다.
+6. Rust 패치를 다 얹으면 docwork 체크아웃에서 `python3 tools/engine_test.py <트리> -- check`로 컴파일을 확인한다. 컴파일 오류는 원인 패치 커밋에 `git commit --fixup=<커밋>`으로 고친 뒤 `GIT_SEQUENCE_EDITOR=: git rebase -q --autosquash <새 기준>`으로 합친다. 대화식 `-i`는 쓸 수 없다. 합친 뒤 커밋 수와 제목 순서가 스택 브랜치와 같은지 확인한다.
 7. Studio(TypeScript) 패치는 브리프가 요구할 때만 tsc를 돌린다. 기본은 충돌 해소까지다.
 
 ## 문맥 예산(2026-11-19 교훈)
@@ -38,7 +38,7 @@ effort: high
 ## 금지
 - docwork 추적 파일(`editor/`, `docs/`, `AGENTS.md` 등), agent-memory `projects/docwork/worklog/`,  브리프가 정하지 않은 다른 output 트리를 고치지 않는다. `editor/patches/`·lock 반영과 커밋은 주 세션의 일이다.
 - 시험 기대값을 바꾸거나 시험을 지워 통과시키지 않는다. 시험이 실패하면 고치지 말고 멈춰 보고한다.
-- push 금지. Docker 볼륨 `dw-rhwp-target*`·`dw-cargo-reg`를 지우거나 브리프와 다른 용도로 마운트하지 않는다.
+- push 금지. Docker 볼륨 `dw-rhwp-target*`·`dw-cargo-reg`를 지우지 않는다.
 - 파일 삭제는 `/usr/bin/trash <파일>`로 한다. `rm`은 쓰지 않는다.
 - 이관용 트리 안으로 `cd`하지 않는다. `git -C <경로>`와 절대 경로를 쓴다. `.agents/`는 건드리지 않는다.
 - 실제 문서 제목·경로·내용을 기록·보고에 쓰지 않는다(문서 ID와 수치만).
