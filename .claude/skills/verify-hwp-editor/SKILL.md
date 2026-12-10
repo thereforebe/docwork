@@ -8,7 +8,7 @@ description: docwork HWP/HWPX 편집기(macOS Electron 앱이 띄우는 rhwp Stu
 대상은 사용자가 만지는 macOS 앱 화면이다. `apps/macos/static/`(release 산출물)을 `apps/macos/server.js`로 띄우고, `apps/macos/preload.cjs`를 넣은 Electron 창에서 Studio(`window.__hwpStudio`)를 연다. 웹앱(`web/`, NAS)과 iPad 앱도 같은 엔진을 쓰지만 이 스킬은 macOS 화면만 다룬다.
 
 ## Launch
-1. release 산출물이 앱 자원에 들어가 있어야 한다. 빠른 WASM은 거부된다(저장소 `AGENTS.md` '반복 작업의 빌드 선택').
+1. release 산출물이 앱 자원에 들어가 있어야 한다. 빠른 WASM은 거부된다(`editor/README.md` '빌드와 준비').
    ```bash
    npm run editor:native      # 약 12분. 엔진·Studio를 바꾼 뒤에만
    npm run prepare:native     # apps/macos/static 생성(직접 고치지 않음)

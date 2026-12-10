@@ -68,6 +68,13 @@ def test_run_that_tests_nothing_is_a_failure(tmp_path, monkeypatch, docker):
     assert got[-3:] == ["--lib", "--", "name"]
 
 
+def test_compile_only_run_is_not_an_empty_test_run(tmp_path, docker):
+    tree = _tree(tmp_path / "t", with_doc=True)
+    args = docker("    Finished `dev` profile")
+    assert main(["", str(tree), "--", "check", "--lib"]) == 0
+    assert args.read_text().split("\n")[-5:] == ["cargo", "check", "-p", "rhwp", "--lib"]
+
+
 def test_source_with_old_mtime_is_rebuilt(tmp_path):
     # 2026-11-24·12-04: 내용은 바뀌었는데 수정 시각이 이른 소스를 cargo가 다시 짓지 않아 앞 엔진으로 쟀다.
     tree = _tree(tmp_path / "t", with_doc=True)

@@ -2,6 +2,7 @@
 
 사용: python3 tools/engine_test.py <트리> [docker run 옵션 ...] -- <cargo test 인자 ...>
   예: python3 tools/engine_test.py output/<폴더>/merge -- --lib -- inline_flow::tests
+  컴파일만 볼 때: python3 tools/engine_test.py <트리> -- check
 부르는 쪽의 RHWP_* 환경 변수는 컨테이너에 그대로 넘긴다.
 
 손으로 쓴 docker run이 되풀이해 틀린 것을 여기서 맡는다.
@@ -72,13 +73,14 @@ def main(argv: list[str]) -> int:
             print("  " + path, file=sys.stderr)
         return 1
     touch_changed(tree)
+    check = cargo[:1] == ["check"]  # 컴파일만 본다(패치 스택 다시 얹기)
     # 컨테이너 제한(2026-11-24): 권한 제거·권한 상승 금지·네트워크 차단·소스 읽기 전용. 결과는 제한 없는 실행과 바이트 동일(QS 457/457 확인).
     # shortcut: 오프라인 고정(CARGO_NET_OFFLINE), 패치가 새 크레이트를 더하면 --network none을 잠시 빼고 받은 뒤 되돌린다.
     command = ["docker", "run", "--rm", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--network", "none",
                "--pids-limit", "4096", "-e", "CARGO_NET_OFFLINE=true", "-e", "CARGO_BUILD_JOBS=6",
                "-v", f"{tree}:/src:ro", "-v", "dw-cargo-reg:/opt/cargo/registry", "-v", f"{volume(tree)}:/src/target", "-w", "/src",
                *(x for name in sorted(os.environ) if name.startswith("RHWP_") for x in ("-e", name)),
-               *options, IMAGE, "cargo", "test", "--profile", "release-test", "-p", "rhwp", *cargo]
+               *options, IMAGE, "cargo", *(["check"] if check else ["test", "--profile", "release-test"]), "-p", "rhwp", *cargo[check:]]
     ran = 0
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
         for line in process.stdout:
@@ -86,7 +88,7 @@ def main(argv: list[str]) -> int:
             sys.stdout.buffer.flush()
             if m := RESULT.match(line):
                 ran += int(m[1]) + int(m[2])
-    if process.returncode == 0 and ran == 0:
+    if process.returncode == 0 and ran == 0 and not check:
         print("시험이 하나도 돌지 않았다: 시험 이름과 Cargo.toml [[test]] 등록을 확인한다", file=sys.stderr)
         return 1
     return process.returncode
