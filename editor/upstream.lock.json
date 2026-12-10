@@ -73,7 +73,6 @@
     "wasm/rhwp-hancom-pdf-text-layer.patch",
     "wasm/rhwp-hancom-script-rise-044.patch",
     "wasm/rhwp-hancom-tac-table-row-split.patch",
-    "wasm/rhwp-hancom-ascii-bullet-half-em.patch",
     "wasm/rhwp-hancom-control-line-before-tac.patch",
     "wasm/rhwp-hancom-tac-line-below-flow-table.patch",
     "wasm/rhwp-hancom-decoration-host-signed-spacing.patch",
@@ -82,7 +81,6 @@
     "wasm/rhwp-hancom-square-column-outer-margin.patch",
     "wasm/rhwp-hancom-blank-host-topbottom-outer-margin-top.patch",
     "wasm/rhwp-hancom-blank-host-offset-topbottom-outer-margin-top.patch",
-    "wasm/rhwp-hancom-inline-table-justify-stored-lines.patch",
     "wasm/rhwp-hancom-blank-host-stacked-topbottom-line.patch",
     "wasm/rhwp-hancom-frame-line-end-tolerance.patch",
     "wasm/rhwp-hancom-body-hangul-no-break-tolerance.patch",
@@ -100,7 +98,8 @@
     "wasm/rhwp-hancom-reflow-caption-ladder.patch",
     "wasm/rhwp-hancom-tac-object-last-line-spacing-after.patch",
     "wasm/rhwp-hancom-missing-glyph-supplier-width.patch",
-    "wasm/rhwp-hancom-control-marks.patch"
+    "wasm/rhwp-hancom-control-marks.patch",
+    "wasm/rhwp-hancom-tail-space-hang.patch"
   ],
   "sdkPatches": [
     "sdk/rhwp-docwork-sdk.patch"
