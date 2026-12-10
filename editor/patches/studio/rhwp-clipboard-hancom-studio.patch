@@ -1,5 +1,5 @@
 diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
-index 4ddd81a1..0b206ba4 100644
+index 1a8a63ca..aec17fd3 100644
 --- a/rhwp-studio/index.html
 +++ b/rhwp-studio/index.html
 @@ -58,6 +58,7 @@
@@ -11,7 +11,7 @@ index 4ddd81a1..0b206ba4 100644
            <div class="md-item disabled" data-cmd="edit:format-paste"><span class="md-icon icon-format-copy"></span><span class="md-label" data-i18n="command.edit.formatPaste.label">모양 붙여넣기</span></div>
            <div class="md-sep"></div>
 diff --git a/rhwp-studio/src/command/commands/edit.ts b/rhwp-studio/src/command/commands/edit.ts
-index ddccb532..52b73e4e 100644
+index ddccb532..fa6af4d3 100644
 --- a/rhwp-studio/src/command/commands/edit.ts
 +++ b/rhwp-studio/src/command/commands/edit.ts
 @@ -68,6 +68,16 @@ export const editCommands: CommandDef[] = [
@@ -44,10 +44,10 @@ index f3051e6f..9e19552f 100644
    'field:edit',
    'field:remove',
 diff --git a/rhwp-studio/src/command/hancom-shortcuts.ts b/rhwp-studio/src/command/hancom-shortcuts.ts
-index 443f7cce..601b0f87 100644
+index fdccec45..bb8aacac 100644
 --- a/rhwp-studio/src/command/hancom-shortcuts.ts
 +++ b/rhwp-studio/src/command/hancom-shortcuts.ts
-@@ -8,6 +8,9 @@ export const hancomSingles: Record<string, HancomTarget> = {
+@@ -7,6 +7,9 @@ export const hancomSingles: Record<string, HancomTarget> = {
    'f2': cmd('edit:find'), 'C+h': cmd('edit:find-replace'),
    'C+f10': cmd('insert:symbols'), 'A+insert': cmd('table:insert-row-col'),
    'C+j': cmd('page:break'),
@@ -58,10 +58,10 @@ index 443f7cce..601b0f87 100644
    'C+S+w': cmd('format:line-spacing-increase'), 'C+S+q': cmd('format:line-spacing-decrease'),
    'A+S+b': cmd('format:bold'), 'A+S+i': cmd('format:italic'), 'A+S+u': cmd('format:underline'),
 diff --git a/rhwp-studio/src/core/mutation-method-registry.ts b/rhwp-studio/src/core/mutation-method-registry.ts
-index 5346ee92..6ea36c70 100755
+index 380cbb86..03760e32 100755
 --- a/rhwp-studio/src/core/mutation-method-registry.ts
 +++ b/rhwp-studio/src/core/mutation-method-registry.ts
-@@ -44,7 +44,7 @@ export const MUTATING_METHODS: readonly string[] = [
+@@ -49,7 +49,7 @@ export const MUTATING_METHODS: readonly string[] = [
    'assignPictureImage', 'setPictureProperties',
    'setHeaderFooterPictureProperties', 'setCellPicturePropertiesByPath',
    'setCellShapePropertiesByPath', 'deletePictureControl', 'deleteCellPictureControlByPath',
@@ -69,12 +69,12 @@ index 5346ee92..6ea36c70 100755
 +  'deleteCellShapeControlByPath', 'deleteCellInlineControlByPath', 'moveParagraph',
    'createShapeControl', 'setShapeProperties', 'deleteShapeControl', 'changeShapeZOrder',
    'applyShapeZOrderPairs', // [#5769 후속] z 절대 대입 — SetZOrderCommand 의 undo/redo 경로
-   'groupShapes', 'ungroupShape', 'moveLineEndpoint', 'updateConnectorsInSection',
+   'groupShapes', 'ungroupShape', 'moveLineEndpoint', 'moveConnectorMidpoint', 'updateConnectorsInSection',
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 660b1037..145ebe01 100644
+index 1a05bef1..caa2281f 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -3032,6 +3032,12 @@ export class WasmBridge {
+@@ -3312,6 +3312,12 @@ export class WasmBridge {
    }
  
    /** [docwork] 논리 오프셋 [from, to) 안의 글자처럼 취급 개체(컨트롤 순서). 옛 WASM이면 빈 목록. */
@@ -88,18 +88,18 @@ index 660b1037..145ebe01 100644
      sec: number, para: number, cellPath: unknown[], from: number, to: number,
    ): { controlIndex: number; kind: 'image' | 'table' | 'shape' | 'equation'; charOffset: number }[] {
 diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
-index e644b78b..d2dde2ca 100755
+index 48b1296c..4e6a2785 100755
 --- a/rhwp-studio/src/engine/input-handler-keyboard.ts
 +++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
-@@ -27,6 +27,7 @@ import { inlineOfficeClipboardImages, liftImagesToBlockLevel, needsRtfImageInlin
- import { sanitizeOfficeHtmlForCore } from './office-html-sanitize';
+@@ -30,6 +30,7 @@ import { sanitizeOfficeHtmlForCore } from './office-html-sanitize';
  import { scrollByPageStep, type PageScrollDirection } from '@/view/page-scroll';
  import { emitHeaderFooterModeChanged } from './header-footer-mode';
+ import { readTableCellInfosByPath, withCellPathTarget } from './cell-block-format';
 +import { showToast } from '@/ui/toast';
  
  const RHWP_CLIPBOARD_MARKER_RE = /<!--\s*rhwp-studio-clipboard:([A-Za-z0-9._:-]+)\s*-->/;
  const PAGINATION_BOUNDARY_KEYS = new Set([
-@@ -2103,7 +2104,8 @@ export function onPaste(this: any, e: ClipboardEvent): void {
+@@ -2146,7 +2147,8 @@ export function onPaste(this: any, e: ClipboardEvent): void {
    const lines = (s: string) => s.replace(/\r\n?/g, '\n');
    const hasMatchingIosWrittenText = this._isIOS && !!text && this._iosClipboardText !== null
      && lines(text) === lines(this._iosClipboardText) && lines(text) === lines(internalClipboardText);
@@ -109,7 +109,7 @@ index e644b78b..d2dde2ca 100755
      this.wasm.hasInternalClipboard() &&
      (!clipboardData || hasCurrentInternalMarker || hasMatchingInternalControlText || hasMatchingIosWrittenText);
  
-@@ -2634,6 +2636,23 @@ function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
+@@ -2716,6 +2718,23 @@ function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
      alert(`${this.wasm.fileName}\n${this.wasm.pageCount}쪽`); return;
    }
    if (action === 'hanging-indent') { this.applyHangingIndentAtCursor(); return; }
@@ -134,7 +134,7 @@ index e644b78b..d2dde2ca 100755
      if (c.isInPictureObjectSelection() || c.isInTableObjectSelection() || c.isInCellSelectionMode()) return;
      c.clearSelection();
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index 34a3ec11..2ce1027e 100644
+index a9346b37..8a50219a 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
 @@ -14,6 +14,7 @@ import { CaretRenderer } from './caret-renderer';
@@ -145,7 +145,7 @@ index 34a3ec11..2ce1027e 100644
  import { resolveGlyphStartRect, isCompositionBoxRepresentable } from './line-start-affinity';
  import { FieldMarkerRenderer } from './field-marker-renderer';
  import { SelectionRenderer } from './selection-renderer';
-@@ -5843,7 +5844,53 @@ export class InputHandler {
+@@ -5980,7 +5981,53 @@ export class InputHandler {
    performPaste(): boolean {
      if (this.editMode === 'form') return false;
      this.focusTextarea();
@@ -201,7 +201,7 @@ index 34a3ec11..2ce1027e 100644
  
    /** 잘라내기 (커맨드 시스템용 — 컨텍스트 메뉴/도구 상자에서 호출) */
 diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
-index 9db5636b..2e6f962d 100644
+index 3b7e21d9..e4b65769 100644
 --- a/rhwp-studio/src/i18n/locales/en.ts
 +++ b/rhwp-studio/src/i18n/locales/en.ts
 @@ -47,6 +47,7 @@ const catalog = {
@@ -213,7 +213,7 @@ index 9db5636b..2e6f962d 100644
    "command.edit.selectAll.label": "Select All",
    "command.edit.undo.label": "Undo",
 diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
-index 0f809409..5af33bd9 100644
+index c9d69a6b..6090fec4 100644
 --- a/rhwp-studio/src/i18n/locales/ko.ts
 +++ b/rhwp-studio/src/i18n/locales/ko.ts
 @@ -47,6 +47,7 @@ const catalog = {
@@ -226,7 +226,7 @@ index 0f809409..5af33bd9 100644
    "command.edit.undo.label": "되돌리기",
 diff --git a/rhwp-studio/src/ui/paste-special-dialog.ts b/rhwp-studio/src/ui/paste-special-dialog.ts
 new file mode 100644
-index 00000000..fd2c61b1
+index 00000000..4d3b22c5
 --- /dev/null
 +++ b/rhwp-studio/src/ui/paste-special-dialog.ts
 @@ -0,0 +1,41 @@
@@ -273,7 +273,7 @@ index 00000000..fd2c61b1
 +}
 diff --git a/rhwp-studio/tests/hancom-2022-edit-keys.test.ts b/rhwp-studio/tests/hancom-2022-edit-keys.test.ts
 new file mode 100644
-index 00000000..9f9a0a4b
+index 00000000..600d9860
 --- /dev/null
 +++ b/rhwp-studio/tests/hancom-2022-edit-keys.test.ts
 @@ -0,0 +1,39 @@

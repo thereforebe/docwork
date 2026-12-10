@@ -1,8 +1,8 @@
 diff --git a/src/renderer/composer/reflow_helpers.inc.rs b/src/renderer/composer/reflow_helpers.inc.rs
-index 2015b3ac..0b56a5d9 100644
+index 8bc0a9c1..3ae948b6 100644
 --- a/src/renderer/composer/reflow_helpers.inc.rs
 +++ b/src/renderer/composer/reflow_helpers.inc.rs
-@@ -1017,6 +1017,17 @@ pub(crate) fn stored_rows_underfill_inside_token_with_storage<S: crate::storage:
+@@ -1150,6 +1150,17 @@ pub(crate) fn stored_rows_underfill_inside_token_with_storage<S: crate::storage:
      })
  }
  
@@ -21,10 +21,10 @@ index 2015b3ac..0b56a5d9 100644
  /// produces — on the stored route as well as the fresh one.
  ///
 diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
-index aabadfc2..8e2228e9 100644
+index 1636fa17..650d7793 100644
 --- a/src/renderer/layout.rs
 +++ b/src/renderer/layout.rs
-@@ -3955,6 +3955,7 @@ pub struct LayoutEngine {
+@@ -4053,6 +4053,7 @@ pub struct LayoutEngine {
      profile: std::cell::Cell<crate::model::provenance::LayoutCompatibilityProfile>,
      /// HWP3 원본 및 HWP3-origin HWP5 변환본의 본문 흐름 spacing_before 보정 여부.
      use_hwp3_origin_flow_spacing_before: std::cell::Cell<bool>,
@@ -32,7 +32,7 @@ index aabadfc2..8e2228e9 100644
      /// [#2308] Source IR로부터 재생성되는 render-only width/TAC projection.
      /// 논리 path가 권위 key이고 이 엔진은 hot-path pointer index만 조회한다.
      render_normalization: std::cell::RefCell<
-@@ -4091,6 +4092,7 @@ mod table_rows;
+@@ -4190,6 +4191,7 @@ mod table_rows;
  mod terminal_tracking;
  mod text_measurement;
  mod utils;
@@ -40,7 +40,7 @@ index aabadfc2..8e2228e9 100644
  
  pub(crate) use super::composer::shape_caption_for_layout;
  pub(crate) use paragraph_layout::ensure_min_baseline;
-@@ -4206,6 +4208,7 @@ impl LayoutEngine {
+@@ -4308,6 +4310,7 @@ impl LayoutEngine {
              overflow_cell_lines: std::cell::Cell::new(0),
              profile: std::cell::Cell::new(Default::default()),
              use_hwp3_origin_flow_spacing_before: std::cell::Cell::new(false),
@@ -48,7 +48,7 @@ index aabadfc2..8e2228e9 100644
              render_normalization: std::cell::RefCell::new(std::sync::Arc::new(
                  crate::renderer::render_normalization::RenderNormalizationOverlay::default(),
              )),
-@@ -5063,6 +5066,7 @@ impl LayoutEngine {
+@@ -5166,6 +5169,7 @@ impl LayoutEngine {
          let layout = &page_content.layout;
          // 바탕쪽이 없는 페이지의 머리말도 현재 용지·본문 좌표계를 소비한다.
          self.prime_page_layout_env(layout);
@@ -56,10 +56,10 @@ index aabadfc2..8e2228e9 100644
          // [#6175] 본문 저장 행 admission의 외부-기하 증거 - 조판이 구역당 한 번
          // 계산하는 것과 **같은 함수·같은 입력**이라 두 경로가 갈리지 않는다.
          *self.body_float_carve_evidence.borrow_mut() =
-@@ -5154,7 +5158,23 @@ impl LayoutEngine {
- 
-         // 단별 콘텐츠 레이아웃
-         let mut paper_images: Vec<RenderNode> = Vec::new();
+@@ -5260,7 +5264,23 @@ impl LayoutEngine {
+         // [#8688] 본문 단을 그리는 동안에만 이 쪽 각주 영역을 노출한다.
+         *self.current_footnote_area_tops.borrow_mut() =
+             self.footnote_area_tops(page_content, paragraphs, footnote_shape, styles, layout);
 -        let body_flow_bottoms = self.build_columns(
 +        let body_flow_bottoms = if let Some(direction) = vertical_section::section_vertical_direction(paragraphs) {
 +            self.build_vertical_section_body(
@@ -81,23 +81,23 @@ index aabadfc2..8e2228e9 100644
              tree.frame_mut(),
              &mut body_node,
              &mut paper_images,
-@@ -5167,7 +5187,8 @@ impl LayoutEngine {
+@@ -5273,7 +5293,8 @@ impl LayoutEngine {
              layout,
              outline_numbering_id,
              wrap_around_paras,
 -        );
 +        )
 +        };
+         self.current_footnote_area_tops.borrow_mut().clear();
  
          // 단 구분선은 build_columns 내부의 emit_zone_column_separators 가 zone(또는
-         // page layout 폴백)별 콘텐츠 높이로 그린다. 과거 page-level build_column_separators
 diff --git a/src/renderer/layout/integration_tests.rs b/src/renderer/layout/integration_tests.rs
-index 3c3d9afb..47261092 100644
+index dba38e2c..61fb5c99 100644
 --- a/src/renderer/layout/integration_tests.rs
 +++ b/src/renderer/layout/integration_tests.rs
-@@ -119,6 +119,8 @@ mod tests {
-             kerning_measurement_context: None,
+@@ -122,6 +122,8 @@ mod tests {
              horizontal_shaping_context: None,
+             word_line_factors: None,
              supplemental_metrics: None,
 +            track_style_base: None,
 +            para_snap_to_grid: Vec::new(),
@@ -105,10 +105,10 @@ index 3c3d9afb..47261092 100644
  
          let page_content = PageContent {
 diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
-index adaae5f2..4c22f9f5 100755
+index f265d47f..bf6610fd 100755
 --- a/src/renderer/layout/paragraph_layout.rs
 +++ b/src/renderer/layout/paragraph_layout.rs
-@@ -5200,7 +5200,9 @@ impl LayoutEngine {
+@@ -5528,7 +5528,9 @@ impl LayoutEngine {
                  );
                  // NO_LS 와 저장분할 both go to the frame: no stored record means
                  // the rebuild case outright, and the frame's fill owns it.
@@ -119,14 +119,15 @@ index adaae5f2..4c22f9f5 100755
                      crate::renderer::composer::recompose_stored_lines_in_frame_with_known_square_band(
                          comp,
                          para,
-@@ -5907,6 +5909,67 @@ impl LayoutEngine {
-         computed_body_rows: bool,
+@@ -6241,6 +6243,71 @@ impl LayoutEngine {
          vertical_spacing: Option<ParagraphVerticalSpacing>,
          stored_cell_content_origin: Option<f64>,
+         cell_line_wrap_squeeze: bool,
 +    ) -> f64 {
 +        let first_child = col_node.children.len();
 +        let in_cell = cell_ctx.is_some();
 +        let y_end = self.layout_composed_paragraph_in_frame_inner(
++            reflow_picture_lead,
 +            tree,
 +            col_node,
 +            composed,
@@ -149,6 +150,7 @@ index adaae5f2..4c22f9f5 100755
 +            computed_body_rows,
 +            vertical_spacing,
 +            stored_cell_content_origin,
++            cell_line_wrap_squeeze,
 +        );
 +        let (line_grid, char_grid) = self.section_grid_hu.get();
 +        let snapped = !in_cell
@@ -162,6 +164,7 @@ index adaae5f2..4c22f9f5 100755
 +
 +    fn layout_composed_paragraph_in_frame_inner(
 +        &self,
++        reflow_picture_lead: Option<super::table_inline_picture_origin::ReflowPictureLead>,
 +        tree: &mut PageLayoutContext,
 +        col_node: &mut RenderNode,
 +        composed: &ComposedParagraph,
@@ -184,10 +187,11 @@ index adaae5f2..4c22f9f5 100755
 +        computed_body_rows: bool,
 +        vertical_spacing: Option<ParagraphVerticalSpacing>,
 +        stored_cell_content_origin: Option<f64>,
++        cell_line_wrap_squeeze: bool,
      ) -> f64 {
-         // 저장 vpos가 없는 것은 첫 문단의 앞 간격이 0이라는 증거가 아니다.
-         // 실제 셀의 순수 재조판 텍스트는 측정/컷 원장과 같은 flow-before를 쓴다.
-@@ -5941,6 +6004,17 @@ impl LayoutEngine {
+         // 원본이 저장한 줄은 기존 저장 줄 배치 규칙을 따른다. 편집으로 생성한
+         // 줄과 HWPX로 저장하면서 줄 정보가 생략된 문단은 같은 셀 정책으로 맞춘다.
+@@ -6279,6 +6346,17 @@ impl LayoutEngine {
          });
          let frame_paragraph = para.map(|source| composed.paragraph_with_frame_geometry(source));
          let para = frame_paragraph.as_deref();
@@ -205,7 +209,7 @@ index adaae5f2..4c22f9f5 100755
          let mut y = y_start;
          let end = end_line.min(composed.lines.len());
          // [#4968 R4D-1] 한 문단의 모든 최종 emitted run이 같은 registry
-@@ -8758,6 +8832,9 @@ impl LayoutEngine {
+@@ -9327,6 +9405,9 @@ impl LayoutEngine {
              }
              let fill_anchor = (line_node.id, line_node.bbox.y);
              if !unused_frame_lane {
@@ -215,7 +219,7 @@ index adaae5f2..4c22f9f5 100755
                  col_node.children.push(line_node);
              }
              // 줄간격 적용:
-@@ -13511,3 +13588,209 @@ mod pua_mapping_tests {
+@@ -14155,3 +14236,209 @@ mod pua_mapping_tests {
          assert_eq!(map_pua_bullet_char('\u{F00CF}'), '\u{F00CF}');
      }
  }
@@ -426,7 +430,7 @@ index adaae5f2..4c22f9f5 100755
 +    }
 +}
 diff --git a/src/renderer/layout/shape_layout.rs b/src/renderer/layout/shape_layout.rs
-index 3dda7d38..1f99fffe 100644
+index ce52ed19..7d0caeaf 100644
 --- a/src/renderer/layout/shape_layout.rs
 +++ b/src/renderer/layout/shape_layout.rs
 @@ -26,7 +26,7 @@ use super::paragraph_layout::{
@@ -438,7 +442,7 @@ index 3dda7d38..1f99fffe 100644
  };
  use super::utils::{
      drawing_to_line_style, drawing_to_shape_style, extract_shape_transform, find_bin_data,
-@@ -5199,6 +5199,10 @@ impl LayoutEngine {
+@@ -5500,6 +5500,10 @@ impl LayoutEngine {
          if chars.is_empty() && columns.iter().all(|c| c.start_idx == c.end_idx) {
              return;
          }
@@ -449,7 +453,7 @@ index 3dda7d38..1f99fffe 100644
  
          // 마지막 칼럼은 뒤에 간격이 불필요하므로 흡수된 line_spacing분 제거
          if let Some(last_col) = columns.last_mut() {
-@@ -5272,12 +5276,10 @@ impl LayoutEngine {
+@@ -5573,12 +5577,10 @@ impl LayoutEngine {
  
                  let char_x = col_x + (col.col_width - char_width) / 2.0;
                  // 기호 대체: 세로 형태 Unicode가 있으면 대체 문자를 사용 (회전 불필요)
@@ -467,7 +471,7 @@ index 3dda7d38..1f99fffe 100644
                      (ci.ch, 0.0)
                  };
 diff --git a/src/renderer/layout/table_cell_content.rs b/src/renderer/layout/table_cell_content.rs
-index f5e1a34e..aa00fd66 100644
+index 378ff2a1..c67e1aff 100644
 --- a/src/renderer/layout/table_cell_content.rs
 +++ b/src/renderer/layout/table_cell_content.rs
 @@ -10,7 +10,8 @@ use super::border_rendering::{
@@ -613,7 +617,7 @@ index f5e1a34e..aa00fd66 100644
                  } else {
                      (ci.ch, 0.0)
                  };
-@@ -1507,3 +1525,94 @@ impl LayoutEngine {
+@@ -1572,3 +1590,94 @@ impl LayoutEngine {
          table_y + table_height
      }
  }
@@ -709,39 +713,39 @@ index f5e1a34e..aa00fd66 100644
 +    }
 +}
 diff --git a/src/renderer/layout/tests.rs b/src/renderer/layout/tests.rs
-index 0061c86e..2a08356f 100644
+index e42dd673..f42ab5b0 100644
 --- a/src/renderer/layout/tests.rs
 +++ b/src/renderer/layout/tests.rs
-@@ -759,6 +759,8 @@ fn test_layout_with_composed_styles() {
-         kerning_measurement_context: None,
+@@ -762,6 +762,8 @@ fn test_layout_with_composed_styles() {
          horizontal_shaping_context: None,
+         word_line_factors: None,
          supplemental_metrics: None,
 +        track_style_base: None,
 +        para_snap_to_grid: Vec::new(),
      };
  
      let page_content = PageContent {
-@@ -920,6 +922,8 @@ fn test_layout_multi_run_x_position() {
-         kerning_measurement_context: None,
+@@ -926,6 +928,8 @@ fn test_layout_multi_run_x_position() {
          horizontal_shaping_context: None,
+         word_line_factors: None,
          supplemental_metrics: None,
 +        track_style_base: None,
 +        para_snap_to_grid: Vec::new(),
      };
  
      let page_content = PageContent {
-@@ -1036,6 +1040,8 @@ fn test_resolved_to_text_style() {
-         kerning_measurement_context: None,
+@@ -1045,6 +1049,8 @@ fn test_resolved_to_text_style() {
          horizontal_shaping_context: None,
+         word_line_factors: None,
          supplemental_metrics: None,
 +        track_style_base: None,
 +        para_snap_to_grid: Vec::new(),
      };
  
      let ts = resolved_to_text_style(&styles, 0, 0);
-@@ -1085,6 +1091,8 @@ fn test_resolved_to_text_style_with_ratio() {
-         kerning_measurement_context: None,
+@@ -1097,6 +1103,8 @@ fn test_resolved_to_text_style_with_ratio() {
          horizontal_shaping_context: None,
+         word_line_factors: None,
          supplemental_metrics: None,
 +        track_style_base: None,
 +        para_snap_to_grid: Vec::new(),
@@ -749,10 +753,10 @@ index 0061c86e..2a08356f 100644
  
      let ts = resolved_to_text_style(&styles, 0, 0);
 diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
-index 7a214155..a6c4d951 100644
+index 824a07ba..f5245b5c 100644
 --- a/src/renderer/layout/text_measurement.rs
 +++ b/src/renderer/layout/text_measurement.rs
-@@ -3346,6 +3346,8 @@ pub(crate) fn vertical_substitute_char(c: char) -> Option<char> {
+@@ -3617,6 +3617,8 @@ pub(crate) fn vertical_substitute_char(c: char) -> Option<char> {
          '\u{300D}' => Some('\u{FE42}'),       // 」 → ﹂
          '\u{300E}' => Some('\u{FE43}'),       // 『 → ﹃
          '\u{300F}' => Some('\u{FE44}'),       // 』 → ﹄
@@ -761,10 +765,7 @@ index 7a214155..a6c4d951 100644
          // 대시/선
          '\u{2014}' => Some('\u{FE31}'), // — → ︱ (em dash)
          '\u{2013}' => Some('\u{FE32}'), // – → ︲ (en dash)
-@@ -3371,9 +3373,31 @@ pub(crate) fn estimate_text_width_with_storage<S: crate::storage::Storage>(
-         .round())
- }
- 
+@@ -3645,6 +3647,28 @@ pub(crate) fn estimate_text_width_with_storage<S: crate::storage::Storage>(
  /// 영숫자 사이 둥근 아포스트로피(don’t)는 낫표로 바꾸지 않는다.
  /// 2026-10-25 B6 재확인: 영문 세움 셀의 닫는 갈고리(﹃)는 원문의 둥근 여는 큰따옴표(“, `"바“`)를 바꾼 것이다.
  /// 곧은 큰따옴표는 세움·눕힘 모두 그대로 둔다(눕힘 `"바"` 캡처).
@@ -795,7 +796,7 @@ index 7a214155..a6c4d951 100644
  #[cfg(test)]
 diff --git a/src/renderer/layout/vertical_section.rs b/src/renderer/layout/vertical_section.rs
 new file mode 100644
-index 00000000..14fe6e80
+index 00000000..bf7ec296
 --- /dev/null
 +++ b/src/renderer/layout/vertical_section.rs
 @@ -0,0 +1,289 @@
@@ -1089,11 +1090,11 @@ index 00000000..14fe6e80
 +    }
 +}
 diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
-index 96122433..038cc54b 100644
+index 466ade6a..4d5d3ee1 100644
 --- a/src/renderer/style_resolver.rs
 +++ b/src/renderer/style_resolver.rs
-@@ -95,6 +95,11 @@ pub(crate) fn try_resolve_styles_for_document<S: storage::Storage>(
-     original_font_slots::refresh(&lookup, &mut styles, storage)?;
+@@ -109,6 +109,11 @@ pub(crate) fn try_resolve_styles_for_document<S: storage::Storage>(
+     }
      // [#7051] 계보 신호가 없는 저장본의 HFT ASCII 반각 판정은 로드 시 한 번 내려 출처에 둔다.
      styles.hft_ascii_halfwidth |= document.provenance.hft_ascii_halfwidth_witnessed;
 +    if document_has_track_changes(document) {
@@ -1104,7 +1105,7 @@ index 96122433..038cc54b 100644
      if profile.hwpx_stored_layout() {
          // 같은 14pt 한양신명조라도 일반 본문과 표 안의 공백 조판은 다르다.
          // 검증 HWPX의 일반 본문은 반각, 표 안은 기존 저장 메트릭을 쓴다.
-@@ -513,6 +518,9 @@ pub(crate) fn resolve_styles_with_environment(
+@@ -664,6 +669,9 @@ pub(crate) fn resolve_styles_with_environment(
              .metric_face_for_lang(1)
              .is_some_and(super::font_metrics_data::is_legacy_hft_metric_face);
      }
@@ -1114,18 +1115,18 @@ index 96122433..038cc54b 100644
      styles
  }
  
-@@ -617,6 +625,8 @@ fn try_resolve_styles_with_variant<S: storage::Storage>(
-         kerning_measurement_context: None,
+@@ -771,6 +779,8 @@ fn try_resolve_styles_with_variant<S: storage::Storage>(
          horizontal_shaping_context: None,
          supplemental_metrics: None,
+         word_line_factors: None,
 +        track_style_base: None,
 +        para_snap_to_grid: Vec::new(),
      };
      original_font_slots::refresh(doc_info, &mut styles, storage)?;
-     refresh_source_program_projection_slots_with_storage(doc_info, &mut styles, storage)?;
-@@ -719,6 +729,45 @@ fn refresh_source_program_projection_slots_with_storage<S: storage::Storage>(
-     Ok(())
- }
+     source_program_rows::refresh_with_storage(doc_info, &mut styles, false, None, storage)?;
+@@ -780,6 +790,45 @@ fn try_resolve_styles_with_variant<S: storage::Storage>(
+ /// 한/글이 저장 줄을 그대로 쓰는 변경 추적 설정 비트 (#8639 실측).
+ const TRACK_CHANGE_KEEPS_STORED_ROWS: u32 = 0x08;
  
 +const TRACK_CHANGE_RED: ColorRef = 0x0000_00FF;
 +
@@ -1166,14 +1167,14 @@ index 96122433..038cc54b 100644
 +    document.doc_info.track_changes_xml.is_some()
 +}
 +
+ /// 대체 선언과 실제 선택을 구분한다. HFT의 원본 전진, 내장 프로그램,
  /// [#7391] 이 face 이름으로 **자기 자신의** 메트릭 표를 찾을 수 있는지.
  ///
- /// 별칭(`layout-metric` 평면)을 타고 남의 표를 빌려 오는 경우는 거짓이다 — 그건
 diff --git a/src/renderer/style_resolver/resolved.rs b/src/renderer/style_resolver/resolved.rs
-index cafb9009..d77aa7d9 100644
+index 8ff16dd1..91ca4be7 100644
 --- a/src/renderer/style_resolver/resolved.rs
 +++ b/src/renderer/style_resolver/resolved.rs
-@@ -573,6 +573,8 @@ impl Default for ResolvedBorderStyle {
+@@ -599,6 +599,8 @@ impl Default for ResolvedBorderStyle {
  /// 해소된 스타일 세트 (DocInfo에서 변환)
  #[derive(Debug, Default, Clone)]
  pub struct ResolvedStyleSet {
@@ -1182,19 +1183,19 @@ index cafb9009..d77aa7d9 100644
      /// 문단 모양과 독립적인 현재 구역의 기본 탭 폭. 내부 composition/측정/배치
      /// 범위에서만 설정하며 문서의 공유 문단 모양을 변경하지 않는다.
      pub(crate) section_tab_width_bits: std::sync::Arc<std::sync::atomic::AtomicU64>,
-@@ -792,6 +794,6 @@ crate::storage::clone_fields!(ResolvedParaStyle, {alignment, vertical_alignment,
+@@ -828,6 +830,6 @@ crate::storage::clone_fields!(ResolvedParaStyle, {alignment, vertical_alignment,
  
  crate::storage::clone_fields!(ResolvedBorderStyle, {borders, fill_color, pattern, gradient, image_fill, diagonal_attr, break_cell_separate_line, diagonal, center_line});
  
--crate::storage::clone_fields!(ResolvedStyleSet, {section_tab_width_bits, script_metrics, source_hwp3_native, word_compat_target, source_program_projection_slots, native_pua_fonts, display_only_otf_slots, inferred_ttf_requires_selection, unsubstituted_font_slots, char_overlap_size_bounds, source_char_shapes, resolved_dpi, isolated_jamo_font, page_number_char_style_id, page_number_font_is_hft, supplemental_metrics, style_char_shapes, char_styles, para_styles, border_styles, numberings, bullets, hwp3_variant, hft_ascii_halfwidth, kerning_measurement_context, horizontal_shaping_context});
-+crate::storage::clone_fields!(ResolvedStyleSet, {section_tab_width_bits, script_metrics, source_hwp3_native, word_compat_target, source_program_projection_slots, native_pua_fonts, display_only_otf_slots, inferred_ttf_requires_selection, unsubstituted_font_slots, char_overlap_size_bounds, source_char_shapes, resolved_dpi, isolated_jamo_font, page_number_char_style_id, page_number_font_is_hft, supplemental_metrics, style_char_shapes, char_styles, para_styles, border_styles, numberings, bullets, hwp3_variant, hft_ascii_halfwidth, kerning_measurement_context, horizontal_shaping_context, track_style_base, para_snap_to_grid});
+-crate::storage::clone_fields!(ResolvedStyleSet, {section_tab_width_bits, script_metrics, source_hwp3_native, legacy_body_symbols, word_compat_target, word_spacing, source_program_projection_slots, native_pua_fonts, display_only_otf_slots, inferred_ttf_requires_selection, unsubstituted_font_slots, char_overlap_size_bounds, source_char_shapes, resolved_dpi, isolated_jamo_font, page_number_char_style_id, page_number_font_is_hft, supplemental_metrics, style_char_shapes, char_styles, para_styles, border_styles, numberings, bullets, hwp3_variant, hft_ascii_halfwidth, kerning_measurement_context, horizontal_shaping_context, word_line_factors});
++crate::storage::clone_fields!(ResolvedStyleSet, {section_tab_width_bits, script_metrics, source_hwp3_native, legacy_body_symbols, word_compat_target, word_spacing, source_program_projection_slots, native_pua_fonts, display_only_otf_slots, inferred_ttf_requires_selection, unsubstituted_font_slots, char_overlap_size_bounds, source_char_shapes, resolved_dpi, isolated_jamo_font, page_number_char_style_id, page_number_font_is_hft, supplemental_metrics, style_char_shapes, char_styles, para_styles, border_styles, numberings, bullets, hwp3_variant, hft_ascii_halfwidth, kerning_measurement_context, horizontal_shaping_context, word_line_factors, track_style_base, para_snap_to_grid});
  
  crate::storage::clone_fields!(ResolvedImageFill, {bin_data_id, fill_mode, brightness, contrast, effect});
 diff --git a/src/renderer/web_canvas.rs b/src/renderer/web_canvas.rs
-index 8ad6b84f..66270773 100644
+index 6a59fe8b..31079abd 100644
 --- a/src/renderer/web_canvas.rs
 +++ b/src/renderer/web_canvas.rs
-@@ -2042,15 +2042,15 @@ impl WebCanvasRenderer {
+@@ -2055,15 +2055,15 @@ impl WebCanvasRenderer {
              Some(HatchStyle::Rising) => {
                  // 대각선 (/////)
                  tile_ctx.begin_path();

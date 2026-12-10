@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/view/canvaskit-renderer.ts b/rhwp-studio/src/view/canvaskit-renderer.ts
-index 883c9e61..1245e3cd 100644
+index af418b1e..baf7960f 100644
 --- a/rhwp-studio/src/view/canvaskit-renderer.ts
 +++ b/rhwp-studio/src/view/canvaskit-renderer.ts
-@@ -24,6 +24,7 @@ import type {
+@@ -32,6 +32,7 @@ import type {
    Color,
    Font,
    FontMgr,
@@ -10,7 +10,7 @@ index 883c9e61..1245e3cd 100644
    Image as SkImage,
    Paint,
    Paragraph,
-@@ -1530,6 +1531,8 @@ export class CanvasKitLayerRenderer {
+@@ -1526,6 +1527,8 @@ export class CanvasKitLayerRenderer {
  
    dispose(): void {
      this.disposed = true;
@@ -19,7 +19,7 @@ index 883c9e61..1245e3cd 100644
      this.resetDocumentResources();
      this.defaultTypeface?.delete();
      this.symbolFallbackTypeface?.delete();
-@@ -1543,6 +1546,24 @@ export class CanvasKitLayerRenderer {
+@@ -1539,6 +1542,24 @@ export class CanvasKitLayerRenderer {
      this.webgpuDevice?.destroy();
    }
  
@@ -44,7 +44,7 @@ index 883c9e61..1245e3cd 100644
    private makeSurface(
      targetCanvas: HTMLCanvasElement,
    ): CanvasKitSurfaceTarget {
-@@ -1579,6 +1600,11 @@ export class CanvasKitLayerRenderer {
+@@ -1575,6 +1596,11 @@ export class CanvasKitLayerRenderer {
      const originalChildIndex = originalParent
        ? Array.prototype.indexOf.call(originalParent.children, targetCanvas)
        : -1;

@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index 2f49f804..c57487d0 100644
+index 78322921..262ecdf3 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
-@@ -207,6 +207,16 @@ if (import.meta.env.DEV) {
+@@ -214,6 +214,16 @@ if (import.meta.env.DEV) {
  }
  let canvasView: CanvasView | null = null;
  let inputHandler: InputHandler | null = null;
@@ -19,7 +19,7 @@ index 2f49f804..c57487d0 100644
  let documentAgent: DocumentAgentController | null = null;
  let toolbar: Toolbar | null = null;
  let ruler: Ruler | null = null;
-@@ -672,12 +682,18 @@ async function initialize(): Promise<void> {
+@@ -682,12 +692,18 @@ async function initialize(): Promise<void> {
              const generation = getHostFontState().generation;
              await prepareHostFontCatalog();
              if (generation !== getHostFontState().generation || documentGeneration !== wasm.documentGeneration) return;
@@ -41,7 +41,7 @@ index 2f49f804..c57487d0 100644
                (bytes, faceIndex) => wasm.prepareOrdinaryTextFont(bytes, faceIndex));
            }
 diff --git a/rhwp-studio/src/view/canvas-view.ts b/rhwp-studio/src/view/canvas-view.ts
-index 471e39fc..ca86c26b 100644
+index 471e39fc..ecd28278 100644
 --- a/rhwp-studio/src/view/canvas-view.ts
 +++ b/rhwp-studio/src/view/canvas-view.ts
 @@ -479,7 +479,7 @@ export class CanvasView {
@@ -72,10 +72,10 @@ index 471e39fc..ca86c26b 100644
        if (this.disposed || epoch !== this.rendererSelectionEpoch) return null;
        return this.rendererSession.resolve(this.wasm);
 diff --git a/rhwp-studio/src/view/canvaskit-renderer.ts b/rhwp-studio/src/view/canvaskit-renderer.ts
-index e6134969..883c9e61 100644
+index a68327f4..af418b1e 100644
 --- a/rhwp-studio/src/view/canvaskit-renderer.ts
 +++ b/rhwp-studio/src/view/canvaskit-renderer.ts
-@@ -37,6 +37,7 @@ import type {
+@@ -45,6 +45,7 @@ import type {
    WebGPUDeviceContext,
  } from 'canvaskit-wasm';
  import canvaskitWasmUrl from '@/view/canvaskit-wasm-url';
@@ -83,7 +83,7 @@ index e6134969..883c9e61 100644
  
  import type {
    LayerBounds,
-@@ -174,6 +175,7 @@ export interface CanvasKitLayerRendererOptions {
+@@ -182,6 +183,7 @@ export interface CanvasKitLayerRendererOptions {
  }
  
  const OLD_HANGUL_FONT_FAMILY = 'RHWP Old Hangul';
@@ -91,7 +91,7 @@ index e6134969..883c9e61 100644
  const VERTICAL_PRESENTATION_BASE_TEXT = new Map<string, string>([
    ['\uFE19', '\u2026'],
    ['\uFE31', '\u2014'],
-@@ -210,6 +212,9 @@ interface CanvasKitLocalTypeface {
+@@ -218,6 +220,9 @@ interface CanvasKitLocalTypeface {
    paragraphTypefaces?: readonly (Typeface | null)[];
    syntheticStyle?: { bold: boolean; italic: boolean };
    hostFace?: { weight?: number; slant?: string };
@@ -101,7 +101,7 @@ index e6134969..883c9e61 100644
    typeface: Typeface | null;
    fontManager: FontMgr | null;
    fontFamily: string | null;
-@@ -402,6 +407,8 @@ export class CanvasKitLayerRenderer {
+@@ -416,6 +421,8 @@ export class CanvasKitLayerRenderer {
    // 단일 text run은 줄바꿈 없이 문서가 지정한 위치에 재생한다.
    private static readonly MAX_SHAPED_TEXT_WIDTH = 1_000_000;
    private static readonly MAX_BUNDLED_FONT_BYTES = 32 * 1024 * 1024;
@@ -110,7 +110,7 @@ index e6134969..883c9e61 100644
  
    private readonly imageCache = new Map<string, { image: SkImage; pixels: number }>();
    private readonly mipmapImages = new BoundedNativeCache<SkImage>(32, 64 * 1024 * 1024, image => image.delete());
-@@ -711,9 +718,7 @@ export class CanvasKitLayerRenderer {
+@@ -725,9 +732,7 @@ export class CanvasKitLayerRenderer {
      let registered = 0;
      for (const source of sources) {
        if (!source.url || source.aliases.length === 0) continue;
@@ -121,7 +121,7 @@ index e6134969..883c9e61 100644
        let prepared = source.url === this.oldHangulFontUrl && this.oldHangulTypeface
          ? this.oldHangulTypeface
          : source.url === this.defaultFontUrl && (this.defaultTypeface || this.defaultFontManager)
-@@ -754,14 +759,14 @@ export class CanvasKitLayerRenderer {
+@@ -768,14 +773,14 @@ export class CanvasKitLayerRenderer {
            }
            typeface = this.canvasKit.Typeface.MakeFreeTypeFaceFromData(bytes)
              ?? this.canvasKit.Typeface.MakeTypefaceFromData(bytes);
@@ -139,7 +139,7 @@ index e6134969..883c9e61 100644
            this.bundledTypefaces.set(source.url, prepared);
            this.invalidateFontCaches();
            this.paragraphFonts.remember(typeface, bytes);
-@@ -780,6 +785,7 @@ export class CanvasKitLayerRenderer {
+@@ -794,6 +799,7 @@ export class CanvasKitLayerRenderer {
            this.bundledFontRequests.delete(request);
          }
        }
@@ -147,7 +147,7 @@ index e6134969..883c9e61 100644
        for (const alias of source.aliases) {
          const key = normalizedFontFamily(alias);
          if (key) {
-@@ -824,7 +830,9 @@ export class CanvasKitLayerRenderer {
+@@ -838,7 +844,9 @@ export class CanvasKitLayerRenderer {
      const requestedKeys = new Set(requestedRecords.map(localFontFaceKey));
      for (const record of requestedRecords) {
        const faceKey = localFontFaceKey(record);
@@ -158,7 +158,7 @@ index e6134969..883c9e61 100644
          || this.localTypefaceLoadFailures.has(faceKey) || this.localTypefacePending.has(faceKey)) continue;
        pendingRecords.set(faceKey, record);
        this.localTypefacePending.set(faceKey, epoch);
-@@ -856,15 +864,16 @@ export class CanvasKitLayerRenderer {
+@@ -870,15 +878,16 @@ export class CanvasKitLayerRenderer {
          try {
            typeface = this.canvasKit.Typeface.MakeFreeTypeFaceFromData(bytes)
              ?? this.canvasKit.Typeface.MakeTypefaceFromData(bytes);
@@ -178,7 +178,7 @@ index e6134969..883c9e61 100644
            previous?.typeface?.delete?.();
            previous?.fontManager?.delete?.();
            this.invalidateFontCaches();
-@@ -907,7 +916,9 @@ export class CanvasKitLayerRenderer {
+@@ -921,7 +930,9 @@ export class CanvasKitLayerRenderer {
      let registered = 0;
      for (const record of records) {
        const key = localFontFaceKey(record);
@@ -189,7 +189,7 @@ index e6134969..883c9e61 100644
          || this.localTypefaceLoadFailures.has(key) || this.localTypefacePending.has(key)) continue;
        this.localTypefacePending.set(key, documentGeneration);
        try {
-@@ -921,15 +932,15 @@ export class CanvasKitLayerRenderer {
+@@ -935,15 +946,15 @@ export class CanvasKitLayerRenderer {
          try {
            typeface = this.canvasKit.Typeface.MakeFreeTypeFaceFromData(bytes)
              ?? this.canvasKit.Typeface.MakeTypefaceFromData(bytes);
@@ -209,7 +209,7 @@ index e6134969..883c9e61 100644
            this.invalidateFontCaches();
            this.paragraphFonts.remember(typeface, bytes);
            registered++;
-@@ -1143,7 +1154,28 @@ export class CanvasKitLayerRenderer {
+@@ -1144,7 +1155,28 @@ export class CanvasKitLayerRenderer {
      this.sourceDocumentGeneration = generation;
    }
  
@@ -239,7 +239,7 @@ index e6134969..883c9e61 100644
      this.documentGeneration += 1;
      this.sourceDocumentGeneration = undefined;
      this.localFontPreparationEpoch += 1;
-@@ -1170,18 +1202,22 @@ export class CanvasKitLayerRenderer {
+@@ -1171,18 +1203,22 @@ export class CanvasKitLayerRenderer {
      this.currentFontResources = undefined;
      this.selectedTextVariantOps = new WeakSet<LayerPaintOp>();
      this.glyphRunFonts.clear();
@@ -271,7 +271,7 @@ index e6134969..883c9e61 100644
      this.bundledTypefaceAliases.clear();
      for (const family of this.bundledFontFamilies.values()) family.dispose();
      this.bundledFontFamilies.clear();
-@@ -4691,8 +4727,8 @@ export class CanvasKitLayerRenderer {
+@@ -4831,8 +4867,8 @@ export class CanvasKitLayerRenderer {
        return [this.oldHangulTypeface, local, bundled]
          .find(candidate => candidate?.fontManager) ?? null;
      }
@@ -284,7 +284,7 @@ index e6134969..883c9e61 100644
          ? {
 diff --git a/rhwp-studio/src/view/font-retention.ts b/rhwp-studio/src/view/font-retention.ts
 new file mode 100644
-index 00000000..f14d8a63
+index 00000000..5d83a45d
 --- /dev/null
 +++ b/rhwp-studio/src/view/font-retention.ts
 @@ -0,0 +1,12 @@
@@ -323,7 +323,7 @@ index 06dfa9e2..899aaf5f 100644
      }
 diff --git a/rhwp-studio/tests/font-retention.test.ts b/rhwp-studio/tests/font-retention.test.ts
 new file mode 100644
-index 00000000..8ace6416
+index 00000000..1e652bf0
 --- /dev/null
 +++ b/rhwp-studio/tests/font-retention.test.ts
 @@ -0,0 +1,39 @@
@@ -367,7 +367,7 @@ index 00000000..8ace6416
 +  }
 +});
 diff --git a/rhwp-studio/tests/render-backend.test.ts b/rhwp-studio/tests/render-backend.test.ts
-index eced76bf..3573feec 100644
+index eced76bf..d8cd3735 100644
 --- a/rhwp-studio/tests/render-backend.test.ts
 +++ b/rhwp-studio/tests/render-backend.test.ts
 @@ -247,7 +247,11 @@ test('CanvasKit contains malformed images and bounds both decode caches', () =>

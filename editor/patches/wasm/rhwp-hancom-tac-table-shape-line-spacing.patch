@@ -1,8 +1,8 @@
 diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
-index 0799eccd..abbb3316 100755
+index db897ff9..800feae8 100755
 --- a/src/renderer/typeset.rs
 +++ b/src/renderer/typeset.rs
-@@ -6504,6 +6504,24 @@ impl TypesetEngine {
+@@ -6733,6 +6733,24 @@ impl TypesetEngine {
              && self.tac_table_line_index(para, table, fmt) == Some(0))
          .then(|| crate::renderer::tac_host_control_only_tail(para, 0))
          .flatten();
@@ -27,7 +27,7 @@ index 0799eccd..abbb3316 100755
          if let Some(tail) = control_only_tail {
              st.advance_flow_by(hwpunit_to_px(para.line_segs[0].line_spacing, self.dpi));
              let first_tail_height = hwpunit_to_px(tail.lines[0].line_height, self.dpi);
-@@ -6578,7 +6596,9 @@ impl TypesetEngine {
+@@ -6807,7 +6825,9 @@ impl TypesetEngine {
              && !composed_tail_owns_spacing;
          if restore_terminal_tac_spacing {
              let occupied_end = st.current_height;
@@ -38,7 +38,7 @@ index 0799eccd..abbb3316 100755
              // 같은 줄의 확정 끝에도 복원한 간격을 반영해 뒤 상한이 되감지 않게 한다.
              // [#8418] 저장 pen이 소유한 끝은 1HU 이내의 환산 잡음까지 같은 끝으로 본다.
              if let Some(mut placement) = st
-@@ -9193,6 +9213,108 @@ mod tests {
+@@ -9486,6 +9506,108 @@ mod tests {
          ));
      }
  

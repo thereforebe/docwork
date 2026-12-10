@@ -1,14 +1,8 @@
 diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
-index c249fd83..0799eccd 100755
+index dcb1a9e6..db897ff9 100755
 --- a/src/renderer/typeset.rs
 +++ b/src/renderer/typeset.rs
-@@ -4521,13 +4521,17 @@ impl TypesetEngine {
-                 .map(|s| s.vertical_pos)
-                 .unwrap_or(-1)
-                 == 0;
-         let seg_reset = tac_seg_idx > 0
-             && para
-                 .line_segs
+@@ -4545,7 +4545,11 @@ impl TypesetEngine {
                  .get(tac_seg_idx)
                  .filter(|s| !is_synthetic_line_seg(s))
                  .map(|s| s.vertical_pos)

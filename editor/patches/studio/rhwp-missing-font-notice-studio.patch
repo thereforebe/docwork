@@ -1,5 +1,5 @@
 diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
-index aad1ca02..ed70c0d4 100644
+index 96038d9b..0d5877d9 100644
 --- a/rhwp-studio/src/i18n/locales/en.ts
 +++ b/rhwp-studio/src/i18n/locales/en.ts
 @@ -1832,6 +1832,8 @@ const catalog = {
@@ -12,7 +12,7 @@ index aad1ca02..ed70c0d4 100644
    "dialog.toolbar.btnOther.text": "More colors...",
    "dialog.toolbar.empty.text": "There are no fonts to show.",
 diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
-index 861132ca..ca88ae16 100644
+index c591c3cb..48a19a60 100644
 --- a/rhwp-studio/src/i18n/locales/ko.ts
 +++ b/rhwp-studio/src/i18n/locales/ko.ts
 @@ -1832,6 +1832,8 @@ const catalog = {
@@ -25,10 +25,10 @@ index 861132ca..ca88ae16 100644
    "dialog.toolbar.btnOther.text": "다른 색...",
    "dialog.toolbar.empty.text": "표시할 글꼴이 없습니다.",
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index fe4856f3..621dabbd 100644
+index a1c106cd..9b6d97ec 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
-@@ -59,6 +59,7 @@ import { ContextMenu } from '@/ui/context-menu';
+@@ -61,6 +61,7 @@ import { ContextMenu } from '@/ui/context-menu';
  import { CommandPalette } from '@/ui/command-palette';
  import { MODAL_DIALOG_CLOSED_EVENT } from '@/ui/dialog';
  import { showHmlImportWarning } from '@/ui/hml-import-warning';
@@ -36,7 +36,7 @@ index fe4856f3..621dabbd 100644
  import { showToast } from '@/ui/toast';
  import { addRecentDoc, listRecentDocs } from '@/recent/recent-store';
  import { setHostRecentReopener } from '@/recent/recent-open';
-@@ -1713,6 +1714,11 @@ async function initializeDocument(
+@@ -1724,6 +1725,11 @@ async function initializeDocument(
      } catch (e) {
        console.warn('[validation] 감지 실패 (치명적이지 않음):', e);
      }
@@ -50,7 +50,7 @@ index fe4856f3..621dabbd 100644
      console.log('[initDoc] 8. inputHandler activateWithCaretPosition');
 diff --git a/rhwp-studio/src/ui/missing-font-notice-message.ts b/rhwp-studio/src/ui/missing-font-notice-message.ts
 new file mode 100644
-index 00000000..4339a1d5
+index 00000000..47b1f0c7
 --- /dev/null
 +++ b/rhwp-studio/src/ui/missing-font-notice-message.ts
 @@ -0,0 +1,35 @@
@@ -91,7 +91,7 @@ index 00000000..4339a1d5
 +}
 diff --git a/rhwp-studio/src/ui/missing-font-notice.ts b/rhwp-studio/src/ui/missing-font-notice.ts
 new file mode 100644
-index 00000000..0f69f05c
+index 00000000..5e625b0d
 --- /dev/null
 +++ b/rhwp-studio/src/ui/missing-font-notice.ts
 @@ -0,0 +1,9 @@
@@ -106,7 +106,7 @@ index 00000000..0f69f05c
 +}
 diff --git a/rhwp-studio/tests/missing-font-notice.test.ts b/rhwp-studio/tests/missing-font-notice.test.ts
 new file mode 100644
-index 00000000..5b126873
+index 00000000..138fb699
 --- /dev/null
 +++ b/rhwp-studio/tests/missing-font-notice.test.ts
 @@ -0,0 +1,83 @@

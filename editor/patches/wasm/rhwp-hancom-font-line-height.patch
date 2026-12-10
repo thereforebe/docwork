@@ -1,8 +1,8 @@
 diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
-index cd102f66..2ced3606 100755
+index 28ee7ec3..528e8f7a 100644
 --- a/src/renderer/composer/line_breaking.rs
 +++ b/src/renderer/composer/line_breaking.rs
-@@ -4601,18 +4601,23 @@ fn apply_reflowed_equation_row_metrics(
+@@ -4904,18 +4904,23 @@ fn apply_reflowed_equation_row_metrics(
              .map_or(u32::MAX, |seg| seg.text_start);
          let mut text_baseline = 0;
          let mut spacing_height = 0;
@@ -28,10 +28,10 @@ index cd102f66..2ced3606 100755
          }
          if spacing_height == 0 {
              spacing_height =
-@@ -5492,6 +5497,23 @@ fn try_layout_paragraph_in_frame_impl<S: Storage>(
-                     line_spacing_value,
-                     dpi,
-                 );
+@@ -5901,6 +5906,23 @@ fn try_layout_paragraph_in_frame_impl<S: Storage>(
+                     metrics.baseline_distance = frame.baseline_distance;
+                     metrics.line_spacing = frame.line_spacing;
+                 }
 +                let row_start = segments.iter().map(|segment| segment.text_range.start).min();
 +                let row_end = segments.iter().map(|segment| segment.text_range.end).max();
 +                if let Some((height, baseline, spacing)) = row_start.zip(row_end).and_then(|(start, end)| {
@@ -52,10 +52,10 @@ index cd102f66..2ced3606 100755
                  if let Some(height) = inline_spacing_height {
                      // Match scalar reflow: only participating objects enlarge
                      // the line-spacing basis, alongside this row's text strut.
-@@ -7154,6 +7176,20 @@ fn try_reflow_line_segs_impl<S: Storage>(
-             fs
-         };
-         let mut text_seg = make_line_seg(utf16_start, fs);
+@@ -7775,6 +7797,20 @@ fn try_reflow_line_segs_impl<S: Storage>(
+                 text_seg.text_height = text_seg.line_height;
+             }
+         }
 +        if let Some((height, baseline, spacing)) = font_line_height_row_metrics(
 +            para,
 +            styles,
@@ -73,7 +73,7 @@ index cd102f66..2ced3606 100755
          // A control assigned its own row after this text prefix owns that
          // row's height only. A terminal anchor can also equal text_len; the
          // general last-line ownership rule must not reserve it in both rows.
-@@ -7570,6 +7606,65 @@ fn font_size_to_line_height(font_size_px: f64, dpi: f64) -> i32 {
+@@ -8256,6 +8292,65 @@ fn font_size_to_line_height(font_size_px: f64, dpi: f64) -> i32 {
      round_px_to_hwpunit(font_size_px, dpi)
  }
  
@@ -139,7 +139,7 @@ index cd102f66..2ced3606 100755
  /// `px_to_hwpunit` with round-half-away-from-zero instead of truncation.
  fn round_px_to_hwpunit(px: f64, dpi: f64) -> i32 {
      (px * 7_200.0 / dpi).round() as i32
-@@ -8765,6 +8860,22 @@ mod frame_reflow_tests {
+@@ -9436,6 +9531,22 @@ mod frame_reflow_tests {
          assert!(leads, "정지점이 줄 폭 밖이면 탭이 다음 줄 처음이어야 한다");
      }
  
@@ -163,10 +163,10 @@ index cd102f66..2ced3606 100755
      fn eligible_scalar_reflow_projects_the_frozen_scalar_oracle() {
          let styles = styles(&[12.0]);
 diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
-index eb89476a..522ae789 100644
+index 8f9bf67a..89beefde 100644
 --- a/src/renderer/style_resolver.rs
 +++ b/src/renderer/style_resolver.rs
-@@ -2101,6 +2101,7 @@ fn try_resolve_single_para_style<A: storage::Storage>(
+@@ -2166,6 +2166,7 @@ fn try_resolve_single_para_style<A: storage::Storage>(
          keep_lines: (ps.attr1 >> 18) & 1 != 0,
          page_break_before: (ps.attr1 >> 19) & 1 != 0,
          line_wrap_squeeze: ps.attr2 & crate::model::style::PARA_ATTR2_LINE_WRAP_MASK == 1,
@@ -175,10 +175,10 @@ index eb89476a..522ae789 100644
  }
  
 diff --git a/src/renderer/style_resolver/resolved.rs b/src/renderer/style_resolver/resolved.rs
-index 5ffbaf24..19fcad09 100644
+index e1937b96..23ba6036 100644
 --- a/src/renderer/style_resolver/resolved.rs
 +++ b/src/renderer/style_resolver/resolved.rs
-@@ -499,6 +499,7 @@ pub struct ResolvedParaStyle {
+@@ -521,6 +521,7 @@ pub struct ResolvedParaStyle {
      /// 문단 "한 줄로 입력"(HWPX `lineWrap="SQUEEZE"`, ParaShape attr2 bits 0..1 == 1).
      /// 글이 폭을 넘어도 줄을 나누지 않고 한 줄에 둔다.
      pub line_wrap_squeeze: bool,
@@ -186,7 +186,7 @@ index 5ffbaf24..19fcad09 100644
  }
  
  impl Default for ResolvedParaStyle {
-@@ -532,6 +533,7 @@ impl Default for ResolvedParaStyle {
+@@ -554,6 +555,7 @@ impl Default for ResolvedParaStyle {
              keep_lines: false,
              page_break_before: false,
              line_wrap_squeeze: false,
@@ -194,9 +194,9 @@ index 5ffbaf24..19fcad09 100644
          }
      }
  }
-@@ -823,7 +825,7 @@ impl Drop for SectionTabScope {
+@@ -852,7 +854,7 @@ impl Drop for SectionTabScope {
  
- crate::storage::clone_fields!(ResolvedCharStyle, {text_paint, font_family, font_families, font_families_metric_trusted, font_families_glyph_fallback_advance_explicit, font_families_hft_hangul, font_families_source_hft, font_families_source_ttf, font_families_primary_program, font_families_verified_hft_bold_tracking, font_families_hft_print_frame, font_families_print_text_device_frame, font_families_preserve_glyph_ink, font_families_natural_program_metrics, font_families_hft_fullwidth_dot, font_families_rule_substituted, font_families_hft_drawn_face, ascii_punct_latin_slot, explicit_latin_slot, font_families_metric_face, font_families_original_glyph_metric_face, font_space_em, font_size, font_sizes, font_positions, bold, italic, text_color, underline, underline_color, strike_color, strikethrough, letter_spacing, letter_spacings, ratio, ratios, border_fill_id, outline_type, shadow_type, shadow_color, shadow_offset_x, shadow_offset_y, emboss, engrave, superscript, subscript, emphasis_dot, underline_shape, strike_shape, kerning, shade_color});
+ crate::storage::clone_fields!(ResolvedCharStyle, {text_paint, font_family, font_families, font_families_metric_trusted, font_families_glyph_fallback_advance_explicit, font_families_hft_hangul, font_families_source_hft, font_families_source_hft_substitute, font_families_source_ttf, font_families_primary_program, font_families_verified_hft_bold_tracking, font_families_hft_print_frame, font_families_print_text_device_frame, font_families_source_dc_frame, font_families_preserve_glyph_ink, font_families_natural_program_metrics, latin_decimal_halfwidth, font_families_hft_fullwidth_dot, font_families_rule_substituted, font_families_hft_drawn_face, ascii_punct_latin_slot, explicit_latin_slot, font_families_metric_face, font_families_original_glyph_metric_face, font_space_em, font_size, font_sizes, font_positions, bold, italic, text_color, underline, underline_color, strike_color, strikethrough, letter_spacing, letter_spacings, ratio, ratios, border_fill_id, outline_type, shadow_type, shadow_color, shadow_offset_x, shadow_offset_y, emboss, engrave, superscript, subscript, emphasis_dot, underline_shape, strike_shape, kerning, shade_color});
  
 -crate::storage::clone_fields!(ResolvedParaStyle, {alignment, vertical_alignment, line_spacing, line_spacing_type, margin_left, margin_right, indent, spacing_before, spacing_after, head_type, para_level, numbering_id, border_fill_id, border_spacing, border_connect, border_ignore_margin, default_tab_width, tab_stops, auto_tab_left, auto_tab_right, condense_min_space, english_break_unit, korean_break_unit, widow_orphan, keep_with_next, keep_lines, page_break_before, line_wrap_squeeze});
 +crate::storage::clone_fields!(ResolvedParaStyle, {alignment, vertical_alignment, line_spacing, line_spacing_type, margin_left, margin_right, indent, spacing_before, spacing_after, head_type, para_level, numbering_id, border_fill_id, border_spacing, border_connect, border_ignore_margin, default_tab_width, tab_stops, auto_tab_left, auto_tab_right, condense_min_space, english_break_unit, korean_break_unit, widow_orphan, keep_with_next, keep_lines, page_break_before, line_wrap_squeeze, font_line_height});

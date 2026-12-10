@@ -1,5 +1,5 @@
 diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
-index cdbc34c1..bfb30587 100644
+index 52449ea1..048881bf 100644
 --- a/rhwp-studio/index.html
 +++ b/rhwp-studio/index.html
 @@ -45,6 +45,7 @@
@@ -10,7 +10,7 @@ index cdbc34c1..bfb30587 100644
            <div class="md-item" data-cmd="file:about"><span class="md-icon icon-help"></span><span class="md-label" data-i18n="command.file.about.label">제품 정보</span></div>
          </div>
        </div>
-@@ -409,6 +410,7 @@
+@@ -420,6 +421,7 @@
          <div class="menu-dropdown">
            <div class="md-item disabled" data-cmd="table:create"><span class="md-icon icon-table"></span><span class="md-label" data-i18n="command.table.create.label">표 만들기</span></div>
            <div class="md-item disabled" data-cmd="table:cell-props"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.cellProps.label">표/셀 속성</span></div>
@@ -19,7 +19,7 @@ index cdbc34c1..bfb30587 100644
            <div class="md-sub disabled">
              <span class="md-label" data-i18n="menu.table.label">셀 테두리/배경</span><span class="md-arrow">▶</span>
 diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
-index a3893126..55576554 100644
+index 44a22c62..956cfcc4 100644
 --- a/rhwp-studio/src/command/commands/file.ts
 +++ b/rhwp-studio/src/command/commands/file.ts
 @@ -7,6 +7,9 @@ import {
@@ -32,7 +32,7 @@ index a3893126..55576554 100644
  import { showSaveAs } from '@/ui/save-as-dialog';
  import type { DocumentSaveSnapshot } from '@/core/document-dirty-state';
  import { registerHostSave } from '@/core/host-save';
-@@ -807,6 +810,7 @@ export const fileCommands: CommandDef[] = [
+@@ -856,6 +859,7 @@ export const fileCommands: CommandDef[] = [
        services.eventBus.emit('create-new-document');
      },
    },
@@ -40,7 +40,7 @@ index a3893126..55576554 100644
    {
      id: 'file:open',
      label: t('command.file.open.label'),
-@@ -947,6 +951,39 @@ export const fileCommands: CommandDef[] = [
+@@ -996,6 +1000,39 @@ export const fileCommands: CommandDef[] = [
      async execute(services) {
        await runPrintPreview(services);
      },
@@ -81,11 +81,11 @@ index a3893126..55576554 100644
    {
      id: 'file:about',
 diff --git a/rhwp-studio/src/command/commands/table.ts b/rhwp-studio/src/command/commands/table.ts
-index 09eeaf62..ede34039 100644
+index 561cbdc9..beb5e0ae 100644
 --- a/rhwp-studio/src/command/commands/table.ts
 +++ b/rhwp-studio/src/command/commands/table.ts
-@@ -25,6 +25,8 @@ import { t } from '../../i18n/index.ts';
- import { clampedCellAfterDelete } from '@/engine/table-cell-clamp';
+@@ -27,6 +27,8 @@ import { positionInParentCell, withCellPathTarget } from '@/engine/cell-block-fo
+ import { isSameNestedTablePath } from '@/engine/table-bbox-cache';
  import type { WasmBridge } from '@/core/wasm-bridge';
  import type { CellPathEntry, DocumentPosition } from '@/core/types';
 +import { TableStyleDialog } from '@/ui/table-style-dialog';
@@ -93,7 +93,7 @@ index 09eeaf62..ede34039 100644
  const inTable = (ctx: EditorContext) => ctx.inTable;
  const inTableOrCellSelection = (ctx: EditorContext) => ctx.inTable || ctx.inCellSelectionMode;
  const hasMultiCellSelection = (ctx: EditorContext) => ctx.hasMultiCellSelection;
-@@ -443,6 +445,34 @@ export const tableCommands: CommandDef[] = [
+@@ -476,6 +478,34 @@ export const tableCommands: CommandDef[] = [
      },
    },
    {
@@ -128,7 +128,7 @@ index 09eeaf62..ede34039 100644
    {
      id: 'table:border-each',
      opensDialog: true,
-@@ -941,6 +971,7 @@ export const tableCommands: CommandDef[] = [
+@@ -955,6 +985,7 @@ export const tableCommands: CommandDef[] = [
        }, '표 붙이기');
      },
    },
@@ -137,10 +137,10 @@ index 09eeaf62..ede34039 100644
      // ponytail: 크기 고정·개체 보호 표 거절, 셀 테두리 방향 뒤집기, 표 안 표는 없음.
      id: 'table:flip',
 diff --git a/rhwp-studio/src/command/hancom-shortcuts.ts b/rhwp-studio/src/command/hancom-shortcuts.ts
-index 828963cf..e195e6de 100644
+index 1021e8e3..50dd34c4 100644
 --- a/rhwp-studio/src/command/hancom-shortcuts.ts
 +++ b/rhwp-studio/src/command/hancom-shortcuts.ts
-@@ -57,7 +57,8 @@ export const hancomChords: Record<string, Record<string, HancomTarget>> = {
+@@ -54,7 +54,8 @@ export const hancomChords: Record<string, Record<string, HancomTarget>> = {
    g: { c: cmd('view:ctrl-mark'), t: cmd('view:para-mark'), p: cmd('view:zoom-fit-page'),
      w: cmd('view:zoom-fit-width'), q: cmd('view:zoom-100'), l: cmd('view:toggle-clip'), z: action('fullscreen') },
    q: { f: cmd('edit:find'), a: cmd('edit:find-replace'), l: { command: 'edit:find-again', params: { backward: true } },
@@ -151,10 +151,10 @@ index 828963cf..e195e6de 100644
      g: '#008000', y: '#ffff00', c: '#00ffff', w: '#ffffff' }).map(([key, color]) => [key, { action: `color:${color}` }])),
  };
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index ae76a9ce..1705af32 100644
+index b28994bb..e0ab1554 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -3094,6 +3094,28 @@ export class WasmBridge {
+@@ -3369,6 +3369,28 @@ export class WasmBridge {
      return JSON.parse(this.doc.deleteComposeControl(sec, para, controlIdx, true));
    }
  
@@ -185,7 +185,7 @@ index ae76a9ce..1705af32 100644
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
 diff --git a/rhwp-studio/src/engine/table-styles.ts b/rhwp-studio/src/engine/table-styles.ts
 new file mode 100644
-index 00000000..32f13a6a
+index 00000000..b0afb896
 --- /dev/null
 +++ b/rhwp-studio/src/engine/table-styles.ts
 @@ -0,0 +1,76 @@
@@ -266,7 +266,7 @@ index 00000000..32f13a6a
 +  return out;
 +}
 diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
-index 8eef79d3..c6bc8d57 100644
+index b2c2f4b3..295a7eb6 100644
 --- a/rhwp-studio/src/i18n/locales/en.ts
 +++ b/rhwp-studio/src/i18n/locales/en.ts
 @@ -64,6 +64,8 @@ const catalog = {
@@ -279,7 +279,7 @@ index 8eef79d3..c6bc8d57 100644
    "command.file.beginPrintJob.message": "Preparing the document for printing.",
    "command.file.clearRecent.registryLabel": "Clear Recent Documents",
 diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
-index d0d8ddb5..8c3a19c6 100644
+index 09e7e124..46efd4b7 100644
 --- a/rhwp-studio/src/i18n/locales/ko.ts
 +++ b/rhwp-studio/src/i18n/locales/ko.ts
 @@ -64,6 +64,8 @@ const catalog = {
@@ -293,7 +293,7 @@ index d0d8ddb5..8c3a19c6 100644
    "command.file.clearRecent.registryLabel": "최근 문서 목록 지우기",
 diff --git a/rhwp-studio/src/ui/document-info-dialog.ts b/rhwp-studio/src/ui/document-info-dialog.ts
 new file mode 100644
-index 00000000..87fd9dab
+index 00000000..d992ce17
 --- /dev/null
 +++ b/rhwp-studio/src/ui/document-info-dialog.ts
 @@ -0,0 +1,192 @@
@@ -491,7 +491,7 @@ index 00000000..87fd9dab
 +}
 diff --git a/rhwp-studio/src/ui/table-style-dialog.ts b/rhwp-studio/src/ui/table-style-dialog.ts
 new file mode 100644
-index 00000000..ec901265
+index 00000000..9fdbc9b0
 --- /dev/null
 +++ b/rhwp-studio/src/ui/table-style-dialog.ts
 @@ -0,0 +1,76 @@
@@ -572,10 +572,10 @@ index 00000000..ec901265
 +  }
 +}
 diff --git a/rhwp-studio/tests/hancom-2022-edit-keys.test.ts b/rhwp-studio/tests/hancom-2022-edit-keys.test.ts
-index e912981c..dd9b8b5e 100644
+index 05fc7422..bc9f45a3 100644
 --- a/rhwp-studio/tests/hancom-2022-edit-keys.test.ts
 +++ b/rhwp-studio/tests/hancom-2022-edit-keys.test.ts
-@@ -85,3 +85,15 @@ test('왼쪽/오른쪽 단으로: Ctrl+Alt+←/→', () => {
+@@ -78,3 +78,15 @@ test('왼쪽/오른쪽 단으로: Ctrl+Alt+←/→', () => {
    assert.deepEqual(press('ArrowLeft', { ctrlKey: true, altKey: true }), { action: 'column-left' });
    assert.deepEqual(press('ArrowRight', { metaKey: true, altKey: true }), { action: 'column-right' });
  });
@@ -592,31 +592,31 @@ index e912981c..dd9b8b5e 100644
 +  assert.doesNotMatch(readFileSync(new URL('src/engine/input-handler-keyboard.ts', root), 'utf8'), /action === 'document-info'/);
 +});
 diff --git a/rhwp-studio/tests/mutation-routing-guard.test.ts b/rhwp-studio/tests/mutation-routing-guard.test.ts
-index 10d57c1a..fd486941 100644
+index fddad56f..4b8cb106 100644
 --- a/rhwp-studio/tests/mutation-routing-guard.test.ts
 +++ b/rhwp-studio/tests/mutation-routing-guard.test.ts
-@@ -241,11 +241,13 @@ function mutatorCallCount(src: string): number {
- // 값을 낮추는 방향(이관)만 무해하며, 높이거나 신규 키 추가는 리뷰 대상이다.
+@@ -242,11 +242,13 @@ function mutatorCallCount(src: string): number {
  const BASELINE: Readonly<Record<string, number>> = {
+   'src/command/commands/memo.ts': 4, // #9011: 삽입·본문 수정·삭제 모두 executeOperation snapshot 내부
    'src/command/commands/hyperlink.ts': 7, // #6963: 삽입·주소/표시 문자열 수정·해제 및 본문/셀 글자 삽입 모두 executeOperation snapshot 내부
 -  'src/command/commands/edit.ts': 1,
 -  'src/command/commands/format.ts': 1,
 -  'src/command/commands/insert.ts': 16, // -3: z순서 4 호출부를 changeZOrder 헬퍼 1곳으로 합침(#2370 A)
 -  'src/command/commands/page.ts': 13,
--  'src/command/commands/table.ts': 37, // +1 [#8262]: 칸 안 표 만들기 createTableInCellByPath — 본문 생성과 같은 executeOperation snapshot 안 (undo 기록됨) / +1: 블록계산 이관 시 evaluateTableFormula dry-run(write=false, 검증) 추가 / +2: 표 나누기·붙이기(splitTable·mergeTableWithNext) — 둘 다 executeOperation snapshot 으로 라우팅 (undo 기록됨)
+-  'src/command/commands/table.ts': 39, // +1 [#8262]: 칸 안 표 만들기 createTableInCellByPath — 본문 생성과 같은 executeOperation snapshot 안 (undo 기록됨) / +1: 블록계산 이관 시 evaluateTableFormula dry-run(write=false, 검증) 추가 / +2: 표 나누기·붙이기(splitTable·mergeTableWithNext) — 둘 다 executeOperation snapshot 으로 라우팅 (undo 기록됨) / +2 [#9146]: 중첩 표 구조·병합·분할·삭제 ByPath 분기 추가(중복 평면 6곳 헬퍼 통합 상쇄, 모두 기존 executeOperation snapshot 내부에서 평면과 배타 실행)
 +  'src/command/commands/file.ts': 2, // [docwork] 문서 정보-요약 고치기(setDocumentSummary)·사용된 글꼴 바꾸기(replaceFontFace) — executeOperation snapshot 내부
 +  'src/command/commands/edit.ts': 4, // [docwork] +3: 덧말 넣기·지우기(setRuby·removeRubyKeepMain)·숨은 설명 고치기(setHiddenComment) — executeOperation snapshot 내부
 +  'src/command/commands/format.ts': 7, // [docwork] 글꼴 id 등록은 findOrCreateFontIds 로 대체(기존처럼 히스토리 밖 사전 등록) / +3: 문단 번호 새로 만들기(createNumbering)·구역 정의(setSectionDef·setSectionDefAll) / +1: 문단 첫 글자 장식(applyDropCap) / +2: 스타일마당(findOrCreateFontIds·updateStyleShapes) — executeOperation 내부 / +7: 바탕쪽(begin·end·deleteMasterPage, masterPageOp 스냅숏)
 +  'src/command/commands/insert.ts': 30, // 원본 +1: 셀 안 도형 지우기(deleteCellShapeControlByPath, 7213ed1f 이관) / [docwork] +1: 공공누리 넣기(insertText) snapshot 내부 / [docwork] +1: 문서 끼워 넣기(pasteDocument) / +4: 메모 넣기·고치기·지우기·모두 지우기(insertMemo·setMemoText·deleteMemo) — executeOperation snapshot 내부 / -3: z순서 4 호출부를 changeZOrder 헬퍼 1곳으로 합침(#2370 A) / [docwork] +7: 한글 2022 입력 메뉴(상호 참조·날짜 코드·파일 이름·덧말·숨은 설명·글자 겹치기·각주↔미주 등) — executeOperation snapshot·recordObjectMutation 내부
 +  'src/command/commands/page.ts': 27, // [docwork] setColumnDef → setColumnDefAt 대체 / +3: 다단 나누기·쪽 번호 위치·구역 나누기(insertMulticolumnBreak·setPageNumberPos·splitSection) / +1: 줄 번호(setLineNumberSetting) — executeOperation 내부 / +7: 바탕쪽(begin·end·deleteMasterPage, masterPageOp 스냅숏) / +2: 앞 구역 바탕쪽 연결(지우기+앞 구역 고치기, 같은 masterPageOp) / +1: 바탕쪽 가져오기(replaceMasterPageFromSection, masterPageOp)
 +  'src/command/commands/tool.ts': 6, // [docwork] +1: 변경 내용 모두 적용·취소(resolveAllTrackChanges) / 제목 차례 표시·차례 만들기·차례 새로 고침·색인 표시·색인 만들기(toggleTitleMark·insertToc·refreshToc·insertIndexMark·insertIndex) — executeOperation snapshot 내부
-+  'src/command/commands/table.ts': 38, // +1 [#8262]: 칸 안 표 만들기 createTableInCellByPath — executeOperation snapshot 안 / [docwork] +1: 표마당(setCellProperties 일괄)은 executeOperation snapshot 안 / +1: 표 뒤집기(flipTable)는 executeOperation snapshot 안 / -1: 이관 진행 반영 // +1: 블록계산 이관 시 evaluateTableFormula dry-run(write=false, 검증) 추가 / +2: 표 나누기·붙이기(splitTable·mergeTableWithNext) — 둘 다 executeOperation snapshot 으로 라우팅 (undo 기록됨)
++  'src/command/commands/table.ts': 43, // +1 [#8262]: 칸 안 표 만들기 createTableInCellByPath — executeOperation snapshot 안 / [docwork] +1: 표마당(setCellProperties 일괄)은 executeOperation snapshot 안 / +1: 표 뒤집기(flipTable)는 executeOperation snapshot 안 / -1: 이관 진행 반영 // +1: 블록계산 이관 시 evaluateTableFormula dry-run(write=false, 검증) 추가 / +2: 표 나누기·붙이기(splitTable·mergeTableWithNext) — 둘 다 executeOperation snapshot 으로 라우팅 (undo 기록됨) / 원본 +2 [#9146]: 중첩 표 구조·병합·분할·삭제 ByPath 분기 추가(중복 평면 6곳 헬퍼 통합 상쇄, 모두 기존 executeOperation snapshot 내부에서 평면과 배타 실행)
    'src/ui/bookmark-dialog.ts': 3,
    'src/ui/cell-border-bg-dialog.ts': 5,
    'src/ui/chart-data-dialog.ts': 3, // [#4694] dryRun 선검증 1 + snapshot 라우팅 실쓰기 1 + services 미주입 폴백 1
 diff --git a/rhwp-studio/tests/table-styles.test.ts b/rhwp-studio/tests/table-styles.test.ts
 new file mode 100644
-index 00000000..c73d485a
+index 00000000..b6eb869b
 --- /dev/null
 +++ b/rhwp-studio/tests/table-styles.test.ts
 @@ -0,0 +1,44 @@

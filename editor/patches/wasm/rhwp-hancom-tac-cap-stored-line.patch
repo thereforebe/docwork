@@ -1,5 +1,5 @@
 diff --git a/src/renderer/typeset/controls/tac_reconcile.rs b/src/renderer/typeset/controls/tac_reconcile.rs
-index 90e2ba07..6e817d5d 100644
+index 4dca9075..0d9205d8 100644
 --- a/src/renderer/typeset/controls/tac_reconcile.rs
 +++ b/src/renderer/typeset/controls/tac_reconcile.rs
 @@ -156,6 +156,7 @@ pub(super) fn measure(
@@ -29,10 +29,11 @@ index 90e2ba07..6e817d5d 100644
                  {
                      crate::renderer::layout::control_line_seg_index(para, ci).unwrap_or(tac_idx)
                  } else {
-@@ -315,6 +326,25 @@ pub(super) fn measure(
+@@ -315,11 +326,33 @@ pub(super) fn measure(
              }
          }
      }
++    let mut pre_owned_counted = false;
 +    if tac_seg_total > 0.0 && owns_stored_line_index && !profile.hangul2024_layout() {
 +        let pre_owned_hu = tac_owned_lines
 +            .iter()
@@ -50,8 +51,15 @@ index 90e2ba07..6e817d5d 100644
 +            });
 +        if let Some(pre_hu) = pre_owned_hu {
 +            tac_seg_total += hwpunit_to_px(pre_hu, dpi);
++            pre_owned_counted = true;
 +        }
 +    }
-     let cap = if tac_seg_total > 0.0 {
-         let is_col_top = height_before < 1.0;
-         let effective_sb = if is_col_top { 0.0 } else { fmt.spacing_before };
+     // 표 앞 앵커 줄의 회수(#5524)는 한/글 2024 규칙이다. 그 밖의 저장 조판에서는 표 소유 줄의
+     // 저장 vpos 가 앞 줄들의 전진(줄 높이 + 줄간격)만큼 뒤에 있으면, 저장 사다리가 그 앵커 줄을
+     // 흐름에 둔 것이다. 이때 앞 줄도 이 문단의 흐름으로 센다([#9698] 2016 본예산 교육자료 10쪽 문단 110: 앵커 줄
+     // 0 + 1100 + 660 = 표 줄 1760, 표 줄까지만 세면 뒤 문단이 23.5px 위에서 시작한다).
+     if tac_seg_total > 0.0
++        && !pre_owned_counted
+         && !profile.hangul2024_layout()
+         && !profile.session_edited()
+         && (profile.hwp5_stored_pagination_layout() || profile.hwpx_stored_layout())

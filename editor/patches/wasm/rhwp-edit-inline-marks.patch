@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index 803e380d..3786a8b7 100644
+index aac645bd..ea03621d 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
-@@ -1124,6 +1124,43 @@ mod tests {
+@@ -1187,6 +1187,43 @@ mod tests {
          assert_eq!(back.document.sections[0].paragraphs[0].text, "ABC ｄｅｆ");
      }
  
@@ -46,7 +46,7 @@ index 803e380d..3786a8b7 100644
      /// [docwork] 각주↔미주: 종류·안쪽 번호 종류가 바뀌고 번호를 다시 매기며 저장 왕복 뒤에도 유지된다.
      #[test]
      fn convert_notes_between_footnote_and_endnote() {
-@@ -1235,6 +1272,69 @@ mod tests {
+@@ -1294,6 +1331,69 @@ mod tests {
          }
      }
  
@@ -117,10 +117,10 @@ index 803e380d..3786a8b7 100644
      #[test]
      fn reorder_paragraphs_and_table_rows() {
 diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core/commands/object_ops/common.rs
-index 614902b4..e346d52c 100644
+index dc9e073d..93c35c0d 100644
 --- a/src/document_core/commands/object_ops/common.rs
 +++ b/src/document_core/commands/object_ops/common.rs
-@@ -389,6 +389,20 @@ impl DocumentCore {
+@@ -403,6 +403,20 @@ impl DocumentCore {
                  c.attr &= !0x01;
              }
          }
@@ -141,8 +141,7 @@ index 614902b4..e346d52c 100644
          if let Some(v) = json_str(props_json, "vertRelTo") {
              c.vert_rel_to = match v.as_str() {
                  "Paper" => crate::model::shape::VertRelTo::Paper,
-@@ -1051,17 +1065,47 @@ impl crate::document_core::DocumentCore {
-     ) -> Result<String, crate::error::HwpError> {
+@@ -1178,16 +1192,46 @@ impl crate::document_core::DocumentCore {
          let mut counts: std::collections::BTreeMap<&'static str, usize> = Default::default();
          let mut targets: Vec<(usize, usize, usize)> = Vec::new();
          let mut cell_targets: Vec<(usize, usize, String, usize)> = Vec::new();
@@ -189,7 +188,7 @@ index 614902b4..e346d52c 100644
                      }
                  }
                  path.pop();
-@@ -1084,12 +1128,14 @@ impl crate::document_core::DocumentCore {
+@@ -1210,7 +1254,9 @@ impl crate::document_core::DocumentCore {
                      let erase = kinds.iter().any(|k| k == kind);
                      if erase {
                          targets.push((si, pi, ci));
@@ -199,12 +198,7 @@ index 614902b4..e346d52c 100644
                          cell_targets.extend(inner.into_iter().map(|(path, ci)| (si, pi, path, ci)));
                      }
                  }
-             }
-         }
-         for (si, pi, path, ci) in cell_targets.iter().rev() {
-             self.delete_cell_control_by_path_native(*si, *pi, path, *ci, |c| Self::erasable_control_kind(c).is_some(), "조판 부호가")?;
-         }
-@@ -1202,6 +1248,101 @@ impl crate::document_core::DocumentCore {
+@@ -1324,6 +1370,101 @@ impl crate::document_core::DocumentCore {
      }
  }
  
@@ -307,10 +301,10 @@ index 614902b4..e346d52c 100644
      /// [docwork] 한글 2022 정렬(셀 안): cell_path_json 이 가리키는 셀의 문단 first.. 을 order 순서로 바꾼다.
      /// 경로 마지막 칸의 cellParaIndex 는 보지 않는다. 결과 `{"ok":true}`.
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 8bf4956d..76223c8a 100644
+index b101d623..5875da37 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -3130,6 +3130,21 @@ impl HwpDocument {
+@@ -3333,6 +3333,21 @@ impl HwpDocument {
      }
  
      /// 새 번호 지정 컨트롤 삽입 (쪽 > 새 번호로 시작)

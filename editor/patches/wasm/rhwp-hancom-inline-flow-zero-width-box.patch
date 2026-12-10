@@ -1,5 +1,5 @@
 diff --git a/src/renderer/inline_flow.rs b/src/renderer/inline_flow.rs
-index f94dfb50..98e3ded6 100644
+index bf698897..a805997d 100644
 --- a/src/renderer/inline_flow.rs
 +++ b/src/renderer/inline_flow.rs
 @@ -22,6 +22,8 @@ pub(crate) use table_rows::{
@@ -11,7 +11,7 @@ index f94dfb50..98e3ded6 100644
  pub(crate) use stored_host::{plan_stored_body_wide_host, plan_stored_empty_square_host};
  
  use crate::model::{control::Control, paragraph::Paragraph, style::Alignment};
-@@ -815,11 +817,10 @@ pub(crate) fn plan_with_storage<S: crate::storage::Storage>(
+@@ -837,11 +839,10 @@ pub(crate) fn plan_with_storage<S: crate::storage::Storage>(
                      };
                      next.1 > old.1 + 0.01
                  };
@@ -28,7 +28,7 @@ index f94dfb50..98e3ded6 100644
                          && !keep_oversized_space)
 diff --git a/src/renderer/inline_flow/tests.rs b/src/renderer/inline_flow/tests.rs
 new file mode 100644
-index 00000000..79f6e96b
+index 00000000..3ddfeeaf
 --- /dev/null
 +++ b/src/renderer/inline_flow/tests.rs
 @@ -0,0 +1,234 @@

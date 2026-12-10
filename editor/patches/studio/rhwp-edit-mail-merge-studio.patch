@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
-index 5c55ecf5..f2c3ba6a 100644
+index 9aeacf15..a7677e98 100644
 --- a/rhwp-studio/index.html
 +++ b/rhwp-studio/index.html
-@@ -481,6 +481,9 @@
+@@ -492,6 +492,9 @@
            <div class="md-item disabled" data-cmd="tool:index-mark"><span class="md-icon"></span><span class="md-label" data-i18n="command.tool.indexMark.label">색인 표시</span><span class="md-shortcut">Ctrl+K,I</span></div>
            <div class="md-item disabled" data-cmd="tool:index-make"><span class="md-icon"></span><span class="md-label" data-i18n="command.tool.indexMake.label">색인 만들기</span></div>
            <div class="md-sep"></div>
@@ -13,7 +13,7 @@ index 5c55ecf5..f2c3ba6a 100644
            <div class="md-item active" data-cmd="tool:quick-correct"><span class="md-icon"></span><span class="md-label">빠른 교정 동작</span></div>
            <div class="md-item" data-cmd="tool:quick-correct-edit"><span class="md-icon"></span><span class="md-label">빠른 교정 내용</span></div>
 diff --git a/rhwp-studio/src/command/commands/tool.ts b/rhwp-studio/src/command/commands/tool.ts
-index 8cb16919..15b3a861 100644
+index 391c656f..41cdbc68 100644
 --- a/rhwp-studio/src/command/commands/tool.ts
 +++ b/rhwp-studio/src/command/commands/tool.ts
 @@ -8,6 +8,8 @@ import type { WasmBridge } from '@/core/wasm-bridge';
@@ -25,7 +25,7 @@ index 8cb16919..15b3a861 100644
  
  let personalInfoDialog: PersonalInfoDialog | null = null;
  import { quickCorrectEnabled, setQuickCorrectEnabled, setUserQuickCorrections, userQuickCorrections } from '@/engine/quick-correct';
-@@ -177,6 +179,43 @@ export const toolCommands: CommandDef[] = [
+@@ -172,6 +174,43 @@ export const toolCommands: CommandDef[] = [
        personalInfoDialog.show();
      },
    },
@@ -70,10 +70,10 @@ index 8cb16919..15b3a861 100644
      id: 'tool:quick-correct-edit',
      opensDialog: true,
 diff --git a/rhwp-studio/src/command/hancom-shortcuts.ts b/rhwp-studio/src/command/hancom-shortcuts.ts
-index e195e6de..f635b7ab 100644
+index 50dd34c4..7b9040eb 100644
 --- a/rhwp-studio/src/command/hancom-shortcuts.ts
 +++ b/rhwp-studio/src/command/hancom-shortcuts.ts
-@@ -42,6 +42,7 @@ export const hancomSingles: Record<string, HancomTarget> = {
+@@ -39,6 +39,7 @@ export const hancomSingles: Record<string, HancomTarget> = {
    'A+ ': action('insert-fixed-space'), 'C+A+ ': action('insert-nonbreaking-space'),
    // [docwork] 문서 닫기 Ctrl+F4, 빠른 메뉴 Shift+F10(단축키 일람 '파일'·'기타').
    'C+f4': cmd('file:close'), 'S+f10': action('context-menu'),
@@ -82,10 +82,10 @@ index e195e6de..f635b7ab 100644
  };
  export const hancomChords: Record<string, Record<string, HancomTarget>> = {
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 3ec8096b..bd99c9fb 100644
+index 3ce027c0..a1939291 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -3124,6 +3124,17 @@ export class WasmBridge {
+@@ -3395,6 +3395,17 @@ export class WasmBridge {
      return JSON.parse((this.doc as any).replaceFontFace(from, to));
    }
  
@@ -104,10 +104,10 @@ index 3ec8096b..bd99c9fb 100644
    documentSummary(): import('@/ui/document-info-dialog').DocumentSummary {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
 diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
-index bba240da..9acad059 100755
+index 8fe8f934..12953a71 100755
 --- a/rhwp-studio/src/engine/input-handler-keyboard.ts
 +++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
-@@ -2659,6 +2659,11 @@ function handleHancomKey(this: any, e: KeyboardEvent): boolean {
+@@ -2734,6 +2734,11 @@ function handleHancomKey(this: any, e: KeyboardEvent): boolean {
    return true;
  }
  
@@ -119,7 +119,7 @@ index bba240da..9acad059 100755
  function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
    const c = this.cursor;
    if (action === 'cancel-chord') return;
-@@ -2850,8 +2855,7 @@ function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
+@@ -2917,8 +2922,7 @@ function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
    const texts: Record<string, string> = { 'insert-tab': '\t', 'insert-soft-hyphen': '\u00ad',
      'insert-fixed-space': '\u2007', 'insert-nonbreaking-space': '\u00a0', 'date-text': hancomDateText() }; // [docwork] 날짜/시간 형식(Ctrl+K,F)에서 고른 형식, 기본 'YYYY년 MM월 DD일'
    if (action in texts) {
@@ -130,10 +130,10 @@ index bba240da..9acad059 100755
    }
    if (action === 'insert-document') {
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index 667b4785..8a1a49b2 100644
+index 9c65abbd..3668148f 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
-@@ -5731,6 +5731,8 @@ export class InputHandler {
+@@ -5810,6 +5810,8 @@ export class InputHandler {
    /** 선택 영역이 있는가? */
    hasSelection(): boolean { return this.getNonEmptySelection() !== null; }
  
@@ -144,7 +144,7 @@ index 667b4785..8a1a49b2 100644
  
 diff --git a/rhwp-studio/src/ui/mail-merge-dialog.ts b/rhwp-studio/src/ui/mail-merge-dialog.ts
 new file mode 100644
-index 00000000..b8c5fad9
+index 00000000..8673d16b
 --- /dev/null
 +++ b/rhwp-studio/src/ui/mail-merge-dialog.ts
 @@ -0,0 +1,25 @@
@@ -175,7 +175,7 @@ index 00000000..b8c5fad9
 +}
 diff --git a/rhwp-studio/src/ui/mail-merge-records.ts b/rhwp-studio/src/ui/mail-merge-records.ts
 new file mode 100644
-index 00000000..837361df
+index 00000000..6a72f0de
 --- /dev/null
 +++ b/rhwp-studio/src/ui/mail-merge-records.ts
 @@ -0,0 +1,65 @@

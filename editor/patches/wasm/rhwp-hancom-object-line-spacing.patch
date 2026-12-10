@@ -1,20 +1,20 @@
 diff --git a/src/renderer/composer.rs b/src/renderer/composer.rs
-index 989a48dd..04952c3e 100644
+index 44277ea4..0890d42b 100644
 --- a/src/renderer/composer.rs
 +++ b/src/renderer/composer.rs
-@@ -358,6 +358,7 @@ mod picture_anchor_projection;
- pub(crate) use line_breaking::{
-     control_is_square_float_object, control_is_width_neutral_marker, frame_metrics_for_line,
+@@ -366,6 +366,7 @@ pub(crate) use line_breaking::{
+     control_is_width_neutral_marker, frame_metrics_for_line, is_footnote_text_host,
      paragraph_end_font_size_px, text_word_ranges, text_word_ranges_with_storage,
+     word_compat_empty_paragraph_font_size, word_compat_line_font_size,
 +    object_line_spacing_for_row,
  };
  pub mod lineseg_compare;
  
 diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
-index 2ced3606..08e7cf93 100755
+index 528e8f7a..5bfce7d2 100644
 --- a/src/renderer/composer/line_breaking.rs
 +++ b/src/renderer/composer/line_breaking.rs
-@@ -6753,6 +6753,19 @@ fn try_reflow_line_segs_impl<S: Storage>(
+@@ -7297,6 +7297,19 @@ fn try_reflow_line_segs_impl<S: Storage>(
                  line_specs.into_iter().enumerate()
              {
                  let mut seg = make_line_seg(start_pos, paragraph_font_px);
@@ -34,15 +34,15 @@ index 2ced3606..08e7cf93 100755
                  if let Some(template) = orig_line_segs
                      .get(line_idx)
                      .or_else(|| orig_line_segs.first())
-@@ -7150,6 +7163,7 @@ fn try_reflow_line_segs_impl<S: Storage>(
-     let floating_anchors = floating_anchor_char_font_sizes_with_storage(para, styles, storage)?;
+@@ -7742,6 +7755,7 @@ fn try_reflow_line_segs_impl<S: Storage>(
+     let header_footer_anchors = header_footer_anchor_font_sizes(para, styles, storage)?;
      let preserved_prefix_len = preserved_prefix.len();
      let mut new_line_segs: Vec<LineSeg> = preserved_prefix;
 +    let mut object_rows: Vec<usize> = storage.vec(0)?;
      for (line_idx, lb) in line_breaks.iter().enumerate() {
          storage.reserve(&mut new_line_segs, 3)?;
          let utf16_start = if new_line_segs.is_empty() {
-@@ -7209,8 +7223,11 @@ fn try_reflow_line_segs_impl<S: Storage>(
+@@ -7827,8 +7841,11 @@ fn try_reflow_line_segs_impl<S: Storage>(
          if !field_led_row
              && forced_inline_line.is_some_and(|(position, ..)| position == lb.start_idx)
          {
@@ -55,7 +55,7 @@ index 2ced3606..08e7cf93 100755
          }
          if let Some(control) = inline_controls
              .iter()
-@@ -7256,6 +7273,7 @@ fn try_reflow_line_segs_impl<S: Storage>(
+@@ -7874,6 +7891,7 @@ fn try_reflow_line_segs_impl<S: Storage>(
              let mut control_seg = make_line_seg(control_start, fs);
              apply_inline_control_line_height(&mut control_seg, height_hwp);
              new_line_segs.push(control_seg);
@@ -63,7 +63,7 @@ index 2ced3606..08e7cf93 100755
          }
          if let Some((position, _, _, true)) = forced_inline_line
              .filter(|(position, ..)| control_after_text || *position == lb.start_idx)
-@@ -7267,6 +7285,20 @@ fn try_reflow_line_segs_impl<S: Storage>(
+@@ -7885,6 +7903,20 @@ fn try_reflow_line_segs_impl<S: Storage>(
          }
      }
  
@@ -83,8 +83,8 @@ index 2ced3606..08e7cf93 100755
 +
      if new_line_segs.is_empty() {
          storage.reserve(&mut new_line_segs, 1)?;
-         new_line_segs.push(make_line_seg(
-@@ -7609,6 +7641,30 @@ fn font_size_to_line_height(font_size_px: f64, dpi: f64) -> i32 {
+         let font_size = paragraph_font_size_px(para, styles).unwrap_or(12.0);
+@@ -8292,6 +8324,30 @@ fn font_size_to_line_height(font_size_px: f64, dpi: f64) -> i32 {
      round_px_to_hwpunit(font_size_px, dpi)
  }
  
@@ -115,7 +115,7 @@ index 2ced3606..08e7cf93 100755
  /// [docwork W74] 문단 모양이 fontLineHeight=1인가.
  fn font_line_height_paragraph(para: &Paragraph, styles: &ResolvedStyleSet) -> bool {
      styles
-@@ -8888,6 +8944,49 @@ mod frame_reflow_tests {
+@@ -9547,6 +9603,49 @@ mod frame_reflow_tests {
          assert_eq!(line.baseline_distance, 1089);
      }
  
@@ -166,10 +166,10 @@ index 2ced3606..08e7cf93 100755
      fn eligible_scalar_reflow_projects_the_frozen_scalar_oracle() {
          let styles = styles(&[12.0]);
 diff --git a/src/renderer/inline_flow.rs b/src/renderer/inline_flow.rs
-index 98e3ded6..262f4ba3 100644
+index a805997d..624c76f3 100644
 --- a/src/renderer/inline_flow.rs
 +++ b/src/renderer/inline_flow.rs
-@@ -592,6 +592,8 @@ pub(crate) fn plan_with_storage<S: crate::storage::Storage>(
+@@ -607,6 +607,8 @@ pub(crate) fn plan_with_storage<S: crate::storage::Storage>(
                      &exclusions,
                      style,
                      frame.dpi,
@@ -178,7 +178,7 @@ index 98e3ded6..262f4ba3 100644
                      RowEnding::Forced(&chars),
                      float_tail_hung_from,
                      storage,
-@@ -613,6 +615,8 @@ pub(crate) fn plan_with_storage<S: crate::storage::Storage>(
+@@ -628,6 +630,8 @@ pub(crate) fn plan_with_storage<S: crate::storage::Storage>(
                      &exclusions,
                      style,
                      frame.dpi,
@@ -187,7 +187,7 @@ index 98e3ded6..262f4ba3 100644
                      RowEnding::Forced(&chars),
                      float_tail_hung_from,
                      storage,
-@@ -683,6 +687,8 @@ pub(crate) fn plan_with_storage<S: crate::storage::Storage>(
+@@ -701,6 +705,8 @@ pub(crate) fn plan_with_storage<S: crate::storage::Storage>(
                                      &exclusions,
                                      style,
                                      frame.dpi,
@@ -196,7 +196,7 @@ index 98e3ded6..262f4ba3 100644
                                      RowEnding::Soft(&chars),
                                      float_tail_hung_from,
                                      storage,
-@@ -764,6 +770,8 @@ pub(crate) fn plan_with_storage<S: crate::storage::Storage>(
+@@ -781,6 +787,8 @@ pub(crate) fn plan_with_storage<S: crate::storage::Storage>(
                              &exclusions,
                              style,
                              frame.dpi,
@@ -205,7 +205,7 @@ index 98e3ded6..262f4ba3 100644
                              RowEnding::Soft(&chars),
                              float_tail_hung_from,
                              storage,
-@@ -838,6 +846,8 @@ pub(crate) fn plan_with_storage<S: crate::storage::Storage>(
+@@ -855,6 +863,8 @@ pub(crate) fn plan_with_storage<S: crate::storage::Storage>(
                          &exclusions,
                          style,
                          frame.dpi,
@@ -214,16 +214,16 @@ index 98e3ded6..262f4ba3 100644
                          RowEnding::Soft(&chars),
                          float_tail_hung_from,
                          storage,
-@@ -859,6 +869,8 @@ pub(crate) fn plan_with_storage<S: crate::storage::Storage>(
+@@ -887,6 +897,8 @@ pub(crate) fn plan_with_storage<S: crate::storage::Storage>(
          &exclusions,
          style,
          frame.dpi,
 +        para,
 +        styles,
-         RowEnding::ParagraphEnd(&chars),
-         float_tail_hung_from,
-         storage,
-@@ -888,6 +900,8 @@ fn finish_row_with_storage<S: crate::storage::Storage>(
+         RowEnding::ParagraphEnd {
+             chars: &chars,
+             trailing_spaces: paragraph_end_trailing,
+@@ -920,6 +932,8 @@ fn finish_row_with_storage<S: crate::storage::Storage>(
      exclusions: &[FrameExclusion],
      style: &ResolvedParaStyle,
      dpi: f64,
@@ -232,7 +232,7 @@ index 98e3ded6..262f4ba3 100644
      ending: RowEnding<'_>,
      hung_from: Option<usize>,
      storage: &S,
-@@ -972,6 +986,42 @@ fn finish_row_with_storage<S: crate::storage::Storage>(
+@@ -1021,6 +1035,42 @@ fn finish_row_with_storage<S: crate::storage::Storage>(
          .iter()
          .filter_map(spacing_font)
          .fold(row_font_size, f64::max);
@@ -256,7 +256,7 @@ index 98e3ded6..262f4ba3 100644
 +            .collect();
 +        let start = slots.iter().copied().min();
 +        let end = match ending {
-+            RowEnding::ParagraphEnd(_) => Some(u32::MAX),
++            RowEnding::ParagraphEnd { .. } => Some(u32::MAX),
 +            _ => slots.iter().copied().max().map(|last| last + 8),
 +        };
 +        start.zip(end).and_then(|(start, end)| {
@@ -275,7 +275,7 @@ index 98e3ded6..262f4ba3 100644
      let first_box = plan.boxes.len();
      let row_x = x;
      for (index, mut item) in row.drain(..).enumerate() {
-@@ -1009,7 +1059,7 @@ fn finish_row_with_storage<S: crate::storage::Storage>(
+@@ -1058,7 +1108,7 @@ fn finish_row_with_storage<S: crate::storage::Storage>(
          style.line_spacing,
          dpi,
      );
@@ -285,10 +285,10 @@ index 98e3ded6..262f4ba3 100644
      // rows에 보존하므로 다음 줄 원점을 물리 하단으로 clamp하지 않는다.
      let signed_gap =
 diff --git a/src/renderer/inline_flow/tests.rs b/src/renderer/inline_flow/tests.rs
-index 79f6e96b..d83e3615 100644
+index 3ddfeeaf..84b91a48 100644
 --- a/src/renderer/inline_flow/tests.rs
 +++ b/src/renderer/inline_flow/tests.rs
-@@ -249,3 +249,92 @@ fn empty_host_box_stays_on_overflowing_picture_row() {
+@@ -232,3 +232,93 @@ fn empty_host_box_stays_on_overflowing_picture_row() {
      );
      assert_eq!(plan.rows.len(), 1, "host box shares the picture row: {detail}");
  }
@@ -337,6 +337,7 @@ index 79f6e96b..d83e3615 100644
 +        total_height: 40.0,
 +        row_heights: vec![40.0],
 +        baseline_row_heights: None,
++        baseline_declared_row_heights: Vec::new(),
 +        row_frame_heights: None,
 +        fragment_block_frames: Vec::new(),
 +        unwrapped_table_depth: 0,

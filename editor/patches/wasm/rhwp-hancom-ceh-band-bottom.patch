@@ -1,5 +1,5 @@
 diff --git a/src/renderer/typeset/table/block/computed_host_frame.rs b/src/renderer/typeset/table/block/computed_host_frame.rs
-index 2d7a0ce7..271fcf7d 100644
+index 2d7a0ce7..905dcc38 100644
 --- a/src/renderer/typeset/table/block/computed_host_frame.rs
 +++ b/src/renderer/typeset/table/block/computed_host_frame.rs
 @@ -28,7 +28,9 @@ pub(super) fn resolve(

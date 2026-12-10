@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index c57487d0..a950d5ed 100644
+index 262ecdf3..1da7c901 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
-@@ -212,6 +212,28 @@ let inputHandler: InputHandler | null = null;
+@@ -219,6 +219,28 @@ let inputHandler: InputHandler | null = null;
  // ponytail: 캐럿에서 먼 쪽에 새 글꼴을 적용하면(여러 쪽 선택·모두 바꾸기) 문서를 다시 열 때까지 대체 글꼴로 보인다.
  let hostFontScan: { key: string; records: Map<string, LocalFontRecord> } | null = null;
  let caretPage = 0;
@@ -31,7 +31,7 @@ index c57487d0..a950d5ed 100644
  eventBus.on('cursor-rect-updated', (payload: unknown) => {
    const page = typeof payload === 'object' && payload !== null && 'pageIndex' in payload
      ? (payload as { pageIndex?: unknown }).pageIndex : payload;
-@@ -686,7 +708,7 @@ async function initialize(): Promise<void> {
+@@ -696,7 +718,7 @@ async function initialize(): Promise<void> {
              const known = hostFontScan?.key === key ? hostFontScan.records : null;
              const records = known ?? new Map<string, LocalFontRecord>();
              const pages = known
@@ -40,7 +40,7 @@ index c57487d0..a950d5ed 100644
                : Array.from({ length: wasm.pageCount }, (_, page) => page);
              for (const page of pages) {
                for (const record of collectHostFontRequests(wasm.getPageLayerTreeObject(page, renderProfile))) {
-@@ -696,6 +718,8 @@ async function initialize(): Promise<void> {
+@@ -706,6 +728,8 @@ async function initialize(): Promise<void> {
              hostFontScan = { key, records };
              await renderer.prepareHostFonts([...records.values()],
                (bytes, faceIndex) => wasm.prepareOrdinaryTextFont(bytes, faceIndex));
@@ -50,10 +50,10 @@ index c57487d0..a950d5ed 100644
            // Explicit selection bypasses auto eligibility, not font preparation.
            const fontRequirements = report ?? wasm.getCanvasKitDocumentPreflight(
 diff --git a/rhwp-studio/src/view/canvaskit-renderer.ts b/rhwp-studio/src/view/canvaskit-renderer.ts
-index 1245e3cd..02f80346 100644
+index baf7960f..bdb22363 100644
 --- a/rhwp-studio/src/view/canvaskit-renderer.ts
 +++ b/rhwp-studio/src/view/canvaskit-renderer.ts
-@@ -1165,6 +1165,9 @@ export class CanvasKitLayerRenderer {
+@@ -1163,6 +1163,9 @@ export class CanvasKitLayerRenderer {
     */
    resetDocumentResources(options: { keepTypefaces?: boolean } = {}): void {
      if (options.keepTypefaces) {
@@ -63,7 +63,7 @@ index 1245e3cd..02f80346 100644
        const keep = {
          local: new Map(this.localTypefaces), localFailures: new Set(this.localTypefaceLoadFailures),
          bundled: new Map(this.bundledTypefaces), aliases: new Map(this.bundledTypefaceAliases),
-@@ -1178,6 +1181,10 @@ export class CanvasKitLayerRenderer {
+@@ -1176,6 +1179,10 @@ export class CanvasKitLayerRenderer {
        for (const [k, v] of keep.bundled) this.bundledTypefaces.set(k, v);
        for (const [k, v] of keep.aliases) this.bundledTypefaceAliases.set(k, v);
        for (const k of keep.bundledFailures) this.bundledTypefaceLoadFailures.add(k);

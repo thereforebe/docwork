@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/core/local-fonts.ts b/rhwp-studio/src/core/local-fonts.ts
-index 9f904585..97450827 100644
+index fb6eab72..90c0ede3 100644
 --- a/rhwp-studio/src/core/local-fonts.ts
 +++ b/rhwp-studio/src/core/local-fonts.ts
-@@ -1358,10 +1358,26 @@ export function resolveRendererLocalFont(name: string, style?: LocalFontStyleReq
+@@ -1372,10 +1372,26 @@ export function resolveRendererLocalFont(name: string, style?: LocalFontStyleReq
    if (styled.length) return styled.length === 1 ? styled[0] : null;
    // Document styles expose an italic flag, while host catalogs can distinguish
    // italic from oblique. Prefer the exact slant, then its inclined counterpart.
@@ -34,7 +34,7 @@ index 9f904585..97450827 100644
  
  /** 같은 family/style의 분할 프로그램을 호스트가 열거한 순서대로 반환한다.
 diff --git a/rhwp-studio/tests/host-font-provider.test.ts b/rhwp-studio/tests/host-font-provider.test.ts
-index d6cd7879..c333b061 100644
+index a9b96b8b..30ee0fec 100644
 --- a/rhwp-studio/tests/host-font-provider.test.ts
 +++ b/rhwp-studio/tests/host-font-provider.test.ts
 @@ -292,6 +292,33 @@ test('Regular fullName equal to family does not intercept a family Bold request'

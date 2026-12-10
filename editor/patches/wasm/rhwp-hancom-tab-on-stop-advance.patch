@@ -1,8 +1,8 @@
 diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
-index 10144c3e..80b12633 100644
+index b2a3bd8d..be5ac14d 100644
 --- a/src/renderer/layout/text_measurement.rs
 +++ b/src/renderer/layout/text_measurement.rs
-@@ -210,7 +210,7 @@ pub(crate) fn find_next_tab_stop(
+@@ -221,7 +221,7 @@ pub(crate) fn find_next_tab_stop(
      } else {
          48.0
      };
@@ -11,7 +11,7 @@ index 10144c3e..80b12633 100644
      (next, 0, 0) // type=0(왼쪽), fill=0(없음)
  }
  
-@@ -3696,6 +3696,18 @@ pub(crate) fn vertical_punctuation_forms(items: &[(char, usize)]) -> Vec<char> {
+@@ -3907,6 +3907,18 @@ pub(crate) fn vertical_punctuation_forms(items: &[(char, usize)]) -> Vec<char> {
  mod tests {
      use super::*;
  

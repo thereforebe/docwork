@@ -26,7 +26,7 @@ index 1f54a501..ddccb532 100644
            true,
 diff --git a/rhwp-studio/src/command/hancom-shortcuts.ts b/rhwp-studio/src/command/hancom-shortcuts.ts
 new file mode 100644
-index 00000000..443f7cce
+index 00000000..fdccec45
 --- /dev/null
 +++ b/rhwp-studio/src/command/hancom-shortcuts.ts
 @@ -0,0 +1,108 @@
@@ -140,7 +140,7 @@ index 00000000..443f7cce
 +}
 diff --git a/rhwp-studio/src/core/new-document-page.ts b/rhwp-studio/src/core/new-document-page.ts
 new file mode 100644
-index 00000000..16a3d1ca
+index 00000000..d6b10de0
 --- /dev/null
 +++ b/rhwp-studio/src/core/new-document-page.ts
 @@ -0,0 +1,17 @@
@@ -162,7 +162,7 @@ index 00000000..16a3d1ca
 +  return pageBodyViolation(def) ? null : def;
 +}
 diff --git a/rhwp-studio/src/core/user-settings.ts b/rhwp-studio/src/core/user-settings.ts
-index 19fba4ad..396e6e4d 100644
+index ae3df61a..02290518 100644
 --- a/rhwp-studio/src/core/user-settings.ts
 +++ b/rhwp-studio/src/core/user-settings.ts
 @@ -1,3 +1,5 @@
@@ -171,7 +171,7 @@ index 19fba4ad..396e6e4d 100644
  /**
   * 사용자 환경설정 저장/로드 서비스
   *
-@@ -104,6 +106,7 @@ export interface ImportSettings {
+@@ -106,6 +108,7 @@ export interface ImportSettings {
  /** 전체 설정 구조 */
  export interface AppSettings {
    version: number;
@@ -179,7 +179,7 @@ index 19fba4ad..396e6e4d 100644
    font: FontSettings;
    theme: ThemeSettings;
    dialog: DialogSettings;
-@@ -160,6 +163,7 @@ const STORAGE_KEY = 'rhwp-settings';
+@@ -162,6 +165,7 @@ const STORAGE_KEY = 'rhwp-settings';
  function defaultSettings(): AppSettings {
    return {
      version: 1,
@@ -187,7 +187,7 @@ index 19fba4ad..396e6e4d 100644
      font: {
        fontSets: [],
        showRecentFonts: true,
-@@ -263,6 +267,7 @@ class UserSettingsService {
+@@ -266,6 +270,7 @@ class UserSettingsService {
        );
        return {
          version: parsed.version ?? defaults.version,
@@ -195,7 +195,7 @@ index 19fba4ad..396e6e4d 100644
          font: {
            ...defaults.font,
            ...(parsed.font ?? {}),
-@@ -344,6 +349,19 @@ class UserSettingsService {
+@@ -348,6 +353,19 @@ class UserSettingsService {
      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.data));
    }
  
@@ -216,25 +216,26 @@ index 19fba4ad..396e6e4d 100644
    getAll(): AppSettings {
      return this.data;
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index c67bc540..1b968725 100644
+index d8103659..86b7756d 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -1,5 +1,6 @@
+@@ -2,6 +2,7 @@ import { isHwp3Document } from './document-signature.ts';
+ import { t } from '../i18n/index.ts';
  import { publishPreparedPdf } from './pdf-open';
  import { RecoveryCipher } from '../recovery/recovery-crypto';
 +import { userSettings } from './user-settings';
  import init, { HwpDocument, version } from '@wasm/rhwp.js';
  import { CanvasMetricSession, withPortableMetrics } from './canvas-metric-session';
  import { HostCanvasFontSession, scopedHostCanvasFont, withHostCanvasFonts } from './host-canvas-fonts';
-@@ -18,7 +19,6 @@ import * as wasmExports from '@wasm/rhwp.js';
+@@ -21,7 +22,6 @@ import * as wasmExports from '@wasm/rhwp.js';
  import { inspectFontSymbols } from './wasm-font-symbol-coverage';
  import { hasPdfImportCapability } from './pdf-import-capability';
  import { createDocumentForBytes } from './pdf-import-layout';
 -import { userSettings } from './user-settings';
  import { blake3 } from '@noble/hashes/blake3.js';
  import { bytesToHex } from '@noble/hashes/utils.js';
- import type { DocumentInfo, PageInfo, PageDef, SectionDef, PageBorderFillSettings, EndnoteShapeSettings, NoteEditInfo, CursorRect, HitTestResult, BodyFootnoteMarkerHit, FootnoteAtCursorResult, DeleteFootnoteResult, LineInfo, TableDimensions, CellInfo, CellBbox, CellProperties, TableProperties, DocumentPosition, MoveVerticalResult, SelectionRect, CharProperties, ParaProperties, CellPathEntry, CellPathLike, NavContextEntry, FieldInfoResult, BookmarkInfo, LayerRenderProfile, PageLayerTree, CanvasKitDocumentPreflight } from './types';
-@@ -709,6 +709,11 @@ export class WasmBridge {
+ import type { DocumentInfo, PageInfo, PageDef, SectionDef, PageBorderFillSettings, EndnoteShapeSettings, NoteEditInfo, CursorRect, HitTestResult, BodyFootnoteMarkerHit, FootnoteAtCursorResult, DeleteFootnoteResult, LineInfo, TableDimensions, CellInfo, CellBbox, CellProperties, TableProperties, DocumentPosition, MoveVerticalResult, SelectionRect, CharProperties, ParaProperties, CellPathEntry, CellPathLike, NavContextEntry, FieldInfoResult, BookmarkInfo, ControlPlace, NearestControl, LayerRenderProfile, PageLayerTree, CanvasKitDocumentPreflight } from './types';
+@@ -713,6 +713,11 @@ export class WasmBridge {
        this.doc = HwpDocument.createEmpty();
      }
      this.doc.createBlankDocument();
@@ -246,7 +247,7 @@ index c67bc540..1b968725 100644
      this.applyHostFontEnvironment(this.doc);
      const info = this.getDocumentInfo();
      this.ensureParagraphStableIds();
-@@ -3221,7 +3226,10 @@ export class WasmBridge {
+@@ -3523,7 +3528,10 @@ export class WasmBridge {
    /** 다른 HWP·HWPX 문서의 본문을 서식·표째 넣는다(본문 상용구). */
    pasteDocument(sec: number, para: number, charOffset: number, data: Uint8Array): string {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
@@ -259,10 +260,10 @@ index c67bc540..1b968725 100644
  
    /** 선택 범위를 서식·표째 담은 HWPX 바이트(본문 상용구 등록). 내부 클립보드는 바꾸지 않는다. */
 diff --git a/rhwp-studio/src/engine/command.ts b/rhwp-studio/src/engine/command.ts
-index c09e1d7b..ba20c0b6 100644
+index 248bd233..8a6d3471 100644
 --- a/rhwp-studio/src/engine/command.ts
 +++ b/rhwp-studio/src/engine/command.ts
-@@ -1322,13 +1322,13 @@ export class ApplyCharFormatCommand implements EditCommand {
+@@ -1323,13 +1323,13 @@ export class ApplyCharFormatCommand implements EditCommand {
      for (let p = first; p <= last; p++) {
        const cellPathJson = cell ? cellPathJsonForPara(start, p) : undefined;
        const from = p === first ? start.charOffset : 0;
@@ -283,7 +284,7 @@ index c09e1d7b..ba20c0b6 100644
        this.entries.push({
          paraIndex: p, cellPathJson, startOffset: from, endOffset: to,
          beforeRuns: this.readRuns(wasm, p, from, to, cellPathJson),
-@@ -1387,6 +1387,12 @@ export class ApplyCharFormatCommand implements EditCommand {
+@@ -1388,6 +1388,12 @@ export class ApplyCharFormatCommand implements EditCommand {
  
    private readRuns(wasm: WasmBridge, para: number, from: number, to: number, path?: string): CharShapeRun[] {
      const { start } = this;
@@ -296,7 +297,7 @@ index c09e1d7b..ba20c0b6 100644
      return path !== undefined
        ? wasm.getCharShapeRunsInCellByPath(start.sectionIndex, start.parentParaIndex!, path, from, to)
        : wasm.getCharShapeRuns(start.sectionIndex, para, from, to);
-@@ -1394,6 +1400,12 @@ export class ApplyCharFormatCommand implements EditCommand {
+@@ -1395,6 +1401,12 @@ export class ApplyCharFormatCommand implements EditCommand {
  
    private writeRuns(wasm: WasmBridge, entry: ParaFormatEntry, runs: CharShapeRun[]): void {
      const { start } = this;
@@ -310,10 +311,10 @@ index c09e1d7b..ba20c0b6 100644
        wasm.setCharShapeRunsInCellByPath(start.sectionIndex, start.parentParaIndex!,
          entry.cellPathJson!, entry.startOffset, entry.endOffset, runs);
 diff --git a/rhwp-studio/src/engine/cursor.ts b/rhwp-studio/src/engine/cursor.ts
-index b2eb731e..f7079648 100644
+index f270abbc..5e505169 100644
 --- a/rhwp-studio/src/engine/cursor.ts
 +++ b/rhwp-studio/src/engine/cursor.ts
-@@ -900,6 +900,12 @@ export class CursorState {
+@@ -901,6 +901,12 @@ export class CursorState {
          );
        }
  
@@ -326,7 +327,7 @@ index b2eb731e..f7079648 100644
        // 위치 갱신
        this.position = {
          sectionIndex: result.sectionIndex,
-@@ -1425,9 +1431,21 @@ export class CursorState {
+@@ -1426,9 +1432,21 @@ export class CursorState {
      }
    }
  
@@ -351,7 +352,7 @@ index b2eb731e..f7079648 100644
        const paraCount = this.wasm.getParagraphCount(sec);
        if (ppi! + 1 < paraCount) {
 diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
-index 2283d732..08333054 100755
+index 5694d660..e51c99ac 100755
 --- a/rhwp-studio/src/engine/input-handler-keyboard.ts
 +++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
 @@ -1,3 +1,6 @@
@@ -361,7 +362,7 @@ index 2283d732..08333054 100755
  import { isBodyControl } from './picture-hit-policy';
  /** input-handler keyboard methods — extracted from InputHandler class */
  /* eslint-disable @typescript-eslint/no-explicit-any */
-@@ -716,6 +719,8 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -771,6 +774,8 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
    // 예약된 Option+I 상용구(아래 조합 분기)는 다음 키보다 먼저 실행한다. 첫 그리기 등으로 타이머가 밀려도
    // 바로 뒤의 ⌘Z가 상용구보다 먼저 처리되지 않게 한다.
    this._autotextAfterIme?.();
@@ -370,7 +371,7 @@ index 2283d732..08333054 100755
  
    if (['Delete', 'Backspace', 'Enter', 'Tab'].includes(e.key)
      && !(e.key === 'Tab' && this.isFormMode?.())
-@@ -2540,3 +2545,171 @@ export function handleShiftF11(this: any): void {
+@@ -2631,3 +2636,171 @@ export function handleShiftF11(this: any): void {
      console.warn('[Shift+F11] error:', err);
    }
  }
@@ -543,7 +544,7 @@ index 2283d732..08333054 100755
 +  }
 +}
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index f923f075..dec41af0 100644
+index 84cff6a6..df6e3110 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
 @@ -565,6 +565,9 @@ export class InputHandler {
@@ -556,7 +557,7 @@ index f923f075..dec41af0 100644
    private _pendingShortcutAfterIME: string | null = null;
    private _cellBlockLetterImeGuard = new CellBlockLetterImeGuard();
    // iOS 폴백: composition 이벤트 없이 input만으로 한글 조합 처리
-@@ -4664,6 +4667,8 @@ export class InputHandler {
+@@ -4768,6 +4771,8 @@ export class InputHandler {
      this._pendingNavAfterIME = null;
      this._imeNavigationGuard.reset();
      this._pendingShortcutAfterIME = null;
@@ -565,7 +566,7 @@ index f923f075..dec41af0 100644
      this._cellBlockLetterImeGuard.reset();
      if (this._iosInputTimer) {
        clearTimeout(this._iosInputTimer);
-@@ -4724,6 +4729,8 @@ export class InputHandler {
+@@ -4829,6 +4834,8 @@ export class InputHandler {
      this._pendingNavAfterIME = null;
      this._imeNavigationGuard.reset();
      this._pendingShortcutAfterIME = null;
@@ -575,10 +576,10 @@ index f923f075..dec41af0 100644
      if (this._iosInputTimer) {
        clearTimeout(this._iosInputTimer);
 diff --git a/rhwp-studio/src/ui/menu-bar.ts b/rhwp-studio/src/ui/menu-bar.ts
-index 705c2999..a136583b 100644
+index a9414777..c70d3f11 100644
 --- a/rhwp-studio/src/ui/menu-bar.ts
 +++ b/rhwp-studio/src/ui/menu-bar.ts
-@@ -45,7 +45,7 @@ export class MenuBar {
+@@ -46,7 +46,7 @@ export class MenuBar {
      for (const item of this.menuItems) {
        const title = item.querySelector('.menu-title') as HTMLElement;
        if (!title) continue;
@@ -587,7 +588,7 @@ index 705c2999..a136583b 100644
          e.preventDefault();
          if (this.openMenu === item) {
            this.closeAll();
-@@ -65,7 +65,8 @@ export class MenuBar {
+@@ -66,7 +66,8 @@ export class MenuBar {
      for (const item of this.menuItems) {
        const title = item.querySelector('.menu-title') as HTMLElement;
        if (!title) continue;
@@ -595,9 +596,9 @@ index 705c2999..a136583b 100644
 +      title.addEventListener('pointerenter', (e) => {
 +        if (e.pointerType !== 'mouse') return;
          if (this.openMenu && this.openMenu !== item) {
-           this.openMenu.classList.remove('open');
+           this.closeAll();
            item.classList.add('open');
-@@ -101,7 +102,7 @@ export class MenuBar {
+@@ -126,7 +127,7 @@ export class MenuBar {
  
    /** 바깥 클릭 → 닫기 */
    private setupOutsideClose(): void {
@@ -625,7 +626,7 @@ index fdf85a9d..09ddc155 100644
  
      let shortcut = el.querySelector('.md-shortcut') as HTMLElement | null;
 diff --git a/rhwp-studio/src/ui/page-setup-dialog.ts b/rhwp-studio/src/ui/page-setup-dialog.ts
-index cd600169..1c98dd24 100644
+index cd600169..3a581fe9 100644
 --- a/rhwp-studio/src/ui/page-setup-dialog.ts
 +++ b/rhwp-studio/src/ui/page-setup-dialog.ts
 @@ -1,3 +1,4 @@
@@ -739,7 +740,7 @@ index 00000000..ddd9f9f3
 +});
 diff --git a/rhwp-studio/tests/menu-bar-touch.test.ts b/rhwp-studio/tests/menu-bar-touch.test.ts
 new file mode 100644
-index 00000000..d462f383
+index 00000000..c974134f
 --- /dev/null
 +++ b/rhwp-studio/tests/menu-bar-touch.test.ts
 @@ -0,0 +1,37 @@
@@ -763,7 +764,7 @@ index 00000000..d462f383
 +    return { title, dataset: { menu }, classList: { add: (c: string) => classes.add(c), remove: (c: string) => classes.delete(c), contains: (c: string) => classes.has(c) },
 +      querySelector: () => title, querySelectorAll: () => [] };
 +  });
-+  const container = Object.assign(new EventTarget(), { querySelectorAll: () => items, contains: () => true });
++  const container = Object.assign(new EventTarget(), { querySelectorAll: (sel: string) => (sel === 'details.md-sub' ? [] : items), contains: () => true });
 +  new MenuBar(container, {}, { isEnabled: () => true }, {});
 +  const tap = (i: number) => {
 +    const title = items[i].title;
@@ -820,7 +821,7 @@ index 00000000..209435cf
 +  assert.equal(new Settings().getNewDocumentPage(), null);
 +});
 diff --git a/rhwp-studio/tests/support/mixed-char-format.runner.mjs b/rhwp-studio/tests/support/mixed-char-format.runner.mjs
-index 77c94999..a7a56f4d 100644
+index 77c94999..46cea46e 100644
 --- a/rhwp-studio/tests/support/mixed-char-format.runner.mjs
 +++ b/rhwp-studio/tests/support/mixed-char-format.runner.mjs
 @@ -198,21 +198,49 @@ for (const isHeader of [true, false]) {

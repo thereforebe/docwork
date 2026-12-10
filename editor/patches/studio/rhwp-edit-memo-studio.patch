@@ -1,17 +1,17 @@
 diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
-index f8ae296b..e6179c80 100644
+index 905a7aa2..3d8d17cc 100644
 --- a/rhwp-studio/index.html
 +++ b/rhwp-studio/index.html
-@@ -125,6 +125,8 @@
-           <div class="md-item" data-cmd="view:para-mark"><span class="md-icon icon-para-mark"></span><span class="md-label" data-i18n="command.view.paraMark.label">문단 부호</span><span class="md-shortcut">Ctrl+G,T</span></div>
-           <div class="md-item" data-cmd="view:border-transparent"><span class="md-icon"></span><span class="md-label" data-i18n="command.view.borderTransparent.label">투명 선</span><span class="md-shortcut">Alt+V,T</span></div>
-           <div class="md-item" data-cmd="view:toggle-clip"><span class="md-icon"></span><span class="md-label" data-i18n="command.view.toggleClip.label">잘림 보기</span></div>
+@@ -135,6 +135,8 @@
+               <button type="button" class="md-item" data-cmd="view:memo-list"><span class="md-icon icon-comment"></span><span class="md-label" data-i18n="dialog.memo.viewList">메모 내용 보기</span></button>
+             </div>
+           </details>
 +          <div class="md-item" data-cmd="view:grayscale"><span class="md-icon"></span><span class="md-label">회색조 보기</span></div>
 +          <div class="md-item active" data-cmd="view:memo-show"><span class="md-icon"></span><span class="md-label">모든 메모 표시</span></div>
            <div class="md-item" data-cmd="view:toggle-grid"><span class="md-icon icon-grid"></span><span class="md-label" data-i18n="command.view.toggleGrid.label">격자 보기</span></div>
            <div class="md-item" data-cmd="view:grid-settings"><span class="md-icon icon-grid"></span><span class="md-label" data-i18n="command.view.gridSettings.label">격자 설정</span></div>
            <div class="md-sep"></div>
-@@ -173,7 +175,12 @@
+@@ -184,7 +186,12 @@
            <div class="md-item" data-cmd="insert:endnote-shape"><span class="md-icon icon-endnote"></span><span class="md-label" data-i18n="command.insert.endnoteShape.label">미주 모양</span></div>
            <div class="md-item disabled" data-cmd="insert:note-convert"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.noteConvert.label">각주↔미주</span></div>
            <div class="md-item disabled" data-cmd="insert:hidden-comment"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.hiddenComment.label">숨은 설명</span></div>
@@ -24,7 +24,7 @@ index f8ae296b..e6179c80 100644
            <div class="md-item disabled" data-cmd="insert:date-code"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.dateCode.label">날짜/시간 코드</span><span class="md-shortcut">Ctrl+K,C</span></div>
            <div class="md-item disabled" data-cmd="insert:file-name"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.fileName.label">파일 이름 넣기</span></div>
  
-@@ -463,6 +470,8 @@
+@@ -474,6 +481,8 @@
            <div class="md-item disabled" data-cmd="tool:index-make"><span class="md-icon"></span><span class="md-label" data-i18n="command.tool.indexMake.label">색인 만들기</span></div>
            <div class="md-sep"></div>
            <div class="md-item disabled" data-cmd="tool:sort"><span class="md-icon"></span><span class="md-label" data-i18n="command.tool.sort.label">정렬</span></div>
@@ -34,10 +34,10 @@ index f8ae296b..e6179c80 100644
          </div>
        </div>
 diff --git a/rhwp-studio/src/command/commands/insert.ts b/rhwp-studio/src/command/commands/insert.ts
-index ed992aa8..81147d2d 100644
+index 45c7c62e..35bbe113 100644
 --- a/rhwp-studio/src/command/commands/insert.ts
 +++ b/rhwp-studio/src/command/commands/insert.ts
-@@ -25,6 +25,7 @@ import {
+@@ -26,6 +26,7 @@ import {
  import { hasFieldInsertParams, parseFieldInsertParams } from '@/command/field-insert-params';
  import { showShapePicker } from '@/ui/shape-picker';
  import { showToast } from '@/ui/toast';
@@ -45,7 +45,7 @@ index ed992aa8..81147d2d 100644
  import type { ShapeType } from '@/ui/shape-picker';
  import type { CellPathLike } from '@/core/types';
  import type { WasmBridge } from '@/core/wasm-bridge';
-@@ -602,6 +603,156 @@ export const insertCommands: CommandDef[] = [
+@@ -593,6 +594,156 @@ export const insertCommands: CommandDef[] = [
        }).show();
      },
    },
@@ -113,7 +113,7 @@ index ed992aa8..81147d2d 100644
 +            kind: 'snapshot',
 +            operationType: 'insertMemo',
 +            operation: (wasm) => {
-+              wasm.insertMemo(at.sectionIndex, at.paragraphIndex, start, end, '사용자', localIsoWithOffset(new Date()), text);
++              wasm.insertMemoAt(at.sectionIndex, at.paragraphIndex, start, end, '사용자', localIsoWithOffset(new Date()), text);
 +              return pos;
 +            },
 +          });
@@ -203,7 +203,7 @@ index ed992aa8..81147d2d 100644
      // [docwork] 한글 2022 입력-주석-각주↔미주: 파일 전체를 바꾼다.
      id: 'insert:note-convert',
 diff --git a/rhwp-studio/src/command/commands/tool.ts b/rhwp-studio/src/command/commands/tool.ts
-index 163b8d96..383909cd 100644
+index 5bd45af9..c3d102e4 100644
 --- a/rhwp-studio/src/command/commands/tool.ts
 +++ b/rhwp-studio/src/command/commands/tool.ts
 @@ -6,6 +6,8 @@ import { IndexMarkDialog } from '../../ui/index-mark-dialog';
@@ -215,7 +215,7 @@ index 163b8d96..383909cd 100644
  
  import { t } from '../../i18n/index.ts';
  /** [docwork] 본문 커서 자리(블록 없음)만. 아니면 안내하고 null. */
-@@ -148,6 +150,26 @@ export const toolCommands: CommandDef[] = [
+@@ -145,6 +147,26 @@ export const toolCommands: CommandDef[] = [
        dlg.show();
      },
    },
@@ -243,10 +243,10 @@ index 163b8d96..383909cd 100644
      // [docwork] 한글 2022 도구-정렬: 블록 문단 또는 표 셀 블록의 줄을 정렬한다.
      id: 'tool:sort',
 diff --git a/rhwp-studio/src/command/commands/view.ts b/rhwp-studio/src/command/commands/view.ts
-index e127a88c..f57c0471 100644
+index 0d2b8c4c..d448ba2f 100644
 --- a/rhwp-studio/src/command/commands/view.ts
 +++ b/rhwp-studio/src/command/commands/view.ts
-@@ -380,6 +380,15 @@ export const viewCommands: CommandDef[] = [
+@@ -381,6 +381,15 @@ export const viewCommands: CommandDef[] = [
        services.eventBus.emit('document-view-changed');
      },
    },
@@ -263,10 +263,10 @@ index e127a88c..f57c0471 100644
      id: 'view:toggle-clip',
      label: t('command.view.toggleClip.label'),
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 3a559e72..f237a090 100644
+index 39048871..e61d9121 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -3249,6 +3249,39 @@ export class WasmBridge {
+@@ -3508,6 +3508,39 @@ export class WasmBridge {
      return (this.doc as any).insertMulticolumnBreak(sec, para, charOffset);
    }
  
@@ -274,7 +274,7 @@ index 3a559e72..f237a090 100644
 +   * [docwork] 메모: 본문 [start, end)(논리 위치)에 붙인다. 원본 `insertMemo`(글자 위치, `{author,text}`)를 쓴다.
 +   * 만든 날짜는 원본이 정한다(created는 옛 호출 모양 유지용).
 +   */
-+  insertMemo(sec: number, para: number, start: number, end: number, author: string, _created: string, text: string): { ok: boolean; fieldId: number; number: number } {
++  insertMemoAt(sec: number, para: number, start: number, end: number, author: string, _created: string, text: string): { ok: boolean; fieldId: number; number: number } {
 +    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
 +    const r = JSON.parse(this.doc.insertMemo(sec, para, this.logicalToTextOffset(sec, para, start),
 +      this.logicalToTextOffset(sec, para, end), JSON.stringify({ author, text })));
@@ -307,7 +307,7 @@ index 3a559e72..f237a090 100644
    getColumnDefAt(sec: number, para: number): { columnCount: number; columnType: number; sameWidth: boolean; spacing: number; direction: number } {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
 diff --git a/rhwp-studio/src/engine/command.ts b/rhwp-studio/src/engine/command.ts
-index 884b661b..6b658f34 100644
+index 957faae9..082208fe 100644
 --- a/rhwp-studio/src/engine/command.ts
 +++ b/rhwp-studio/src/engine/command.ts
 @@ -364,7 +364,7 @@ function bodyTextOffset(wasm: WasmBridge, sec: number, para: number, logical: nu
@@ -320,10 +320,10 @@ index 884b661b..6b658f34 100644
    const startText = bodyTextOffset(wasm, sec, start.paragraphIndex, start.charOffset);
    const endText = bodyTextOffset(wasm, sec, end.paragraphIndex, end.charOffset);
 diff --git a/rhwp-studio/src/engine/cursor.ts b/rhwp-studio/src/engine/cursor.ts
-index 447bc2fa..c7781178 100644
+index 959f75f3..55bf8223 100644
 --- a/rhwp-studio/src/engine/cursor.ts
 +++ b/rhwp-studio/src/engine/cursor.ts
-@@ -112,6 +112,7 @@ export class CursorState {
+@@ -113,6 +113,7 @@ export class CursorState {
  
    // ─── F5 본문 블록 선택 모드 (#220) ────────────────────────
    private _blockSelectionMode = false;
@@ -331,7 +331,7 @@ index 447bc2fa..c7781178 100644
    private _expandPhase = 0; // F3 확장 단계: 0=none, 1=word, 2=sentence, 3=paragraph, 4=section, 5=document
  
    // ─── 표 객체 선택 ──────────────────────────────────────
-@@ -395,6 +396,7 @@ export class CursorState {
+@@ -396,6 +397,7 @@ export class CursorState {
      // 상태가 생기고, 다음 F3 가 그 단계에서 이어 확장해 엉뚱한 범위를 만든다.
      this._blockSelectionMode = blockPhase !== null;
      this._expandPhase = blockPhase ?? 0;
@@ -339,7 +339,7 @@ index 447bc2fa..c7781178 100644
      this.updateRect();
      return true;
    }
-@@ -433,6 +435,7 @@ export class CursorState {
+@@ -434,6 +436,7 @@ export class CursorState {
    /** 선택을 해제한다 */
    clearSelection(): void {
      this.anchor = null;
@@ -347,7 +347,7 @@ index 447bc2fa..c7781178 100644
      this.fnAnchor = null;
      this.hfAnchor = null;
    }
-@@ -1712,12 +1715,15 @@ export class CursorState {
+@@ -1716,12 +1719,15 @@ export class CursorState {
    // ─── F5 본문 블록 선택 (#220) ──────────────────────
    isInBlockSelectionMode(): boolean { return this._blockSelectionMode; }
  
@@ -365,10 +365,10 @@ index 447bc2fa..c7781178 100644
      this._blockSelectionMode = false;
      this._expandPhase = 0;
 diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
-index d65f3488..bba240da 100755
+index ed2e3266..8fe8f934 100755
 --- a/rhwp-studio/src/engine/input-handler-keyboard.ts
 +++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
-@@ -1214,6 +1214,14 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -1260,6 +1260,14 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
      return;
    }
  
@@ -383,7 +383,7 @@ index d65f3488..bba240da 100755
    // ─── F3 선택 영역 확장 (#220) ──────────────────────────
    // Ctrl·⌘+F3은 상용구 목록 단축키라 아래 단축키 처리로 넘긴다.
    if (e.key === 'F3' && !e.ctrlKey && !e.metaKey) {
-@@ -1566,6 +1574,7 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -1612,6 +1620,7 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
        e.preventDefault();
        if (this.isFormMode?.()) return;
        if (this.cursor.hasSelection()) this.deleteSelection();
@@ -391,7 +391,7 @@ index d65f3488..bba240da 100755
        if (e.shiftKey) {
          // Shift+Enter: 강제 줄바꿈 (문단 유지, 줄만 바꿈)
          this.executeOperation({ kind: 'command', command: new InsertLineBreakCommand(this.cursor.getPosition()) });
-@@ -1590,6 +1599,7 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -1636,6 +1645,7 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
      case 'ArrowUp':
      case 'ArrowDown': {
        e.preventDefault();
@@ -399,7 +399,7 @@ index d65f3488..bba240da 100755
        const vertical = this.cursor.isInVerticalCell();
        // 세로쓰기 셀: ↑↓=글자이동(horizontal), ←→=줄이동(vertical)
        // 가로쓰기:    ←→=글자이동(horizontal), ↑↓=줄이동(vertical)
-@@ -1604,31 +1614,31 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -1650,31 +1660,31 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
        } else { // ArrowDown
          if (vertical) moveH = 1; else moveV = 1;
        }
@@ -437,7 +437,7 @@ index d65f3488..bba240da 100755
        break;
      }
      case 'Home': {
-@@ -1954,6 +1964,16 @@ export function onCopy(this: any, e: ClipboardEvent): boolean {
+@@ -2001,6 +2011,16 @@ export function onCopy(this: any, e: ClipboardEvent): boolean {
    e.preventDefault();
    if (!e.clipboardData) return false;
  
@@ -454,7 +454,7 @@ index d65f3488..bba240da 100755
    const sel = this.cursor.getSelectionOrdered();
    if (!sel) return false;
    const { start, end } = sel;
-@@ -2196,6 +2216,7 @@ export function onPaste(this: any, e: ClipboardEvent): void {
+@@ -2238,6 +2258,7 @@ export function onPaste(this: any, e: ClipboardEvent): void {
      // 한글은 그림을 HTML 에 file:/// 로만 적고 실제 픽셀은 같은 클립보드의
      // text/rtf 안에 둔다. 그 경우에만 RTF 에서 그림을 꺼내 data URI 로 채운 뒤 붙여넣는다.
      if (needsRtfImageInlining(html, rtf)) {
@@ -462,7 +462,7 @@ index d65f3488..bba240da 100755
        void (async () => {
          let merged = html;
          try {
-@@ -2203,6 +2224,7 @@ export function onPaste(this: any, e: ClipboardEvent): void {
+@@ -2245,6 +2266,7 @@ export function onPaste(this: any, e: ClipboardEvent): void {
          } catch (error) {
            console.warn('[paste] RTF 그림 삽입 실패 — 그림 없이 붙여넣기:', error);
          }
@@ -471,10 +471,10 @@ index d65f3488..bba240da 100755
        })();
        return;
 diff --git a/rhwp-studio/src/engine/input-handler-mouse.ts b/rhwp-studio/src/engine/input-handler-mouse.ts
-index 0d6be7c4..fa2127fe 100644
+index aab74486..0d2b6408 100644
 --- a/rhwp-studio/src/engine/input-handler-mouse.ts
 +++ b/rhwp-studio/src/engine/input-handler-mouse.ts
-@@ -1346,6 +1346,7 @@ export function onClick(this: any, e: MouseEvent): void {
+@@ -1376,6 +1376,7 @@ export function onClick(this: any, e: MouseEvent): void {
      this.cursor.resetPreferredX();
      this.prepareClickHerePointerEntry?.(pageX);
      this.cursor.setAnchor(); // 드래그 시작점(anchor) 설정
@@ -483,10 +483,10 @@ index 0d6be7c4..fa2127fe 100644
      if (
        e.button === 0 &&
 diff --git a/rhwp-studio/src/engine/input-handler-text.ts b/rhwp-studio/src/engine/input-handler-text.ts
-index 2c1b4210..c7313034 100644
+index 93474c4b..6cb0ca9a 100644
 --- a/rhwp-studio/src/engine/input-handler-text.ts
 +++ b/rhwp-studio/src/engine/input-handler-text.ts
-@@ -767,7 +767,10 @@ export function onInput(this: any, e?: InputEvent): void {
+@@ -761,7 +761,10 @@ export function onInput(this: any, e?: InputEvent): void {
        afterPageIndex,
      }, requiresFullRefresh);
      // 공백 뒤에는 한글 조합이 이어지지 않는다. 묶음을 끝내 글자마다 다시 쓰는 범위를 한 단어로 묶는다.
@@ -498,7 +498,7 @@ index 2c1b4210..c7313034 100644
      this.textarea.focus();
      return;
    }
-@@ -857,6 +860,7 @@ export function onInput(this: any, e?: InputEvent): void {
+@@ -853,6 +856,7 @@ export function onInput(this: any, e?: InputEvent): void {
      kind: 'command',
      command: new InsertTextCommand(insertPos, text, undefined, this.getPendingCharShape?.(), replaced),
    });
@@ -507,17 +507,17 @@ index 2c1b4210..c7313034 100644
      this.refreshClickHereAfterFirstInput?.();
    }
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index f3f0407c..3076074d 100644
+index e82b3304..ecc9eade 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
 @@ -22,7 +22,7 @@ import { resolveGlyphStartRect, isCompositionBoxRepresentable } from './line-sta
  import { FieldMarkerRenderer } from './field-marker-renderer';
  import { SelectionRenderer } from './selection-renderer';
  import { CommandHistory } from './history';
--import { DeleteSelectionCommand, ApplyCharFormatCommand, ApplyParaFormatCommand, SnapshotCommand, SubmodeSnapshotCommand, SubmodeSelectionSnapshotCommand, SetFormValueCommand, TextMutationEffectAccumulator, IMMEDIATE_TEXT_MUTATION_EFFECTS, applyCharShapeModsToRange, cellAxisPath, cellParaIndexOf } from './command';
-+import { DeleteSelectionCommand, deleteBodyRangeWithInlineObjects, deleteTextWithMutationEffects as deleteTextFx, insertTextWithMutationEffects as insertTextFx, ApplyCharFormatCommand, ApplyParaFormatCommand, SnapshotCommand, SubmodeSnapshotCommand, SubmodeSelectionSnapshotCommand, SetFormValueCommand, TextMutationEffectAccumulator, IMMEDIATE_TEXT_MUTATION_EFFECTS, applyCharShapeModsToRange, cellAxisPath, cellParaIndexOf, deleteTextWithMutationEffects, insertTextWithMutationEffects } from './command';
+-import { InsertTextCommand, SplitParagraphCommand, DeleteSelectionCommand, ApplyCharFormatCommand, ApplyParaFormatCommand, SnapshotCommand, SubmodeSnapshotCommand, SubmodeSelectionSnapshotCommand, SetFormValueCommand, TextMutationEffectAccumulator, IMMEDIATE_TEXT_MUTATION_EFFECTS, applyCharShapeModsToRange, cellAxisPath, cellParaIndexOf, cellParagraphPosition, cellPathJsonForPara } from './command';
++import { InsertTextCommand, SplitParagraphCommand, DeleteSelectionCommand, deleteBodyRangeWithInlineObjects, deleteTextWithMutationEffects as deleteTextFx, insertTextWithMutationEffects as insertTextFx, ApplyCharFormatCommand, ApplyParaFormatCommand, SnapshotCommand, SubmodeSnapshotCommand, SubmodeSelectionSnapshotCommand, SetFormValueCommand, TextMutationEffectAccumulator, IMMEDIATE_TEXT_MUTATION_EFFECTS, applyCharShapeModsToRange, cellAxisPath, cellParaIndexOf, cellParagraphPosition, cellPathJsonForPara, deleteTextWithMutationEffects, insertTextWithMutationEffects } from './command';
  import type { OperationDescriptor, ParaFormatTarget, RefreshPolicy, TextMutationEffects, EditCommand, EditContext, HeaderFooterSelectionSnapshot, FormValueTarget } from './command';
- import { selectCellIndicesInRange, paraFormatTargetsForCellBlock, withCellPathTarget } from './cell-block-format';
+ import { excludedCellKey, paraFormatTargetsForCellBlock, positionInParentCell, readTableCellInfosByPath, withCellPathTarget } from './cell-block-format';
  import type { SelectedCellBlock } from './cell-block-format';
 @@ -57,6 +57,7 @@ import * as _mouse from './input-handler-mouse';
  import * as _table from './input-handler-table';
@@ -526,8 +526,8 @@ index f3f0407c..3076074d 100644
 +import { quickCorrectEnabled, quickCorrection, userQuickCorrections } from './quick-correct';
  import * as _picture from './input-handler-picture';
  import { computeHangingIndentPx } from './hanging-indent';
- import { isPageLocalTextEditCommand, type PageLocalTextEditOptions } from './input-edit-invalidation';
-@@ -3492,6 +3493,20 @@ export class InputHandler {
+ import { paragraphLengthFromPx } from '@/core/paragraph-spacing';
+@@ -3513,6 +3514,20 @@ export class InputHandler {
      if (!sel) return;
      if (!this.canDeleteSelectionInFormMode()) return;
  
@@ -548,7 +548,7 @@ index f3f0407c..3076074d 100644
      // [Task #3416] F3 블록이면 확장 단계도 함께 기록한다 — 한컴은 undo 뒤 단계까지 되돌린다.
      const cmd = new DeleteSelectionCommand(sel.start, sel.end, this.cursor.blockSelectionPhase());
      this.cursor.clearSelection();
-@@ -3512,6 +3527,33 @@ export class InputHandler {
+@@ -3533,6 +3548,33 @@ export class InputHandler {
      }
    }
  
@@ -582,7 +582,7 @@ index f3f0407c..3076074d 100644
    /** Undo 처리 */
    private handleUndo(): void {
      this.withCommandErrorBoundary('undo', () => {
-@@ -3992,6 +4034,30 @@ export class InputHandler {
+@@ -4078,6 +4120,30 @@ export class InputHandler {
    }
  
    /** 위치에서 텍스트를 읽는다 (본문/셀 자동 분기) */
@@ -613,7 +613,7 @@ index f3f0407c..3076074d 100644
    private getTextAt(pos: DocumentPosition, count: number): string {
      return _text.getTextAt.call(this, pos, count);
    }
-@@ -4694,6 +4760,17 @@ export class InputHandler {
+@@ -4783,6 +4849,17 @@ export class InputHandler {
      const { start, end } = sel;
      const zoom = this.viewportManager.getZoom();
  
@@ -633,7 +633,7 @@ index f3f0407c..3076074d 100644
        const startInCell = start.parentParaIndex !== undefined;
 diff --git a/rhwp-studio/src/engine/memo-word.ts b/rhwp-studio/src/engine/memo-word.ts
 new file mode 100644
-index 00000000..726da506
+index 00000000..2ab717f4
 --- /dev/null
 +++ b/rhwp-studio/src/engine/memo-word.ts
 @@ -0,0 +1,9 @@
@@ -648,7 +648,7 @@ index 00000000..726da506
 +}
 diff --git a/rhwp-studio/src/engine/quick-correct.ts b/rhwp-studio/src/engine/quick-correct.ts
 new file mode 100644
-index 00000000..7fd3beef
+index 00000000..fd1e86f4
 --- /dev/null
 +++ b/rhwp-studio/src/engine/quick-correct.ts
 @@ -0,0 +1,66 @@
@@ -719,10 +719,10 @@ index 00000000..7fd3beef
 +  return { start: [...before].length - [...word].length, length, replacement };
 +}
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index d95440a3..58e4bb3b 100644
+index 7f92c3d3..dff8933d 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
-@@ -2235,6 +2235,9 @@ eventBus.on('equation-edit-request', () => {
+@@ -2261,6 +2261,9 @@ eventBus.on('equation-edit-request', () => {
    dispatcher.dispatch('insert:equation-edit');
  });
  
@@ -733,10 +733,10 @@ index d95440a3..58e4bb3b 100644
  eventBus.on('chart-data-edit-request', () => {
    dispatcher.dispatch('insert:chart-data-edit');
 diff --git a/rhwp-studio/src/styles/editor.css b/rhwp-studio/src/styles/editor.css
-index 981becdb..781e668f 100644
+index 2320e342..51f2f7a9 100644
 --- a/rhwp-studio/src/styles/editor.css
 +++ b/rhwp-studio/src/styles/editor.css
-@@ -86,6 +86,49 @@
+@@ -87,6 +87,49 @@
      0 1px 4px var(--overlay-bg);
  }
  
@@ -800,7 +800,7 @@ index 8f617091..c7b0ce5c 100644
      const body = document.createElement('div');
 diff --git a/rhwp-studio/src/ui/quick-correct-dialog.ts b/rhwp-studio/src/ui/quick-correct-dialog.ts
 new file mode 100644
-index 00000000..3d16131a
+index 00000000..e0f7aac2
 --- /dev/null
 +++ b/rhwp-studio/src/ui/quick-correct-dialog.ts
 @@ -0,0 +1,26 @@
@@ -831,7 +831,7 @@ index 00000000..3d16131a
 +  }
 +}
 diff --git a/rhwp-studio/src/view/canvas-view.ts b/rhwp-studio/src/view/canvas-view.ts
-index ca86c26b..121bc228 100644
+index ecd28278..2eb1e696 100644
 --- a/rhwp-studio/src/view/canvas-view.ts
 +++ b/rhwp-studio/src/view/canvas-view.ts
 @@ -17,6 +17,7 @@ import {
@@ -842,7 +842,7 @@ index ca86c26b..121bc228 100644
  import { getGridViewSettings } from './grid-settings';
  import { userSettings } from '@/core/user-settings';
  import {
-@@ -2308,6 +2309,8 @@ export class CanvasView {
+@@ -2307,6 +2308,8 @@ export class CanvasView {
  
    private renderGridOverlay(pageIdx: number, canvas: HTMLCanvasElement): void {
      this.removeGridOverlay(pageIdx);
@@ -853,7 +853,7 @@ index ca86c26b..121bc228 100644
  
 diff --git a/rhwp-studio/src/view/memo-overlay.ts b/rhwp-studio/src/view/memo-overlay.ts
 new file mode 100644
-index 00000000..beb4ff8d
+index 00000000..15d9e79c
 --- /dev/null
 +++ b/rhwp-studio/src/view/memo-overlay.ts
 @@ -0,0 +1,68 @@
@@ -927,7 +927,7 @@ index 00000000..beb4ff8d
 +}
 diff --git a/rhwp-studio/tests/memo-word.test.ts b/rhwp-studio/tests/memo-word.test.ts
 new file mode 100644
-index 00000000..2d203be7
+index 00000000..89564c7b
 --- /dev/null
 +++ b/rhwp-studio/tests/memo-word.test.ts
 @@ -0,0 +1,13 @@

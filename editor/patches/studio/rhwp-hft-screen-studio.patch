@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/core/local-fonts.ts b/rhwp-studio/src/core/local-fonts.ts
-index f70c42ee..9f904585 100644
+index 4d09f217..fb6eab72 100644
 --- a/rhwp-studio/src/core/local-fonts.ts
 +++ b/rhwp-studio/src/core/local-fonts.ts
-@@ -1304,6 +1304,15 @@ export function releaseHostLayoutPrograms(): void { hostFontSource.releaseLayout
+@@ -1318,6 +1318,15 @@ export function releaseHostLayoutPrograms(): void { hostFontSource.releaseLayout
  export function hostFontLayoutEnabled(): boolean { return hostFontSource.layoutEnabled; }
  export function hasHostFontProvider(): boolean { return hostFontSource.active; }
  export function prepareHostFontCatalog(): Promise<void> { return hostFontSource.ready(); }
@@ -19,10 +19,10 @@ index f70c42ee..9f904585 100644
    return { active: hostFontSource.active, generation: hostFontSource.generation,
      count: hostFontSource.references().length, lastError: hostFontSource.lastError };
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 9c713c46..a16bf8dd 100644
+index 14914aec..9bf911b8 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -7,7 +7,7 @@ import { ordinaryTextFontFaceData, type OrdinaryTextFontSource } from './ordinar
+@@ -9,7 +9,7 @@ import { ordinaryTextFontFaceData, type OrdinaryTextFontSource } from './ordinar
  import { NativePuaFontSession, type NativePuaFontDocument } from './native-pua-font-session';
  import { CanvasFontResolutionScope } from './canvas-font-resolution-scope';
  import { MetafileFontSession, type MetafileFontDocument } from './metafile-font-session';
@@ -31,7 +31,7 @@ index 9c713c46..a16bf8dd 100644
  import { collectHostFontRequests } from './host-font-requests';
  import type { CanvasMetricDocument } from './canvas-metric-session';
  import { requireCharShapeRunsDocument, parseCharShapeRuns, validateCharShapeRuns } from './char-shape-runs';
-@@ -56,6 +56,10 @@ interface ReportedWasmDocument {
+@@ -59,6 +59,10 @@ interface ReportedWasmDocument {
    exportHwpxWithPasswordAndReport(password: string): WasmDocumentExport;
  }
  
@@ -42,7 +42,7 @@ index 9c713c46..a16bf8dd 100644
  interface FontDecisionTraceWasmDocument {
    getFontDecisionTrace(page: number, optionsJson: string): string;
  }
-@@ -292,6 +296,22 @@ export class WasmBridge {
+@@ -295,6 +299,22 @@ export class WasmBridge {
        .every(key => typeof doc[key as keyof CanvasMetricDocument] === 'function') ? doc as CanvasMetricDocument : null;
    }
  
@@ -63,9 +63,9 @@ index 9c713c46..a16bf8dd 100644
 +  }
 +
    invalidateCanvasMetricFonts(): void {
-     for (const family of this.hostLayoutFamilies) {
-       this.doc?.clearTextFontFamily?.(family);
-@@ -531,6 +551,7 @@ export class WasmBridge {
+     if (this.doc) {
+       for (const family of this.hostLayoutFamilies) this.hostCanvasFonts.clearFamily(this.doc, family);
+@@ -536,6 +556,7 @@ export class WasmBridge {
      try {
        nextDoc = createDocument();
        if (!prepared) nextDoc.convertToEditable();
@@ -73,7 +73,7 @@ index 9c713c46..a16bf8dd 100644
        validate?.(nextDoc);
        if (!prepared) this.ensureParagraphStableIdsFor(nextDoc);
        nextDoc.setFileName(nextFileName);
-@@ -685,7 +706,9 @@ export class WasmBridge {
+@@ -691,7 +712,9 @@ export class WasmBridge {
        // 아직 WASM 객체가 없으면 더미로 생성 (createEmpty → 즉시 교체)
        this.doc = HwpDocument.createEmpty();
      }
@@ -85,10 +85,10 @@ index 9c713c46..a16bf8dd 100644
      this._fileName = '새 문서.hwp';
      this._currentFileHandle = null;
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index 743aae62..2f49f804 100644
+index 21ca8cfb..78322921 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
-@@ -1321,7 +1321,10 @@ function setupEventListeners(): void {
+@@ -1333,7 +1333,10 @@ function setupEventListeners(): void {
      const prepare = hostFontLayoutEnabled() || wasm.hasHostFontLayoutEnvironment
        ? wasm.prepareDeclaredFontEnvironment(canvasView.getRenderBackend())
        : Promise.resolve(false);
@@ -100,7 +100,7 @@ index 743aae62..2f49f804 100644
        if (!canvasView || wasm.documentGeneration !== documentGeneration
          || getHostFontState().generation !== hostGeneration) return;
        if (changed) {
-@@ -1546,6 +1549,8 @@ async function initializeDocument(
+@@ -1561,6 +1564,8 @@ async function initializeDocument(
      // 실제 프로그램을 먼저 확정한 뒤 같은 문서 정보로 공급과 view를 준비한다.
      await wasm.prepareDeclaredFontEnvironment(canvasView?.getRenderBackend());
      signal.throwIfAborted();
@@ -110,7 +110,7 @@ index 743aae62..2f49f804 100644
      setDocumentFontSubstitutions(docInfo.fontSubstitutions);
      currentDocumentFonts = [...new Set([
 diff --git a/rhwp-studio/tests/host-font-provider.test.ts b/rhwp-studio/tests/host-font-provider.test.ts
-index 8877c2e2..d6cd7879 100644
+index c26c0a82..a9b96b8b 100644
 --- a/rhwp-studio/tests/host-font-provider.test.ts
 +++ b/rhwp-studio/tests/host-font-provider.test.ts
 @@ -2,7 +2,7 @@ import test from 'node:test';
@@ -122,9 +122,9 @@ index 8877c2e2..d6cd7879 100644
  import { fontFamilyChainForDisplay } from '../src/core/font-substitution.ts';
  import { collectHostFontRequests, collectDocumentCanvasKitFontUsage, resolveDocumentCanvasKitFontUsage, resolveDocumentCanvasKitFontFamilies } from '../src/core/host-font-requests.ts';
  import type { LayerEquationLayoutBox, PageLayerTree } from '../src/core/types.ts';
-@@ -422,3 +422,35 @@ test('declared host programs keep file identity and reject results from a replac
-     else Reflect.deleteProperty(globalThis, 'FontFace');
-   }
+@@ -454,3 +454,35 @@ test('같은 family/style 분할 프로그램은 단일 선택을 강제하지 
+     assert.equal(reads, 0, '준비 목록 수집은 실제 글꼴 바이트를 읽지 않는다');
+   } finally { await setHostFontProvider(null); }
  });
 +
 +test('host HCI/BT identity environment follows catalog replacement and removal without reading bytes', async () => {

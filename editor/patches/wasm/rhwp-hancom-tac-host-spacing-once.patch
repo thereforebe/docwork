@@ -1,8 +1,8 @@
 diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
-index abbb3316..18021e6b 100755
+index 800feae8..bb4b0730 100755
 --- a/src/renderer/typeset.rs
 +++ b/src/renderer/typeset.rs
-@@ -4741,7 +4741,14 @@ impl TypesetEngine {
+@@ -4807,7 +4807,14 @@ impl TypesetEngine {
              && ft.total_height > table_height + 0.5;
          let owns_tac_band =
              ladder_omits_band || hwpx_rowbreak_tac_missing_owned_line || unstored_cell_band;
@@ -17,7 +17,7 @@ index abbb3316..18021e6b 100755
              if std::env::var("RHWP_5699_DBG").is_ok() {
                  eprintln!(
                      "DBG5699_TS pi={} ci={} th_charge={:.1} decl={:.1} meas={:.1} gap={:?} unowned_hwpx={}",
-@@ -4811,6 +4818,9 @@ impl TypesetEngine {
+@@ -4897,6 +4904,9 @@ impl TypesetEngine {
          let table_height = stored_host_frame.as_ref().map_or(table_height, |frame| {
              hwpunit_to_px(frame.object_advance_hu, self.dpi)
          });
@@ -25,9 +25,9 @@ index abbb3316..18021e6b 100755
 +            table_included_spacing = (0.0, 0.0); // [docwork W78] 값을 대체한다
 +        }
          // 앞선 TAC 소유 줄은 이미 각자의 표 경로에서 소비됐다.
-         let before_text: f64 = if owned_row.is_some() {
+         let before_text: f64 = if owned_row.is_some() || numbered_stack.is_some() {
              0.0
-@@ -4902,6 +4912,9 @@ impl TypesetEngine {
+@@ -4988,6 +4998,9 @@ impl TypesetEngine {
              // Edited cell content can outgrow its saved object row even when
              // the table is too wide for an inline side-wrap placement. Fit the
              // same prefix and measured band that paint will actually consume.
@@ -37,7 +37,7 @@ index abbb3316..18021e6b 100755
              table_height.max(before_text + band_height)
          } else {
              table_height
-@@ -5160,7 +5173,7 @@ impl TypesetEngine {
+@@ -5270,7 +5283,7 @@ impl TypesetEngine {
              st.protect_current_ladder_floor();
              return;
          }
@@ -46,7 +46,7 @@ index abbb3316..18021e6b 100755
              st,
              para_idx,
              ctrl_idx,
-@@ -5169,6 +5182,7 @@ impl TypesetEngine {
+@@ -5279,6 +5292,7 @@ impl TypesetEngine {
              fmt,
              st.current_height,
              table_height,
@@ -54,7 +54,7 @@ index abbb3316..18021e6b 100755
              is_first_placed,
              is_last_placed,
              // 이 형상은 host LINE_SEG가 표의 물리 하단을 전혀 나타내지 않는다.
-@@ -5242,6 +5256,40 @@ impl TypesetEngine {
+@@ -5352,6 +5366,40 @@ impl TypesetEngine {
          is_last_placed: bool,
          strict_following_plain_text_fit: bool,
          styles: &ResolvedStyleSet,
@@ -95,20 +95,20 @@ index abbb3316..18021e6b 100755
      ) {
          // [#2279 footer-오염] PAGE-앵커 Top 절대배치 표 기록 — 같은 쪽 후속
          // footer 의 저장 vpos 동기화 차단용. 이 표들의 저장 누적은 절대 위치
-@@ -5946,7 +5994,11 @@ impl TypesetEngine {
-             // [#2279 sec0] host 문단에 표 줄 외 추가 줄박스(트레일러 빈 줄)가
-             // 이미 있으면 그 줄의 fmt 가 spacing 을 계상하므로 제외(36392557
-             // sec0 표지: 표 892.5 + 트레일러 25.6 = 918.1 로 한글 1쪽).
--            Some(fmt.spacing_before + fmt.spacing_after)
-+            Some({
+@@ -6133,7 +6181,11 @@ impl TypesetEngine {
+             } else if tail_owns_spacing_after {
+                 fmt.spacing_before
+             } else {
+-                fmt.spacing_before + fmt.spacing_after
++                // [docwork W78] 표 높이가 이미 담은 host 간격은 한 번만 센다.
++                // 위 두 갈래는 원본 저장 첫 줄에서만 서므로 합성 줄 조건과 겹치지 않는다.
 +                let (included_sb, included_sa) = table_included_spacing;
 +                (fmt.spacing_before - included_sb).max(0.0)
 +                    + (fmt.spacing_after - included_sa).max(0.0)
-+            })
-         } else {
-             None
-         } {
-@@ -9319,6 +9371,226 @@ mod tests {
+             };
+             // [#2279 sb+α 종결] 기계생성 문서의 TAC-모순(treat_as_char=true +
+             // wrap=자리차지) host 표: 한글 fresh 는 host CS 크기의 "빈 줄박스"가
+@@ -9608,6 +9660,227 @@ mod tests {
          );
      }
  
@@ -262,6 +262,7 @@ index abbb3316..18021e6b 100755
 +            &measured.tables,
 +            &styles,
 +            Some(&composed[host]),
++            None,
 +            None,
 +            !shape.lead,
 +        );

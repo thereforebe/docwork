@@ -1,12 +1,8 @@
 diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
-index c4304608..59c1f997 100644
+index db01f905..5668570d 100644
 --- a/rhwp-studio/src/command/commands/file.ts
 +++ b/rhwp-studio/src/command/commands/file.ts
-@@ -938,11 +938,11 @@ export const fileCommands: CommandDef[] = [
-   },
-   {
-     // [docwork] 문서 닫기 — 미저장 확인 뒤 빈 새 문서로 바꾼다(한컴처럼 편집 창은 남는다). 취소하면 그대로 둔다.
-     id: 'file:close',
+@@ -979,7 +979,7 @@ export const fileCommands: CommandDef[] = [
      label: t('command.file.close.label'),
      canExecute: (ctx) => ctx.hasDocument,
      execute(services) {
@@ -16,10 +12,10 @@ index c4304608..59c1f997 100644
    },
    {
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index 7932bb27..7a912c32 100644
+index 2ba7d857..73282125 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
-@@ -96,7 +96,7 @@ import { cellSelectionPhaseLabel, type CellSelectionPhase } from '@/engine/cell-
+@@ -98,7 +98,7 @@ import { cellSelectionPhaseLabel, type CellSelectionPhase } from '@/engine/cell-
  import { TableObjectRenderer } from '@/engine/table-object-renderer';
  import { TableResizeRenderer } from '@/engine/table-resize-renderer';
  import { Ruler } from '@/view/ruler';
@@ -28,7 +24,7 @@ index 7932bb27..7a912c32 100644
  import {
    headerFooterApplyToLabel,
    parseHeaderFooterModeChanged,
-@@ -180,6 +180,16 @@ initStyleToolbarOverflow(document.getElementById('style-bar'));
+@@ -187,6 +187,16 @@ initStyleToolbarOverflow(document.getElementById('style-bar'));
   * 문서·수정 세대와 맞을 때만 미저장 표시·복구본을 지운다. 다른 문서를 연 뒤 도착한 통지는 아무것도 바꾸지 않고(`matched: false`),
   * 저장 뒤 변경이 있으면 이름만 반영하고 미저장 표시와 복구본은 남긴다(`clean: false`).
   */
@@ -45,7 +41,7 @@ index 7932bb27..7a912c32 100644
  async function completeHostSave(
    fileName?: string,
    saved?: { size?: number; sha256?: string },
-@@ -214,6 +224,8 @@ async function completeHostSave(
+@@ -222,6 +232,8 @@ async function completeHostSave(
    fonts: { setProvider: setHostFontProvider, getState: getHostFontState },
    // [docwork] 핸들 없는 최근 문서를 네이티브 앱이 기억한 파일 위치로 다시 연다(iPad 보안 범위 북마크).
    recent: { setReopener: setHostRecentReopener },
@@ -54,7 +50,7 @@ index 7932bb27..7a912c32 100644
  };
  
  // E2E 테스트용 전역 노출 (개발 모드 전용)
-@@ -2208,9 +2220,10 @@ async function canReplaceCurrentDocument(skipUnsavedGuard?: boolean): Promise<bo
+@@ -2231,9 +2243,10 @@ async function canReplaceCurrentDocument(skipUnsavedGuard?: boolean): Promise<bo
  // 커맨드에서 새 문서 생성 호출
  eventBus.on('create-new-document', (payload) => {
    void (async () => {

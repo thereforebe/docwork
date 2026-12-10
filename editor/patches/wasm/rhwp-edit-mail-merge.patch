@@ -1,6 +1,6 @@
 diff --git a/src/document_core/commands/mail_merge.rs b/src/document_core/commands/mail_merge.rs
 new file mode 100644
-index 00000000..efb4086a
+index 00000000..8dc16086
 --- /dev/null
 +++ b/src/document_core/commands/mail_merge.rs
 @@ -0,0 +1,100 @@
@@ -105,10 +105,10 @@ index 00000000..efb4086a
 +    }
 +}
 diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
-index 34270ae6..960f9bac 100644
+index 196a2120..bae5bd05 100644
 --- a/src/document_core/commands/mod.rs
 +++ b/src/document_core/commands/mod.rs
-@@ -22,6 +22,7 @@ mod doc_summary;
+@@ -25,6 +25,7 @@ mod doc_summary;
  mod drop_cap;
  mod font_replace;
  mod footnote_ops;
@@ -117,10 +117,10 @@ index 34270ae6..960f9bac 100644
  mod formatting;
  mod formatting_runs;
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index af14b044..1745357e 100644
+index 72c7f88c..ad95c2fd 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -6814,6 +6814,17 @@ impl HwpDocument {
+@@ -7597,6 +7597,17 @@ impl HwpDocument {
              .map_err(|e| e.into())
      }
  

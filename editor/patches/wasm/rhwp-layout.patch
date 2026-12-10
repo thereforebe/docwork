@@ -1,5 +1,5 @@
 diff --git a/src/renderer/layout_frame.rs b/src/renderer/layout_frame.rs
-index ee000d4c..d121b922 100644
+index 8f1e00b6..d66b856d 100644
 --- a/src/renderer/layout_frame.rs
 +++ b/src/renderer/layout_frame.rs
 @@ -30,6 +30,16 @@ const MINIMUM_USABLE_INTERVAL_HWP: i32 = 1_440;
@@ -43,7 +43,7 @@ index ee000d4c..d121b922 100644
          Self::content(margin_left_hwp..width_hwp.saturating_sub(margin_right_hwp))
              .with_derivable_origin(matches!(head_type, HeadType::None | HeadType::Outline))
      }
-@@ -1160,6 +1170,15 @@ impl LayoutFrame {
+@@ -1168,6 +1178,15 @@ impl LayoutFrame {
  mod tests {
      use super::*;
  

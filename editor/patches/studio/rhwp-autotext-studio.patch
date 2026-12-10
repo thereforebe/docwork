@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
-index 72c5142e..42cb3e97 100644
+index 5c6a710e..07fd3c67 100644
 --- a/rhwp-studio/index.html
 +++ b/rhwp-studio/index.html
-@@ -159,6 +159,8 @@
+@@ -170,6 +170,8 @@
            <div class="md-item" data-cmd="insert:endnote-shape"><span class="md-icon icon-endnote"></span><span class="md-label" data-i18n="command.insert.endnoteShape.label">미주 모양</span></div>
            <div class="md-sep"></div>
            <div class="md-item" data-cmd="insert:symbols"><span class="md-icon icon-symbols"></span><span class="md-label" data-i18n="command.insert.symbols.label">문자표</span><span class="md-shortcut">Alt+F10</span></div>
@@ -12,10 +12,10 @@ index 72c5142e..42cb3e97 100644
            <div class="md-item" data-cmd="insert:hyperlink"><span class="md-icon icon-hyperlink"></span><span class="md-label" data-i18n="command.insert.hyperlink.label">하이퍼링크</span><span class="md-shortcut">Ctrl+K+H</span></div>
            <div class="md-item" data-cmd="insert:bookmark"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.bookmark.label">책갈피</span><span class="md-shortcut">Ctrl+K,B</span></div>
 diff --git a/rhwp-studio/src/command/commands/insert.ts b/rhwp-studio/src/command/commands/insert.ts
-index 421cb67d..d1041f7d 100644
+index e91879d7..504b426e 100644
 --- a/rhwp-studio/src/command/commands/insert.ts
 +++ b/rhwp-studio/src/command/commands/insert.ts
-@@ -6,6 +6,7 @@ import { chartTargetFromSelection, matchChartRef } from '@/core/chart-data-targe
+@@ -7,6 +7,7 @@ import { chartTargetFromSelection, matchChartRef } from '@/core/chart-data-targe
  import { EquationEditorDialog } from '@/ui/equation-editor-dialog';
  import { EquationPropertiesDialog } from '@/ui/equation-props-dialog';
  import { SymbolsDialog } from '@/ui/symbols-dialog';
@@ -23,7 +23,7 @@ index 421cb67d..d1041f7d 100644
  import { BookmarkDialog } from '@/ui/bookmark-dialog';
  import { EndnoteShapeDialog } from '@/ui/endnote-shape-dialog';
  import { FieldInsertDialog } from '@/ui/field-insert-dialog';
-@@ -342,6 +343,27 @@ export const insertCommands: CommandDef[] = [
+@@ -344,6 +345,27 @@ export const insertCommands: CommandDef[] = [
        symbolsDialog.show();
      },
    },
@@ -52,7 +52,7 @@ index 421cb67d..d1041f7d 100644
    editHyperlinkCommand,
    removeHyperlinkCommand,
 diff --git a/rhwp-studio/src/command/shortcut-map.ts b/rhwp-studio/src/command/shortcut-map.ts
-index 9b336e8c..99b7373e 100644
+index 9b336e8c..2136c0a1 100644
 --- a/rhwp-studio/src/command/shortcut-map.ts
 +++ b/rhwp-studio/src/command/shortcut-map.ts
 @@ -82,6 +82,9 @@ export const defaultShortcuts: [ShortcutDef, string][] = [
@@ -67,7 +67,7 @@ index 9b336e8c..99b7373e 100644
    [{ key: 'enter', ctrl: true }, 'page:break'],
 diff --git a/rhwp-studio/src/core/autotext.ts b/rhwp-studio/src/core/autotext.ts
 new file mode 100644
-index 00000000..1e715e27
+index 00000000..8a6f8b95
 --- /dev/null
 +++ b/rhwp-studio/src/core/autotext.ts
 @@ -0,0 +1,118 @@
@@ -190,10 +190,10 @@ index 00000000..1e715e27
 +  return Uint8Array.from(atob(base64), c => c.charCodeAt(0));
 +}
 diff --git a/rhwp-studio/src/core/mutation-method-registry.ts b/rhwp-studio/src/core/mutation-method-registry.ts
-index 5b2bb303..9ef037ca 100755
+index f072f074..48aab867 100755
 --- a/rhwp-studio/src/core/mutation-method-registry.ts
 +++ b/rhwp-studio/src/core/mutation-method-registry.ts
-@@ -57,7 +57,7 @@ export const MUTATING_METHODS: readonly string[] = [
+@@ -62,7 +62,7 @@ export const MUTATING_METHODS: readonly string[] = [
    'mergeParagraphInFootnote', 'applyParaFormatInFootnote',
    // 붙여넣기
    'pasteInternal', 'pasteInternalInCell', 'pasteInternalInCellByPath', 'pasteControl',
@@ -203,10 +203,10 @@ index 5b2bb303..9ef037ca 100755
    'applyCharFormat', 'setCharShapeId', 'applyCharFormatInCell', 'applyCharFormatInCellByPath',
    'setCharShapeIdInCell', 'setCharShapeIdInCellByPath',
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index a16bf8dd..96e424d9 100644
+index 9bf911b8..61dd64f6 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -3218,6 +3218,18 @@ export class WasmBridge {
+@@ -3520,6 +3520,18 @@ export class WasmBridge {
      return fn.call(this.doc, sec, para, charOffset, json);
    }
  
@@ -226,10 +226,10 @@ index a16bf8dd..96e424d9 100644
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
      return this.doc.pasteHtml(sec, para, charOffset, html);
 diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
-index a2d28ce8..2de847a0 100755
+index 63a02901..a5881d8c 100755
 --- a/rhwp-studio/src/engine/input-handler-keyboard.ts
 +++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
-@@ -713,6 +713,10 @@ function hitTestAfterPageScroll(
+@@ -768,6 +768,10 @@ function hitTestAfterPageScroll(
   */
  export function onKeyDown(this: any, e: KeyboardEvent): void {
    if (!this.active) return;
@@ -240,7 +240,7 @@ index a2d28ce8..2de847a0 100755
    if (['Delete', 'Backspace', 'Enter', 'Tab'].includes(e.key)
      && !(e.key === 'Tab' && this.isFormMode?.())
      && this.cursor.hasSelection()
-@@ -881,6 +885,25 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -936,6 +940,25 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
      // (조합 중에 되돌리기를 실행하면 확정 전 글자를 건드려 글자가 깨짐). 탐색 키의 중복 keydown은
      // 원본 ImeNavigationGuard가 거른다. iPad는 별도 입력 경로라 제외한다.
      const macDesktop = !this._isIOS && detectPlatformKind() === 'mac';
@@ -266,7 +266,7 @@ index a2d28ce8..2de847a0 100755
      // 조합 중에도 e.code로 판별 가능한 기본 Ctrl/Meta 단축키는 일반 경로와 같은 dispatcher로 보낸다.
      // Ctrl+M chord는 위에서 먼저 소비하고, 매칭되지 않는 키는 기존 조합 처리로 계속 진행한다.
      if ((e.ctrlKey || e.metaKey) && this.dispatcher) {
-@@ -1165,7 +1188,8 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -1220,7 +1243,8 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
    }
  
    // ─── F3 선택 영역 확장 (#220) ──────────────────────────
@@ -277,10 +277,10 @@ index a2d28ce8..2de847a0 100755
      if (!this.cursor.isInBlockSelectionMode()) {
        this.cursor.enterBlockSelectionMode();
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index d818ca48..c3d8f6d9 100644
+index 1034d8ab..fe8e461c 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
-@@ -5067,6 +5067,11 @@ export class InputHandler {
+@@ -5172,6 +5172,11 @@ export class InputHandler {
    /** 선택 영역이 있는가? */
    hasSelection(): boolean { return this.getNonEmptySelection() !== null; }
  
@@ -294,7 +294,7 @@ index d818ca48..c3d8f6d9 100644
  
 diff --git a/rhwp-studio/src/ui/autotext-dialog.ts b/rhwp-studio/src/ui/autotext-dialog.ts
 new file mode 100644
-index 00000000..61e7beac
+index 00000000..a92c3e35
 --- /dev/null
 +++ b/rhwp-studio/src/ui/autotext-dialog.ts
 @@ -0,0 +1,297 @@
@@ -597,7 +597,7 @@ index 00000000..61e7beac
 +}
 diff --git a/rhwp-studio/tests/autotext.test.ts b/rhwp-studio/tests/autotext.test.ts
 new file mode 100644
-index 00000000..059f3def
+index 00000000..9ab6ff9d
 --- /dev/null
 +++ b/rhwp-studio/tests/autotext.test.ts
 @@ -0,0 +1,74 @@

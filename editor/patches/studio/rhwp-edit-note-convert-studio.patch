@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
-index 5db37d34..a02369b8 100644
+index 3250ef9b..db6ec953 100644
 --- a/rhwp-studio/index.html
 +++ b/rhwp-studio/index.html
-@@ -167,6 +167,7 @@
+@@ -178,6 +178,7 @@
            <div class="md-item" data-cmd="insert:footnote"><span class="md-icon icon-footnote"></span><span class="md-label" data-i18n="command.insert.footnote.label">각주</span></div>
            <div class="md-item" data-cmd="insert:endnote"><span class="md-icon icon-endnote"></span><span class="md-label" data-i18n="command.insert.endnote.label">미주</span></div>
            <div class="md-item" data-cmd="insert:endnote-shape"><span class="md-icon icon-endnote"></span><span class="md-label" data-i18n="command.insert.endnoteShape.label">미주 모양</span></div>
@@ -11,10 +11,10 @@ index 5db37d34..a02369b8 100644
            <div class="md-item" data-cmd="insert:symbols"><span class="md-icon icon-symbols"></span><span class="md-label" data-i18n="command.insert.symbols.label">문자표</span><span class="md-shortcut">Alt+F10</span></div>
            <div class="md-item disabled" data-cmd="insert:romanize"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.romanize.label">로마자로 바꾸기</span></div>
 diff --git a/rhwp-studio/src/command/commands/insert.ts b/rhwp-studio/src/command/commands/insert.ts
-index e29bc923..f8c09834 100644
+index ef921bad..d17d4d12 100644
 --- a/rhwp-studio/src/command/commands/insert.ts
 +++ b/rhwp-studio/src/command/commands/insert.ts
-@@ -9,6 +9,7 @@ import { SymbolsDialog } from '@/ui/symbols-dialog';
+@@ -10,6 +10,7 @@ import { SymbolsDialog } from '@/ui/symbols-dialog';
  import { AutotextListDialog, runAutotext } from '@/ui/autotext-dialog';
  import { BookmarkDialog } from '@/ui/bookmark-dialog';
  import { EndnoteShapeDialog } from '@/ui/endnote-shape-dialog';
@@ -22,7 +22,7 @@ index e29bc923..f8c09834 100644
  import { FieldInsertDialog } from '@/ui/field-insert-dialog';
  import {
    MAX_FIELD_GUIDE_LEN,
-@@ -394,6 +395,22 @@ export const insertCommands: CommandDef[] = [
+@@ -392,6 +393,22 @@ export const insertCommands: CommandDef[] = [
        (ih as any).textarea?.focus();
      },
    },
@@ -46,10 +46,10 @@ index e29bc923..f8c09834 100644
      id: 'insert:endnote-shape',
      opensDialog: true,
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 2372eafc..3f4eb161 100644
+index e600578f..0a3544e3 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -3046,6 +3046,12 @@ export class WasmBridge {
+@@ -3325,6 +3325,12 @@ export class WasmBridge {
    }
  
    /** [docwork] 차례 만들기(asField: 필드로 넣기, 아니면 문자열로 넣기, 글자 위치). 모을 항목이 없으면 throw. end = 넣은 차례 뒤 커서. */
@@ -63,7 +63,7 @@ index 2372eafc..3f4eb161 100644
    eraseControls(range: number[], kinds: string[]): { counts: Record<string, number>; deleted: number } {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
 diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
-index e21956b8..301bb044 100644
+index c394034f..e89bb169 100644
 --- a/rhwp-studio/src/i18n/locales/en.ts
 +++ b/rhwp-studio/src/i18n/locales/en.ts
 @@ -181,6 +181,7 @@ const catalog = {
@@ -75,7 +75,7 @@ index e21956b8..301bb044 100644
    "command.insert.endnoteShape.toolbarLabel": "Footnote/Endnote\nStyles",
    "command.insert.endnoteShape.tooltip": "Footnote/Endnote Styles",
 diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
-index 698c4578..753099ec 100644
+index bbce3b78..e06cd5d3 100644
 --- a/rhwp-studio/src/i18n/locales/ko.ts
 +++ b/rhwp-studio/src/i18n/locales/ko.ts
 @@ -181,6 +181,7 @@ const catalog = {
@@ -88,7 +88,7 @@ index 698c4578..753099ec 100644
    "command.insert.endnoteShape.tooltip": "각주/미주 모양",
 diff --git a/rhwp-studio/src/ui/note-convert-dialog.ts b/rhwp-studio/src/ui/note-convert-dialog.ts
 new file mode 100644
-index 00000000..a5e9ff64
+index 00000000..f9f47aba
 --- /dev/null
 +++ b/rhwp-studio/src/ui/note-convert-dialog.ts
 @@ -0,0 +1,34 @@

@@ -1,18 +1,5 @@
-diff --git a/src/document_core/commands/clipboard.rs b/src/document_core/commands/clipboard.rs
-index dc04afc1..9c5da8ac 100644
---- a/src/document_core/commands/clipboard.rs
-+++ b/src/document_core/commands/clipboard.rs
-@@ -1140,7 +1140,7 @@ impl DocumentCore {
-         )))
-     }
- 
--    fn paste_paragraphs_into_cell_paragraphs(
-+    pub(crate) fn paste_paragraphs_into_cell_paragraphs(
-         cell_paras: &mut Vec<Paragraph>,
-         cell_para_idx: usize,
-         char_offset: usize,
 diff --git a/src/document_core/commands/foreign_paste.rs b/src/document_core/commands/foreign_paste.rs
-index 071d3938..476d8be7 100755
+index 36f257fc..c3916d00 100755
 --- a/src/document_core/commands/foreign_paste.rs
 +++ b/src/document_core/commands/foreign_paste.rs
 @@ -53,79 +53,11 @@ impl crate::document_core::DocumentCore {
@@ -96,7 +83,7 @@ index 071d3938..476d8be7 100755
          // ③ 삽입 — 이하 절차는 `paste_internal_native` 와 같다.
          self.document.sections[section_idx].raw_stream = None;
  
-@@ -274,6 +206,106 @@ impl crate::document_core::DocumentCore {
+@@ -270,6 +202,111 @@ impl crate::document_core::DocumentCore {
              last_para_idx, merge_point
          )))
      }
@@ -182,7 +169,12 @@ index 071d3938..476d8be7 100755
 +        }
 +        let (last_para_idx, merge_point) = {
 +            let cell_paras = self.get_cell_paragraphs_mut_by_path(section_idx, parent_para_idx, path)?;
-+            Self::paste_paragraphs_into_cell_paragraphs(cell_paras, cell_para_idx, char_offset, &foreign_paras)?
++            Self::paste_paragraphs_into_cell_paragraphs(
++                cell_paras,
++                cell_para_idx,
++                super::clipboard::CellCaret::Text(char_offset),
++                &foreign_paras,
++            )?
 +        };
 +        for i in cell_para_idx..=last_para_idx {
 +            self.reflow_cell_paragraph_by_path(section_idx, parent_para_idx, path, i);
@@ -204,10 +196,10 @@ index 071d3938..476d8be7 100755
  
  // ───────────────────────────── 서식표 대응 ─────────────────────────────
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index afcc9b37..28e99098 100644
+index 9e3a4293..ade62c56 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -10558,6 +10558,31 @@ impl HwpDocument {
+@@ -11544,6 +11544,31 @@ impl HwpDocument {
          Ok(result)
      }
  
@@ -240,10 +232,10 @@ index afcc9b37..28e99098 100644
      #[wasm_bindgen(js_name = exportSelectionHwpx)]
      pub fn export_selection_hwpx(
 diff --git a/tests/cases/docwork_autotext_logical.rs b/tests/cases/docwork_autotext_logical.rs
-index c0614e15..a9974ca5 100644
+index 21d82334..8741976f 100644
 --- a/tests/cases/docwork_autotext_logical.rs
 +++ b/tests/cases/docwork_autotext_logical.rs
-@@ -336,3 +336,87 @@ fn registering_across_paragraphs_with_a_table_keeps_text_and_table() {
+@@ -322,3 +322,87 @@ fn registering_across_paragraphs_with_a_table_keeps_text_and_table() {
      assert!(paragraph_texts(&picked).concat().contains("EF"));
      assert!(paragraph_texts(&picked).concat().starts_with('B'));
  }

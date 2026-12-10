@@ -1,53 +1,85 @@
 diff --git a/src/document_core/commands/clipboard.rs b/src/document_core/commands/clipboard.rs
-index d2e38ae1..7f8af2e1 100644
+index 7208dced..c7503269 100644
 --- a/src/document_core/commands/clipboard.rs
 +++ b/src/document_core/commands/clipboard.rs
-@@ -1153,12 +1153,19 @@ impl DocumentCore {
+@@ -1264,16 +1264,29 @@ impl DocumentCore {
              )));
          }
  
-+        let logical_offset = char_offset;
-+        let (char_offset, after_control) = crate::document_core::helpers::logical_to_text_offset(
-+            &cell_paras[cell_para_idx],
-+            logical_offset,
-+        );
++        // docwork: 글자 자리 API(CellCaret::Text)로 들어온 셀 캐럿도 Studio 논리 캐럿으로 읽고 논리 자리를 돌려준다.
++        let docwork_logical = match caret {
++            CellCaret::Text(logical_offset) => {
++                let (char_offset, after_control) = crate::document_core::helpers::logical_to_text_offset(
++                    &cell_paras[cell_para_idx],
++                    logical_offset,
++                );
++                Some((logical_offset, char_offset, after_control))
++            }
++            CellCaret::Logical(_) => None,
++        };
 +
          let clip_count = clip_paras.len();
          if clip_count == 1 && clip_paras[0].controls.is_empty() {
              let clip_text = clip_paras[0].text.clone();
              let new_chars = clip_text.chars().count();
- 
--            cell_paras[cell_para_idx].insert_text_from_paragraph(char_offset, &clip_paras[0]);
-+            let inserted_at = cell_paras[cell_para_idx].insert_text_at_caret(char_offset, &clip_text, after_control);
-+            cell_paras[cell_para_idx].inherit_inserted_text_controls(&clip_paras[0], inserted_at);
+-            let char_offset = match caret {
+-                CellCaret::Text(offset) => {
+-                    cell_paras[cell_para_idx].insert_text_from_paragraph(offset, &clip_paras[0]);
+-                    offset
++            let (char_offset, returned_base) = match (caret, docwork_logical) {
++                (CellCaret::Text(_), Some((logical_offset, char_offset, after_control))) => {
++                    let inserted_at = cell_paras[cell_para_idx].insert_text_at_caret(char_offset, &clip_text, after_control);
++                    cell_paras[cell_para_idx].inherit_inserted_text_controls(&clip_paras[0], inserted_at);
++                    (char_offset, logical_offset)
+                 }
+-                CellCaret::Logical(logical) => {
++                (CellCaret::Logical(logical), _) => {
+                     // 개체 바로 뒤 논리 자리면 그 개체 뒤에 넣는다.
+                     let (offset, _) = caret_text_offset(&cell_paras[cell_para_idx], logical)?;
+                     super::text_editing::insert_body_text_with_field_affinity(
+@@ -1285,8 +1298,9 @@ impl DocumentCore {
+                         Some(logical),
+                         &clip_paras[0],
+                     );
+-                    offset
++                    (offset, offset)
+                 }
++                (CellCaret::Text(_), None) => unreachable!("Text caret always has docwork_logical"),
+             };
  
              let clip_char_shapes = clip_paras[0].char_shapes.clone();
-             let clip_char_offsets = clip_paras[0].char_offsets.clone();
-@@ -1170,11 +1177,11 @@ impl DocumentCore {
+@@ -1299,10 +1313,15 @@ impl DocumentCore {
                  new_chars,
              );
  
 -            return Ok((cell_para_idx, char_offset + new_chars));
-+            return Ok((cell_para_idx, logical_offset + new_chars));
++            return Ok((cell_para_idx, returned_base + new_chars));
          }
  
-         let split_offset =
--            text_to_split_logical_offset(&cell_paras[cell_para_idx], char_offset, false);
-+            text_to_split_logical_offset(&cell_paras[cell_para_idx], char_offset, after_control);
+-        let split_offset = caret.split_offset(&cell_paras[cell_para_idx])?;
++        let split_offset = match docwork_logical {
++            Some((_, char_offset, after_control)) => {
++                text_to_split_logical_offset(&cell_paras[cell_para_idx], char_offset, after_control)
++            }
++            None => caret.split_offset(&cell_paras[cell_para_idx])?,
++        };
          let right_half = cell_paras[cell_para_idx].split_at(split_offset);
          cell_paras[cell_para_idx].merge_from(&clip_paras[0]);
  
-@@ -1186,6 +1193,8 @@ impl DocumentCore {
+@@ -1314,6 +1333,11 @@ impl DocumentCore {
  
          let last_para_idx = insert_idx - 1;
          let merge_point = cell_paras[last_para_idx].merge_from(&right_half);
-+        let merge_point =
-+            crate::document_core::helpers::text_to_logical_offset(&cell_paras[last_para_idx], merge_point);
++        let merge_point = if docwork_logical.is_some() {
++            crate::document_core::helpers::text_to_logical_offset(&cell_paras[last_para_idx], merge_point)
++        } else {
++            merge_point
++        };
          Ok((last_para_idx, merge_point))
      }
  
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index 2cf53f1d..d8f93609 100644
+index 6af2e718..9ea24fb5 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
 @@ -113,6 +113,136 @@ impl DocumentCore {
@@ -187,7 +219,7 @@ index 2cf53f1d..d8f93609 100644
      /// 본문 각주 컨트롤을 삭제한다.
      ///
      /// 각주 내부 내용과 본문 마커를 함께 제거하고, 남은 각주 번호를 문서 순서대로 재계산한다.
-@@ -738,6 +868,98 @@ mod tests {
+@@ -831,6 +961,98 @@ mod tests {
      use crate::document_core::DocumentCore;
      use crate::model::control::Control;
  
@@ -287,63 +319,23 @@ index 2cf53f1d..d8f93609 100644
      /// Control::Endnote 분기가 없어 각주 삭제 후에도 번호가 갱신되지 않던 결함의 회귀 테스트.
      #[test]
 diff --git a/src/document_core/commands/html_import.rs b/src/document_core/commands/html_import.rs
-index 1c61b2b5..672ee84d 100644
+index 85c37fbf..a60c4c9f 100644
 --- a/src/document_core/commands/html_import.rs
 +++ b/src/document_core/commands/html_import.rs
-@@ -528,12 +528,19 @@ impl DocumentCore {
-             )));
-         }
- 
-+        let logical_offset = char_offset;
-+        let (char_offset, after_control) = crate::document_core::helpers::logical_to_text_offset(
-+            &cell_paras[cell_para_idx],
-+            logical_offset,
-+        );
-+
-         let clip_count = parsed_paras.len();
-         if clip_count == 1 && parsed_paras[0].controls.is_empty() {
-             let clip_text = parsed_paras[0].text.clone();
-             let new_chars = clip_text.chars().count();
- 
--            cell_paras[cell_para_idx].insert_text_from_paragraph(char_offset, &parsed_paras[0]);
-+            let inserted_at = cell_paras[cell_para_idx].insert_text_at_caret(char_offset, &clip_text, after_control);
-+            cell_paras[cell_para_idx].inherit_inserted_text_controls(&parsed_paras[0], inserted_at);
- 
-             let clip_char_shapes = parsed_paras[0].char_shapes.clone();
-             let clip_char_offsets = parsed_paras[0].char_offsets.clone();
-@@ -545,12 +552,11 @@ impl DocumentCore {
-                 new_chars,
-             );
- 
--            return Ok((cell_para_idx, char_offset + new_chars));
-+            return Ok((cell_para_idx, logical_offset + new_chars));
-         }
- 
--        // 셀 캐럿은 글자 위치다. split_at 이 한 칸으로 세는 컨트롤과 같은 기준으로 바꿔 넘긴다.
-         let split_offset =
--            text_to_split_logical_offset(&cell_paras[cell_para_idx], char_offset, false);
-+            text_to_split_logical_offset(&cell_paras[cell_para_idx], char_offset, after_control);
-         let right_half = cell_paras[cell_para_idx].split_at(split_offset);
-         cell_paras[cell_para_idx].merge_from(&parsed_paras[0]);
- 
-@@ -562,10 +568,11 @@ impl DocumentCore {
- 
-         let last_para_idx = insert_idx - 1;
-         let merge_point = cell_paras[last_para_idx].merge_from(&right_half);
-+        let merge_point =
-+            crate::document_core::helpers::text_to_logical_offset(&cell_paras[last_para_idx], merge_point);
-         Ok((last_para_idx, merge_point))
+@@ -515,7 +515,7 @@ impl DocumentCore {
+         Self::normalize_html_paragraphs_for_cell_paste(parsed_paras)
      }
  
 -    /// HTML 문자열을 파싱하여 셀 내부 캐럿 위치에 삽입한다. 셀 캐럿 `char_offset` 은 글자 위치다.
++    /// HTML 문자열을 파싱하여 셀 내부 캐럿 위치에 삽입한다.
      pub fn paste_html_in_cell_native(
          &mut self,
          section_idx: usize,
 diff --git a/src/document_core/commands/object_ops/table.rs b/src/document_core/commands/object_ops/table.rs
-index 5a91bf88..3880b256 100644
+index b1fb8bc7..5dfbb722 100644
 --- a/src/document_core/commands/object_ops/table.rs
 +++ b/src/document_core/commands/object_ops/table.rs
-@@ -1870,7 +1870,7 @@ impl DocumentCore {
+@@ -1899,7 +1899,7 @@ impl DocumentCore {
      /// `accepts` 가 지목한 컨트롤 종류를 검사하고, 그 컨트롤이 본문에서 차지하던 8바이트
      /// 자리를 걷어낸 뒤 문단을 다시 흘린다. `kind_label` 은 오류 문구의 조사까지 담는다
      /// ("그림이" / "표가").
@@ -353,10 +345,10 @@ index 5a91bf88..3880b256 100644
          section_idx: usize,
          parent_para_idx: usize,
 diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
-index a11a5300..02259445 100644
+index 636dc79d..4ea2ae44 100644
 --- a/src/document_core/commands/text_editing.rs
 +++ b/src/document_core/commands/text_editing.rs
-@@ -2217,6 +2217,7 @@ impl DocumentCore {
+@@ -2243,6 +2243,7 @@ impl DocumentCore {
      ) -> Result<String, HwpError> {
          let normalized = normalize_text_newlines(text);
          let text = normalized.as_ref();
@@ -364,7 +356,7 @@ index a11a5300..02259445 100644
          let new_chars_count = text.chars().count();
          let focused_target_is_table_cell = !paginate_immediately
              && is_focused_table_cell_target(
-@@ -2280,7 +2281,7 @@ impl DocumentCore {
+@@ -2306,7 +2307,7 @@ impl DocumentCore {
                  false,
              ),
              None => {
@@ -373,25 +365,22 @@ index a11a5300..02259445 100644
              }
          };
          debug_assert_eq!(deleted_count, delete_count);
-@@ -6498,6 +6499,7 @@ impl DocumentCore {
-             );
-         }
- 
-+        let after_inline_control = crate::document_core::helpers::take_cell_insert_after_inline_control();
-         let new_chars_count = text.chars().count();
+@@ -6857,7 +6858,12 @@ impl DocumentCore {
+         let (start, count, after_control) = if at_caret {
+             self.cell_caret_text_range(section_idx, parent_para_idx, path, offset, count)?
+         } else {
+-            (offset, count, false)
++            // 글자 자리 삽입은 Studio가 직전에 알린 '개체 뒤' 표시를 따른다(삭제는 표시를 쓰지 않음).
++            (
++                offset,
++                count,
++                count == 0 && crate::document_core::helpers::take_cell_insert_after_inline_control(),
++            )
+         };
          let active = active_field_control(
              self.active_field.as_ref(),
-@@ -6506,7 +6508,7 @@ impl DocumentCore {
-             Some(path),
-         );
-         let cell_para = self.get_cell_paragraph_mut_by_path(section_idx, parent_para_idx, path)?;
--        replace_paragraph_text(cell_para, char_offset, 0, text, active, false);
-+        replace_paragraph_text(cell_para, char_offset, 0, text, active, after_inline_control);
- 
-         let inner_cell_para_idx = path.last().map(|entry| entry.2).unwrap_or(0);
-         self.reflow_cell_paragraph_by_path(section_idx, parent_para_idx, path, inner_cell_para_idx);
 diff --git a/src/document_core/helpers.rs b/src/document_core/helpers.rs
-index 681ce130..5d347afe 100644
+index 84630b66..4fe0849e 100644
 --- a/src/document_core/helpers.rs
 +++ b/src/document_core/helpers.rs
 @@ -78,6 +78,18 @@ pub(crate) fn logical_to_text_offset(para: &Paragraph, logical_offset: usize) ->
@@ -414,10 +403,10 @@ index 681ce130..5d347afe 100644
  /// text_offset 위치 앞에 있는 컨트롤 수만큼 논리적 위치가 밀림.
  pub(crate) fn text_to_logical_offset(para: &Paragraph, text_offset: usize) -> usize {
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 8ec9367b..8c4ea642 100644
+index 1f39678f..eee231bc 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -5709,6 +5709,86 @@ impl HwpDocument {
+@@ -6466,6 +6466,86 @@ impl HwpDocument {
          .map_err(|e| e.into())
      }
  

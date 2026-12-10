@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
-index ec98a249..d45535b2 100644
+index 210e06ac..741cc4ee 100644
 --- a/rhwp-studio/src/command/commands/file.ts
 +++ b/rhwp-studio/src/command/commands/file.ts
-@@ -207,6 +207,12 @@ function getHmlSaveContext(services: CommandServices) {
+@@ -211,6 +211,12 @@ function getHmlSaveContext(services: CommandServices) {
    );
  }
  
@@ -15,7 +15,7 @@ index ec98a249..d45535b2 100644
  async function tryFileSystemSave(
    services: CommandServices,
    format: SaveFormat,
-@@ -216,6 +222,9 @@ async function tryFileSystemSave(
+@@ -220,6 +226,9 @@ async function tryFileSystemSave(
    currentHandle: FileSystemFileHandleLike | null,
  ): Promise<SaveDocumentResult | 'cancelled'> {
    try {
@@ -26,19 +26,19 @@ index ec98a249..d45535b2 100644
        blob,
        suggestedName,
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index 7a912c32..515d1c8f 100644
+index 73282125..6a44bea7 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
-@@ -38,7 +38,7 @@ import { CommandDispatcher } from '@/command/dispatcher';
+@@ -39,7 +39,7 @@ import { CommandDispatcher } from '@/command/dispatcher';
  import type { EditorContext, CommandServices, EditorEditMode } from '@/command/types';
  import { defaultShortcuts, matchShortcut } from '@/command/shortcut-map';
  import { handleDocumentSelectAllShortcut, isTextEditingTarget } from '@/command/document-shortcut-guard';
--import { confirmSaveBeforeReplacingDocument, fileCommands } from '@/command/commands/file';
-+import { confirmSaveBeforeReplacingDocument, fileCommands, setHostFileWriter } from '@/command/commands/file';
+-import { confirmSaveBeforeReplacingDocument, fileCommands, flushDeferredPaginationBeforeExplicitOutput } from '@/command/commands/file';
++import { confirmSaveBeforeReplacingDocument, fileCommands, flushDeferredPaginationBeforeExplicitOutput, setHostFileWriter } from '@/command/commands/file';
+ import { exportDocumentWithReportForFormat } from '@/command/save-document-format';
  import { editCommands } from '@/command/commands/edit';
  import { syncClipMenu, syncTextMarkMenu, syncToolboxMenu, viewCommands } from '@/command/commands/view';
- import { formatCommands } from '@/command/commands/format';
-@@ -226,6 +226,8 @@ async function completeHostSave(
+@@ -234,6 +234,8 @@ async function completeHostSave(
    recent: { setReopener: setHostRecentReopener },
    // [docwork] 문서 닫기를 앱이 마무리한다(macOS는 창 닫기, iPad는 빈 화면). 등록하지 않으면 빈 새 문서만 남는다.
    close: { setHandler: setHostCloseHandler },
@@ -49,7 +49,7 @@ index 7a912c32..515d1c8f 100644
  // E2E 테스트용 전역 노출 (개발 모드 전용)
 diff --git a/rhwp-studio/tests/host-file-save.test.ts b/rhwp-studio/tests/host-file-save.test.ts
 new file mode 100644
-index 00000000..d7672ba7
+index 00000000..fc154a95
 --- /dev/null
 +++ b/rhwp-studio/tests/host-file-save.test.ts
 @@ -0,0 +1,12 @@

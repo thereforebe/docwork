@@ -11,7 +11,7 @@ index 5d0cd849..33bea2b6 100644
  | NotoSansMath-Regular.woff2 | Noto Sans Math Regular | SIL OFL 1.1 (`NotoSansMath-OFL.txt`) | Google / Ubuntu fonts-noto-core | 선택 가능한 수식 대체 글꼴 |
  
 diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
-index 5060ed4b..b732ea54 100644
+index 48804f7d..ece2fb3c 100644
 --- a/rhwp-studio/index.html
 +++ b/rhwp-studio/index.html
 @@ -46,6 +46,15 @@
@@ -30,7 +30,7 @@ index 5060ed4b..b732ea54 100644
            <div class="md-sep"></div>
            <div class="md-item disabled" data-cmd="file:document-info"><span class="md-label" data-i18n="command.file.documentInfo.label">문서 정보</span><span class="md-shortcut">Ctrl+Q,I</span></div>
            <div class="md-item" data-cmd="file:about"><span class="md-icon icon-help"></span><span class="md-label" data-i18n="command.file.about.label">제품 정보</span></div>
-@@ -391,6 +400,7 @@
+@@ -402,6 +411,7 @@
                <div class="md-item" data-cmd="page:footer-create"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.footerCreate.label">꼬리말 편집...</span></div>
              </div>
            </div>
@@ -38,7 +38,7 @@ index 5060ed4b..b732ea54 100644
            <div class="md-item disabled" data-cmd="page:page-number"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.pageNumber.label">쪽 번호 매기기...</span><span class="md-shortcut">Ctrl+N,P</span></div>
            <div class="md-item disabled" data-cmd="page:new-page-num"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.newPageNum.label">새 번호로 시작</span></div>
            <div class="md-sub disabled">
-@@ -432,6 +442,9 @@
+@@ -443,6 +453,9 @@
        <div class="menu-item" data-menu="security">
          <span class="menu-title">보안</span>
          <div class="menu-dropdown">
@@ -49,7 +49,7 @@ index 5060ed4b..b732ea54 100644
          </div>
        </div>
 diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
-index 5606edcc..7471c115 100644
+index 558921ce..37ce5f68 100644
 --- a/rhwp-studio/src/command/commands/file.ts
 +++ b/rhwp-studio/src/command/commands/file.ts
 @@ -15,6 +15,9 @@ import { showSaveAs } from '@/ui/save-as-dialog';
@@ -62,7 +62,7 @@ index 5606edcc..7471c115 100644
  import { showHwpSavePasswordDialog } from '@/ui/hwp-password-dialog';
  import { showUnsavedChangesDialog } from '@/ui/unsaved-changes-dialog';
  import { showHmlSaveFormatDialog } from '@/ui/hml-save-format-dialog';
-@@ -240,12 +243,12 @@ function completeHandleSave(
+@@ -244,12 +247,12 @@ function completeHandleSave(
    saveFormat: SaveFormat,
    result: SaveDocumentResult,
    reason: 'save' | 'save-as',
@@ -77,7 +77,7 @@ index 5606edcc..7471c115 100644
    if (sourceFormat === 'hml') markConvertedHmlSaveHandle(result.handle);
    if (sourceFormat === 'pdf') markConvertedPdfSaveHandle(result.handle);
    services.wasm.currentFileHandle = result.handle;
-@@ -256,7 +259,8 @@ function completeHandleSave(
+@@ -260,7 +263,8 @@ function completeHandleSave(
      handle: result.handle,
    }).catch(() => undefined);
    services.refreshDocumentStatus();
@@ -87,7 +87,7 @@ index 5606edcc..7471c115 100644
    // 쓰는 동안 바뀐 내용은 파일에 없으므로 같은 세대일 때만 지운다.
    if (snapshot) services.documentState.markCleanIf(snapshot, reason);
    else services.documentState.markClean(reason);
-@@ -368,7 +372,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
+@@ -378,7 +382,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
          format,
          saveResult as SaveDocumentResult,
          'save-as',
@@ -96,7 +96,7 @@ index 5606edcc..7471c115 100644
          payload.snapshot,
        ),
        showExportContentLoss,
-@@ -393,6 +397,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
+@@ -403,6 +407,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
          }).catch(() => undefined);
          services.refreshDocumentStatus();
          services.wasm.requiresPasswordForSave = password !== null;
@@ -104,7 +104,7 @@ index 5606edcc..7471c115 100644
          if (!hostConfirmsDownloadSave()) services.documentState.markCleanIf(payload.snapshot, 'save-as');
        },
        showExportContentLoss,
-@@ -477,7 +482,7 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
+@@ -489,7 +494,7 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
          target.format,
          saveResult as SaveDocumentResult,
          'save',
@@ -113,7 +113,7 @@ index 5606edcc..7471c115 100644
          payload.snapshot,
        ),
        showExportContentLoss,
-@@ -488,6 +493,7 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
+@@ -500,6 +505,7 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
      }
      const downloadName = await fallbackNameForCurrentSave(services, target);
      if (!downloadName) return 'cancelled';
@@ -121,7 +121,7 @@ index 5606edcc..7471c115 100644
      const pending = hostConfirmsDownloadSave();
      persistDownloadWithContentLoss(
        payload.contentLoss,
-@@ -495,6 +501,7 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
+@@ -507,6 +513,7 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
        () => {
          publishSaveProtection(services, password !== null, recoveryCipher, generation);
          services.wasm.requiresPasswordForSave = password !== null;
@@ -129,7 +129,7 @@ index 5606edcc..7471c115 100644
          if (!pending) services.documentState.markCleanIf(payload.snapshot, 'save');
        },
        showExportContentLoss,
-@@ -510,6 +517,16 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
+@@ -521,6 +528,16 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
    }
  }
  
@@ -146,7 +146,7 @@ index 5606edcc..7471c115 100644
  async function fallbackNameForCurrentSave(
    services: CommandServices,
    target: ReturnType<typeof resolveSaveTarget>,
-@@ -833,6 +850,53 @@ export const fileCommands: CommandDef[] = [
+@@ -880,6 +897,53 @@ export const fileCommands: CommandDef[] = [
      },
    },
    {
@@ -200,7 +200,7 @@ index 5606edcc..7471c115 100644
    {
      id: 'file:open',
      label: t('command.file.open.label'),
-@@ -908,6 +972,25 @@ export const fileCommands: CommandDef[] = [
+@@ -955,6 +1019,25 @@ export const fileCommands: CommandDef[] = [
        if (format !== null) await saveAsFormat(services, format);
      },
    },
@@ -226,7 +226,7 @@ index 5606edcc..7471c115 100644
    {
      // [#1613] HWP 형식으로 저장 — 출처 무관 HWP 출력.
      id: 'file:save-as-hwp',
-@@ -974,6 +1057,7 @@ export const fileCommands: CommandDef[] = [
+@@ -1021,6 +1104,7 @@ export const fileCommands: CommandDef[] = [
        await runPrintPreview(services);
      },
    },
@@ -235,7 +235,7 @@ index 5606edcc..7471c115 100644
      id: 'file:preview',
      opensDialog: true,
 diff --git a/rhwp-studio/src/command/commands/page.ts b/rhwp-studio/src/command/commands/page.ts
-index dccbaac3..94c87052 100644
+index 78071978..bc796a61 100644
 --- a/rhwp-studio/src/command/commands/page.ts
 +++ b/rhwp-studio/src/command/commands/page.ts
 @@ -9,6 +9,8 @@ import { ColumnSettingsDialog } from '@/ui/column-settings-dialog';
@@ -247,7 +247,7 @@ index dccbaac3..94c87052 100644
  import type { CommandServices } from '../types';
  import { InsertFieldInHeaderFooterCommand } from '@/engine/command';
  import { emitHeaderFooterModeChanged } from '@/engine/header-footer-mode';
-@@ -243,7 +245,121 @@ function setLineNumbers(services: CommandServices, change: Partial<LineNumberSet
+@@ -241,7 +243,121 @@ function setLineNumbers(services: CommandServices, change: Partial<LineNumberSet
    }
  }
  
@@ -370,10 +370,10 @@ index dccbaac3..94c87052 100644
      // [docwork] 한글 2022 쪽-줄 번호-줄 번호 표시(도움말 view/line_number_show.htm): 커서 구역의 본문 줄 왼쪽에 번호.
      id: 'page:line-number-toggle',
 diff --git a/rhwp-studio/src/core/mutation-method-registry.ts b/rhwp-studio/src/core/mutation-method-registry.ts
-index c185b635..2df57699 100755
+index 919fe280..ad22605e 100755
 --- a/rhwp-studio/src/core/mutation-method-registry.ts
 +++ b/rhwp-studio/src/core/mutation-method-registry.ts
-@@ -65,7 +65,7 @@ export const MUTATING_METHODS: readonly string[] = [
+@@ -70,7 +70,7 @@ export const MUTATING_METHODS: readonly string[] = [
    'applyParaFormat', 'setParaShapeId', 'applyParaFormatInCell', 'setCellParaShapeId',
    'applyParaFormatInCellByPath', 'setCellParaShapeIdByPath',
    // 스타일/번호 정의 (DocInfo 변이 포함)
@@ -383,10 +383,10 @@ index c185b635..2df57699 100755
    'findOrCreateFontId', 'findOrCreateFontIds', 'findOrCreateFontIdForLang',
    // 머리말/꼬리말
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 3e5a8a14..1c82081f 100644
+index b1bf07d5..45abd155 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -21,7 +21,9 @@ import { inspectFontSymbols } from './wasm-font-symbol-coverage';
+@@ -24,7 +24,9 @@ import { inspectFontSymbols } from './wasm-font-symbol-coverage';
  import { hasPdfImportCapability } from './pdf-import-capability';
  import { createDocumentForBytes } from './pdf-import-layout';
  import { blake3 } from '@noble/hashes/blake3.js';
@@ -394,43 +394,43 @@ index 3e5a8a14..1c82081f 100644
 +import { bytesToHex, randomBytes } from '@noble/hashes/utils.js';
 +import { pbkdf2 } from '@noble/hashes/pbkdf2.js';
 +import { sha256 } from '@noble/hashes/sha2.js';
- import type { DocumentInfo, PageInfo, PageDef, SectionDef, PageBorderFillSettings, EndnoteShapeSettings, NoteEditInfo, CursorRect, HitTestResult, BodyFootnoteMarkerHit, FootnoteAtCursorResult, DeleteFootnoteResult, LineInfo, TableDimensions, CellInfo, CellBbox, CellProperties, TableProperties, DocumentPosition, MoveVerticalResult, SelectionRect, CharProperties, ParaProperties, CellPathEntry, CellPathLike, NavContextEntry, FieldInfoResult, BookmarkInfo, LayerRenderProfile, PageLayerTree, CanvasKitDocumentPreflight } from './types';
+ import type { DocumentInfo, PageInfo, PageDef, SectionDef, PageBorderFillSettings, EndnoteShapeSettings, NoteEditInfo, CursorRect, HitTestResult, BodyFootnoteMarkerHit, FootnoteAtCursorResult, DeleteFootnoteResult, LineInfo, TableDimensions, CellInfo, CellBbox, CellProperties, TableProperties, DocumentPosition, MoveVerticalResult, SelectionRect, CharProperties, ParaProperties, CellPathEntry, CellPathLike, NavContextEntry, FieldInfoResult, BookmarkInfo, ControlPlace, NearestControl, LayerRenderProfile, PageLayerTree, CanvasKitDocumentPreflight } from './types';
  import { parseCanvasKitDocumentPreflight } from './canvaskit-document-preflight';
  import { LayerResourceStore } from './layer-resource-store';
-@@ -446,6 +448,8 @@ export class WasmBridge {
-   onRecoveryProtectionChanged?: () => void;
+@@ -448,6 +450,8 @@ export class WasmBridge {
    private _pdfImport: Record<string, unknown> | null = null;
    private _requiresPasswordForSave = false;
+   private _loadedHwp3 = false;
 +  /** [docwork] 한글 2022 암호 변경/해제의 [현재 암호] 확인용. 암호 문자열 대신 무작위 salt의 PBKDF2 값만 메모리에 둔다(#5986). */
 +  private _passwordVerifier: { salt: Uint8Array; hash: string } | null = null;
    private _documentDigest: string | null = null;
    /** 같은 바이트를 다시 열어도 구분되는 문서 인스턴스 세대. */
    private _documentGeneration = 0;
-@@ -536,6 +540,7 @@ export class WasmBridge {
-     this.setRecoveryCipher(null);
+@@ -539,6 +543,7 @@ export class WasmBridge {
      this._pdfImport = null;
      this._requiresPasswordForSave = false;
+     this._loadedHwp3 = false;
 +    this._passwordVerifier = null;
      this._documentDigest = null;
    }
  
-@@ -575,6 +580,7 @@ export class WasmBridge {
-     this._recoveryCipher = null;
+@@ -579,6 +584,7 @@ export class WasmBridge {
      this._pdfImport = null;
      this._requiresPasswordForSave = requiresPasswordForSave;
+     this._loadedHwp3 = isHwp3Document(data);
 +    this._passwordVerifier = null;
      this._documentDigest = nextDocumentDigest;
      this._documentGeneration += 1;
      const notify = (work: () => void) => {
-@@ -723,6 +729,7 @@ export class WasmBridge {
-     this.setRecoveryCipher(null);
+@@ -728,6 +734,7 @@ export class WasmBridge {
      this._pdfImport = null;
      this._requiresPasswordForSave = false;
+     this._loadedHwp3 = false;
 +    this._passwordVerifier = null;
      this.doc.setFileName(this._fileName);
      try {
        this._documentDigest = `blake3:${bytesToHex(blake3(this.doc.exportHwp()))}`;
-@@ -797,6 +804,17 @@ export class WasmBridge {
+@@ -802,6 +809,17 @@ export class WasmBridge {
      this.onRecoveryProtectionChanged?.();
    }
  
@@ -448,7 +448,7 @@ index 3e5a8a14..1c82081f 100644
  
    get isNewDocument(): boolean {
      return this._fileName === '새 문서.hwp';
-@@ -3142,6 +3160,40 @@ export class WasmBridge {
+@@ -3410,6 +3428,40 @@ export class WasmBridge {
      return JSON.parse((this.doc as any).setLineNumberSetting(sec, JSON.stringify(change)));
    }
  
@@ -491,7 +491,7 @@ index 3e5a8a14..1c82081f 100644
      const doc = HwpDocument.createEmpty();
 diff --git a/rhwp-studio/src/ui/master-page-ui.ts b/rhwp-studio/src/ui/master-page-ui.ts
 new file mode 100644
-index 00000000..dce37937
+index 00000000..cc8632f8
 --- /dev/null
 +++ b/rhwp-studio/src/ui/master-page-ui.ts
 @@ -0,0 +1,135 @@
@@ -632,7 +632,7 @@ index 00000000..dce37937
 +}
 diff --git a/rhwp-studio/src/ui/password-change-dialog.ts b/rhwp-studio/src/ui/password-change-dialog.ts
 new file mode 100644
-index 00000000..223f1bc0
+index 00000000..bf4b19c7
 --- /dev/null
 +++ b/rhwp-studio/src/ui/password-change-dialog.ts
 @@ -0,0 +1,41 @@
@@ -678,10 +678,10 @@ index 00000000..223f1bc0
 +  }
 +}
 diff --git a/rhwp-studio/src/view/canvaskit-renderer.ts b/rhwp-studio/src/view/canvaskit-renderer.ts
-index 02f80346..2e71eb60 100644
+index bdb22363..f01cec1f 100644
 --- a/rhwp-studio/src/view/canvaskit-renderer.ts
 +++ b/rhwp-studio/src/view/canvaskit-renderer.ts
-@@ -529,6 +529,7 @@ export class CanvasKitLayerRenderer {
+@@ -541,6 +541,7 @@ export class CanvasKitLayerRenderer {
      private readonly mathFallbackFamily: string | null = null,
      private readonly additionalMathFallbackTypeface: Typeface | null = null,
      private readonly additionalMathFallbackFamily: string | null = null,
@@ -689,7 +689,7 @@ index 02f80346..2e71eb60 100644
    ) {
      this.glyphRunFonts = new CanvasKitGlyphRunFontCache(canvasKit);
      this.paragraphFonts = new CanvasKitParagraphFonts(canvasKit);
-@@ -654,6 +655,18 @@ export class CanvasKitLayerRenderer {
+@@ -666,6 +667,18 @@ export class CanvasKitLayerRenderer {
        } catch (error) {
          console.warn('[CanvasKitLayerRenderer] 추가 수학 기호 face 준비 실패:', error);
        }
@@ -708,7 +708,7 @@ index 02f80346..2e71eb60 100644
      }
      let oldHangulTypeface: CanvasKitLocalTypeface | null = null;
      const oldHangulFontUrl = options.oldHangulFontUrl
-@@ -709,6 +722,7 @@ export class CanvasKitLayerRenderer {
+@@ -721,6 +734,7 @@ export class CanvasKitLayerRenderer {
        mathFallbackFamily,
        additionalMathFallbackTypeface,
        additionalMathFallbackFamily,
@@ -716,15 +716,15 @@ index 02f80346..2e71eb60 100644
      );
      for (const source of paragraphFontSources) renderer.paragraphFonts.remember(source.face, source.bytes);
      return renderer;
-@@ -1475,6 +1489,7 @@ export class CanvasKitLayerRenderer {
+@@ -1466,6 +1480,7 @@ export class CanvasKitLayerRenderer {
        ?? (primary?.typeface !== this.defaultTypeface
          ? observe(this.defaultTypeface, this.defaultFontFamily ?? 'CanvasKit default', 'default')
          : null)
 +      ?? observe(this.brailleFallbackTypeface, 'CanvasKit braille fallback', 'symbol')
        ?? (primary?.typeface !== this.symbolFallbackTypeface && this.defaultTypeface !== this.symbolFallbackTypeface
          ? observe(this.symbolFallbackTypeface, 'CanvasKit symbol fallback', 'symbol')
-         : null);
-@@ -1547,6 +1562,7 @@ export class CanvasKitLayerRenderer {
+         : null)
+@@ -1541,6 +1556,7 @@ export class CanvasKitLayerRenderer {
      this.symbolFallbackTypeface?.delete();
      this.mathFallbackTypeface?.delete();
      this.additionalMathFallbackTypeface?.delete();
@@ -732,7 +732,7 @@ index 02f80346..2e71eb60 100644
      this.defaultFontManager?.delete();
      this.oldHangulTypeface?.typeface?.delete?.();
      this.oldHangulTypeface?.fontManager?.delete?.();
-@@ -3454,6 +3470,16 @@ export class CanvasKitLayerRenderer {
+@@ -3470,6 +3486,16 @@ export class CanvasKitLayerRenderer {
              candidateFontFamilies.push(this.defaultFontFamily ?? 'CanvasKit default');
              candidateGlyphIds.push(defaultFont.getGlyphIDs(glyphReplayText, codePoints.length));
            }
@@ -749,7 +749,7 @@ index 02f80346..2e71eb60 100644
            if (codePoints.some((_, index) => candidateGlyphIds.every(ids => (ids[index] ?? 0) === 0))
              && this.symbolFallbackTypeface !== null
              && typeface !== this.symbolFallbackTypeface
-@@ -3995,6 +4021,7 @@ export class CanvasKitLayerRenderer {
+@@ -4103,6 +4129,7 @@ export class CanvasKitLayerRenderer {
                ...this.findPreparedFamilyFallbacks(style.fontFamily, style),
                { typeface: this.defaultTypeface, fontManager: this.defaultFontManager,
                  fontFamily: this.defaultFontFamily },

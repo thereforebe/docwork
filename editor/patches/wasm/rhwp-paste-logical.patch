@@ -1,23 +1,23 @@
 diff --git a/src/document_core/commands/clipboard.rs b/src/document_core/commands/clipboard.rs
-index cdf81f88..f4cc5ebb 100644
+index cfd1c26a..b22631d6 100644
 --- a/src/document_core/commands/clipboard.rs
 +++ b/src/document_core/commands/clipboard.rs
-@@ -912,7 +912,13 @@ impl DocumentCore {
+@@ -1000,7 +1000,13 @@ impl DocumentCore {
          para_idx: usize,
          char_offset: usize,
      ) -> Result<String, HwpError> {
--        self.paste_internal_at_caret_native(section_idx, para_idx, char_offset, false)
-+        let (text, after_control) = self
+-        self.paste_internal_at_caret_native(section_idx, para_idx, char_offset, None)
++        let text = self
 +            .document
 +            .sections
 +            .get(section_idx)
 +            .and_then(|section| section.paragraphs.get(para_idx))
-+            .map_or((char_offset, false), |para| logical_to_text_offset(para, char_offset));
-+        self.paste_internal_at_caret_native(section_idx, para_idx, text, after_control)
++            .map_or(char_offset, |para| logical_to_text_offset(para, char_offset).0);
++        self.paste_internal_at_caret_native(section_idx, para_idx, text, Some(char_offset))
      }
  
      /// 순수 서식 글 조각은 본문 논리 캐럿과 일반 입력의 필드 소속을 따른다.
-@@ -1021,7 +1027,10 @@ impl DocumentCore {
+@@ -1146,7 +1152,10 @@ impl DocumentCore {
              self.recompose_paragraph(section_idx, para_idx);
              self.paginate_if_needed();
  
@@ -29,7 +29,7 @@ index cdf81f88..f4cc5ebb 100644
              self.event_log.push(DocumentEvent::ContentPasted {
                  section: section_idx,
                  para: para_idx,
-@@ -1051,8 +1060,14 @@ impl DocumentCore {
+@@ -1176,8 +1185,14 @@ impl DocumentCore {
  
          // 4. 마지막 삽입된 문단에 오른쪽 절반 병합
          let last_para_idx = insert_idx - 1;
@@ -47,7 +47,7 @@ index cdf81f88..f4cc5ebb 100644
          // 5. 영향받는 모든 문단 리플로우
          for i in para_idx..=last_para_idx {
 diff --git a/src/document_core/commands/foreign_paste.rs b/src/document_core/commands/foreign_paste.rs
-index 92e03f26..071d3938 100755
+index 3669baf1..36f257fc 100755
 --- a/src/document_core/commands/foreign_paste.rs
 +++ b/src/document_core/commands/foreign_paste.rs
 @@ -170,12 +170,17 @@ impl crate::document_core::DocumentCore {

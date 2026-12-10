@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/command/commands/format.ts b/rhwp-studio/src/command/commands/format.ts
-index 12f73164..8dfefc93 100644
+index eb0c5f88..0d256b3f 100644
 --- a/rhwp-studio/src/command/commands/format.ts
 +++ b/rhwp-studio/src/command/commands/format.ts
-@@ -297,7 +297,7 @@ export const formatCommands: CommandDef[] = [
+@@ -296,7 +296,7 @@ export const formatCommands: CommandDef[] = [
        dialog.onApply = (mods) => {
          // fontName → 언어별 fontIds 변환 (WASM parse_char_shape_mods는 글꼴 ID만 인식)
          if (mods.fontName) {
@@ -12,10 +12,10 @@ index 12f73164..8dfefc93 100644
          }
          ih.applyCharPropsToRange(savedSel.start, savedSel.end, mods);
 diff --git a/rhwp-studio/src/core/mutation-method-registry.ts b/rhwp-studio/src/core/mutation-method-registry.ts
-index 07a78e0d..d327a6d8 100755
+index 3dcc8968..77d83fdf 100755
 --- a/rhwp-studio/src/core/mutation-method-registry.ts
 +++ b/rhwp-studio/src/core/mutation-method-registry.ts
-@@ -67,7 +67,7 @@ export const MUTATING_METHODS: readonly string[] = [
+@@ -72,7 +72,7 @@ export const MUTATING_METHODS: readonly string[] = [
    // 스타일/번호 정의 (DocInfo 변이 포함)
    'setLineNumberSetting', 'beginMasterPageEdit', 'endMasterPageEdit', 'deleteMasterPage', 'replaceMasterPageFromSection', 'updateStyle', 'updateStyleShapes', 'createStyle', 'deleteStyle', 'applyStyle',
    'applyCellStyle', 'createNumbering', 'ensureDefaultNumbering', 'ensureDefaultBullet',
@@ -25,10 +25,10 @@ index 07a78e0d..d327a6d8 100755
    'createHeaderFooter', 'deleteHeaderFooter', 'toggleHideHeaderFooter',
    'insertTextInHeaderFooter', 'deleteTextInHeaderFooter', 'replaceRangeInHeaderFooter',
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 99204301..f53ce956 100644
+index 3090c586..8fafb292 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -3968,6 +3968,12 @@ export class WasmBridge {
+@@ -4208,6 +4208,12 @@ export class WasmBridge {
      return Array.from((this.doc as any).findOrCreateFontIds(name) as Uint16Array);
    }
  
@@ -42,10 +42,10 @@ index 99204301..f53ce956 100644
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
      return (this.doc as any).findOrCreateFontIdForLang(lang, name) as number;
 diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
-index 767eec13..d56ada1b 100755
+index b310eaeb..268a5a51 100755
 --- a/rhwp-studio/src/engine/input-handler-keyboard.ts
 +++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
-@@ -2845,7 +2845,7 @@ function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
+@@ -2909,7 +2909,7 @@ function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
      if (!fonts.length) return;
      const index = Math.max(0, fonts.indexOf(this.getCharProperties().fontFamily ?? ''));
      const name = fonts[(index + (action === 'next-font' ? 1 : fonts.length - 1)) % fonts.length];
@@ -55,7 +55,7 @@ index 767eec13..d56ada1b 100755
    if (/^(margin|indent)/.test(action)) {
      const p = this.getParaProperties(), delta = action.endsWith('increase') ? 200 : -200;
 diff --git a/rhwp-studio/src/ui/style-edit-dialog.ts b/rhwp-studio/src/ui/style-edit-dialog.ts
-index 030d0946..0a7dae9f 100644
+index 030d0946..246e08a5 100644
 --- a/rhwp-studio/src/ui/style-edit-dialog.ts
 +++ b/rhwp-studio/src/ui/style-edit-dialog.ts
 @@ -255,7 +255,7 @@ export class StyleEditDialog extends ModalDialog {
@@ -77,10 +77,10 @@ index 030d0946..0a7dae9f 100644
          }
          this.charModsJson = JSON.stringify(mods);
 diff --git a/rhwp-studio/src/ui/toolbar.ts b/rhwp-studio/src/ui/toolbar.ts
-index d848f3f1..4fe87724 100644
+index d2380799..79bf19ad 100644
 --- a/rhwp-studio/src/ui/toolbar.ts
 +++ b/rhwp-studio/src/ui/toolbar.ts
-@@ -284,8 +284,7 @@ export class Toolbar {
+@@ -286,8 +286,7 @@ export class Toolbar {
  
        const langVal = this.fontLang.value;
        if (langVal === 'all') {
@@ -92,7 +92,7 @@ index d848f3f1..4fe87724 100644
          const langIdx = parseInt(langVal, 10);
 diff --git a/rhwp-studio/tests/docwork-menu-font-paths.test.ts b/rhwp-studio/tests/docwork-menu-font-paths.test.ts
 new file mode 100644
-index 00000000..75b296bd
+index 00000000..944a89e8
 --- /dev/null
 +++ b/rhwp-studio/tests/docwork-menu-font-paths.test.ts
 @@ -0,0 +1,22 @@

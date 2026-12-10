@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
-index 084e4e60..978bf171 100644
+index 05867e8f..09cae53d 100644
 --- a/src/document_core/commands/formatting.rs
 +++ b/src/document_core/commands/formatting.rs
-@@ -1142,6 +1142,51 @@ impl DocumentCore {
+@@ -1177,6 +1177,51 @@ impl DocumentCore {
          ids
      }
  
@@ -54,7 +54,7 @@ index 084e4e60..978bf171 100644
      /// 특정 언어 카테고리에서 글꼴 이름으로 ID를 찾거나, 없으면 해당 카테고리에만 등록한다.
      pub fn find_or_create_font_id_for_lang(&mut self, lang: usize, name: &str) -> i32 {
          if lang >= 7 {
-@@ -3098,6 +3143,42 @@ mod tests {
+@@ -3435,6 +3480,42 @@ mod tests {
      use crate::model::style::{CharShapeMods, ParaShapeMods};
      use crate::model::table::{Cell, Table};
  
@@ -98,10 +98,10 @@ index 084e4e60..978bf171 100644
      fn char_ratio_and_spacing_changes_require_text_reflow() {
          let mods = CharShapeMods {
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 9d5338ed..afcc9b37 100644
+index 28e6e330..9e3a4293 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -9651,6 +9651,11 @@ impl HwpDocument {
+@@ -10524,6 +10524,11 @@ impl HwpDocument {
          self.core.find_or_create_font_ids_native(name).to_vec()
      }
  

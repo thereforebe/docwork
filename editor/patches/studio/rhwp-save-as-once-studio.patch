@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
-index 59c1f997..ec98a249 100644
+index 5668570d..210e06ac 100644
 --- a/rhwp-studio/src/command/commands/file.ts
 +++ b/rhwp-studio/src/command/commands/file.ts
-@@ -382,8 +382,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
+@@ -392,8 +392,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
      if (result.method !== 'fallback') {
        return;
      }

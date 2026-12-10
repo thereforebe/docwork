@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
-index 0d1c5c4b..c4304608 100644
+index 41c3f7ef..db01f905 100644
 --- a/rhwp-studio/src/command/commands/file.ts
 +++ b/rhwp-studio/src/command/commands/file.ts
-@@ -143,7 +143,7 @@ function flushDeferredPaginationBeforeExplicitOutput(
+@@ -148,7 +148,7 @@ export function flushDeferredPaginationBeforeExplicitOutput(
  async function chooseSaveAsFormat(services: CommandServices): Promise<SaveFormat | null> {
    const sourceFormat = services.wasm.getSourceFormat();
    if (sourceFormat === 'pdf') return showPdfSaveFormatDialog();
@@ -12,11 +12,10 @@ index 0d1c5c4b..c4304608 100644
    return showHmlSaveFormatDialog(
      context.metadata,
 diff --git a/rhwp-studio/src/command/save-target.ts b/rhwp-studio/src/command/save-target.ts
-index 8e1c300b..f1042a05 100644
+index 8e1c300b..787c37a4 100644
 --- a/rhwp-studio/src/command/save-target.ts
 +++ b/rhwp-studio/src/command/save-target.ts
-@@ -83,8 +83,8 @@ export function resolveSaveTarget(
-   const convertedFormat = hasConvertedHmlTarget
+@@ -84,7 +84,7 @@ export function resolveSaveTarget(
      ? saveFormatForFileName(convertedTarget)
      : null;
    const format: SaveFormat = convertedFormat
@@ -26,10 +25,10 @@ index 8e1c300b..f1042a05 100644
    return {
      format,
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index aa515c9a..99204301 100644
+index 033c540c..3090c586 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -753,6 +753,11 @@ export class WasmBridge {
+@@ -748,6 +748,11 @@ export class WasmBridge {
    }
  
    /** [docwork] `writePasswordInfo`로 받은 정보를 되돌려 놓는다(null은 해제). */
@@ -41,7 +40,7 @@ index aa515c9a..99204301 100644
    /** [Task #741 후속] 외부 file path 그림 영역 영역 dev 서버 영역 영역 fetch + inject. */
    private async populateExternalImagesFromDevServer(): Promise<void> {
      if (!this.doc) return;
-@@ -815,7 +820,7 @@ export class WasmBridge {
+@@ -810,7 +815,7 @@ export class WasmBridge {
      this.applyHostFontEnvironment(this.doc);
      const info = this.getDocumentInfo();
      this.ensureParagraphStableIds();
@@ -50,7 +49,7 @@ index aa515c9a..99204301 100644
      this._currentFileHandle = null;
      this.setRecoveryCipher(null);
      this._pdfImport = null;
-@@ -911,7 +916,7 @@ export class WasmBridge {
+@@ -905,7 +910,7 @@ export class WasmBridge {
    }
  
    get isNewDocument(): boolean {
@@ -60,10 +59,10 @@ index aa515c9a..99204301 100644
  
    /**
 diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
-index 9acad059..767eec13 100755
+index 12953a71..b310eaeb 100755
 --- a/rhwp-studio/src/engine/input-handler-keyboard.ts
 +++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
-@@ -767,7 +767,7 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -816,7 +816,7 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
    // (고치기 전: abc ⌘A x = abcx, 열린 묶음이 새 블록을 못 봤다).
    if (this._isIOS && (e.key.length > 1 || e.metaKey || e.ctrlKey) && !(e.isComposing || e.keyCode === 229)
      && !IOS_SESSION_KEEP_KEYS.has(e.key) && !(e as any).iosTrackpad) {
@@ -73,10 +72,10 @@ index 9acad059..767eec13 100755
  
    // 이전 셀 문자 단축키의 compositionend가 브라우저 focus 이동으로 누락됐더라도 다음
 diff --git a/rhwp-studio/src/engine/input-handler-text.ts b/rhwp-studio/src/engine/input-handler-text.ts
-index c7313034..790b3408 100644
+index 6cb0ca9a..b7c5f254 100644
 --- a/rhwp-studio/src/engine/input-handler-text.ts
 +++ b/rhwp-studio/src/engine/input-handler-text.ts
-@@ -558,6 +558,29 @@ export function onCompositionEnd(this: any): void {
+@@ -559,6 +559,29 @@ export function onCompositionEnd(this: any): void {
    }
  }
  
@@ -106,7 +105,7 @@ index c7313034..790b3408 100644
  export function getTextAt(this: any, pos: DocumentPosition, count: number): string {
    try {
      if ((pos.cellPath?.length ?? 0) > 0 && pos.parentParaIndex !== undefined) {
-@@ -740,6 +763,7 @@ export function onInput(this: any, e?: InputEvent): void {
+@@ -734,6 +757,7 @@ export function onInput(this: any, e?: InputEvent): void {
  
      this.replaceTextAtRaw(this._iosAnchor, this._iosLength, text);
      this._iosLength = charCount(text);
@@ -115,10 +114,10 @@ index c7313034..790b3408 100644
      const boundaryHandled = this.consumeRawTextMutationBeforeCursor();
      this._iosRequiresFullRefresh = this._iosRequiresFullRefresh || boundaryHandled;
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index d0bd07ff..ad694df8 100644
+index 1b956147..a078a09c 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
-@@ -590,6 +590,7 @@ export class InputHandler {
+@@ -587,6 +587,7 @@ export class InputHandler {
    private _iosAnchor: DocumentPosition | null = null;
    private _iosBeforePageIndex: number | undefined = undefined;
    private _iosLength = 0;
@@ -126,7 +125,7 @@ index d0bd07ff..ad694df8 100644
    private _iosPrevText = '';
    private _iosInputTimer: any = null;
    private _iosRequiresFullRefresh = false;
-@@ -659,7 +660,7 @@ export class InputHandler {
+@@ -656,7 +657,7 @@ export class InputHandler {
        // 이동은 방향키로 바꿔 문서 캐럿에 반영하고, 입력 묶음은 채움을 뺀 값만 본다.
        this.iosTrackpad = bindIosTrackpad(div, {
          press: (key) => this.onKeyDown(Object.assign(new KeyboardEvent('keydown', { key }), { iosTrackpad: true })),
@@ -135,7 +134,7 @@ index d0bd07ff..ad694df8 100644
        });
        // textarea 인터페이스 호환을 위한 프록시
        Object.defineProperty(div, 'value', {
-@@ -3653,6 +3654,7 @@ export class InputHandler {
+@@ -3664,6 +3665,7 @@ export class InputHandler {
  
    /** Undo 처리 */
    private handleUndo(): void {
@@ -143,7 +142,7 @@ index d0bd07ff..ad694df8 100644
      this.withCommandErrorBoundary('undo', () => {
        this.flushDeferredPaginationIfNeeded('before-undo', false);
        let newPos: DocumentPosition | null;
-@@ -3675,6 +3677,7 @@ export class InputHandler {
+@@ -3686,6 +3688,7 @@ export class InputHandler {
  
    /** Redo 처리 */
    private handleRedo(): void {
@@ -151,7 +150,7 @@ index d0bd07ff..ad694df8 100644
      this.withCommandErrorBoundary('redo', () => {
        this.flushDeferredPaginationIfNeeded('before-redo', false);
        let newPos: DocumentPosition | null;
-@@ -4178,6 +4181,7 @@ export class InputHandler {
+@@ -4254,6 +4257,7 @@ export class InputHandler {
      if (keyboardSyllable) this._iosStaleSyllable = this._isIOS ? lastHangulSyllable(this.textarea.value) : null;
      else if (this._iosAnchor) this._iosStaleSyllable = null;
      if (!this._iosAnchor) return;
@@ -160,10 +159,10 @@ index d0bd07ff..ad694df8 100644
      this._iosLength = 0;
      this.textarea.value = '';
 diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
-index 11a2a7a1..aad1ca02 100644
+index e8d41837..96038d9b 100644
 --- a/rhwp-studio/src/i18n/locales/en.ts
 +++ b/rhwp-studio/src/i18n/locales/en.ts
-@@ -1989,7 +1989,7 @@ const catalog = {
+@@ -2055,7 +2055,7 @@ const catalog = {
    "ui.sbMessage.filePages": "{p1} — Pages: {p2}",
    "ui.sbMessage.filePagesTimed": "{p1} — Pages: {p2} ({p3}ms)",
    "ui.sbMessage.formMode": "Form Mode",
@@ -173,10 +172,10 @@ index 11a2a7a1..aad1ca02 100644
    "ui.sbMode.label.overwrite": "Overwrite",
    "ui.sbPage.label": "Page 1 / 1",
 diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
-index ac9e3eb8..861132ca 100644
+index ff48abd9..c591c3cb 100644
 --- a/rhwp-studio/src/i18n/locales/ko.ts
 +++ b/rhwp-studio/src/i18n/locales/ko.ts
-@@ -1989,7 +1989,7 @@ const catalog = {
+@@ -2055,7 +2055,7 @@ const catalog = {
    "ui.sbMessage.filePages": "{p1} — {p2}페이지",
    "ui.sbMessage.filePagesTimed": "{p1} — {p2}페이지 ({p3}ms)",
    "ui.sbMessage.formMode": "양식 모드",
@@ -187,7 +186,7 @@ index ac9e3eb8..861132ca 100644
    "ui.sbPage.label": "1 / 1 쪽",
 diff --git a/rhwp-studio/tests/canvas-view-load-behavior.test.ts b/rhwp-studio/tests/canvas-view-load-behavior.test.ts
 new file mode 100644
-index 00000000..d6b63680
+index 00000000..dc1d5345
 --- /dev/null
 +++ b/rhwp-studio/tests/canvas-view-load-behavior.test.ts
 @@ -0,0 +1,91 @@
@@ -300,7 +299,7 @@ index 00000000..405de526
 +  });
 +}
 diff --git a/rhwp-studio/tests/save-target.test.ts b/rhwp-studio/tests/save-target.test.ts
-index 7a7a6a40..516b393a 100644
+index 7a7a6a40..ca5f3fcc 100644
 --- a/rhwp-studio/tests/save-target.test.ts
 +++ b/rhwp-studio/tests/save-target.test.ts
 @@ -83,3 +83,12 @@ test('기존 HWP/HWPX 문서는 출처 포맷 저장 동작을 유지한다', ()
@@ -318,7 +317,7 @@ index 7a7a6a40..516b393a 100644
 +});
 diff --git a/rhwp-studio/tests/support/edit-history-wasm.runner.mjs b/rhwp-studio/tests/support/edit-history-wasm.runner.mjs
 new file mode 100644
-index 00000000..9cfaa48a
+index 00000000..e9a524a1
 --- /dev/null
 +++ b/rhwp-studio/tests/support/edit-history-wasm.runner.mjs
 @@ -0,0 +1,100 @@

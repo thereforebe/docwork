@@ -1,8 +1,8 @@
 diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
-index 18021e6b..3edce407 100755
+index bb4b0730..c2e5b365 100755
 --- a/src/renderer/typeset.rs
 +++ b/src/renderer/typeset.rs
-@@ -9278,9 +9278,12 @@ mod tests {
+@@ -9561,9 +9561,12 @@ mod tests {
      /// [docwork W75H] 줄0 TAC 표 + 줄1 TAC 사각형 문단(a82e4878 pi=33 형상)의 단 사용 높이.
      /// 한/글 저장 사다리: 줄1 vpos = vpos0 + lh0 + ls0, 문단 끝 = vpos1 + lh1 + ls1.
      fn w75h_used_height(ls0: i32, ls1: i32) -> f64 {
@@ -16,7 +16,7 @@ index 18021e6b..3edce407 100755
          let page_def = a4_page_def();
          let col_def = ColumnDef::default();
          let paras = vec![Paragraph {
-@@ -9366,6 +9369,30 @@ mod tests {
+@@ -9647,6 +9650,30 @@ mod tests {
          );
      }
  
@@ -48,10 +48,10 @@ index 18021e6b..3edce407 100755
      #[test]
      fn tac_table_line_before_tac_shape_line_counts_shape_spacing_once() {
 diff --git a/src/renderer/typeset/controls/paragraph_flow.rs b/src/renderer/typeset/controls/paragraph_flow.rs
-index e226f497..352684c7 100644
+index 53a339e4..f6fe014b 100644
 --- a/src/renderer/typeset/controls/paragraph_flow.rs
 +++ b/src/renderer/typeset/controls/paragraph_flow.rs
-@@ -609,6 +609,12 @@ pub(in crate::renderer::typeset) fn place_with_storage<S: crate::storage::Storag
+@@ -682,6 +682,12 @@ pub(in crate::renderer::typeset) fn place_with_storage<S: crate::storage::Storag
          && !para.line_segs.is_empty()
          && st.flow_table_page_count() == page_count_before
      {
@@ -65,7 +65,7 @@ index e226f497..352684c7 100644
              st,
              para_idx,
 diff --git a/src/renderer/typeset/controls/tac_flow.rs b/src/renderer/typeset/controls/tac_flow.rs
-index 1ab02e19..5ef91bc3 100644
+index 1ab02e19..a665768d 100644
 --- a/src/renderer/typeset/controls/tac_flow.rs
 +++ b/src/renderer/typeset/controls/tac_flow.rs
 @@ -191,6 +191,52 @@ impl<'a> TacFlowQuery<'a> {
@@ -122,11 +122,11 @@ index 1ab02e19..5ef91bc3 100644
      /// `treatAsChar`로 채운다. 하지만 HWPX의 inline 의미는 `treatAsChar`와
      /// `flowWithText`가 모두 참일 때만 성립한다. 후자가 거짓인 표를 TAC으로
 diff --git a/src/renderer/typeset/controls/tac_reconcile.rs b/src/renderer/typeset/controls/tac_reconcile.rs
-index 6e817d5d..ff3d13cc 100644
+index 0d9205d8..3198f149 100644
 --- a/src/renderer/typeset/controls/tac_reconcile.rs
 +++ b/src/renderer/typeset/controls/tac_reconcile.rs
-@@ -352,6 +352,9 @@ pub(super) fn measure(
-             tac_seg_total += hwpunit_to_px(pre_hu, dpi);
+@@ -383,6 +383,9 @@ pub(super) fn measure(
+             }
          }
      }
 +    if tac_seg_total > 0.0 && flow.tac_object_owns_last_line_after_table(para, fmt) {

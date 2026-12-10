@@ -1,5 +1,5 @@
 diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
-index 367e3451..9b25054a 100644
+index 0b49f8ea..dd0d69d7 100644
 --- a/rhwp-studio/src/command/commands/file.ts
 +++ b/rhwp-studio/src/command/commands/file.ts
 @@ -8,6 +8,8 @@ import {
@@ -11,7 +11,7 @@ index 367e3451..9b25054a 100644
  import { showConfirm } from '@/ui/confirm-dialog';
  import { showHwpSavePasswordDialog } from '@/ui/hwp-password-dialog';
  import { showUnsavedChangesDialog } from '@/ui/unsaved-changes-dialog';
-@@ -143,6 +145,7 @@ async function chooseSaveAsFormat(services: CommandServices): Promise<SaveFormat
+@@ -148,6 +150,7 @@ async function chooseSaveAsFormat(services: CommandServices): Promise<SaveFormat
  interface SavePayload {
    blob: Blob;
    contentLoss: ContentLossReport | null;
@@ -19,7 +19,7 @@ index 367e3451..9b25054a 100644
  }
  
  function createSavePayload(
-@@ -162,6 +165,7 @@ function createSavePayload(
+@@ -167,6 +170,7 @@ function createSavePayload(
        type: SAVE_FORMAT_DETAILS[format].mimeType,
      }),
      contentLoss: artifact.contentLoss,
@@ -27,7 +27,7 @@ index 367e3451..9b25054a 100644
    };
  }
  
-@@ -233,6 +237,7 @@ function completeHandleSave(
+@@ -238,6 +242,7 @@ function completeHandleSave(
    passwordProtected = false,
    cipher: RecoveryCipher | null = null,
    generation = services.wasm.documentGeneration,
@@ -35,7 +35,7 @@ index 367e3451..9b25054a 100644
  ): void {
    publishSaveProtection(services, passwordProtected, cipher, generation);
    if (sourceFormat === 'hml') markConvertedHmlSaveHandle(result.handle);
-@@ -246,7 +251,9 @@ function completeHandleSave(
+@@ -251,7 +256,9 @@ function completeHandleSave(
    }).catch(() => undefined);
    services.refreshDocumentStatus();
    services.wasm.requiresPasswordForSave = passwordProtected;
@@ -46,7 +46,7 @@ index 367e3451..9b25054a 100644
  }
  
  function exportHtmlBasedFile(services: CommandServices, format: HtmlExportFormat): void {
-@@ -356,6 +363,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
+@@ -367,6 +374,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
          saveResult as SaveDocumentResult,
          'save-as',
          password !== null, recoveryCipher, generation,
@@ -54,7 +54,7 @@ index 367e3451..9b25054a 100644
        ),
        showExportContentLoss,
      );
-@@ -367,7 +375,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
+@@ -378,7 +386,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
      if (!downloadName) return;
      persistDownloadWithContentLoss(
        payload.contentLoss,
@@ -63,7 +63,7 @@ index 367e3451..9b25054a 100644
        () => {
          publishSaveProtection(services, password !== null, recoveryCipher, generation);
          // download 시작이 실패하면 현재 backing copy의 보호 의도를 유지한다 (#5986).
-@@ -379,7 +387,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
+@@ -390,7 +398,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
          }).catch(() => undefined);
          services.refreshDocumentStatus();
          services.wasm.requiresPasswordForSave = password !== null;
@@ -72,7 +72,7 @@ index 367e3451..9b25054a 100644
        },
        showExportContentLoss,
      );
-@@ -397,7 +405,21 @@ function reportSaveError(scope: string, error: unknown): void {
+@@ -408,7 +416,21 @@ function reportSaveError(scope: string, error: unknown): void {
    alert(t('command.file.reportSaveError.message', { p1: message }));
  }
  
@@ -95,7 +95,7 @@ index 367e3451..9b25054a 100644
  
  export async function saveCurrentDocument(services: CommandServices): Promise<SaveCurrentDocumentResult> {
    let password: string | null = null;
-@@ -448,6 +470,7 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
+@@ -463,6 +485,7 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
          saveResult as SaveDocumentResult,
          'save',
          password !== null, recoveryCipher, generation,
@@ -103,7 +103,7 @@ index 367e3451..9b25054a 100644
        ),
        showExportContentLoss,
      );
-@@ -457,17 +480,18 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
+@@ -472,17 +495,18 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
      }
      const downloadName = await fallbackNameForCurrentSave(services, target);
      if (!downloadName) return 'cancelled';
@@ -126,7 +126,7 @@ index 367e3451..9b25054a 100644
      reportSaveError('file:save', error);
      return 'failed';
 diff --git a/rhwp-studio/src/core/document-dirty-state.ts b/rhwp-studio/src/core/document-dirty-state.ts
-index c28ff9b9..0541a97a 100644
+index c28ff9b9..cf5fc0ab 100644
 --- a/rhwp-studio/src/core/document-dirty-state.ts
 +++ b/rhwp-studio/src/core/document-dirty-state.ts
 @@ -1,5 +1,10 @@
@@ -176,7 +176,7 @@ index c28ff9b9..0541a97a 100644
    installBeforeUnload(windowLike: Window): () => void {
 diff --git a/rhwp-studio/src/core/host-save.ts b/rhwp-studio/src/core/host-save.ts
 new file mode 100644
-index 00000000..c43b1aef
+index 00000000..94a44243
 --- /dev/null
 +++ b/rhwp-studio/src/core/host-save.ts
 @@ -0,0 +1,42 @@
@@ -223,10 +223,10 @@ index 00000000..c43b1aef
 +  return null;
 +}
 diff --git a/rhwp-studio/src/embed/rpc-router.ts b/rhwp-studio/src/embed/rpc-router.ts
-index fcca761c..5ab2b6f3 100644
+index e00352d9..9ccd31af 100644
 --- a/rhwp-studio/src/embed/rpc-router.ts
 +++ b/rhwp-studio/src/embed/rpc-router.ts
-@@ -30,6 +30,14 @@ const SVG_PAGE_PROFILES: readonly LayerRenderProfile[] = ['fastPreview', 'screen
+@@ -43,6 +43,14 @@ const SVG_PAGE_PROFILES: readonly LayerRenderProfile[] = ['fastPreview', 'screen
  export interface EmbedNotifySavedResult {
    ok: true;
    wasDirty: boolean;
@@ -241,20 +241,20 @@ index fcca761c..5ab2b6f3 100644
  }
  
  export interface EmbedRpcHandlers {
-@@ -53,7 +61,7 @@ export interface EmbedRpcHandlers {
+@@ -66,7 +74,7 @@ export interface EmbedRpcHandlers {
    exportHml(): Promise<Uint8Array>;
    getHmlSaveState(): Promise<HmlSaveState>;
    exportHwpVerify(): Promise<unknown>;
 -  notifySaved(fileName?: string): Promise<EmbedNotifySavedResult>;
 +  notifySaved(fileName?: string, saved?: EmbedSavedFile): Promise<EmbedNotifySavedResult>;
-   getDocumentState(): Promise<RhwpDocumentStateV1>;
-   getSelectionContext(): Promise<RhwpSelectionContextV1>;
-   applyTextCommand(command: RhwpApplyTextCommandV1): Promise<RhwpTextCommandReceiptV1>;
+   passwordSave?: {
+     getState(): Promise<SaveProtectionState>;
+     export(request: PasswordProtectedDocumentRequest): Promise<PasswordProtectedDocumentExport>;
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index a950d5ed..ec2aef32 100644
+index 1da7c901..08d0e2a8 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
-@@ -9,6 +9,7 @@ import { hostFontLayoutEnabled, setHostFontProvider, onHostFontsChanged, hasHost
+@@ -10,6 +10,7 @@ import { hostFontLayoutEnabled, setHostFontProvider, onHostFontsChanged, hasHost
  import { collectHostFontRequests, collectDocumentCanvasKitFontUsage, resolveDocumentCanvasKitFontUsage, type DocumentCanvasKitFontUsage } from '@/core/host-font-requests';
  import { WasmBridge } from '@/core/wasm-bridge';
  import { installDocumentTitle } from '@/ui/document-title';
@@ -262,7 +262,7 @@ index a950d5ed..ec2aef32 100644
  import type { CanvasKitDocumentPreflight, DocumentInfo, PageInfo } from '@/core/types';
  import { EventBus } from '@/core/event-bus';
  import { assertRemoteDocumentBytes } from '@/core/document-signature';
-@@ -172,19 +173,40 @@ initStyleToolbarOverflow(document.getElementById('style-bar'));
+@@ -179,19 +180,41 @@ initStyleToolbarOverflow(document.getElementById('style-bar'));
   * 호스트가 내보내기 바이트의 영속화(업로드/핸드오프)를 마친 뒤 호출한다.
   * draft 삭제 "완료"까지 await하므로, resolve 이후 팝업을 닫아도 IndexedDB
   * 삭제가 잘리지 않는다. export 시점에는 호출하지 않는다(실패 시 백업 보존).
@@ -275,10 +275,11 @@ index a950d5ed..ec2aef32 100644
 +async function completeHostSave(
 +  fileName?: string,
 +  saved?: { size?: number; sha256?: string },
++  receiptVerified = false, // 암호 저장은 자체 영수증(exportId·세대)으로 이미 맞췄다
 +): Promise<{ ok: true; wasDirty: boolean; matched?: boolean; clean?: boolean; reason?: string }> {
    const wasDirty = documentState.isDirty();
 +  const confirmMode = new URLSearchParams(globalThis.location?.search ?? '').get('hostSave') === 'confirm';
-+  if (!confirmMode && !saved) {
++  if ((!confirmMode || receiptVerified) && !saved) {
 +    if (fileName) wasm.fileName = fileName;
 +    documentState.markClean('host-save');
 +    await autosaveManager.discardCurrentDraft('host-save');
@@ -307,8 +308,17 @@ index a950d5ed..ec2aef32 100644
    links: { setHandler: setLinkHostHandler },
    forms: { setActionsEnabled: setFormActionsEnabled },
    fonts: { setProvider: setHostFontProvider, getState: getHostFontState },
+@@ -2497,7 +2520,7 @@ const hostPasswordSave = new HostPasswordSave({
+     if (!documentAgent) throw new PasswordSaveError('NO_DOCUMENT');
+     return documentAgent.getDocumentRevision();
+   },
+-  completeHostSave,
++  completeHostSave: (fileName) => completeHostSave(fileName, undefined, true),
+ });
+ 
+ installEmbedRuntime({
 diff --git a/rhwp-studio/tests/embed-protocol.test.ts b/rhwp-studio/tests/embed-protocol.test.ts
-index ff56fc55..d69ceb3e 100644
+index 98dfa0c0..10d1e879 100644
 --- a/rhwp-studio/tests/embed-protocol.test.ts
 +++ b/rhwp-studio/tests/embed-protocol.test.ts
 @@ -29,7 +29,7 @@ test('main.ts는 호스트 저장 완료 API completeHostSave를 window.rhwpStud
@@ -322,10 +332,10 @@ index ff56fc55..d69ceb3e 100644
    assert.match(source, /\.rhwpStudio = \{\s*\n?\s*notifySaved:/);
 diff --git a/rhwp-studio/tests/host-save.test.ts b/rhwp-studio/tests/host-save.test.ts
 new file mode 100644
-index 00000000..22ed5024
+index 00000000..008b2ef7
 --- /dev/null
 +++ b/rhwp-studio/tests/host-save.test.ts
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,112 @@
 +import test from 'node:test';
 +import assert from 'node:assert/strict';
 +import { createHash } from 'node:crypto';
@@ -428,4 +438,13 @@ index 00000000..22ed5024
 +  ]);
 +  assert.deepEqual(a, first);
 +  assert.deepEqual(b, second);
++});
++
++test('암호 저장 확인은 hostSave=confirm 모드에서도 크기·해시 대조 없이 완료한다', async () => {
++  // HostPasswordSave.acknowledge가 영수증을 맞춘 뒤 부르는 완료는 saved 없이 온다. 확인 모드 대조를 타면 늘 unknown-save가 된다.
++  const { readFileSync } = await import('node:fs');
++  const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
++  const deps = main.slice(main.indexOf('new HostPasswordSave({'));
++  assert.match(deps.slice(0, deps.indexOf('});')), /completeHostSave: \(fileName\) => completeHostSave\(fileName, undefined, true\)/);
++  assert.match(main, /if \(\(!confirmMode \|\| receiptVerified\) && !saved\)/);
 +});

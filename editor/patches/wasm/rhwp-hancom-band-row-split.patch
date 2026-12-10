@@ -1,8 +1,8 @@
 diff --git a/src/renderer/layout/integration_tests.rs b/src/renderer/layout/integration_tests.rs
-index e3652f44..b309f25a 100644
+index 50708e20..c90c8c0f 100644
 --- a/src/renderer/layout/integration_tests.rs
 +++ b/src/renderer/layout/integration_tests.rs
-@@ -1157,6 +1157,81 @@ mod tests {
+@@ -1156,6 +1156,81 @@ mod tests {
          }
      }
  
@@ -85,10 +85,10 @@ index e3652f44..b309f25a 100644
      /// flowWithText=0이면 표는 앵커 쪽에 남아 본문 아래로 넘치고, =1이면 앵커 + 바깥 여백 포함 높이 4,412가
      /// 본문 안(같으면 들어감)일 때만 그 쪽이며 아니면 표만 다음 쪽으로 가고 뒤 문단이 이 쪽을 채운다.
 diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
-index c7f1d2e8..0acc1a6e 100644
+index 8c2e2f40..06dbee8e 100644
 --- a/src/renderer/layout/table_layout.rs
 +++ b/src/renderer/layout/table_layout.rs
-@@ -29520,6 +29520,32 @@ impl LayoutEngine {
+@@ -31362,6 +31362,32 @@ impl LayoutEngine {
              .reduce(f64::max)
      }
  
@@ -122,10 +122,10 @@ index c7f1d2e8..0acc1a6e 100644
      pub(crate) fn row_cut_content_height(
          &self,
 diff --git a/src/renderer/layout/table_partial.rs b/src/renderer/layout/table_partial.rs
-index 7d72aea0..0480f4f1 100644
+index 016b3758..6da1b85d 100644
 --- a/src/renderer/layout/table_partial.rs
 +++ b/src/renderer/layout/table_partial.rs
-@@ -8071,6 +8071,13 @@ impl LayoutEngine {
+@@ -8963,6 +8963,13 @@ impl LayoutEngine {
              //
              // 내용이 상한보다 먼저 끝나는 조각(issue7336 p3·p4)은 이 값이 0 이라 접지 않는다.
              let cap_fold = page_cap_fold;
@@ -140,10 +140,10 @@ index 7d72aea0..0480f4f1 100644
              let fold = trail.max(cap_fold).min(fold_slack).max(0.0);
              if fold > 0.5 && partial_table_height > fold + 1.0 {
 diff --git a/src/renderer/typeset/table/scan/runner/row_step.rs b/src/renderer/typeset/table/scan/runner/row_step.rs
-index 12999b91..ecd6cbb5 100644
+index 78e5486b..89f8ed46 100644
 --- a/src/renderer/typeset/table/scan/runner/row_step.rs
 +++ b/src/renderer/typeset/table/scan/runner/row_step.rs
-@@ -563,6 +563,45 @@ impl TypesetEngine {
+@@ -576,6 +576,45 @@ impl TypesetEngine {
                  consumed += cs_before + physical;
                  return false;
              }

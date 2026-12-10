@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index b204e1ac..fe4856f3 100644
+index ef2960b9..a1c106cd 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
-@@ -27,6 +27,7 @@ import {
+@@ -28,6 +28,7 @@ import {
  import { MenuBar } from '@/ui/menu-bar';
  import { loadWebFonts, resolveCanvasKitFontPlan } from '@/core/font-loader';
  import { withCanvasKitSurfaceBlockers } from '@/core/canvaskit-document-preflight';
@@ -10,7 +10,7 @@ index b204e1ac..fe4856f3 100644
  import { loadExtensionViewerSettings, type ExtensionViewerSettings } from '@/core/extension-settings';
  import { CommandRegistry } from '@/command/registry';
  import { AutomationHost } from '@/automation/host';
-@@ -783,6 +784,7 @@ async function initialize(): Promise<void> {
+@@ -791,6 +792,7 @@ async function initialize(): Promise<void> {
              canvaskitModeRequest.mode,
              renderProfile,
            );
@@ -20,7 +20,7 @@ index b204e1ac..fe4856f3 100644
            }
 diff --git a/rhwp-studio/src/view/canvaskit-explicit-preflight.ts b/rhwp-studio/src/view/canvaskit-explicit-preflight.ts
 new file mode 100644
-index 00000000..39e53173
+index 00000000..dc740d69
 --- /dev/null
 +++ b/rhwp-studio/src/view/canvaskit-explicit-preflight.ts
 @@ -0,0 +1,6 @@

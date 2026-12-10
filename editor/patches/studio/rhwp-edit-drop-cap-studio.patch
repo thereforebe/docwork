@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
-index bfb30587..f8ae296b 100644
+index 048881bf..905a7aa2 100644
 --- a/rhwp-studio/index.html
 +++ b/rhwp-studio/index.html
-@@ -218,6 +218,7 @@
+@@ -229,6 +229,7 @@
            <div class="md-item" data-cmd="format:toggle-bullet"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.toggleBullet.menuLabel">글머리표 적용/해제</span><span class="md-shortcut">Ctrl+Shift+Delete</span></div>
            <div class="md-item disabled" data-cmd="format:bullet-shape"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.bulletShape.label">글머리표 모양</span></div>
            <div class="md-sep"></div>
@@ -11,7 +11,7 @@ index bfb30587..f8ae296b 100644
            <div class="md-item" data-cmd="format:outline-numbering"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.outlineNumbering.label">개요 번호 모양</span><span class="md-shortcut">Ctrl+K,O</span></div>
            <div class="md-item" data-cmd="format:level-increase"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.levelIncrease.label">한 수준 증가</span><span class="md-shortcut">Ctrl+Num -</span></div>
 diff --git a/rhwp-studio/src/command/commands/format.ts b/rhwp-studio/src/command/commands/format.ts
-index 00edb3fe..069a381c 100644
+index cdf45c63..e5fedb6f 100644
 --- a/rhwp-studio/src/command/commands/format.ts
 +++ b/rhwp-studio/src/command/commands/format.ts
 @@ -9,9 +9,40 @@ import { StyleEditDialog } from '@/ui/style-edit-dialog';
@@ -56,10 +56,10 @@ index 00edb3fe..069a381c 100644
      id: 'format:bold',
      label: t('command.format.bold.registryLabel'),
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 1705af32..3a559e72 100644
+index e0ab1554..39048871 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -3106,6 +3106,16 @@ export class WasmBridge {
+@@ -3379,6 +3379,16 @@ export class WasmBridge {
      return JSON.parse((this.doc as any).setDocumentSummary(JSON.stringify(summary)));
    }
  
@@ -76,7 +76,7 @@ index 1705af32..3a559e72 100644
    /** [docwork] 문서 정보-글꼴 정보: 사용된 글꼴 바꾸기. */
    replaceFontFace(from: string, to: string): { ok: boolean; changed: number } {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
-@@ -3238,11 +3248,14 @@ export class WasmBridge {
+@@ -3499,11 +3509,14 @@ export class WasmBridge {
    }
  
    /** [docwork] 문단이 속한 다단 구간의 단 정의. */
@@ -92,7 +92,7 @@ index 1705af32..3a559e72 100644
  
    splitSection(sec: number, para: number, charOffset: number): string {
 diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
-index c6bc8d57..11a2a7a1 100644
+index 295a7eb6..e8d41837 100644
 --- a/rhwp-studio/src/i18n/locales/en.ts
 +++ b/rhwp-studio/src/i18n/locales/en.ts
 @@ -110,6 +110,7 @@ const catalog = {
@@ -104,7 +104,7 @@ index c6bc8d57..11a2a7a1 100644
    "command.format.bold.registryLabel": "Bold",
    "command.format.bulletShape.label": "Bullet Style",
 diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
-index 8c3a19c6..ac9e3eb8 100644
+index 46efd4b7..ff48abd9 100644
 --- a/rhwp-studio/src/i18n/locales/ko.ts
 +++ b/rhwp-studio/src/i18n/locales/ko.ts
 @@ -110,6 +110,7 @@ const catalog = {
@@ -116,7 +116,7 @@ index 8c3a19c6..ac9e3eb8 100644
    "command.format.bold.registryLabel": "굵게",
    "command.format.bulletShape.label": "글머리표 모양",
 diff --git a/rhwp-studio/src/ui/column-settings-dialog.ts b/rhwp-studio/src/ui/column-settings-dialog.ts
-index 62e1af6c..252da136 100644
+index 62e1af6c..7cb1e291 100644
 --- a/rhwp-studio/src/ui/column-settings-dialog.ts
 +++ b/rhwp-studio/src/ui/column-settings-dialog.ts
 @@ -26,6 +26,7 @@ export class ColumnSettingsDialog extends ModalDialog {
@@ -179,7 +179,7 @@ index 62e1af6c..252da136 100644
        label: 'ColumnSettingsDialog',
 diff --git a/rhwp-studio/src/ui/drop-cap-dialog.ts b/rhwp-studio/src/ui/drop-cap-dialog.ts
 new file mode 100644
-index 00000000..aa9d761f
+index 00000000..34f7c9a4
 --- /dev/null
 +++ b/rhwp-studio/src/ui/drop-cap-dialog.ts
 @@ -0,0 +1,92 @@

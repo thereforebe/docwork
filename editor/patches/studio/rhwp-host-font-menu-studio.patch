@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/core/local-fonts.ts b/rhwp-studio/src/core/local-fonts.ts
-index 97450827..98ac91bf 100644
+index 90c0ede3..9bb07329 100644
 --- a/rhwp-studio/src/core/local-fonts.ts
 +++ b/rhwp-studio/src/core/local-fonts.ts
-@@ -1305,6 +1305,13 @@ export function hostFontLayoutEnabled(): boolean { return hostFontSource.layoutE
+@@ -1319,6 +1319,13 @@ export function hostFontLayoutEnabled(): boolean { return hostFontSource.layoutE
  export function hasHostFontProvider(): boolean { return hostFontSource.active; }
  export function prepareHostFontCatalog(): Promise<void> { return hostFontSource.ready(); }
  
@@ -17,7 +17,7 @@ index 97450827..98ac91bf 100644
  export function getHostFontEnvironment(): string | null {
    const names = [...new Set(hostFontSource.references().flatMap(({ face }) =>
 diff --git a/rhwp-studio/src/ui/toolbar.ts b/rhwp-studio/src/ui/toolbar.ts
-index 10770ff6..2ae37d13 100644
+index 7fc3b1ce..67edf767 100644
 --- a/rhwp-studio/src/ui/toolbar.ts
 +++ b/rhwp-studio/src/ui/toolbar.ts
 @@ -5,7 +5,7 @@ import type { CharProperties, ParaProperties } from '@/core/types';
@@ -29,7 +29,7 @@ index 10770ff6..2ae37d13 100644
  
  import { t } from '../i18n/index.ts';
  type FontMenuCategory = 'all' | 'current' | 'document' | 'fontSets' | 'system';
-@@ -904,14 +904,14 @@ export class Toolbar {
+@@ -1022,14 +1022,14 @@ export class Toolbar {
        case 'fontSets':
          return fontSets;
        case 'system':
@@ -46,7 +46,7 @@ index 10770ff6..2ae37d13 100644
          ]);
      }
    }
-@@ -925,6 +925,11 @@ export class Toolbar {
+@@ -1043,6 +1043,11 @@ export class Toolbar {
      });
    }
  
@@ -59,7 +59,7 @@ index 10770ff6..2ae37d13 100644
      if (!value) return;
      this.ensureFontOption(value);
 diff --git a/rhwp-studio/tests/host-font-provider.test.ts b/rhwp-studio/tests/host-font-provider.test.ts
-index c333b061..934aa3c4 100644
+index 30ee0fec..0169888f 100644
 --- a/rhwp-studio/tests/host-font-provider.test.ts
 +++ b/rhwp-studio/tests/host-font-provider.test.ts
 @@ -2,7 +2,7 @@ import test from 'node:test';
@@ -71,7 +71,7 @@ index c333b061..934aa3c4 100644
  import { fontFamilyChainForDisplay } from '../src/core/font-substitution.ts';
  import { collectHostFontRequests, collectDocumentCanvasKitFontUsage, resolveDocumentCanvasKitFontUsage, resolveDocumentCanvasKitFontFamilies } from '../src/core/host-font-requests.ts';
  import type { LayerEquationLayoutBox, PageLayerTree } from '../src/core/types.ts';
-@@ -481,3 +481,19 @@ test('host HCI/BT identity environment follows catalog replacement and removal w
+@@ -513,3 +513,19 @@ test('host HCI/BT identity environment follows catalog replacement and removal w
      assert.equal(getHostFontEnvironment(), null);
    } finally { await setHostFontProvider(null); }
  });
@@ -92,7 +92,7 @@ index c333b061..934aa3c4 100644
 +  } finally { await setHostFontProvider(null); }
 +});
 diff --git a/rhwp-studio/tests/toolbar-local-font-options.test.ts b/rhwp-studio/tests/toolbar-local-font-options.test.ts
-index 20e20fb6..91b1c3a4 100644
+index 20e20fb6..c78ff4f7 100644
 --- a/rhwp-studio/tests/toolbar-local-font-options.test.ts
 +++ b/rhwp-studio/tests/toolbar-local-font-options.test.ts
 @@ -17,8 +17,11 @@ test('글꼴 메뉴는 문서 글꼴을 기본으로 열고 시스템 글꼴은

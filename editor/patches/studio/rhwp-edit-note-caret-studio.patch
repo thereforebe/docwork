@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/command/commands/insert.ts b/rhwp-studio/src/command/commands/insert.ts
-index 2935fccc..f9316c45 100644
+index bb6eef45..b2e01ee2 100644
 --- a/rhwp-studio/src/command/commands/insert.ts
 +++ b/rhwp-studio/src/command/commands/insert.ts
-@@ -156,7 +156,7 @@ function insertNote(
+@@ -149,7 +149,7 @@ function insertNote(
          ? wasm.insertFootnote(pos.sectionIndex, pos.paragraphIndex, pos.charOffset)
          : wasm.insertEndnote(pos.sectionIndex, pos.paragraphIndex, pos.charOffset);
        if (!result.ok) throw new Error(`[insert:${kind}] 삽입 실패`);

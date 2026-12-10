@@ -1,8 +1,8 @@
 diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
-index 80b12633..faf7582e 100644
+index be5ac14d..82fe101c 100644
 --- a/src/renderer/layout/text_measurement.rs
 +++ b/src/renderer/layout/text_measurement.rs
-@@ -2772,8 +2772,17 @@ fn char_width_decision_with_hft_tracking<'a>(
+@@ -2947,8 +2947,17 @@ fn measure_scalar_advance<'a>(
              // (1em)으로 오분류해 반각 낫표 ｢｣ 뒤가 전각 공백처럼 벌어졌다
              // (30269 1쪽 한글 2020 PDF 실측: ｢ 전진 7.9pt = 0.5em @ 15.95pt,
              // rhwp 16.0pt). 메트릭 DB 에 항목이 있으면 위 embedded 가 이긴다.
@@ -21,7 +21,7 @@ index 80b12633..faf7582e 100644
                  "heuristicHalfwidthForm",
                  embedded.metric,
                  embedded.character_match,
-@@ -3697,6 +3706,23 @@ pub(crate) fn vertical_punctuation_forms(items: &[(char, usize)]) -> Vec<char> {
+@@ -3907,6 +3916,23 @@ pub(crate) fn vertical_punctuation_forms(items: &[(char, usize)]) -> Vec<char> {
  mod tests {
      use super::*;
  

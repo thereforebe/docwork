@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
-index 5da5bdae..a2d28ce8 100755
+index 2bed765f..63a02901 100755
 --- a/rhwp-studio/src/engine/input-handler-keyboard.ts
 +++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
-@@ -877,6 +877,10 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -932,6 +932,10 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
          }
        }
      }
@@ -13,7 +13,7 @@ index 5da5bdae..a2d28ce8 100755
      // 조합 중에도 e.code로 판별 가능한 기본 Ctrl/Meta 단축키는 일반 경로와 같은 dispatcher로 보낸다.
      // Ctrl+M chord는 위에서 먼저 소비하고, 매칭되지 않는 키는 기존 조합 처리로 계속 진행한다.
      if ((e.ctrlKey || e.metaKey) && this.dispatcher) {
-@@ -890,7 +894,8 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -945,7 +949,8 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
            }
            return;
          }
@@ -24,10 +24,10 @@ index 5da5bdae..a2d28ce8 100755
        }
      }
 diff --git a/rhwp-studio/src/engine/input-handler-text.ts b/rhwp-studio/src/engine/input-handler-text.ts
-index 92df6eea..4c810bb0 100644
+index 789b8b16..f64775ac 100644
 --- a/rhwp-studio/src/engine/input-handler-text.ts
 +++ b/rhwp-studio/src/engine/input-handler-text.ts
-@@ -547,6 +547,11 @@ export function onCompositionEnd(this: any): void {
+@@ -551,6 +551,11 @@ export function onCompositionEnd(this: any): void {
        this._imeNavigationGuard?.reset();
      }
    }
@@ -40,7 +40,7 @@ index 92df6eea..4c810bb0 100644
  
  export function getTextAt(this: any, pos: DocumentPosition, count: number): string {
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index 1b9adc75..d818ca48 100644
+index a911d49e..1034d8ab 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
 @@ -564,6 +564,7 @@ export class InputHandler {
@@ -51,7 +51,7 @@ index 1b9adc75..d818ca48 100644
    private _cellBlockLetterImeGuard = new CellBlockLetterImeGuard();
    // iOS 폴백: composition 이벤트 없이 input만으로 한글 조합 처리
    private _iosComposing = false;
-@@ -4646,6 +4647,7 @@ export class InputHandler {
+@@ -4750,6 +4751,7 @@ export class InputHandler {
      this._lastComposedText = '';
      this._pendingNavAfterIME = null;
      this._imeNavigationGuard.reset();
@@ -59,7 +59,7 @@ index 1b9adc75..d818ca48 100644
      this._cellBlockLetterImeGuard.reset();
      if (this._iosInputTimer) {
        clearTimeout(this._iosInputTimer);
-@@ -4704,6 +4706,7 @@ export class InputHandler {
+@@ -4809,6 +4811,7 @@ export class InputHandler {
      this._lastComposedText = '';
      this._pendingNavAfterIME = null;
      this._imeNavigationGuard.reset();
@@ -68,7 +68,7 @@ index 1b9adc75..d818ca48 100644
      if (this._iosInputTimer) {
        clearTimeout(this._iosInputTimer);
 diff --git a/rhwp-studio/tests/cell-block-cmd-delete.test.ts b/rhwp-studio/tests/cell-block-cmd-delete.test.ts
-index af9b0ed7..bb3685a0 100644
+index 2efe5da0..6fc9f41f 100644
 --- a/rhwp-studio/tests/cell-block-cmd-delete.test.ts
 +++ b/rhwp-studio/tests/cell-block-cmd-delete.test.ts
 @@ -94,6 +94,11 @@ test('셀 블록 Ctrl+E는 내용만, ⌘E는 구조 삭제로 라우팅한다 (
@@ -115,12 +115,10 @@ index af9b0ed7..bb3685a0 100644
  });
  
 diff --git a/rhwp-studio/tests/ime-shortcut-routing.test.ts b/rhwp-studio/tests/ime-shortcut-routing.test.ts
-index 209c46a6..9724485c 100644
+index 209c46a6..51eae018 100644
 --- a/rhwp-studio/tests/ime-shortcut-routing.test.ts
 +++ b/rhwp-studio/tests/ime-shortcut-routing.test.ts
-@@ -13,8 +13,10 @@ test('IME 조합 분기는 Ctrl+E 내용 지우기를 구분하고 나머지 단
-   assert.ok(imeStart >= 0 && imeEnd > imeStart, 'IME 조합 분기 경계를 찾지 못했다');
- 
+@@ -15,6 +15,8 @@ test('IME 조합 분기는 Ctrl+E 내용 지우기를 구분하고 나머지 단
    const imeBranch = source.slice(imeStart, imeEnd);
    assert.match(
      imeBranch,

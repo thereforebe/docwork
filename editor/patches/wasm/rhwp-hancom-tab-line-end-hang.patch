@@ -1,8 +1,8 @@
 diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
-index 9b378e77..cd102f66 100755
+index ac7f97a8..28ee7ec3 100644
 --- a/src/renderer/composer/line_breaking.rs
 +++ b/src/renderer/composer/line_breaking.rs
-@@ -2607,8 +2607,8 @@ fn fill_one_interval(
+@@ -2647,8 +2647,8 @@ fn fill_one_interval(
                  }
  
                  cursor.last_break_token_idx = Some(ti);
@@ -10,10 +10,10 @@ index 9b378e77..cd102f66 100755
 -                cursor.width_at_last_break = cursor.lw;
 +                cursor.last_break_char_idx = *idx + 1;
 +                cursor.width_at_last_break = next_tab_hwp;
-                 cursor.space_savings_at_last_break = cursor.line_space_savings;
+                 cursor.condense_budget_at_last_break = cursor.line_condense_budget;
                  cursor.fs_at_last_break = cursor.line_max_fs;
                  cursor.lw = next_tab_hwp;
-@@ -8741,6 +8741,26 @@ mod frame_reflow_tests {
+@@ -9416,6 +9416,26 @@ mod frame_reflow_tests {
          }
      }
  

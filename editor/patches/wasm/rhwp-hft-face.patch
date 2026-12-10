@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
-index e56230fb..f10a56d7 100644
+index fad14a07..05b61596 100644
 --- a/src/document_core/commands/formatting.rs
 +++ b/src/document_core/commands/formatting.rs
-@@ -1064,7 +1064,7 @@ impl DocumentCore {
+@@ -1106,7 +1106,7 @@ impl DocumentCore {
          let new_font = crate::model::style::Font {
              raw_data: None,
              name: name.to_string(),
@@ -11,7 +11,7 @@ index e56230fb..f10a56d7 100644
              is_embedded: false,
              bin_item_id_ref: String::new(),
              resolved_bin_data_id: None,
-@@ -1115,7 +1115,7 @@ impl DocumentCore {
+@@ -1157,7 +1157,7 @@ impl DocumentCore {
          let new_font = crate::model::style::Font {
              raw_data: None,
              name: name.to_string(),
@@ -34,7 +34,7 @@ index c2c2444a..40af9694 100644
                      });
                      slot.len() - 1
 diff --git a/src/model/style.rs b/src/model/style.rs
-index b756516b..3a1103dd 100644
+index dff4405f..1fa90313 100644
 --- a/src/model/style.rs
 +++ b/src/model/style.rs
 @@ -89,6 +89,50 @@ pub struct Font {
@@ -88,7 +88,7 @@ index b756516b..3a1103dd 100644
  /// 문서의 명시 대체 글꼴 (HWP5 FACE_NAME / HWPX `<hh:substFont>`)
  ///
  /// 4개 속성을 모두 보존해 라운드트립 무손실을 보장한다. `font_type`/`is_embedded`/
-@@ -1319,6 +1363,15 @@ impl ParaShapeMods {
+@@ -1346,6 +1390,15 @@ impl ParaShapeMods {
  mod tests {
      use super::*;
  

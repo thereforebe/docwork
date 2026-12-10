@@ -1,5 +1,5 @@
 diff --git a/src/document_core/commands/font_replace.rs b/src/document_core/commands/font_replace.rs
-index 90047eb7..65c66b84 100644
+index ca8f34ab..5fb90b5f 100644
 --- a/src/document_core/commands/font_replace.rs
 +++ b/src/document_core/commands/font_replace.rs
 @@ -26,7 +26,7 @@ impl DocumentCore {
@@ -11,7 +11,7 @@ index 90047eb7..65c66b84 100644
              // 옛 글꼴의 레코드 원본·대체 이름·PANOSE·내장 글꼴은 새 이름과 맞지 않는다.
              font.raw_data = None;
              font.alt_name = None;
-@@ -70,4 +70,45 @@ mod tests {
+@@ -69,4 +69,45 @@ mod tests {
              assert_eq!(used(&back, "옛글꼴"), 0);
          }
      }
@@ -58,10 +58,10 @@ index 90047eb7..65c66b84 100644
 +    }
  }
 diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
-index 841d3cf5..084e4e60 100644
+index 2bd3221d..05867e8f 100644
 --- a/src/document_core/commands/formatting.rs
 +++ b/src/document_core/commands/formatting.rs
-@@ -1065,7 +1065,7 @@ impl DocumentCore {
+@@ -1107,7 +1107,7 @@ impl DocumentCore {
          let new_font = crate::model::style::Font {
              raw_data: None,
              name: name.to_string(),
@@ -70,7 +70,7 @@ index 841d3cf5..084e4e60 100644
              is_embedded: false,
              bin_item_id_ref: String::new(),
              resolved_bin_data_id: None,
-@@ -1083,12 +1083,17 @@ impl DocumentCore {
+@@ -1125,12 +1125,17 @@ impl DocumentCore {
          }
  
          let new_id = font_faces[0].len();
@@ -90,7 +90,7 @@ index 841d3cf5..084e4e60 100644
              let face_data = crate::serializer::doc_info::serialize_face_name(&new_font);
              let _ = crate::serializer::doc_info::surgical_insert_font_all_langs(raw, &face_data);
          }
-@@ -1113,7 +1118,7 @@ impl DocumentCore {
+@@ -1151,7 +1156,7 @@ impl DocumentCore {
                      list.push(crate::model::style::Font {
                          raw_data: None,
                          name: name.to_string(),
@@ -99,7 +99,7 @@ index 841d3cf5..084e4e60 100644
                          is_embedded: false,
                          bin_item_id_ref: String::new(),
                          resolved_bin_data_id: None,
-@@ -1156,7 +1161,7 @@ impl DocumentCore {
+@@ -1193,7 +1198,7 @@ impl DocumentCore {
          let new_font = crate::model::style::Font {
              raw_data: None,
              name: name.to_string(),
@@ -109,10 +109,10 @@ index 841d3cf5..084e4e60 100644
              bin_item_id_ref: String::new(),
              resolved_bin_data_id: None,
 diff --git a/src/document_core/commands/html_import/inline_content.rs b/src/document_core/commands/html_import/inline_content.rs
-index 7156a2b8..0ffa876b 100644
+index 6af0e842..edff38f0 100644
 --- a/src/document_core/commands/html_import/inline_content.rs
 +++ b/src/document_core/commands/html_import/inline_content.rs
-@@ -568,7 +568,7 @@ impl DocumentCore {
+@@ -564,7 +564,7 @@ impl DocumentCore {
                      }
                      slot.push(crate::model::style::Font {
                          name: trimmed.to_string(),
@@ -122,10 +122,10 @@ index 7156a2b8..0ffa876b 100644
                      });
                      slot.len() - 1
 diff --git a/src/document_core/queries/font_decision.rs b/src/document_core/queries/font_decision.rs
-index 416564e2..1aa81b84 100644
+index c4f579fc..e978b832 100644
 --- a/src/document_core/queries/font_decision.rs
 +++ b/src/document_core/queries/font_decision.rs
-@@ -1105,6 +1105,7 @@ impl DocumentCore {
+@@ -1090,6 +1090,7 @@ impl DocumentCore {
                      base_advance_hwpunit: Some(px_to_hwpunit(width.base_width_px, self.dpi)),
                      transforms: transform_steps(run, ch, width),
                      final_advance_hwpunit: Some(px_to_hwpunit(width.final_width_px, self.dpi)),
@@ -134,10 +134,10 @@ index 416564e2..1aa81b84 100644
                  let source_offset = source_character.map(|(offset, _)| offset);
                  let requested_document_face = font_decision
 diff --git a/src/model/style.rs b/src/model/style.rs
-index d61e5965..272eb8c5 100644
+index a5827a09..6816543e 100644
 --- a/src/model/style.rs
 +++ b/src/model/style.rs
-@@ -124,13 +124,29 @@ const HFT_FACE_NAMES: &[&str] = &[
+@@ -122,13 +122,29 @@ const HFT_FACE_NAMES: &[&str] = &[
      "휴먼가는샘체", "휴먼가는팸체", "휴먼고딕", "휴먼굵은샘체", "휴먼굵은팸체", "휴먼명조", "휴먼중간샘체", "휴먼중간팸체",
  ];
  
@@ -173,7 +173,7 @@ index d61e5965..272eb8c5 100644
          }
      }
  }
-@@ -1388,10 +1404,17 @@ mod tests {
+@@ -1407,10 +1423,17 @@ mod tests {
      #[test]
      fn new_hft_face_names_are_saved_as_hft() {
          assert!(HFT_FACE_NAMES.windows(2).all(|w| w[0] < w[1]), "binary_search needs sorted unique names");
@@ -196,7 +196,7 @@ index d61e5965..272eb8c5 100644
  
      #[test]
 diff --git a/src/paint/json.rs b/src/paint/json.rs
-index b53c9a21..48f2f53f 100644
+index 4619fe40..af0ebf79 100644
 --- a/src/paint/json.rs
 +++ b/src/paint/json.rs
 @@ -768,6 +768,13 @@ impl PaintOp {
@@ -214,10 +214,10 @@ index b53c9a21..48f2f53f 100644
                      buf.push_str(",\"displayPositions\":");
                      if display_text.is_empty() {
 diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
-index bc5d84f7..7b145c63 100755
+index 8a687da1..4b3e3f13 100644
 --- a/src/renderer/composer/line_breaking.rs
 +++ b/src/renderer/composer/line_breaking.rs
-@@ -821,6 +821,7 @@ fn try_tokenize_paragraph_with_regenerated_space_metric<
+@@ -843,6 +843,7 @@ fn try_tokenize_paragraph_with_regenerated_space_metric<
                  // 저장된 사다리가 있는 문서는 그 값을 쓰므로 영향이 없고, 편집·붙여넣기처럼
                  // 다시 조판하는 경우에만 달라진다.
                  let start = i;
@@ -225,7 +225,7 @@ index bc5d84f7..7b145c63 100755
                  i = cluster_end;
                  while i < text_len
                      && is_line_start_forbidden(text_chars[i])
-@@ -842,10 +843,17 @@ fn try_tokenize_paragraph_with_regenerated_space_metric<
+@@ -864,10 +865,17 @@ fn try_tokenize_paragraph_with_regenerated_space_metric<
                      };
                      let follow_ts =
                          metric_scope.try_style(styles, follow_style, follow_lang, i, storage)?;
@@ -244,7 +244,7 @@ index bc5d84f7..7b145c63 100755
                  storage.push(
                      &mut tokens,
                      BreakToken::Text {
-@@ -854,8 +862,8 @@ fn try_tokenize_paragraph_with_regenerated_space_metric<
+@@ -876,8 +884,8 @@ fn try_tokenize_paragraph_with_regenerated_space_metric<
                          base_width: w,
                          width: w,
                          max_font_size: fs,
@@ -255,7 +255,7 @@ index bc5d84f7..7b145c63 100755
                      },
                  )?;
                  continue;
-@@ -1557,6 +1565,11 @@ fn apply_paragraph_kerning_to_tokens(
+@@ -1579,6 +1587,11 @@ fn apply_paragraph_kerning_to_tokens(
      Some(())
  }
  
@@ -267,7 +267,7 @@ index bc5d84f7..7b145c63 100755
  /// px를 HWPUNIT(i32)로 변환 (내림, DPI=96 기준: px * 75)
  ///
  /// [#7702] 정수 HWPUNIT 인 폭(예: 880 HU = 11.7333…px)이 부동소수 오차로 그 아래에
-@@ -1776,7 +1789,7 @@ fn fit_test_letter_spacing_trim_hwp(letter_spacing_px: &[f64], token_end_idx: us
+@@ -1798,7 +1811,7 @@ fn fit_test_letter_spacing_trim_hwp(letter_spacing_px: &[f64], token_end_idx: us
      }
      letter_spacing_px
          .get(token_end_idx - 1)
@@ -276,7 +276,7 @@ index bc5d84f7..7b145c63 100755
          .unwrap_or(0)
  }
  
-@@ -1895,6 +1908,49 @@ impl FitWidthHwp {
+@@ -1917,6 +1930,49 @@ impl FitWidthHwp {
          Self(token_width_hwp - fit_test_letter_spacing_trim_hwp(letter_spacing_px, token_end_idx))
      }
  
@@ -326,7 +326,7 @@ index bc5d84f7..7b145c63 100755
      /// 커닝 경계쌍 보정을 fit 판정 폭에 더한다 (#4439 커닝 세션과의 병합점).
      /// 펜 전진 폭에는 더하지 않는다 — fit 판정 전용 축이다.
      fn with_pair_adjustment(self, adjustment_hwp: i32) -> Self {
-@@ -2283,18 +2339,18 @@ fn fill_one_interval(
+@@ -2339,18 +2395,18 @@ fn fill_one_interval(
      let eff_w = |first: bool| -> i32 {
          if indent_px > 0.0 {
              if first {
@@ -350,7 +350,7 @@ index bc5d84f7..7b145c63 100755
          }
      };
  
-@@ -2662,7 +2718,8 @@ fn fill_one_interval(
+@@ -2722,7 +2778,8 @@ fn fill_one_interval(
                                  to_hwp(char_w_px)
                              });
                          let current_width = eff_w(cursor.is_first_line);
@@ -360,7 +360,7 @@ index bc5d84f7..7b145c63 100755
                          let candidate_width = if let Some(session) = kerning.as_deref_mut() {
                              candidate_base
                                  + to_hwp(
-@@ -2715,28 +2772,22 @@ fn fill_one_interval(
+@@ -2775,30 +2832,24 @@ fn fill_one_interval(
  
                  let w_hwp = to_hwp(*base_width);
                  let effective_width = eff_w(cursor.is_first_line);
@@ -378,12 +378,16 @@ index bc5d84f7..7b145c63 100755
 -                        !matches!(token, BreakToken::Space { inline_width, .. } if *inline_width == 0.0)
 -                    })
 -                    .is_none_or(|token| matches!(token, BreakToken::LineBreak { .. }));
--                let w_hwp_fit = if at_written_line_end
--                    && fit_test_letter_spacing_trim_hwp(letter_spacing_px, *end_idx) < 0
+-                let terminal_tracking = at_written_line_end
+-                    && fit_test_letter_spacing_trim_hwp(letter_spacing_px, *end_idx) < 0;
+-                let w_hwp_fit = if terminal_tracking
+-                    && !cursor.fit_terminal_ink
 -                    && cursor.lw + w_hwp
 -                        <= effective_width + line_break_tolerance_hwp(effective_width)
 -                {
 -                    FitWidthHwp(w_hwp)
++                // [docwork] 줄 끝 맞춤은 아래 max_end 계열과 terminal_tolerance가 정한다(한/글 2022 실측 문턱,
++                // `docwork_q_line_fit_thresholds`). 원본의 문단 끝 음수 자간 허용(허용 오차 안 전진폭)은 쓰지 않는다.
 +                let w_hwp_fit = if *start_idx == cursor.line_start_idx {
 +                    FitWidthHwp::max_end_after_first(
 +                        w_hwp,
@@ -404,7 +408,7 @@ index bc5d84f7..7b145c63 100755
                  };
                  let pair_adjustment_hwp = if let Some(session) = kerning.as_deref_mut() {
                      to_hwp(session.boundary_pair_adjustment(cursor.line_start_idx, *end_idx)?)
-@@ -2863,9 +2914,20 @@ fn fill_one_interval(
+@@ -2918,9 +2969,20 @@ fn fill_one_interval(
                              // 이 자리만 `w_hwp` 를 넘겨, 같은 토큰이 한 반복 안에서 두 방식으로
                              // 측정됐다 — 자간이 0 이 아닌 문단에서만 갈리므로 어떤 테스트도
                              // 이 차이를 잡지 못했다. 펜은 여기서도 전체 폭을 그대로 전진한다.
@@ -426,7 +430,7 @@ index bc5d84f7..7b145c63 100755
                                      if let Some(session) = kerning.as_deref_mut() {
                                          to_hwp(session.boundary_pair_adjustment(
                                              cursor.line_start_idx,
-@@ -2961,18 +3023,18 @@ fn fill_lines_before_cursor(
+@@ -3016,18 +3078,18 @@ fn fill_lines_before_cursor(
      let eff_w = |first: bool| -> i32 {
          if indent_px > 0.0 {
              if first {
@@ -450,7 +454,7 @@ index bc5d84f7..7b145c63 100755
          }
      };
  
-@@ -6558,7 +6620,9 @@ fn try_reflow_line_segs_impl<S: Storage>(
+@@ -7155,7 +7217,9 @@ fn try_reflow_line_segs_impl<S: Storage>(
      let frame_eligible = !split_stale_cell_reflow
          && preserve_prefix_for_edit.is_none()
          && !para.text.is_empty()
@@ -461,7 +465,7 @@ index bc5d84f7..7b145c63 100755
      if frame_eligible {
          // 편집 프레임과 렌더 프레임이 이제 같은 상자에서 나온다 — 종전엔 이쪽만
          // `0..seg_width_hwp`(문단 기준, 미스냅)라 열 기준 렌더 프레임과 어긋났다.
-@@ -8512,6 +8576,35 @@ mod frame_reflow_tests {
+@@ -9247,6 +9311,35 @@ mod frame_reflow_tests {
  
  #[cfg(test)]
  mod utf16_offset_tests {
@@ -498,10 +502,10 @@ index bc5d84f7..7b145c63 100755
  
      #[test]
 diff --git a/src/renderer/composer/tests.rs b/src/renderer/composer/tests.rs
-index 6f685ed4..455173d0 100644
+index e7090ec0..964300f3 100644
 --- a/src/renderer/composer/tests.rs
 +++ b/src/renderer/composer/tests.rs
-@@ -2558,3 +2558,356 @@ fn recalculating_vpos_keeps_the_room_of_a_paragraph_without_stored_lines() {
+@@ -2548,3 +2548,356 @@ fn recalculating_vpos_keeps_the_room_of_a_paragraph_without_stored_lines() {
      assert_eq!(paragraphs[2].line_segs[0].vertical_pos, 5200);
      assert_eq!(paragraphs[3].line_segs[0].vertical_pos, 6800);
  }
@@ -859,10 +863,10 @@ index 6f685ed4..455173d0 100644
 +    assert_eq!(lines_at(2907), 2);
 +}
 diff --git a/src/renderer/docwork_glyph_widths.rs b/src/renderer/docwork_glyph_widths.rs
-index c7f28823..85577025 100644
+index 9462185d..c595d857 100644
 --- a/src/renderer/docwork_glyph_widths.rs
 +++ b/src/renderer/docwork_glyph_widths.rs
-@@ -69,6 +69,11 @@ fn run_width(runs: &[(u32, u16, u16)], cp: u32) -> Option<u16> {
+@@ -63,6 +63,11 @@ fn run_width(runs: &[(u32, u16, u16)], cp: u32) -> Option<u16> {
      (cp < start + count as u32).then_some(width)
  }
  
@@ -874,7 +878,7 @@ index c7f28823..85577025 100644
  /// 이 블록 글자의 폭(em 비율)과 출처. 블록 밖이거나 자료에 없는 face 면 `None`.
  pub(crate) fn block_width_em(
      metric_name: &str,
-@@ -79,7 +84,7 @@ pub(crate) fn block_width_em(
+@@ -73,7 +78,7 @@ pub(crate) fn block_width_em(
      c: char,
  ) -> Option<(f64, &'static str)> {
      let cp = c as u32;
@@ -884,7 +888,7 @@ index c7f28823..85577025 100644
      }
      if !rule_substituted {
 diff --git a/src/renderer/font_decision.rs b/src/renderer/font_decision.rs
-index f0e661f8..30768944 100644
+index f0e661f8..c7030ed0 100644
 --- a/src/renderer/font_decision.rs
 +++ b/src/renderer/font_decision.rs
 @@ -136,6 +136,8 @@ pub(crate) struct LayoutMetricDecision {
@@ -897,23 +901,23 @@ index f0e661f8..30768944 100644
  
  #[derive(Debug, Serialize)]
 diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
-index 8e2228e9..b5d85da3 100644
+index 650d7793..cac1c4a7 100644
 --- a/src/renderer/layout.rs
 +++ b/src/renderer/layout.rs
-@@ -4115,7 +4115,7 @@ pub(crate) use text_measurement::{
+@@ -4215,7 +4215,7 @@ pub(crate) use text_measurement::{
      char_width_decision, compute_char_positions, compute_glyph_fit_positions, estimate_text_width,
      estimate_text_width_exact, estimate_text_width_unrounded,
      estimate_text_width_unrounded_with_storage, extract_tab_leaders_with_extended,
 -    find_next_tab_stop, hancom_regenerated_space_width, has_hft_bold_tracking, is_cjk_char,
 +    find_next_tab_stop, hancom_batang_paint_chars, hancom_regenerated_space_width, has_hft_bold_tracking, is_cjk_char,
-     is_halfwidth_cjk_quote, kopub_declared_space_em, kopub_space_advance_em,
+     is_halfwidth_cjk_quote, kopub_declared_space_em, kopub_space_advance_em, line_break_text_width,
      resolved_letter_spacing, resolved_to_text_style, split_into_clusters,
      trace_char_width_decisions, try_resolved_to_text_style, verified_source_projection_face,
 diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
-index 39f1e9eb..db88adde 100644
+index 31952668..77a9a34d 100644
 --- a/src/renderer/layout/text_measurement.rs
 +++ b/src/renderer/layout/text_measurement.rs
-@@ -1073,6 +1073,9 @@ fn try_char_style_to_text_style<S: crate::renderer::style_resolver::storage::Sto
+@@ -1130,6 +1130,9 @@ fn try_char_style_to_text_style<S: crate::renderer::style_resolver::storage::Sto
              hft_fullwidth_dot: cs.hft_fullwidth_dot_for_lang(lang_index),
              font_rule_substituted: cs.rule_substituted_for_lang(lang_index),
              hft_drawn_face: cs.hft_drawn_face_for_lang(lang_index).map(str::to_string),
@@ -923,7 +927,7 @@ index 39f1e9eb..db88adde 100644
              font_size: cs.font_size_for_lang(lang_index),
              resolved_font_size: true,
              font_position: (cs.font_position_for_lang(lang_index) != 0)
-@@ -1258,10 +1261,6 @@ pub(crate) fn font_family_has_metrics(font_family: &str, bold: bool, italic: boo
+@@ -1316,10 +1319,6 @@ pub(crate) fn font_family_has_metrics(font_family: &str, bold: bool, italic: boo
      font_metrics_data::find_metric(primary_name, bold, italic).is_some()
  }
  
@@ -934,7 +938,7 @@ index 39f1e9eb..db88adde 100644
  fn quantize_hwp_px(px: f64) -> f64 {
      let hwp = (px * 75.0) as i32;
      hwp as f64 / 75.0
-@@ -1769,6 +1768,33 @@ pub(crate) struct CharWidthDecision<'a> {
+@@ -1831,6 +1830,33 @@ pub(crate) struct CharWidthDecision<'a> {
      pub(crate) negative_spacing_clamped: bool,
  }
  
@@ -968,7 +972,7 @@ index 39f1e9eb..db88adde 100644
  /// 측정이 전각 글리프를 반각 advance 로 눌렀을 때의 `width_source`.
  ///
  /// 페인트(`forces_halfwidth_cjk_quote`)가 같은 판정을 되묻는 데 쓰므로 문자열
-@@ -1876,6 +1902,18 @@ fn measure_char_width_embedded_decision_for_font<'a>(
+@@ -1937,6 +1963,18 @@ fn measure_char_width_embedded_decision_for_font<'a>(
              character_match: "notApplicable",
          };
      };
@@ -987,7 +991,7 @@ index 39f1e9eb..db88adde 100644
      // HWP 반각 처리: space 및 한컴이 반각으로 처리하는 구두점/기호.
      //
      // [#6646] 묶음 빈칸(U+00A0)은 **줄바꿈만 막는 공백**이라 전진폭이 일반 공백과
-@@ -2241,6 +2279,18 @@ fn char_width_decision_with_hft_tracking<'a>(
+@@ -2371,6 +2409,18 @@ fn measure_scalar_advance<'a>(
                  .as_deref()
                  .unwrap_or(&style.font_family),
          };
@@ -1006,7 +1010,7 @@ index 39f1e9eb..db88adde 100644
          let display_family = latin.map_or(&style.font_family, |l| &l.font_family);
          let measured_family =
              crate::renderer::legacy_font_advances::measurement_face(metric_family);
-@@ -2823,6 +2873,9 @@ fn char_width_decision_with_hft_tracking<'a>(
+@@ -3047,6 +3097,9 @@ fn measure_scalar_advance<'a>(
          && !c.is_control()
          && !hft_bold_table
          && !compat_jamo
@@ -1016,7 +1020,7 @@ index 39f1e9eb..db88adde 100644
      {
              if otf_advance.is_some() {
                  // 합성 굵기는 실제 글꼴 폭을 바꾸지 않는다. 원본에 독립적으로
-@@ -2942,8 +2995,11 @@ fn char_width_decision_with_hft_tracking<'a>(
+@@ -3175,8 +3228,11 @@ fn measure_scalar_advance<'a>(
          final_width_px += style.extra_dash_advance;
      }
      let mut without_bold_tracking_px = final_width_px - bold_tracking_px;
@@ -1029,7 +1033,7 @@ index 39f1e9eb..db88adde 100644
          let min_width = base_width_px * ratio * 0.5;
          without_bold_tracking_px = without_bold_tracking_px.max(min_width);
          if final_width_px < min_width {
-@@ -3088,12 +3144,18 @@ pub(crate) fn hancom_regenerated_space_width(style: &TextStyle) -> Option<f64> {
+@@ -3342,12 +3398,18 @@ pub(crate) fn hancom_regenerated_space_width(style: &TextStyle) -> Option<f64> {
      // [#7387] `use_font_space` run 은 반각이 아니라 영문 슬롯 글꼴의 공백폭이 기준이다.
      // 이 값을 그대로 두면 아래 `stored_width` 비교가 늘 참이 되어, 고친 공백폭을
      // 다시 반각으로 되돌린다.
@@ -1052,7 +1056,7 @@ index 39f1e9eb..db88adde 100644
          width = width.max(base_w * ratio * 0.5);
      }
      let stored_width = estimate_text_width_unrounded(" ", style);
-@@ -3553,6 +3615,97 @@ mod tests {
+@@ -3804,6 +3866,97 @@ mod tests {
          }
      }
  
@@ -1150,7 +1154,7 @@ index 39f1e9eb..db88adde 100644
      /// 요청 H(한/글 2022): 폭 표에 없는 face 는 문서 대체 글꼴(체인 다음 이름)의 폭으로 잰다.
      #[test]
      fn missing_face_measures_with_document_substitute() {
-@@ -4014,6 +4167,53 @@ mod tests {
+@@ -4257,6 +4410,53 @@ mod tests {
  
      // ── MockTextMeasurer 테스트 ──
  
@@ -1205,10 +1209,10 @@ index 39f1e9eb..db88adde 100644
      fn test_mock_measurer_fixed_width() {
          let m = MockTextMeasurer { char_width: 10.0 };
 diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
-index 0c947c81..c3ebf086 100644
+index f67388a5..5cd89fde 100644
 --- a/src/renderer/mod.rs
 +++ b/src/renderer/mod.rs
-@@ -627,6 +627,8 @@ pub struct TextStyle {
+@@ -642,6 +642,8 @@ pub struct TextStyle {
      /// [docwork] 한글 2022가 HFT로 그리는 run 이면 선언 글꼴 이름(HFT 폭 표 조회, 측정 전용).
      #[serde(skip_serializing)]
      pub hft_drawn_face: Option<String>,
@@ -1217,16 +1221,16 @@ index 0c947c81..c3ebf086 100644
      /// [#7418] 이 run 이 한글 슬롯이고 글자 모양이 `ascii_punct_latin_slot` 이면, ASCII
      /// 구두점을 잴 때 쓸 **영문 슬롯**의 기본 메트릭. run 을 쪼개지 않고 글자 단위로 폭만
      /// 영문 슬롯으로 잰다(#7051 HFT 반각 ASCII 와 같은 자리). 양쪽 정렬 여분 등 배치가 얹는
-@@ -636,7 +638,7 @@ pub struct TextStyle {
+@@ -651,7 +653,7 @@ pub struct TextStyle {
      #[serde(skip_serializing)]
      pub ascii_punct_latin: Option<Box<LatinSlotMetrics>>,
  }
--crate::storage::clone_fields!(TextStyle, {font_rule_substituted, hft_drawn_face, literal_soft_hyphen, text_paint, continuous_shadow, inherited_half_space_em, script_metrics, shadow_offset_percent, space_compression, literal_figure_space, literal_figure_space_em, native_pua_metrics, native_otf_metrics, bidi_layout, emphasis_skip_first_cluster, top_underline_font_size, top_underline_phase, supplemental_metrics, isolated_jamo_font, font_family, font_size, fixed_glyph_advances, source_font_is_hft, source_font_is_ttf, selected_primary_font_program, source_verified_hft_bold_tracking, source_hwp3_hft_bold, resolved_font_size, print_ink_font_size, font_position, hft_print_frame, print_text_device_frame, preserve_glyph_ink, natural_program_metrics, color, bold, italic, underline, strikethrough, kerning, letter_spacing, ratio, default_tab_width, tab_stops, auto_tab_right, auto_left_tab_position, available_width, line_x_offset, text_start_offset, right_tab_block_width_override, tab_leaders, inline_tabs, extra_word_spacing, unjustified_leading_spaces, extra_char_spacing, extra_dash_advance, outline_type, shadow_type, shadow_color, shadow_offset_x, shadow_offset_y, emboss, engrave, superscript, subscript, emphasis_dot, underline_shape, strike_shape, underline_color, strike_color, shade_color, font_metric_trusted, glyph_fallback_advance_explicit, metric_font_family, original_glyph_metric_family, font_space_em, layout_half_space, layout_half_space_em, regenerated_font_metrics, hft_hangul_face, hft_font_face, hft_fullwidth_dot, ascii_punct_latin});
-+crate::storage::clone_fields!(TextStyle, {font_rule_substituted, hft_drawn_face, latin_slot_human_myeongjo, literal_soft_hyphen, text_paint, continuous_shadow, inherited_half_space_em, script_metrics, shadow_offset_percent, space_compression, literal_figure_space, literal_figure_space_em, native_pua_metrics, native_otf_metrics, bidi_layout, emphasis_skip_first_cluster, top_underline_font_size, top_underline_phase, supplemental_metrics, isolated_jamo_font, font_family, font_size, fixed_glyph_advances, source_font_is_hft, source_font_is_ttf, selected_primary_font_program, source_verified_hft_bold_tracking, source_hwp3_hft_bold, resolved_font_size, print_ink_font_size, font_position, hft_print_frame, print_text_device_frame, preserve_glyph_ink, natural_program_metrics, color, bold, italic, underline, strikethrough, kerning, letter_spacing, ratio, default_tab_width, tab_stops, auto_tab_right, auto_left_tab_position, available_width, line_x_offset, text_start_offset, right_tab_block_width_override, tab_leaders, inline_tabs, extra_word_spacing, unjustified_leading_spaces, extra_char_spacing, extra_dash_advance, outline_type, shadow_type, shadow_color, shadow_offset_x, shadow_offset_y, emboss, engrave, superscript, subscript, emphasis_dot, underline_shape, strike_shape, underline_color, strike_color, shade_color, font_metric_trusted, glyph_fallback_advance_explicit, metric_font_family, original_glyph_metric_family, font_space_em, layout_half_space, layout_half_space_em, regenerated_font_metrics, hft_hangul_face, hft_font_face, hft_fullwidth_dot, ascii_punct_latin});
+-crate::storage::clone_fields!(TextStyle, {font_rule_substituted, hft_drawn_face, literal_soft_hyphen, text_paint, continuous_shadow, inherited_half_space_em, script_metrics, shadow_offset_percent, space_compression, literal_figure_space, literal_figure_space_em, native_pua_metrics, native_otf_metrics, bidi_layout, emphasis_skip_first_cluster, top_underline_font_size, top_underline_phase, supplemental_metrics, isolated_jamo_font, font_family, font_size, fixed_glyph_advances, source_font_is_hft, source_font_is_ttf, selected_primary_font_program, source_verified_hft_bold_tracking, source_hwp3_hft_bold, h2gtrm_faux_bold_tracking, resolved_font_size, print_ink_font_size, font_position, hft_print_frame, print_text_device_frame, source_dc_frame, preserve_glyph_ink, natural_program_metrics, latin_decimal_halfwidth, color, bold, italic, underline, strikethrough, kerning, letter_spacing, ratio, default_tab_width, tab_stops, auto_tab_right, auto_left_tab_position, available_width, line_x_offset, text_start_offset, right_tab_block_width_override, tab_leaders, inline_tabs, extra_word_spacing, unjustified_leading_spaces, extra_char_spacing, cell_advance_scale, extra_dash_advance, outline_type, shadow_type, shadow_color, shadow_offset_x, shadow_offset_y, emboss, engrave, superscript, subscript, emphasis_dot, underline_shape, strike_shape, underline_color, strike_color, shade_color, font_metric_trusted, glyph_fallback_advance_explicit, metric_font_family, original_glyph_metric_family, font_space_em, layout_half_space, layout_half_space_em, regenerated_font_metrics, hft_hangul_face, hft_font_face, hft_fullwidth_dot, ascii_punct_latin});
++crate::storage::clone_fields!(TextStyle, {font_rule_substituted, hft_drawn_face, latin_slot_human_myeongjo, literal_soft_hyphen, text_paint, continuous_shadow, inherited_half_space_em, script_metrics, shadow_offset_percent, space_compression, literal_figure_space, literal_figure_space_em, native_pua_metrics, native_otf_metrics, bidi_layout, emphasis_skip_first_cluster, top_underline_font_size, top_underline_phase, supplemental_metrics, isolated_jamo_font, font_family, font_size, fixed_glyph_advances, source_font_is_hft, source_font_is_ttf, selected_primary_font_program, source_verified_hft_bold_tracking, source_hwp3_hft_bold, h2gtrm_faux_bold_tracking, resolved_font_size, print_ink_font_size, font_position, hft_print_frame, print_text_device_frame, source_dc_frame, preserve_glyph_ink, natural_program_metrics, latin_decimal_halfwidth, color, bold, italic, underline, strikethrough, kerning, letter_spacing, ratio, default_tab_width, tab_stops, auto_tab_right, auto_left_tab_position, available_width, line_x_offset, text_start_offset, right_tab_block_width_override, tab_leaders, inline_tabs, extra_word_spacing, unjustified_leading_spaces, extra_char_spacing, cell_advance_scale, extra_dash_advance, outline_type, shadow_type, shadow_color, shadow_offset_x, shadow_offset_y, emboss, engrave, superscript, subscript, emphasis_dot, underline_shape, strike_shape, underline_color, strike_color, shade_color, font_metric_trusted, glyph_fallback_advance_explicit, metric_font_family, original_glyph_metric_family, font_space_em, layout_half_space, layout_half_space_em, regenerated_font_metrics, hft_hangul_face, hft_font_face, hft_fullwidth_dot, ascii_punct_latin});
  
  /// [#7418] 영문 슬롯의 기본 메트릭 — [`TextStyle::ascii_punct_latin`] 참조.
  #[derive(Debug, Clone, PartialEq)]
-@@ -920,6 +922,7 @@ impl Default for TextStyle {
+@@ -939,6 +941,7 @@ impl Default for TextStyle {
              hft_fullwidth_dot: false,
              font_rule_substituted: false,
              hft_drawn_face: None,
@@ -1235,10 +1239,10 @@ index 0c947c81..c3ebf086 100644
          }
      }
 diff --git a/src/wasm_api/tests.rs b/src/wasm_api/tests.rs
-index 0e53f94e..a01ed6b9 100644
+index 0a11db07..be24e6b2 100644
 --- a/src/wasm_api/tests.rs
 +++ b/src/wasm_api/tests.rs
-@@ -26878,3 +26878,71 @@ fn issue_4576_rebuild_derived_state_recomputes_composition_and_pagination() {
+@@ -26958,3 +26958,71 @@ fn issue_4576_rebuild_derived_state_recomputes_composition_and_pagination() {
          "페이지 트리가 기준선과 같아야 한다 (옛 코드 잔재 없음)"
      );
  }

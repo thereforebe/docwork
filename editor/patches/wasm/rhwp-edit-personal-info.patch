@@ -1,5 +1,5 @@
 diff --git a/src/document_core/queries/pii_scan.rs b/src/document_core/queries/pii_scan.rs
-index 30abd7af..e2831061 100644
+index 30abd7af..885d60b7 100644
 --- a/src/document_core/queries/pii_scan.rs
 +++ b/src/document_core/queries/pii_scan.rs
 @@ -39,6 +39,13 @@ pub enum PiiKind {
@@ -330,10 +330,10 @@ index 30abd7af..e2831061 100644
 +    }
  }
 diff --git a/src/document_core/queries/search_query.rs b/src/document_core/queries/search_query.rs
-index fcf630c3..ad0ae452 100644
+index c6b84e4b..7ee2dc0e 100644
 --- a/src/document_core/queries/search_query.rs
 +++ b/src/document_core/queries/search_query.rs
-@@ -170,8 +170,7 @@ fn push_container_hits(
+@@ -186,8 +186,7 @@ fn push_container_hits(
      para_idx: usize,
      cell: Option<&CellHit>,
      is_text_box: bool,
@@ -343,7 +343,7 @@ index fcf630c3..ad0ae452 100644
      results: &mut Vec<SearchHit>,
  ) {
      for (offset, length) in find_in_text(&container.text, query, case_sensitive) {
-@@ -219,8 +218,7 @@ fn search_nested_controls(
+@@ -235,8 +234,7 @@ fn search_nested_controls(
      sec_idx: usize,
      parent_para: usize,
      prefix: &mut Vec<(usize, usize, usize)>,
@@ -353,7 +353,7 @@ index fcf630c3..ad0ae452 100644
      results: &mut Vec<SearchHit>,
  ) {
      if prefix.len() >= MAX_NEST_DEPTH {
-@@ -243,8 +241,7 @@ fn search_nested_controls(
+@@ -259,8 +257,7 @@ fn search_nested_controls(
                              parent_para,
                              Some(&hit),
                              false,
@@ -363,7 +363,7 @@ index fcf630c3..ad0ae452 100644
                              results,
                          );
                          search_nested_controls(
-@@ -252,8 +249,7 @@ fn search_nested_controls(
+@@ -268,8 +265,7 @@ fn search_nested_controls(
                              sec_idx,
                              parent_para,
                              prefix,
@@ -373,7 +373,7 @@ index fcf630c3..ad0ae452 100644
                              results,
                          );
                          prefix.pop();
-@@ -275,8 +271,7 @@ fn search_nested_controls(
+@@ -291,8 +287,7 @@ fn search_nested_controls(
                              parent_para,
                              Some(&hit),
                              true,
@@ -383,7 +383,7 @@ index fcf630c3..ad0ae452 100644
                              results,
                          );
                          search_nested_controls(
-@@ -284,8 +279,7 @@ fn search_nested_controls(
+@@ -300,8 +295,7 @@ fn search_nested_controls(
                              sec_idx,
                              parent_para,
                              prefix,
@@ -393,7 +393,7 @@ index fcf630c3..ad0ae452 100644
                              results,
                          );
                          prefix.pop();
-@@ -299,6 +293,22 @@ fn search_nested_controls(
+@@ -315,6 +309,22 @@ fn search_nested_controls(
  
  /// 문서 전체를 순회하며 query와 일치하는 모든 위치를 반환
  fn search_all(doc: &DocumentCore, query: &str, case_sensitive: bool) -> Vec<SearchHit> {
@@ -416,7 +416,7 @@ index fcf630c3..ad0ae452 100644
      let mut results = vec![];
  
      for (sec_idx, section) in doc.document.sections.iter().enumerate() {
-@@ -310,8 +320,7 @@ fn search_all(doc: &DocumentCore, query: &str, case_sensitive: bool) -> Vec<Sear
+@@ -326,8 +336,7 @@ fn search_all(doc: &DocumentCore, query: &str, case_sensitive: bool) -> Vec<Sear
                  para_idx,
                  None,
                  false,
@@ -426,7 +426,7 @@ index fcf630c3..ad0ae452 100644
                  &mut results,
              );
  
-@@ -322,8 +331,7 @@ fn search_all(doc: &DocumentCore, query: &str, case_sensitive: bool) -> Vec<Sear
+@@ -338,8 +347,7 @@ fn search_all(doc: &DocumentCore, query: &str, case_sensitive: bool) -> Vec<Sear
                  sec_idx,
                  para_idx,
                  &mut prefix,
@@ -436,7 +436,7 @@ index fcf630c3..ad0ae452 100644
                  &mut results,
              );
          }
-@@ -331,6 +339,80 @@ fn search_all(doc: &DocumentCore, query: &str, case_sensitive: bool) -> Vec<Sear
+@@ -347,6 +355,80 @@ fn search_all(doc: &DocumentCore, query: &str, case_sensitive: bool) -> Vec<Sear
      results
  }
  
@@ -518,10 +518,10 @@ index fcf630c3..ad0ae452 100644
      /// 문서 텍스트 검색
      ///
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index dd5bde04..a0e2926a 100644
+index 84b7e0e0..72c7f88c 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -6787,6 +6787,17 @@ impl HwpDocument {
+@@ -7597,6 +7597,17 @@ impl HwpDocument {
              .map_err(|e| e.into())
      }
  

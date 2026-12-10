@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/view/canvaskit-renderer.ts b/rhwp-studio/src/view/canvaskit-renderer.ts
-index 25408bdd2..8ff53e251 100644
+index 8d21362e..137b3914 100644
 --- a/rhwp-studio/src/view/canvaskit-renderer.ts
 +++ b/rhwp-studio/src/view/canvaskit-renderer.ts
-@@ -2241,7 +2241,9 @@ export class CanvasKitLayerRenderer {
+@@ -2237,7 +2237,9 @@ export class CanvasKitLayerRenderer {
            text: op.label,
            baseline: op.fontSize ?? 10,
            style: {
@@ -15,7 +15,7 @@ index 25408bdd2..8ff53e251 100644
            },
 diff --git a/rhwp-studio/tests/canvaskit-control-label-font.test.ts b/rhwp-studio/tests/canvaskit-control-label-font.test.ts
 new file mode 100644
-index 000000000..f918894ba
+index 00000000..945ae32b
 --- /dev/null
 +++ b/rhwp-studio/tests/canvaskit-control-label-font.test.ts
 @@ -0,0 +1,28 @@

@@ -1,8 +1,8 @@
 diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
-index 6213d139..1aaa8d7c 100644
+index 7778aadf..3d95c183 100644
 --- a/src/renderer/layout.rs
 +++ b/src/renderer/layout.rs
-@@ -4035,10 +4035,6 @@ pub struct LayoutEngine {
+@@ -4130,10 +4130,6 @@ pub struct LayoutEngine {
      /// `cell_units_uncached` 안에서 계산되어 52,694 셀 표에서 O(셀²)(≈28억) 로 폭증했다.
      /// `cell_units_cache` 와 동일 조판 경계에서 clear 한다.
      table_nested_text_flag_cache: std::cell::RefCell<std::collections::HashMap<usize, bool>>,
@@ -13,7 +13,7 @@ index 6213d139..1aaa8d7c 100644
      table_row_index_cache: table_rows::TableRowIndexCache,
      /// 셀 안에 든 표(중첩 표)의 포인터. 저장 쪽 되감김 줄간격 트림은 쪽 프레임을 소유하는
      /// 바깥 표에만 쓴다. `cell_units_cache` 와 동일 조판 경계에서 clear 한다.
-@@ -4235,9 +4231,6 @@ impl LayoutEngine {
+@@ -4334,9 +4330,6 @@ impl LayoutEngine {
              nested_table_ptrs: std::cell::RefCell::new(std::collections::HashSet::new()),
              stored_frame_row_plans: std::cell::RefCell::new(std::collections::HashMap::new()),
              table_nested_text_flag_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -23,7 +23,7 @@ index 6213d139..1aaa8d7c 100644
              table_row_index_cache: Default::default(),
              cursor_probe_block_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
              single_line_overflow_cache: Default::default(),
-@@ -4254,7 +4247,6 @@ impl LayoutEngine {
+@@ -4353,7 +4346,6 @@ impl LayoutEngine {
          self.nested_table_ptrs.borrow_mut().clear();
          self.stored_frame_row_plans.borrow_mut().clear();
          self.table_nested_text_flag_cache.borrow_mut().clear();
@@ -32,10 +32,10 @@ index 6213d139..1aaa8d7c 100644
          self.cursor_probe_block_cache.borrow_mut().clear();
          self.single_line_overflow_cache.clear();
 diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
-index 0acc1a6e..53b653e6 100644
+index 06dbee8e..10478326 100644
 --- a/src/renderer/layout/table_layout.rs
 +++ b/src/renderer/layout/table_layout.rs
-@@ -12359,20 +12359,7 @@ impl LayoutEngine {
+@@ -12995,20 +12995,7 @@ impl LayoutEngine {
          table: &crate::model::table::Table,
          styles: &ResolvedStyleSet,
      ) -> f64 {
@@ -57,7 +57,7 @@ index 0acc1a6e..53b653e6 100644
      }
  
      fn nested_table_body_height_uncached(
-@@ -14975,8 +14962,6 @@ impl LayoutEngine {
+@@ -15697,8 +15684,6 @@ impl LayoutEngine {
          local_after: bool,
          unit_fingerprint_unchanged: bool,
      ) {

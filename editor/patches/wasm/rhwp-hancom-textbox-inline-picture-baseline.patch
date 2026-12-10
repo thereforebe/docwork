@@ -1,8 +1,8 @@
 diff --git a/src/renderer/layout/shape_layout.rs b/src/renderer/layout/shape_layout.rs
-index 1f99fffe..30323edd 100644
+index 7d0caeaf..a1cc30f6 100644
 --- a/src/renderer/layout/shape_layout.rs
 +++ b/src/renderer/layout/shape_layout.rs
-@@ -4708,7 +4708,14 @@ impl LayoutEngine {
+@@ -5008,7 +5008,14 @@ impl LayoutEngine {
                                      f64::from(line.baseline_distance)
                                          / f64::from(line.line_height)
                                  })
@@ -19,10 +19,10 @@ index 1f99fffe..30323edd 100644
                                  x: inline_x,
                                  // [#6465] 개체가 뒤 줄에 배정됐으면 그 줄의 y 를 쓴다.
 diff --git a/src/renderer/layout/tests.rs b/src/renderer/layout/tests.rs
-index 2a08356f..b5574b6f 100644
+index f42ab5b0..a550aade 100644
 --- a/src/renderer/layout/tests.rs
 +++ b/src/renderer/layout/tests.rs
-@@ -2868,6 +2868,70 @@ fn master_page_paper_relative_picture_uses_page_origin() {
+@@ -2883,6 +2883,70 @@ fn master_page_paper_relative_picture_uses_page_origin() {
      assert!((bbox.y - hwpunit_to_px(2_250, DEFAULT_DPI)).abs() < 0.01);
  }
  

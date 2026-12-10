@@ -1,5 +1,5 @@
 diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
-index 43c78a65..5060ed4b 100644
+index d2f8b4a9..48804f7d 100644
 --- a/rhwp-studio/index.html
 +++ b/rhwp-studio/index.html
 @@ -126,6 +126,7 @@
@@ -8,9 +8,9 @@ index 43c78a65..5060ed4b 100644
            <div class="md-item" data-cmd="view:border-transparent"><span class="md-icon"></span><span class="md-label" data-i18n="command.view.borderTransparent.label">투명 선</span><span class="md-shortcut">Alt+V,T</span></div>
 +          <div class="md-item active" data-cmd="view:page-outline"><span class="md-icon"></span><span class="md-label">쪽 윤곽</span><span class="md-shortcut">Ctrl+G,L</span></div>
            <div class="md-item" data-cmd="view:toggle-clip"><span class="md-icon"></span><span class="md-label" data-i18n="command.view.toggleClip.label">잘림 보기</span></div>
-           <div class="md-item" data-cmd="view:grayscale"><span class="md-icon"></span><span class="md-label">회색조 보기</span></div>
-           <div class="md-item" data-cmd="view:hanja-pronounce"><span class="md-icon"></span><span class="md-label">한자 발음 표시</span></div>
-@@ -392,6 +393,14 @@
+           <details class="md-sub md-memo-sub">
+             <summary>
+@@ -403,6 +404,14 @@
            </div>
            <div class="md-item disabled" data-cmd="page:page-number"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.pageNumber.label">쪽 번호 매기기...</span><span class="md-shortcut">Ctrl+N,P</span></div>
            <div class="md-item disabled" data-cmd="page:new-page-num"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.newPageNum.label">새 번호로 시작</span></div>
@@ -26,7 +26,7 @@ index 43c78a65..5060ed4b 100644
            <div class="md-item disabled" data-cmd="page:paste-page"><span class="md-icon"></span><span class="md-label">쪽 붙이기</span></div>
            <div class="md-item disabled" data-cmd="page:delete-page"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.deletePage.label">쪽 지우기</span></div>
 diff --git a/rhwp-studio/src/command/commands/page.ts b/rhwp-studio/src/command/commands/page.ts
-index 99c09002..dccbaac3 100644
+index 6d788370..78071978 100644
 --- a/rhwp-studio/src/command/commands/page.ts
 +++ b/rhwp-studio/src/command/commands/page.ts
 @@ -8,6 +8,8 @@ import { SectionSettingsDialog } from '@/ui/section-settings-dialog';
@@ -38,7 +38,7 @@ index 99c09002..dccbaac3 100644
  import { InsertFieldInHeaderFooterCommand } from '@/engine/command';
  import { emitHeaderFooterModeChanged } from '@/engine/header-footer-mode';
  
-@@ -222,7 +224,60 @@ function applyHfTemplate(
+@@ -221,7 +223,60 @@ function applyHfTemplate(
    setTimeout(() => textarea?.focus(), 50);
  }
  
@@ -100,15 +100,15 @@ index 99c09002..dccbaac3 100644
      id: 'page:setup',
      opensDialog: true,
 diff --git a/rhwp-studio/src/command/commands/view.ts b/rhwp-studio/src/command/commands/view.ts
-index 59eb4016..a26919b4 100644
+index 28c7af7d..88c4b474 100644
 --- a/rhwp-studio/src/command/commands/view.ts
 +++ b/rhwp-studio/src/command/commands/view.ts
 @@ -1,3 +1,4 @@
 +import { pageOutlineEnabled, setPageOutlineEnabled } from '@/view/page-outline';
  import type { CommandDef, CommandServices } from '../types';
+ import { memoCommand } from './memo';
  import { setThemeMode, setThemeSkin, syncThemeMenu, type EffectiveTheme } from '../../core/theme';
- import { userSettings, type ThemeMode, type ThemeSkin } from '../../core/user-settings';
-@@ -416,6 +417,15 @@ export const viewCommands: CommandDef[] = [
+@@ -415,6 +416,15 @@ export const viewCommands: CommandDef[] = [
        }).show();
      },
    },
@@ -125,10 +125,10 @@ index 59eb4016..a26919b4 100644
      id: 'view:toggle-clip',
      label: t('command.view.toggleClip.label'),
 diff --git a/rhwp-studio/src/command/hancom-shortcuts.ts b/rhwp-studio/src/command/hancom-shortcuts.ts
-index d57b1513..665e3146 100644
+index 322f678a..c97cd0f5 100644
 --- a/rhwp-studio/src/command/hancom-shortcuts.ts
 +++ b/rhwp-studio/src/command/hancom-shortcuts.ts
-@@ -57,7 +57,7 @@ export const hancomChords: Record<string, Record<string, HancomTarget>> = {
+@@ -54,7 +54,7 @@ export const hancomChords: Record<string, Record<string, HancomTarget>> = {
      // [docwork] 책갈피 바로 넣기(위치 기억)·기억된 위치로 이동: Ctrl+K,1..0 / Ctrl+Q,1..0.
      ...Object.fromEntries([...'1234567890'].map(d => [d, action(`quick-mark:${d}`)])) },
    g: { c: cmd('view:ctrl-mark'), t: cmd('view:para-mark'), p: cmd('view:zoom-fit-page'),
@@ -138,10 +138,10 @@ index d57b1513..665e3146 100644
      i: cmd('file:document-info'), d: cmd('file:document-info'), b: action('link-back'), r: action('link-forward'),
      ...Object.fromEntries([...'1234567890'].map(d => [d, action(`quick-goto:${d}`)])) },
 diff --git a/rhwp-studio/src/core/types.ts b/rhwp-studio/src/core/types.ts
-index c983764e..d5d6a8e6 100644
+index 8c56a887..8eabf8c9 100644
 --- a/rhwp-studio/src/core/types.ts
 +++ b/rhwp-studio/src/core/types.ts
-@@ -423,6 +423,7 @@ export interface ParaProperties {
+@@ -433,6 +433,7 @@ export interface ParaProperties {
    autoSpaceKrEn?: boolean;
    autoSpaceKrNum?: boolean;
    verticalAlign?: number;    // 0=글꼴기준, 1=위, 2=가운데, 3=아래
@@ -150,10 +150,10 @@ index c983764e..d5d6a8e6 100644
    koreanBreakUnit?: number;  // 0=어절, 1=글자
    // 탭 설정 탭 속성
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 5e0e8673..3e5a8a14 100644
+index 30d1e0cb..b1bf07d5 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -3130,6 +3130,16 @@ export class WasmBridge {
+@@ -3400,6 +3400,16 @@ export class WasmBridge {
      return (this.doc as any).mailMerge(JSON.stringify(records));
    }
  
@@ -171,10 +171,10 @@ index 5e0e8673..3e5a8a14 100644
    documentFromHtml(html: string): Uint8Array {
      const doc = HwpDocument.createEmpty();
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index 8a1a49b2..e63d3509 100644
+index 3668148f..0424c2bd 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
-@@ -6852,6 +6852,10 @@ export class InputHandler {
+@@ -6986,6 +6986,10 @@ export class InputHandler {
      this.applyParaFormat({ alignment: align });
    }
  
@@ -187,7 +187,7 @@ index 8a1a49b2..e63d3509 100644
      this.applyParaFormat({ lineSpacing: value, lineSpacingType: 'Percent' });
 diff --git a/rhwp-studio/src/ui/line-number-dialog.ts b/rhwp-studio/src/ui/line-number-dialog.ts
 new file mode 100644
-index 00000000..e3f7422e
+index 00000000..04996bc2
 --- /dev/null
 +++ b/rhwp-studio/src/ui/line-number-dialog.ts
 @@ -0,0 +1,39 @@
@@ -231,7 +231,7 @@ index 00000000..e3f7422e
 +  }
 +}
 diff --git a/rhwp-studio/src/view/canvas-view.ts b/rhwp-studio/src/view/canvas-view.ts
-index 80207d60..7ae8d6a5 100644
+index f7e6284d..11a1d374 100644
 --- a/rhwp-studio/src/view/canvas-view.ts
 +++ b/rhwp-studio/src/view/canvas-view.ts
 @@ -1,4 +1,5 @@
@@ -254,7 +254,7 @@ index 80207d60..7ae8d6a5 100644
        eventBus.on('document-page-invalidated', (payload) => {
          void this.refreshInvalidatedPageForMutation(payload);
        }),
-@@ -596,6 +602,12 @@ export class CanvasView {
+@@ -595,6 +601,12 @@ export class CanvasView {
    private recalcLayout(): void {
      const zoom = this.viewportManager.getZoom();
      const viewport = this.viewportManager.getViewportSize();
@@ -267,7 +267,7 @@ index 80207d60..7ae8d6a5 100644
      this.virtualScroll.setPageDimensions(
        this.pages,
        zoom,
-@@ -629,6 +641,13 @@ export class CanvasView {
+@@ -628,6 +640,13 @@ export class CanvasView {
    /** 페이지 요소(캔버스·오버레이)에 현재 레이아웃 좌표를 적용하는 단일 관문. */
    private positionPageElement(element: HTMLElement, pageIdx: number): void {
      element.style.top = `${this.virtualScroll.getPageOffset(pageIdx)}px`;
@@ -281,7 +281,7 @@ index 80207d60..7ae8d6a5 100644
  
      // 그리드/광폭 팬: 고정 left 좌표, 단일 열: CSS 중앙 정렬
      const pageLeft = this.virtualScroll.getPageLeft(pageIdx);
-@@ -643,6 +662,17 @@ export class CanvasView {
+@@ -642,6 +661,17 @@ export class CanvasView {
      this.applyCanvasRasterFilter(element, pageIdx, this.viewportManager.getZoom());
    }
  
@@ -299,7 +299,7 @@ index 80207d60..7ae8d6a5 100644
    /** [#3377] 이미 렌더된 페이지의 캔버스와 오버레이를 현재 레이아웃 좌표로 재배치한다. */
    private repositionActivePages(): void {
      const zoom = this.viewportManager.getZoom();
-@@ -2517,7 +2547,7 @@ export class CanvasView {
+@@ -2516,7 +2546,7 @@ export class CanvasView {
          this.virtualScroll.getPageLeft(pageIndex) - this.virtualScroll.getPageGap(),
        ));
      } else {
@@ -310,7 +310,7 @@ index 80207d60..7ae8d6a5 100644
    }
 diff --git a/rhwp-studio/src/view/page-outline.ts b/rhwp-studio/src/view/page-outline.ts
 new file mode 100644
-index 00000000..c2187c71
+index 00000000..40b6a59c
 --- /dev/null
 +++ b/rhwp-studio/src/view/page-outline.ts
 @@ -0,0 +1,11 @@
@@ -326,7 +326,7 @@ index 00000000..c2187c71
 +  try { localStorage.setItem(KEY, on ? '1' : '0'); } catch { /* 저장소 없음: 이번 실행에만 */ }
 +}
 diff --git a/rhwp-studio/src/view/virtual-scroll.ts b/rhwp-studio/src/view/virtual-scroll.ts
-index 82fe6a6e..833193ba 100644
+index 82fe6a6e..e0635fd2 100644
 --- a/rhwp-studio/src/view/virtual-scroll.ts
 +++ b/rhwp-studio/src/view/virtual-scroll.ts
 @@ -132,6 +132,8 @@ export class VirtualScroll {
@@ -432,7 +432,7 @@ index 491b22f4..17ca764b 100644
      main.width = 1191; main.height = 1684;
 diff --git a/rhwp-studio/tests/virtual-scroll-page-outline.test.ts b/rhwp-studio/tests/virtual-scroll-page-outline.test.ts
 new file mode 100644
-index 00000000..a2f9603e
+index 00000000..ee7fb02f
 --- /dev/null
 +++ b/rhwp-studio/tests/virtual-scroll-page-outline.test.ts
 @@ -0,0 +1,24 @@

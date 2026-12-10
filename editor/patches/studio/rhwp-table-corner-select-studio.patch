@@ -1,16 +1,16 @@
 diff --git a/rhwp-studio/src/engine/input-handler-mouse.ts b/rhwp-studio/src/engine/input-handler-mouse.ts
-index e810577e..0d6be7c4 100644
+index 1200a3c2..aab74486 100644
 --- a/rhwp-studio/src/engine/input-handler-mouse.ts
 +++ b/rhwp-studio/src/engine/input-handler-mouse.ts
-@@ -10,6 +10,7 @@ import { computeLineEndpointRecord } from './object-drag-record';
- import { emitHeaderFooterModeChanged } from './header-footer-mode';
+@@ -15,6 +15,7 @@ import { emitHeaderFooterModeChanged } from './header-footer-mode';
  import { cacheTableCellBboxes, ensureTableCellBboxCache } from './table-bbox-cache';
+ import { isNestedCellDescendantOfControl } from './picture-hit-policy';
  import { shouldStartPersistentTableResize } from './table-resize-updates';
 +import { isPointNearCellsCorner } from './table-border-hit';
  
- function protectedCellKey(hit: any): string | null {
-   if (!hit || hit.isTextBox) return null;
-@@ -834,6 +835,11 @@ export function onClick(this: any, e: MouseEvent): void {
+ /** 묶음 안쪽 글상자로 적중한 경우에도 테두리는 개체 선택에 남긴다. */
+ function isGroupTextHit(
+@@ -863,6 +864,11 @@ export function onClick(this: any, e: MouseEvent): void {
    // 표 경계선 클릭 → 리사이즈 드래그 시작
    if (shouldStartPersistentTableResize(e.button, e.shiftKey) && this.tableResizeRenderer) {
      const resizeHit = resolveTableResizeHit(this, pageIdx, pageX, pageY);
@@ -23,7 +23,7 @@ index e810577e..0d6be7c4 100644
        ? this.tableResizeRenderer.hitTestBorder(pageX, pageY, resizeHit.pageBboxes)
        : null;
 diff --git a/rhwp-studio/src/engine/table-border-hit.ts b/rhwp-studio/src/engine/table-border-hit.ts
-index 033cb4ff..ba8499bb 100644
+index 033cb4ff..3d5af6cc 100644
 --- a/rhwp-studio/src/engine/table-border-hit.ts
 +++ b/rhwp-studio/src/engine/table-border-hit.ts
 @@ -21,3 +21,22 @@ export function isPointNearBoxBorder(
@@ -51,7 +51,7 @@ index 033cb4ff..ba8499bb 100644
 +}
 diff --git a/rhwp-studio/tests/table-corner-select.test.ts b/rhwp-studio/tests/table-corner-select.test.ts
 new file mode 100644
-index 00000000..b5047f6e
+index 00000000..6b637efc
 --- /dev/null
 +++ b/rhwp-studio/tests/table-corner-select.test.ts
 @@ -0,0 +1,19 @@

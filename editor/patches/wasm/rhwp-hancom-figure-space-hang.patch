@@ -1,8 +1,8 @@
 diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
-index 025e9d0d..3dd384b3 100755
+index 5000414e..5d4b110b 100644
 --- a/src/renderer/composer/line_breaking.rs
 +++ b/src/renderer/composer/line_breaking.rs
-@@ -1002,6 +1002,36 @@ fn try_tokenize_paragraph_with_regenerated_space_metric<
+@@ -1022,6 +1022,36 @@ fn try_tokenize_paragraph_with_regenerated_space_metric<
              }
          }
  
@@ -39,7 +39,7 @@ index 025e9d0d..3dd384b3 100755
          // 기타 문자 (기호, NonBreakingSpace 등): 개별 Text 토큰
          {
              let utf16_pos = if i < char_offsets.len() {
-@@ -2928,7 +2958,7 @@ fn fill_one_interval(
+@@ -2962,7 +2992,7 @@ fn fill_one_interval(
                                  has_line_break: false,
                              };
                              let mut next_start = cursor.last_break_char_idx;
@@ -48,7 +48,7 @@ index 025e9d0d..3dd384b3 100755
                                  next_start += 1;
                              }
                              cursor.line_start_idx = next_start;
-@@ -3280,7 +3310,7 @@ fn fill_lines_before_cursor(
+@@ -3310,7 +3340,7 @@ fn fill_lines_before_cursor(
                                  has_line_break: false,
                              });
                              let mut next_start = last_break_char_idx;
@@ -57,7 +57,7 @@ index 025e9d0d..3dd384b3 100755
                                  next_start += 1;
                              }
                              line_start_idx = next_start;
-@@ -8613,6 +8643,25 @@ mod frame_reflow_tests {
+@@ -9304,6 +9334,25 @@ mod frame_reflow_tests {
              .all(|line| line.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0));
      }
  

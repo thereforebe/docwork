@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
-index 17c6b662..80e61e88 100644
+index e5db5d8f..ffff5407 100644
 --- a/rhwp-studio/index.html
 +++ b/rhwp-studio/index.html
-@@ -448,6 +448,14 @@
+@@ -459,6 +459,14 @@
            <div class="md-item disabled" data-cmd="tool:personal-info-protect"><span class="md-icon"></span><span class="md-label">개인 정보 찾아서 보호</span></div>
          </div>
        </div>
@@ -18,7 +18,7 @@ index 17c6b662..80e61e88 100644
        <div class="menu-item" data-menu="table">
          <span class="menu-title" data-i18n="menu.table">표</span>
 diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
-index e9733055..0d1c5c4b 100644
+index 37ce5f68..41c3f7ef 100644
 --- a/rhwp-studio/src/command/commands/file.ts
 +++ b/rhwp-studio/src/command/commands/file.ts
 @@ -1,4 +1,5 @@
@@ -27,7 +27,7 @@ index e9733055..0d1c5c4b 100644
  import type { CommandDef, CommandServices } from '../types';
  import {
    buildHtmlExportFile,
-@@ -434,7 +435,10 @@ function startDownload(payload: SavePayload, downloadName: string): void {
+@@ -442,7 +443,10 @@ function startDownload(payload: SavePayload, downloadName: string): void {
    downloadBlob(payload.blob, downloadName);
  }
  
@@ -39,7 +39,7 @@ index e9733055..0d1c5c4b 100644
    let password: string | null = null;
    let recoveryCipher: RecoveryCipher | null = null;
    const generation = services.wasm.documentGeneration;
-@@ -459,7 +463,8 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
+@@ -471,7 +475,8 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
      }
      if (services.wasm.requiresPasswordForSave) {
        const passwordFormat = requirePasswordSaveFormat(target.format);
@@ -49,7 +49,7 @@ index e9733055..0d1c5c4b 100644
        if (password === null) return 'cancelled';
      }
      recoveryCipher = password !== null ? await RecoveryCipher.create(password) : null;
-@@ -530,13 +535,32 @@ async function saveWithProtection(services: CommandServices, protect: boolean):
+@@ -538,13 +543,32 @@ async function saveWithProtection(services: CommandServices, protect: boolean):
    }
  }
  
@@ -83,7 +83,7 @@ index e9733055..0d1c5c4b 100644
    services.wasm.fileName = downloadName;
    if (target.forceSaveAs) services.wasm.currentFileHandle = null;
    return downloadName;
-@@ -983,6 +1007,11 @@ export const fileCommands: CommandDef[] = [
+@@ -1024,6 +1048,11 @@ export const fileCommands: CommandDef[] = [
      label: '문서 암호 설정',
      canExecute: (ctx) => ctx.hasDocument,
      async execute(services) {
@@ -95,7 +95,7 @@ index e9733055..0d1c5c4b 100644
        await saveWithProtection(services, true);
      },
    },
-@@ -993,9 +1022,31 @@ export const fileCommands: CommandDef[] = [
+@@ -1033,9 +1062,31 @@ export const fileCommands: CommandDef[] = [
      label: '문서 암호 변경/해제',
      canExecute: (ctx) => ctx.hasDocument,
      execute(services) {
@@ -128,10 +128,10 @@ index e9733055..0d1c5c4b 100644
    },
    {
 diff --git a/rhwp-studio/src/command/commands/tool.ts b/rhwp-studio/src/command/commands/tool.ts
-index 4dff5371..d97dbc6f 100644
+index c5d3cd81..8a425116 100644
 --- a/rhwp-studio/src/command/commands/tool.ts
 +++ b/rhwp-studio/src/command/commands/tool.ts
-@@ -86,7 +86,44 @@ function tocRefreshCommand(id: string, labelKey: string, all: boolean): CommandD
+@@ -83,7 +83,44 @@ function tocRefreshCommand(id: string, labelKey: string, all: boolean): CommandD
        ih.executeOperation({
          kind: 'snapshot',
          operationType: 'refreshToc',
@@ -208,7 +208,7 @@ index 9e19552f..d39ffbd1 100644
    }
 diff --git a/rhwp-studio/src/command/read-only-gate.ts b/rhwp-studio/src/command/read-only-gate.ts
 new file mode 100644
-index 00000000..d4278569
+index 00000000..5c05000f
 --- /dev/null
 +++ b/rhwp-studio/src/command/read-only-gate.ts
 @@ -0,0 +1,20 @@
@@ -233,7 +233,7 @@ index 00000000..d4278569
 +  return !READ_ONLY_ALLOWED_PREFIXES.some(prefix => commandId.startsWith(prefix));
 +}
 diff --git a/rhwp-studio/src/command/types.ts b/rhwp-studio/src/command/types.ts
-index f1b62473..357a56c6 100644
+index 0663fbb8..348c9c22 100644
 --- a/rhwp-studio/src/command/types.ts
 +++ b/rhwp-studio/src/command/types.ts
 @@ -30,6 +30,7 @@ export interface EditorContext {
@@ -275,45 +275,45 @@ index af731ed2..17b99913 100644
    }
  }
 diff --git a/rhwp-studio/src/core/mutation-method-registry.ts b/rhwp-studio/src/core/mutation-method-registry.ts
-index 2df57699..07a78e0d 100755
+index ad22605e..3dcc8968 100755
 --- a/rhwp-studio/src/core/mutation-method-registry.ts
 +++ b/rhwp-studio/src/core/mutation-method-registry.ts
-@@ -44,7 +44,7 @@ export const MUTATING_METHODS: readonly string[] = [
+@@ -49,7 +49,7 @@ export const MUTATING_METHODS: readonly string[] = [
    'assignPictureImage', 'setPictureProperties',
    'setHeaderFooterPictureProperties', 'setCellPicturePropertiesByPath',
    'setCellShapePropertiesByPath', 'deletePictureControl', 'deleteCellPictureControlByPath',
 -  'deleteCellShapeControlByPath', 'deleteCellInlineControlByPath', 'moveParagraph',
-+  'deleteCellShapeControlByPath', 'deleteCellInlineControlByPath', 'moveParagraph', 'setPageNumberPos', 'splitSection', 'insertMulticolumnBreak', 'setColumnDefAt', 'overwriteChars', 'reorderParagraphs', 'reorderTableRows', 'reorderCellParagraphs', 'eraseControls', 'convertNotes', 'insertHiddenComment', 'setHiddenComment', 'insertMemo', 'setMemoText', 'deleteMemo', 'resolveAllTrackChanges', 'protectPersonalInfo', 'replaceFontFace', 'setDocumentSummary', 'applyDropCap', 'insertRuby', 'setRuby', 'removeRubyKeepMain', 'insertDateCode', 'insertCrossRef', 'refreshCrossRefs', 'toggleTitleMark', 'insertToc', 'refreshToc', 'insertIndexMark', 'insertIndex', 'insertFileName', 'insertCharOverlap',
++  'deleteCellShapeControlByPath', 'deleteCellInlineControlByPath', 'moveParagraph', 'setPageNumberPos', 'splitSection', 'insertMulticolumnBreak', 'setColumnDefAt', 'overwriteChars', 'reorderParagraphs', 'reorderTableRows', 'reorderCellParagraphs', 'eraseControls', 'convertNotes', 'insertHiddenComment', 'setHiddenComment', 'insertMemoAt', 'setMemoText', 'deleteMemo', 'resolveAllTrackChanges', 'protectPersonalInfo', 'replaceFontFace', 'setDocumentSummary', 'applyDropCap', 'insertRuby', 'setRuby', 'removeRubyKeepMain', 'insertDateCode', 'insertCrossRef', 'refreshCrossRefs', 'toggleTitleMark', 'insertToc', 'refreshToc', 'insertIndexMark', 'insertIndex', 'insertFileName', 'insertCharOverlap',
    'createShapeControl', 'setShapeProperties', 'deleteShapeControl', 'changeShapeZOrder',
    'applyShapeZOrderPairs', // [#5769 후속] z 절대 대입 — SetZOrderCommand 의 undo/redo 경로
-   'groupShapes', 'ungroupShape', 'moveLineEndpoint', 'updateConnectorsInSection',
-@@ -130,4 +130,5 @@ export const EXCLUDED_NON_DOCUMENT: readonly string[] = [
+   'groupShapes', 'ungroupShape', 'moveLineEndpoint', 'moveConnectorMidpoint', 'updateConnectorsInSection',
+@@ -136,4 +136,5 @@ export const EXCLUDED_NON_DOCUMENT: readonly string[] = [
    'copySelectionInHeaderFooter', 'copyControl', 'copyTableCellsTransposed',
    // [#7002] 조회 — 본문은 읽기뿐인데 `*_mut` 접근자를 거치느라 `&mut self` 가 됐다.
    'getCellCharPropertiesAtByPath', 'getCharShapeRunsInCellByPath',
 +  'setWritePassword', 'setWritePasswordInfo',
  ];
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index d5802832..aa515c9a 100644
+index 39b9201d..033c540c 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -450,6 +450,7 @@ export class WasmBridge {
-   private _requiresPasswordForSave = false;
+@@ -452,6 +452,7 @@ export class WasmBridge {
+   private _loadedHwp3 = false;
    /** [docwork] 한글 2022 암호 변경/해제의 [현재 암호] 확인용. 암호 문자열 대신 무작위 salt의 PBKDF2 값만 메모리에 둔다(#5986). */
    private _passwordVerifier: { salt: Uint8Array; hash: string } | null = null;
 +  private _readOnly = false;
    private _documentDigest: string | null = null;
    /** 같은 바이트를 다시 열어도 구분되는 문서 인스턴스 세대. */
    private _documentGeneration = 0;
-@@ -541,6 +542,7 @@ export class WasmBridge {
-     this._pdfImport = null;
+@@ -544,6 +545,7 @@ export class WasmBridge {
      this._requiresPasswordForSave = false;
+     this._loadedHwp3 = false;
      this._passwordVerifier = null;
 +    this._readOnly = false;
      this._documentDigest = null;
    }
  
-@@ -552,24 +554,48 @@ export class WasmBridge {
+@@ -555,24 +557,48 @@ export class WasmBridge {
      validate?: (document: HwpDocument) => void,
      prepared?: { digest: string },
    ): void {
@@ -367,15 +367,15 @@ index d5802832..aa515c9a 100644
      // Candidate preparation ends before this commit. Observers and cleanup may
      // fail, but cannot return ownership of an already published document.
      const previousDoc = this.doc;
-@@ -581,6 +607,7 @@ export class WasmBridge {
-     this._pdfImport = null;
+@@ -585,6 +611,7 @@ export class WasmBridge {
      this._requiresPasswordForSave = requiresPasswordForSave;
+     this._loadedHwp3 = isHwp3Document(data);
      this._passwordVerifier = null;
 +    this._readOnly = readOnly;
      this._documentDigest = nextDocumentDigest;
      this._documentGeneration += 1;
      const notify = (work: () => void) => {
-@@ -662,6 +689,61 @@ export class WasmBridge {
+@@ -666,6 +693,61 @@ export class WasmBridge {
      );
    }
  
@@ -437,15 +437,15 @@ index d5802832..aa515c9a 100644
    /** [Task #741 후속] 외부 file path 그림 영역 영역 dev 서버 영역 영역 fetch + inject. */
    private async populateExternalImagesFromDevServer(): Promise<void> {
      if (!this.doc) return;
-@@ -730,6 +812,7 @@ export class WasmBridge {
-     this._pdfImport = null;
+@@ -735,6 +817,7 @@ export class WasmBridge {
      this._requiresPasswordForSave = false;
+     this._loadedHwp3 = false;
      this._passwordVerifier = null;
 +    this._readOnly = false;
      this.doc.setFileName(this._fileName);
      try {
        this._documentDigest = `blake3:${bytesToHex(blake3(this.doc.exportHwp()))}`;
-@@ -3383,6 +3466,15 @@ export class WasmBridge {
+@@ -3629,6 +3712,15 @@ export class WasmBridge {
      this.doc.removeMemo(fieldId);
    }
  
@@ -462,10 +462,10 @@ index d5802832..aa515c9a 100644
    getColumnDefAt(sec: number, para: number): { columnCount: number; columnType: number; sameWidth: boolean; spacing: number; direction: number } {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index e63d3509..d0bd07ff 100644
+index 0424c2bd..1b956147 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
-@@ -5417,7 +5417,7 @@ export class InputHandler {
+@@ -5496,7 +5496,7 @@ export class InputHandler {
  
    /** 현재 편집 모드를 설정한다 */
    setEditMode(mode: EditorEditMode): void {
@@ -474,7 +474,7 @@ index e63d3509..d0bd07ff 100644
      if (mode === 'form') {
        if (this.cursor.isInPictureObjectSelection()) {
          this.cursor.moveOutOfSelectedPicture();
-@@ -5465,6 +5465,7 @@ export class InputHandler {
+@@ -5544,6 +5544,7 @@ export class InputHandler {
    }
  
    private isEditableFormFieldPosition(pos: DocumentPosition): boolean {
@@ -482,7 +482,7 @@ index e63d3509..d0bd07ff 100644
      const fi = this.getFormFieldInfoAt(pos);
      if (!fi?.editableInForm) return false;
      const start = fi.startCharIdx ?? -1;
-@@ -5479,6 +5480,7 @@ export class InputHandler {
+@@ -5558,6 +5559,7 @@ export class InputHandler {
  
    canDeleteTextInFormMode(pos: DocumentPosition, count: number): boolean {
      if (this.editMode !== 'form') return true;
@@ -491,10 +491,10 @@ index e63d3509..d0bd07ff 100644
      if (!fi?.editableInForm) return false;
      const start = fi.startCharIdx ?? -1;
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index 58e4bb3b..7932bb27 100644
+index dff8933d..2ba7d857 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
-@@ -63,6 +63,7 @@ import { addRecentDoc, listRecentDocs } from '@/recent/recent-store';
+@@ -65,6 +65,7 @@ import { addRecentDoc, listRecentDocs } from '@/recent/recent-store';
  import { setHostRecentReopener } from '@/recent/recent-open';
  import { showDropConfirmDialog } from '@/ui/drop-confirm-dialog';
  import { showHwpPasswordDialog } from '@/ui/hwp-password-dialog';
@@ -502,7 +502,7 @@ index 58e4bb3b..7932bb27 100644
  import {
    EMBED_HIDDEN_EDIT_COMMAND_IDS,
    EMBED_HIDDEN_FILE_COMMAND_IDS,
-@@ -334,7 +335,8 @@ function getContext(): EditorContext {
+@@ -342,7 +343,8 @@ function getContext(): EditorContext {
      inTableObjectSelection: inputHandler?.isInTableObjectSelection() ?? false,
      inPictureObjectSelection: inputHandler?.isInPictureObjectSelection() ?? false,
      inField: inputHandler?.isInField() ?? false,
@@ -512,8 +512,8 @@ index 58e4bb3b..7932bb27 100644
      editMode,
      isFormMode,
      canEditFormField,
-@@ -1773,8 +1775,11 @@ async function openPasswordProtectedDocument(data: Uint8Array, fileName: string,
-       cipher = await RecoveryCipher.create(password);
+@@ -1792,8 +1794,11 @@ async function openPasswordProtectedDocument(
+       if (validateBeforeOpen) await validateBeforeOpen();
        signal.throwIfAborted();
        if (wasm.documentGeneration !== generation) throw new DocumentOpenCancelledError();
 -      wasm.loadDocumentWithPassword(data, password, fileName);
@@ -525,7 +525,7 @@ index 58e4bb3b..7932bb27 100644
        cipher = null;
        return;
      } catch (error) {
-@@ -1811,7 +1816,10 @@ async function loadDocumentForOpen(data: Uint8Array, fileName: string, openSigna
+@@ -1837,7 +1842,10 @@ async function loadDocumentForOpen(
      return imported;
    }
    try {
@@ -536,8 +536,8 @@ index 58e4bb3b..7932bb27 100644
 +    return wasm.getDocumentInfo();
    } catch (error) {
      if (!isPasswordRequiredError(error)) throw error;
-     await openPasswordProtectedDocument(data, fileName, openSignal);
-@@ -1971,6 +1979,8 @@ async function loadBytes(
+     await openPasswordProtectedDocument(data, fileName, openSignal, validateBeforeOpen);
+@@ -1997,6 +2005,8 @@ async function loadBytes(
        await initializeDocument(docInfo, t('ui.sbMessage.filePagesTimed', { p1: fileName, p2: docInfo.pageCount, p3: elapsed.toFixed(1) }), signal, {
          suppressDialogs: options.suppressDialogs,
        });
@@ -548,7 +548,7 @@ index 58e4bb3b..7932bb27 100644
      if (!options.signal) documentOpenSession.finish(signal);
 diff --git a/rhwp-studio/src/ui/write-password-dialog.ts b/rhwp-studio/src/ui/write-password-dialog.ts
 new file mode 100644
-index 00000000..f2fa5546
+index 00000000..52f2b1db
 --- /dev/null
 +++ b/rhwp-studio/src/ui/write-password-dialog.ts
 @@ -0,0 +1,146 @@
@@ -699,7 +699,7 @@ index 00000000..f2fa5546
 +  return new OpenWritePasswordDialog().showAsync();
 +}
 diff --git a/rhwp-studio/tests/hwp-password-open.test.ts b/rhwp-studio/tests/hwp-password-open.test.ts
-index ffc1e509..a691efcf 100644
+index dc172b3f..2ccafec5 100644
 --- a/rhwp-studio/tests/hwp-password-open.test.ts
 +++ b/rhwp-studio/tests/hwp-password-open.test.ts
 @@ -26,7 +26,7 @@ function between(source: string, start: string, end: string): string {
@@ -709,7 +709,7 @@ index ffc1e509..a691efcf 100644
 -  assert.match(openPath, /wasm\.loadDocument\(data, fileName\)/, '일반 문서 열기를 유지한다');
 +  assert.match(openPath, /wasm\.loadDocumentWithWriteCheck\(data, fileName, null, showWritePasswordOpenDialog\)/, '일반 문서 열기를 유지한다');
    assert.match(openPath, /if \(!isPasswordRequiredError\(error\)\) throw error;/, '다른 파싱/DRM/지원 불가 오류는 숨기지 않는다');
-   assert.match(openPath, /await openPasswordProtectedDocument\(data, fileName, openSignal\);/, '암호 필요일 때만 open command로 전환한다');
+   assert.match(openPath, /await openPasswordProtectedDocument\(data, fileName, openSignal, validateBeforeOpen\);/, '암호 필요일 때만 open command로 전환한다');
    assert.match(openPath, /return wasm\.getDocumentInfo\(\);/, '암호 open 성공 뒤 별도 metadata query를 사용한다');
 @@ -49,7 +49,7 @@ test('암호 입력은 단일 시도에만 쓰고, 취소와 오입력은 영속
    const passwordPath = between(mainSource, 'async function openPasswordProtectedDocument', 'async function loadDocumentForOpen');
@@ -729,6 +729,15 @@ index ffc1e509..a691efcf 100644
      '암호는 open command의 입력으로만 전달해야 합니다',
    );
    assert.doesNotMatch(
+@@ -80,7 +80,7 @@ test('#6731 암호 open command와 DocumentInfo query는 반환값 경계로 분
+     'password 이름을 가진 호출의 반환값을 metadata 운반자로 사용하면 안 됩니다',
+   );
+   const validateIndex = commandPath.indexOf('await validateBeforeOpen();');
+-  const unlockIndex = commandPath.indexOf('wasm.loadDocumentWithPassword(data, password, fileName);');
++  const unlockIndex = commandPath.indexOf('wasm.loadDocumentWithWriteCheck(data, fileName, password, showWritePasswordOpenDialog)'); // [docwork] 쓰기 암호 확인을 거치는 열기
+   assert.ok(validateIndex >= 0 && validateIndex < unlockIndex, '암호 대기 후 호스트 문서 버전을 검증한 뒤에 파싱한다');
+ 
+   const openPath = between(mainSource, 'async function loadDocumentForOpen', 'function showLoadErrorUnlessCancelled');
 diff --git a/rhwp-studio/tests/hwp-password-save.test.ts b/rhwp-studio/tests/hwp-password-save.test.ts
 index 3bfc600d..74831bdd 100644
 --- a/rhwp-studio/tests/hwp-password-save.test.ts
@@ -742,7 +751,7 @@ index 3bfc600d..74831bdd 100644
    assert.match(indexSource, /data-cmd="security:password-change"/);
  });
 diff --git a/rhwp-studio/tests/mutation-routing-guard.test.ts b/rhwp-studio/tests/mutation-routing-guard.test.ts
-index 8255cf5e..bb25ad21 100644
+index cc7ca880..05528331 100644
 --- a/rhwp-studio/tests/mutation-routing-guard.test.ts
 +++ b/rhwp-studio/tests/mutation-routing-guard.test.ts
 @@ -58,7 +58,7 @@ function bridgePublicMethods(): string[] {
@@ -756,7 +765,7 @@ index 8255cf5e..bb25ad21 100644
    // 목록에 있으나 동사 패턴에 안 걸리는 이름이 있으면, 그 계열의 신규 브리지
 diff --git a/rhwp-studio/tests/track-changes-review.test.ts b/rhwp-studio/tests/track-changes-review.test.ts
 new file mode 100644
-index 00000000..d305f5cc
+index 00000000..195ee40c
 --- /dev/null
 +++ b/rhwp-studio/tests/track-changes-review.test.ts
 @@ -0,0 +1,26 @@
@@ -788,7 +797,7 @@ index 00000000..d305f5cc
 +});
 diff --git a/rhwp-studio/tests/write-password-readonly.test.ts b/rhwp-studio/tests/write-password-readonly.test.ts
 new file mode 100644
-index 00000000..078971ae
+index 00000000..902e7f14
 --- /dev/null
 +++ b/rhwp-studio/tests/write-password-readonly.test.ts
 @@ -0,0 +1,57 @@

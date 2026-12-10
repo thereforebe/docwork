@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
-index 35eaf72f..70aca5d0 100644
+index 952df32c..42157fde 100644
 --- a/rhwp-studio/index.html
 +++ b/rhwp-studio/index.html
-@@ -172,6 +172,11 @@
+@@ -183,6 +183,11 @@
            <div class="md-item" data-cmd="insert:endnote-shape"><span class="md-icon icon-endnote"></span><span class="md-label" data-i18n="command.insert.endnoteShape.label">미주 모양</span></div>
            <div class="md-item disabled" data-cmd="insert:note-convert"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.noteConvert.label">각주↔미주</span></div>
            <div class="md-item disabled" data-cmd="insert:hidden-comment"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.hiddenComment.label">숨은 설명</span></div>
@@ -14,7 +14,7 @@ index 35eaf72f..70aca5d0 100644
            <div class="md-sep"></div>
            <div class="md-item" data-cmd="insert:symbols"><span class="md-icon icon-symbols"></span><span class="md-label" data-i18n="command.insert.symbols.label">문자표</span><span class="md-shortcut">Alt+F10</span></div>
            <div class="md-item disabled" data-cmd="insert:romanize"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.romanize.label">로마자로 바꾸기</span></div>
-@@ -207,7 +212,9 @@
+@@ -218,7 +223,9 @@
            <div class="md-item disabled" data-cmd="format:char-shape"><span class="md-icon icon-char-shape"></span><span class="md-label" data-i18n="command.format.charShape.label">글자 모양</span><span class="md-shortcut">Alt+L</span></div>
            <div class="md-item disabled" data-cmd="format:para-shape"><span class="md-icon icon-para-shape"></span><span class="md-label" data-i18n="command.format.paraShape.label">문단 모양</span><span class="md-shortcut">Alt+T</span></div>
            <div class="md-sep"></div>
@@ -25,7 +25,7 @@ index 35eaf72f..70aca5d0 100644
            <div class="md-item disabled" data-cmd="format:bullet-shape"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.bulletShape.label">글머리표 모양</span></div>
            <div class="md-sep"></div>
            <div class="md-item" data-cmd="format:level-increase"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.levelIncrease.label">한 수준 증가</span><span class="md-shortcut">Ctrl+Num -</span></div>
-@@ -440,6 +447,14 @@
+@@ -451,6 +458,14 @@
        <div class="menu-item" data-menu="tool">
          <span class="menu-title" data-i18n="menu.tool">도구</span>
          <div class="menu-dropdown">
@@ -41,7 +41,7 @@ index 35eaf72f..70aca5d0 100644
            <div class="md-item" data-cmd="tool:options"><span class="md-icon"></span><span class="md-label" data-i18n="command.tool.options.label">환경 설정</span></div>
          </div>
 diff --git a/rhwp-studio/src/command/commands/hyperlink.ts b/rhwp-studio/src/command/commands/hyperlink.ts
-index daf5c98f..53420da8 100644
+index daf5c98f..45205f33 100644
 --- a/rhwp-studio/src/command/commands/hyperlink.ts
 +++ b/rhwp-studio/src/command/commands/hyperlink.ts
 @@ -19,7 +19,13 @@ export const hyperlinkCommand: CommandDef = {
@@ -90,10 +90,10 @@ index daf5c98f..53420da8 100644
          dialog.show();
        };
 diff --git a/rhwp-studio/src/command/commands/insert.ts b/rhwp-studio/src/command/commands/insert.ts
-index 1c48afce..ed992aa8 100644
+index 4a0294c4..45c7c62e 100644
 --- a/rhwp-studio/src/command/commands/insert.ts
 +++ b/rhwp-studio/src/command/commands/insert.ts
-@@ -11,7 +11,9 @@ import { BookmarkDialog } from '@/ui/bookmark-dialog';
+@@ -12,7 +12,9 @@ import { BookmarkDialog } from '@/ui/bookmark-dialog';
  import { EndnoteShapeDialog } from '@/ui/endnote-shape-dialog';
  import { NoteConvertDialog } from '@/ui/note-convert-dialog';
  import { HiddenCommentDialog } from '@/ui/hidden-comment-dialog';
@@ -103,7 +103,7 @@ index 1c48afce..ed992aa8 100644
  import { CharOverlapDialog } from '@/ui/char-overlap-dialog';
  import { FieldInsertDialog } from '@/ui/field-insert-dialog';
  import {
-@@ -467,6 +469,112 @@ export const insertCommands: CommandDef[] = [
+@@ -462,6 +464,112 @@ export const insertCommands: CommandDef[] = [
        }).show();
      },
    },
@@ -217,7 +217,7 @@ index 1c48afce..ed992aa8 100644
      // [docwork] 한글 2022 입력-주석-숨은 설명: 커서 자리에 늘 새 숨은 설명을 넣는다(본문만).
      id: 'insert:hidden-comment',
 diff --git a/rhwp-studio/src/command/commands/tool.ts b/rhwp-studio/src/command/commands/tool.ts
-index 88f7353c..163b8d96 100644
+index 88f7353c..5bd45af9 100644
 --- a/rhwp-studio/src/command/commands/tool.ts
 +++ b/rhwp-studio/src/command/commands/tool.ts
 @@ -1,12 +1,138 @@
@@ -368,7 +368,7 @@ index 88f7353c..163b8d96 100644
      id: 'tool:sort',
      opensDialog: true,
 diff --git a/rhwp-studio/src/core/link-navigation.ts b/rhwp-studio/src/core/link-navigation.ts
-index 9e9b8c01..5aa21d01 100644
+index 9e9b8c01..2ed2047e 100644
 --- a/rhwp-studio/src/core/link-navigation.ts
 +++ b/rhwp-studio/src/core/link-navigation.ts
 @@ -32,3 +32,7 @@ export function navigateLink(destination: LinkDestination, context: LinkHostCont
@@ -380,16 +380,18 @@ index 9e9b8c01..5aa21d01 100644
 +  return uri.startsWith('?') && uri.length > 1 ? { bookmark: uri.slice(1) } : { uri };
 +}
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 8aa56fe8..0b212004 100644
+index f6108caf..3633e181 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -1,4 +1,5 @@
+@@ -1,6 +1,7 @@
+ import { isHwp3Document } from './document-signature.ts';
+ import { t } from '../i18n/index.ts';
  import { publishPreparedPdf } from './pdf-open';
 +import { hyperlinkDestination } from './link-navigation';
  import { RecoveryCipher } from '../recovery/recovery-crypto';
  import { userSettings } from './user-settings';
  import init, { HwpDocument, version } from '@wasm/rhwp.js';
-@@ -3099,6 +3100,31 @@ export class WasmBridge {
+@@ -3374,6 +3375,31 @@ export class WasmBridge {
      return JSON.parse((this.doc as any).hiddenCommentAt(sec, para, logicalOffset));
    }
  
@@ -421,7 +423,7 @@ index 8aa56fe8..0b212004 100644
    /** [docwork] 한글 2022 표 뒤집기. kind: 0 줄 기준, 1 칸 기준, 2 줄/칸, 3 반시계 90도, 4 180도, 5 시계 90도. */
    flipTable(sec: number, para: number, ci: number, kind: number, swapPadding: boolean): { ok: boolean } {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
-@@ -3106,6 +3132,31 @@ export class WasmBridge {
+@@ -3381,6 +3407,31 @@ export class WasmBridge {
    }
  
    /** [docwork] 차례 만들기(asField: 필드로 넣기, 아니면 문자열로 넣기, 글자 위치). 모을 항목이 없으면 throw. end = 넣은 차례 뒤 커서. */
@@ -453,7 +455,7 @@ index 8aa56fe8..0b212004 100644
    /** [docwork] 숨은 설명 내용 바꾸기(줄마다 문단). */
    setHiddenComment(sec: number, para: number, controlIdx: number, text: string): { ok: boolean } {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
-@@ -4256,12 +4307,12 @@ export class WasmBridge {
+@@ -4679,12 +4730,12 @@ export class WasmBridge {
  
    insertHyperlink(target: HyperlinkTarget, start: number, end: number, uri: string): number {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
@@ -480,18 +482,18 @@ index 89f267cd..d3308c65 100644
  const p2 = (n: number) => String(n).padStart(2, '0');
  const KO = '일월화수목금토', ZH = '日一二三四五六', JA = '日月火水木金土';
 diff --git a/rhwp-studio/src/engine/input-handler-hyperlink.ts b/rhwp-studio/src/engine/input-handler-hyperlink.ts
-index d8970e54..1eb32347 100644
+index dfb2cbda..b967a854 100644
 --- a/rhwp-studio/src/engine/input-handler-hyperlink.ts
 +++ b/rhwp-studio/src/engine/input-handler-hyperlink.ts
-@@ -70,6 +70,7 @@ export function followHyperlinkClick(self: any, e: MouseEvent): void {
+@@ -80,6 +80,7 @@ export function followHyperlinkClick(self: any, e: MouseEvent): void {
    const current = hyperlinkAtPointer(self, e);
    if (!current || current.link.fieldId !== pending.hit.link.fieldId || current.link.uri !== pending.hit.link.uri
      || JSON.stringify(current.target) !== JSON.stringify(pending.hit.target)) return;
 +  if (current.link.uri.startsWith('?')) { followBookmarkLink(self, current.link.uri.slice(1)); return; }
    try {
-     const destination = self.wasm.classifyHyperlinkDestination(current.link.uri);
+     const destination = linkDestination(self.wasm, current.link);
      if (!destination) return;
-@@ -114,3 +115,26 @@ export function followHyperlinkClick(self: any, e: MouseEvent): void {
+@@ -125,3 +126,26 @@ export function followHyperlinkClick(self: any, e: MouseEvent): void {
      showToast({ message: error instanceof Error ? error.message : String(error) });
    }
  }
@@ -519,10 +521,10 @@ index d8970e54..1eb32347 100644
 +  return true;
 +}
 diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
-index ca36962e..10c26287 100755
+index edb39dd9..0895d399 100755
 --- a/rhwp-studio/src/engine/input-handler-keyboard.ts
 +++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
-@@ -30,6 +30,7 @@ import { emitHeaderFooterModeChanged } from './header-footer-mode';
+@@ -33,6 +33,7 @@ import { readTableCellInfosByPath, withCellPathTarget } from './cell-block-forma
  import { DateFormatDialog } from '@/ui/date-format-dialog';
  import { hancomDateText } from './hancom-date';
  import { showToast } from '@/ui/toast';
@@ -530,7 +532,7 @@ index ca36962e..10c26287 100755
  
  const RHWP_CLIPBOARD_MARKER_RE = /<!--\s*rhwp-studio-clipboard:([A-Za-z0-9._:-]+)\s*-->/;
  const PAGINATION_BOUNDARY_KEYS = new Set([
-@@ -2713,6 +2714,10 @@ function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
+@@ -2787,6 +2788,10 @@ function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
      (this._hancomMarks ??= new Map()).set(action.slice(11), { ...c.getPosition() });
      showToast({ message: `위치 ${action.slice(11)} 기억` }); return;
    }
@@ -542,7 +544,7 @@ index ca36962e..10c26287 100755
      const mark = this._hancomMarks?.get(action.slice(11));
      if (!mark) { showToast({ message: `기억된 위치 ${action.slice(11)} 없음` }); return; }
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index 8a18670f..6f7cede6 100644
+index 3014441b..b487fd62 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
 @@ -576,6 +576,7 @@ export class InputHandler {
@@ -553,7 +555,7 @@ index 8a18670f..6f7cede6 100644
    private _pendingShortcutAfterIME: string | null = null;
    private _cellBlockLetterImeGuard = new CellBlockLetterImeGuard();
    // iOS 폴백: composition 이벤트 없이 input만으로 한글 조합 처리
-@@ -5107,6 +5108,7 @@ export class InputHandler {
+@@ -5204,6 +5205,7 @@ export class InputHandler {
      if (this.cursor.isInPictureObjectSelection()) this.cursor.exitPictureObjectSelection();
      this.cellSelectionRenderer?.clear();
      this._hancomMarks = undefined;
@@ -562,7 +564,7 @@ index 8a18670f..6f7cede6 100644
      this.selectionRenderer.clear();
      this.history.clear(this.wasm);
 diff --git a/rhwp-studio/src/engine/table-autofill.ts b/rhwp-studio/src/engine/table-autofill.ts
-index 7ae49a93..560ed59b 100644
+index 7c7c1b4e..af4ff2bb 100644
 --- a/rhwp-studio/src/engine/table-autofill.ts
 +++ b/rhwp-studio/src/engine/table-autofill.ts
 @@ -4,8 +4,49 @@
@@ -616,7 +618,7 @@ index 7ae49a93..560ed59b 100644
  
  type Rule = (k: number) => string;
 diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
-index 12c85780..7784d3cb 100644
+index 82cf9ec3..35e2a7e2 100644
 --- a/rhwp-studio/src/i18n/locales/en.ts
 +++ b/rhwp-studio/src/i18n/locales/en.ts
 @@ -147,6 +147,8 @@ const catalog = {
@@ -654,7 +656,7 @@ index 12c85780..7784d3cb 100644
    "command.view.borderTransparent.label": "Transparent Line",
    "command.view.ctrlMark.label": "Formatting Marks",
 diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
-index 7d79f2bd..6fcbf3d1 100644
+index ac02e898..09363d1d 100644
 --- a/rhwp-studio/src/i18n/locales/ko.ts
 +++ b/rhwp-studio/src/i18n/locales/ko.ts
 @@ -147,6 +147,8 @@ const catalog = {
@@ -693,7 +695,7 @@ index 7d79f2bd..6fcbf3d1 100644
    "command.view.ctrlMark.label": "조판 부호",
 diff --git a/rhwp-studio/src/ui/cross-ref-dialog.ts b/rhwp-studio/src/ui/cross-ref-dialog.ts
 new file mode 100644
-index 00000000..27b0c05d
+index 00000000..96ff1325
 --- /dev/null
 +++ b/rhwp-studio/src/ui/cross-ref-dialog.ts
 @@ -0,0 +1,64 @@
@@ -762,10 +764,10 @@ index 00000000..27b0c05d
 +  }
 +}
 diff --git a/rhwp-studio/src/ui/hyperlink-dialog.ts b/rhwp-studio/src/ui/hyperlink-dialog.ts
-index 1e0baa3f..f4053c78 100644
+index 86888e2e..d2dc2e2e 100644
 --- a/rhwp-studio/src/ui/hyperlink-dialog.ts
 +++ b/rhwp-studio/src/ui/hyperlink-dialog.ts
-@@ -12,7 +12,7 @@ export class HyperlinkDialog extends ModalDialog {
+@@ -13,7 +13,7 @@ export class HyperlinkDialog extends ModalDialog {
    private previewButton!: HTMLButtonElement;
  
    constructor(
@@ -774,7 +776,7 @@ index 1e0baa3f..f4053c78 100644
      private apply: (edit: HyperlinkEdit) => void,
    ) { super(initial.existing ? t('dialog.hyperlink.title') : t('dialog.hyperlink.title.x7e4b51'), 560); }
  
-@@ -96,6 +96,24 @@ export class HyperlinkDialog extends ModalDialog {
+@@ -99,6 +99,24 @@ export class HyperlinkDialog extends ModalDialog {
      });
      addressRow.append(this.uriInput, this.previewButton);
      panel.append(addressRow);
@@ -801,7 +803,7 @@ index 1e0baa3f..f4053c78 100644
      this.error = document.createElement('p');
 diff --git a/rhwp-studio/src/ui/index-mark-dialog.ts b/rhwp-studio/src/ui/index-mark-dialog.ts
 new file mode 100644
-index 00000000..8a9e47dd
+index 00000000..820ba345
 --- /dev/null
 +++ b/rhwp-studio/src/ui/index-mark-dialog.ts
 @@ -0,0 +1,31 @@
@@ -838,7 +840,7 @@ index 00000000..8a9e47dd
 +}
 diff --git a/rhwp-studio/src/ui/kogl-dialog.ts b/rhwp-studio/src/ui/kogl-dialog.ts
 new file mode 100644
-index 00000000..c7fa8c45
+index 00000000..ff0767c9
 --- /dev/null
 +++ b/rhwp-studio/src/ui/kogl-dialog.ts
 @@ -0,0 +1,31 @@
@@ -875,7 +877,7 @@ index 00000000..c7fa8c45
 +}
 diff --git a/rhwp-studio/src/ui/kogl-sentence.ts b/rhwp-studio/src/ui/kogl-sentence.ts
 new file mode 100644
-index 00000000..caa626fa
+index 00000000..19737700
 --- /dev/null
 +++ b/rhwp-studio/src/ui/kogl-sentence.ts
 @@ -0,0 +1,4 @@
@@ -885,7 +887,7 @@ index 00000000..caa626fa
 +}
 diff --git a/rhwp-studio/src/ui/toc-dialog.ts b/rhwp-studio/src/ui/toc-dialog.ts
 new file mode 100644
-index 00000000..1185cce0
+index 00000000..29d6fcfa
 --- /dev/null
 +++ b/rhwp-studio/src/ui/toc-dialog.ts
 @@ -0,0 +1,66 @@
@@ -956,10 +958,10 @@ index 00000000..1185cce0
 +  }
 +}
 diff --git a/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts b/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts
-index 1788a2f4..bffc767a 100644
+index 81447cc1..e707defa 100644
 --- a/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts
 +++ b/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts
-@@ -74,7 +74,14 @@ test('책갈피 바로 넣기·기억된 위치로 이동: Ctrl+K,1..0 / Ctrl+Q,
+@@ -72,7 +72,14 @@ test('책갈피 바로 넣기·기억된 위치로 이동: Ctrl+K,1..0 / Ctrl+Q,
    }
    // 기존 겹글쇠는 그대로다.
    assert.deepEqual(chord('k', 'b'), { command: 'insert:bookmark' });
@@ -1013,11 +1015,10 @@ index 2dbfacc8..b4f48eac 100644
 +  assert.deepEqual(hyperlinkDestination('https://example.com/?q=1'), { uri: 'https://example.com/?q=1' });
 +});
 diff --git a/rhwp-studio/tests/table-autofill.test.ts b/rhwp-studio/tests/table-autofill.test.ts
-index 153d8283..d0224742 100644
+index fd823525..bcbbf15d 100644
 --- a/rhwp-studio/tests/table-autofill.test.ts
 +++ b/rhwp-studio/tests/table-autofill.test.ts
-@@ -24,7 +24,10 @@ test('숫자 한 칸·숫자 앞뒤 문자·목록·규칙 없음', () => {
-   assert.deepEqual(planTableAutofill(mixed)![0], ['제1조', '제2조', '제3조', '제4조']);
+@@ -24,6 +24,9 @@ test('숫자 한 칸·숫자 앞뒤 문자·목록·규칙 없음', () => {
    const days = blank(1, 9); days[0][0] = '금';
    assert.deepEqual(planTableAutofill(days)![0], ['금', '토', '일', '월', '화', '수', '목', '금', '토']);
    const months = blank(1, 4); months[0][0] = '11월';
@@ -1027,7 +1028,7 @@ index 153d8283..d0224742 100644
    const text = blank(1, 5); text[0][0] = '가방'; text[0][1] = '책';
    assert.deepEqual(planTableAutofill(text)![0], ['가방', '책', '가방', '책', '가방']);
    const dec = blank(1, 3); dec[0][0] = '0.5'; dec[0][1] = '1.0';
-@@ -37,3 +40,23 @@ test('중간 빈칸 뒤는 앞 규칙으로 덮어쓰고, 시작 셀이 비면 
+@@ -36,3 +39,23 @@ test('중간 빈칸 뒤는 앞 규칙으로 덮어쓰고, 시작 셀이 비면 
    // 줄마다 새 규칙: 둘째 줄은 자기 규칙을 쓴다.
    assert.deepEqual(planTableAutofill([['1', '2', ''], ['10', '', '']]), [['1', '2', '3'], ['10', '10', '10']]);
  });

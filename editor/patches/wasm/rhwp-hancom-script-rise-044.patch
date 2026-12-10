@@ -1,8 +1,8 @@
 diff --git a/src/paint/json.rs b/src/paint/json.rs
-index 3b58471e..9f504c23 100644
+index e6be21b3..905f7344 100644
 --- a/src/paint/json.rs
 +++ b/src/paint/json.rs
-@@ -4365,13 +4365,12 @@ mod tests {
+@@ -4379,13 +4379,12 @@ mod tests {
  
          let value: Value = serde_json::from_str(&tree.to_json()).expect("valid layer JSON");
          let ops = value["root"]["ops"].as_array().expect("leaf ops");
@@ -19,10 +19,10 @@ index 3b58471e..9f504c23 100644
          assert_eq!(decoration["positionsComplete"], true);
      }
 diff --git a/src/renderer/script_metrics.rs b/src/renderer/script_metrics.rs
-index 165b6484..e37114fb 100644
+index 2eca97bc..8b995a52 100644
 --- a/src/renderer/script_metrics.rs
 +++ b/src/renderer/script_metrics.rs
-@@ -42,8 +42,8 @@ impl ScriptMetricsContract {
+@@ -47,8 +47,8 @@ impl ScriptMetricsContract {
  
      pub fn baseline_shift(self, base_size: f64, superscript: bool, subscript: bool) -> f64 {
          let ratio = match (self, superscript, subscript) {
@@ -34,10 +34,10 @@ index 165b6484..e37114fb 100644
              (Self::Hangul2024, false, true) => 0.12,
              (Self::NoteReference, true, _) => -0.21,
 diff --git a/src/renderer/svg/tests.rs b/src/renderer/svg/tests.rs
-index cf7f7236..9017b5e8 100644
+index 8a31d85d..b8768797 100644
 --- a/src/renderer/svg/tests.rs
 +++ b/src/renderer/svg/tests.rs
-@@ -433,9 +433,8 @@ fn test_svg_draw_text_superscript_adjusts_baseline_and_size() {
+@@ -417,9 +417,8 @@ fn test_svg_draw_text_superscript_adjusts_baseline_and_size() {
          },
      );
      let output = renderer.output();

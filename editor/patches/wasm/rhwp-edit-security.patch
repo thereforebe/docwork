@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
-index 80af389f..3ca7dc6c 100644
+index 8059ce57..c6bb438b 100644
 --- a/src/document_core/commands/document.rs
 +++ b/src/document_core/commands/document.rs
-@@ -3539,6 +3539,40 @@ impl DocumentCore {
+@@ -3858,6 +3858,40 @@ impl DocumentCore {
              for (pi, p) in s.paragraphs.iter().enumerate() {
                  let tab_at: Vec<usize> = p.text.chars().enumerate().filter(|(_, c)| *c == '\t').map(|(i, _)| i).collect();
                  if tab_at.is_empty()
@@ -43,7 +43,7 @@ index 80af389f..3ca7dc6c 100644
      /// HWP3 계보 마커를 export 사본에 심는다(중복 방지).
      fn push_hwp3_origin_marker(doc: &mut crate::model::document::Document) {
          if !doc
-@@ -3789,6 +3823,9 @@ impl DocumentCore {
+@@ -4108,6 +4142,9 @@ impl DocumentCore {
      /// 배포용(읽기전용) 문서를 편집 가능한 일반 문서로 변환한다 (네이티브 에러 타입).
      pub fn convert_to_editable_native(&mut self) -> Result<String, HwpError> {
          let converted = self.document.convert_to_editable();
@@ -54,12 +54,12 @@ index 80af389f..3ca7dc6c 100644
      }
  
 diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
-index eaf93664..fe8bf59f 100644
+index f8cb13c1..698bcdbe 100644
 --- a/src/document_core/commands/mod.rs
 +++ b/src/document_core/commands/mod.rs
-@@ -45,6 +45,8 @@ mod table_formula;
- mod section_ops;
- mod table_ops;
+@@ -51,6 +51,8 @@ mod table_ops;
+ // 표 안의 표·글상자 안의 표를 셀 경로로 고치는 호출(…ByPath).
+ mod table_path_ops;
  mod text_editing;
 +mod write_password;
 +mod track_changes;
@@ -68,7 +68,7 @@ index eaf93664..fe8bf59f 100644
  pub(crate) mod section_raw_journal;
 diff --git a/src/document_core/commands/track_changes.rs b/src/document_core/commands/track_changes.rs
 new file mode 100644
-index 00000000..4cb5c714
+index 00000000..a5ba0384
 --- /dev/null
 +++ b/src/document_core/commands/track_changes.rs
 @@ -0,0 +1,212 @@
@@ -286,7 +286,7 @@ index 00000000..4cb5c714
 +}
 diff --git a/src/document_core/commands/write_password.rs b/src/document_core/commands/write_password.rs
 new file mode 100644
-index 00000000..034c44ce
+index 00000000..926d97fd
 --- /dev/null
 +++ b/src/document_core/commands/write_password.rs
 @@ -0,0 +1,283 @@
@@ -574,7 +574,7 @@ index 00000000..034c44ce
 +    }
 +}
 diff --git a/src/parser/hwpx/crypto.rs b/src/parser/hwpx/crypto.rs
-index b1e7e79e..af8fee1f 100644
+index b1e7e79e..599679e0 100644
 --- a/src/parser/hwpx/crypto.rs
 +++ b/src/parser/hwpx/crypto.rs
 @@ -26,6 +26,12 @@ fn map_error(error: PasswordCryptoError) -> HwpxError {
@@ -591,7 +591,7 @@ index b1e7e79e..af8fee1f 100644
  pub(super) fn decrypt_hwpx_package(
      data: &[u8],
 diff --git a/src/parser/hwpx/mod.rs b/src/parser/hwpx/mod.rs
-index 2da12581..996ad763 100644
+index ab9a2d5a..ad2acb74 100644
 --- a/src/parser/hwpx/mod.rs
 +++ b/src/parser/hwpx/mod.rs
 @@ -13,6 +13,8 @@
@@ -603,7 +603,7 @@ index 2da12581..996ad763 100644
  pub mod header;
  pub mod reader;
  pub mod section;
-@@ -450,6 +452,8 @@ fn parse_settings_print_method(xml: &str) -> Option<u32> {
+@@ -555,6 +557,8 @@ fn parse_settings_print_method(xml: &str) -> Option<u32> {
      xml[close..end].trim().parse().ok()
  }
  
@@ -612,7 +612,7 @@ index 2da12581..996ad763 100644
  pub fn parse_hwpx(data: &[u8]) -> Result<Document, HwpxError> {
      parse_hwpx_with_reservation(data, None)
  }
-@@ -468,6 +472,16 @@ pub(crate) fn parse_hwpx_with_reservation(
+@@ -581,6 +585,16 @@ fn parse_hwpx_package(
      match reader.read_xml_bytes_limited("META-INF/manifest.xml", reader::MAX_XML_SIZE) {
          Ok(manifest) => {
              if let Some(detail) = detect_odf_encryption(&manifest) {
@@ -626,10 +626,10 @@ index 2da12581..996ad763 100644
 +                        return Ok(doc);
 +                    }
 +                }
-                 return Err(HwpxError::Encrypted(detail));
-             }
-         }
-@@ -1031,6 +1045,32 @@ pub(crate) fn physical_para_margin_units_from_version(xml: &str) -> bool {
+                 if let Some(error) = distribution_protection(&mut reader) {
+                     return Err(error);
+                 }
+@@ -1193,6 +1207,32 @@ pub(crate) fn physical_para_margin_units_from_version(xml: &str) -> bool {
  mod tests {
      use super::*;
  
@@ -663,10 +663,10 @@ index 2da12581..996ad763 100644
      fn test_parse_hwpx_invalid_data() {
          let result = parse_hwpx(&[0u8; 10]);
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 854263d1..9d5338ed 100644
+index 9d9c8f4a..28e6e330 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -8302,6 +8302,41 @@ impl HwpDocument {
+@@ -9172,6 +9172,41 @@ impl HwpDocument {
              .map_err(|e| e.into())
      }
  
