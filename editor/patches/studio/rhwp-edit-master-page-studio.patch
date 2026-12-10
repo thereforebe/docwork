@@ -11,7 +11,7 @@ index 5d0cd849..33bea2b6 100644
  | NotoSansMath-Regular.woff2 | Noto Sans Math Regular | SIL OFL 1.1 (`NotoSansMath-OFL.txt`) | Google / Ubuntu fonts-noto-core | 선택 가능한 수식 대체 글꼴 |
  
 diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
-index 48804f7d..ece2fb3c 100644
+index 06a0c636..49ddde3b 100644
 --- a/rhwp-studio/index.html
 +++ b/rhwp-studio/index.html
 @@ -46,6 +46,15 @@

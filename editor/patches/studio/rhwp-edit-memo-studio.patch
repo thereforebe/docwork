@@ -1,5 +1,5 @@
 diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
-index 905a7aa2..3d8d17cc 100644
+index 905a7aa2..03886b35 100644
 --- a/rhwp-studio/index.html
 +++ b/rhwp-studio/index.html
 @@ -135,6 +135,8 @@
@@ -11,7 +11,15 @@ index 905a7aa2..3d8d17cc 100644
            <div class="md-item" data-cmd="view:toggle-grid"><span class="md-icon icon-grid"></span><span class="md-label" data-i18n="command.view.toggleGrid.label">격자 보기</span></div>
            <div class="md-item" data-cmd="view:grid-settings"><span class="md-icon icon-grid"></span><span class="md-label" data-i18n="command.view.gridSettings.label">격자 설정</span></div>
            <div class="md-sep"></div>
-@@ -184,7 +186,12 @@
+@@ -177,14 +179,19 @@
+           <div class="md-item disabled" data-cmd="insert:ruby"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.ruby.label">덧말 넣기</span></div>
+           <div class="md-item disabled" data-cmd="insert:char-overlap"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.charOverlap.label">글자 겹치기</span></div>
+           <div class="md-sep"></div>
+-          <div class="md-item disabled" data-cmd="insert:memo-here"><span class="md-icon icon-comment"></span><span class="md-label" data-i18n="command.insert.comment.label">메모 넣기</span></div>
++          <!-- [docwork] 원본 '메모 넣기'(insert:memo-here)는 '새 메모'(insert:memo)와 겹쳐 메뉴에서 뺀다. 둘 중 무엇을 쓸지는 한/글 2022 실측으로 정한다. -->
+           <div class="md-item disabled" data-cmd="insert:comment"><span class="md-icon icon-comment"></span><span class="md-label" data-i18n="dialog.memo.viewList">메모 내용 보기</span></div>
+           <div class="md-item" data-cmd="insert:footnote"><span class="md-icon icon-footnote"></span><span class="md-label" data-i18n="command.insert.footnote.label">각주</span></div>
+           <div class="md-item" data-cmd="insert:endnote"><span class="md-icon icon-endnote"></span><span class="md-label" data-i18n="command.insert.endnote.label">미주</span></div>
            <div class="md-item" data-cmd="insert:endnote-shape"><span class="md-icon icon-endnote"></span><span class="md-label" data-i18n="command.insert.endnoteShape.label">미주 모양</span></div>
            <div class="md-item disabled" data-cmd="insert:note-convert"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.noteConvert.label">각주↔미주</span></div>
            <div class="md-item disabled" data-cmd="insert:hidden-comment"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.hiddenComment.label">숨은 설명</span></div>
