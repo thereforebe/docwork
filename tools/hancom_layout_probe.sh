@@ -34,4 +34,12 @@ python3 "$R/tools/engine_test.py" "$TREE" -v "$PAIRS:/pairs:ro" -v "$OUT:/out" \
   -e PROBE_LIST=/out/list.tsv -e PROBE_OUT=/out -e PROBE_JOBS="${PROBE_JOBS:-6}" -e PROBE_MODES="${PROBE_MODES:-}" \
   -- --test hancom_layout_probe -- --nocapture 2>&1
 
-echo "done: $(($(wc -l < "$OUT/summary.tsv") - 1)) rows in $OUT/summary.tsv"
+# 문서 × 경로만큼 줄이 있고 하나라도 읽혔는지 본다. 시험이 통과해도 잰 것이 없으면 실패다(빈 목록, 잘못된 폴더, 빈 경로 이름).
+awk -F'\t' -v modes="${PROBE_MODES:-open,reflow,edit1,edit}" '
+  NR == FNR { if (NF > 1) docs++; next }
+  FNR > 1 { rows++; if ($NF == "") ok++ }
+  END {
+    want = docs * split(modes, m, ",")
+    printf "done: %d rows (%d measured, want %d)\n", rows, ok, want
+    if (!want || rows != want || !ok) { print "잰 결과가 목록과 맞지 않는다: list.tsv·쌍 폴더·PROBE_MODES를 확인한다"; exit 1 }
+  }' "$OUT/list.tsv" "$OUT/summary.tsv"

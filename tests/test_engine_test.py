@@ -80,3 +80,22 @@ def test_source_with_old_mtime_is_rebuilt(tmp_path):
     assert touch_changed(tree) == ["src/main.rs"]
     assert main_rs.stat().st_mtime > 1 and (tree / "src/same.rs").stat().st_mtime == 1
 
+
+HEAD = "id\tmode\tpages\toverflow_pages\tmax_overflow_px\tedits\tedit_fail\terror\n"
+
+
+@pytest.mark.parametrize("docs, modes, summary, code", [
+    ("a\t/pairs/a.hwp\n", "open", HEAD + "a\topen\t1\t0\t0\t0\t0\t\n", 0),
+    ("a\t/pairs/a.hwp\n", ",", HEAD, 1),  # PR #11: 경로를 하나도 고르지 않은 실행이 성공으로 끝났다
+    ("", "open", HEAD, 1),
+    ("a\t/pairs/a.hwp\n", "open", HEAD + "a\topen\t-\t-\t-\t-\t-\tread-error\n", 1),
+])
+def test_probe_fails_when_nothing_was_measured(tmp_path, docker, docs, modes, summary, code):
+    tree = _tree(tmp_path / "t", with_doc=True)
+    (tree / "Cargo.toml").write_text("")
+    (tmp_path / "pairs").mkdir()
+    (tmp_path / "list.tsv").write_text(docs)
+    docker("test result: ok. 2 passed; 0 failed", summary)
+    run = subprocess.run(["sh", str(PROBE), str(tmp_path / "pairs"), str(tmp_path / "out")], capture_output=True, text=True,
+                         env={**os.environ, "PROBE_TREE": str(tree), "PROBE_LIST_FILE": str(tmp_path / "list.tsv"), "PROBE_MODES": modes})
+    assert run.returncode == code, run.stdout + run.stderr
