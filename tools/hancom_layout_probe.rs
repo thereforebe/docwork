@@ -630,11 +630,13 @@ fn insert_delete(doc: &mut DocumentCore, targets: &[Target]) -> Result<(usize, u
     Ok((edits, fail, changed))
 }
 
+const MODES: [&str; 4] = ["open", "reflow", "edit1", "edit"];
+
 fn probe_one(id: &str, path: &str, out: &str) -> Vec<String> {
     // 앞 실행의 segs.json이 남으면 읽기 실패 문서에서 줄 지표가 옛 값을 쓰므로 먼저 지운다.
     let _ = std::fs::remove_file(format!("{out}/{id}.segs.json"));
     let want = std::env::var("PROBE_MODES").unwrap_or_default();
-    let modes: Vec<&str> = ["open", "reflow", "edit1", "edit"]
+    let modes: Vec<&str> = MODES
         .into_iter()
         .filter(|m| want.is_empty() || want.split(',').any(|w| w == *m))
         .collect();
@@ -729,6 +731,10 @@ fn layer_op_rectangle_stroke_edges() {
 fn hancom_layout_probe() {
     let list = std::env::var("PROBE_LIST").expect("PROBE_LIST");
     let out = std::env::var("PROBE_OUT").expect("PROBE_OUT");
+    // 모르는 이름만 주면 경로가 하나도 안 돌고 머리 줄뿐인 summary.tsv로 성공해 보이므로 먼저 멈춘다.
+    for w in std::env::var("PROBE_MODES").unwrap_or_default().split(',').filter(|w| !w.is_empty()) {
+        assert!(MODES.contains(&w), "PROBE_MODES: 알 수 없는 경로 {w:?} (open·reflow·edit1·edit 중에서)");
+    }
     let jobs: usize = std::env::var("PROBE_JOBS").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
     let items: Vec<(String, String)> = std::fs::read_to_string(list)
         .expect("list")
