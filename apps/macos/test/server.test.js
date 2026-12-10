@@ -8,18 +8,19 @@ const root = path.resolve('/srv/app');
 
 // 경로·CSP·MIME 규칙은 iPad WebPathRules.swift와 같은 벡터로 확인한다(apps/ipad/Checks/main.swift가 같은 파일을 읽는다).
 const rules = require('../../../packages/native-host/web-rules.json');
+const FIX = '로컬 서버 규칙은 packages/native-host/web-rules.json, apps/macos/server.js, apps/ipad/HwpEditor/WebPathRules.swift를 함께 고친다';
 
 test('경로 해석이 공통 벡터와 같다(루트 밖·서비스 워커·잘못된 인코딩·점 경로 거부 포함)', () => {
   for (const [target, want] of rules.resolve) {
-    assert.strictEqual(resolveRequest(root, target), want === null ? null : path.join(root, ...want.split('/')), target);
+    assert.strictEqual(resolveRequest(root, target), want === null ? null : path.join(root, ...want.split('/')), `${target}: ${FIX}`);
   }
-  for (const blocked of rules.blocked) assert.strictEqual(resolveRequest(root, '/' + blocked), null, blocked);
+  for (const blocked of rules.blocked) assert.strictEqual(resolveRequest(root, '/' + blocked), null, `${blocked}: ${FIX}`);
 });
 
 test('CSP·MIME이 공통 규칙과 같다', () => {
-  assert.strictEqual(CSP, rules.csp.join('; '));
+  assert.strictEqual(CSP, rules.csp.join('; '), FIX);
   // jpeg는 벡터에 없다: iPad는 image/jpeg, 여기는 기본값(application/octet-stream)으로 서로 다르다(기존 동작 보존).
-  for (const [ext, type] of Object.entries(rules.mime)) assert.strictEqual(MIME['.' + ext] || 'application/octet-stream', type, ext);
+  for (const [ext, type] of Object.entries(rules.mime)) assert.strictEqual(MIME['.' + ext] || 'application/octet-stream', type, `${ext}: ${FIX}`);
 });
 
 test('Host가 실제 주소가 아니거나 Origin이 앱 origin이 아니면 403, 정상 GET/HEAD는 200', async () => {

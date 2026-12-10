@@ -2,10 +2,12 @@
 // 실행(Mac): swiftc HwpEditor/WebPathRules.swift Checks/main.swift -o /tmp/pathcheck && /tmp/pathcheck
 import Foundation
 
+let fix = "로컬 서버 규칙은 packages/native-host/web-rules.json, apps/macos/server.js, apps/ipad/HwpEditor/WebPathRules.swift를 함께 고친다"
+
 let root = URL(fileURLWithPath: "/srv/app")
 func expect(_ target: String, _ want: String?) {
     let got = WebPathRules.resolve(root: root, target: target)?.path
-    precondition(got == want, "\(target): \(got ?? "nil") != \(want ?? "nil")")
+    precondition(got == want, "\(target): \(got ?? "nil") != \(want ?? "nil"). \(fix)")
 }
 
 // 경로·CSP·MIME 벡터는 macOS test/server.test.js와 같은 파일에서 읽는다(컴파일한 소스 위치 기준).
@@ -16,10 +18,10 @@ for pair in rules["resolve"] as! [[Any]] {
     expect(pair[0] as! String, want.map { "/srv/app/" + $0 })
 }
 for blocked in rules["blocked"] as! [String] { expect("/" + blocked, nil) }
-precondition(WebPathRules.blocked == Set(rules["blocked"] as! [String]))
-precondition(WebPathRules.contentSecurityPolicy == (rules["csp"] as! [String]).joined(separator: "; "))
+precondition(WebPathRules.blocked == Set(rules["blocked"] as! [String]), fix)
+precondition(WebPathRules.contentSecurityPolicy == (rules["csp"] as! [String]).joined(separator: "; "), fix)
 // jpeg는 벡터에 없다: 여기는 image/jpeg, macOS는 기본값으로 서로 다르다.
-for (ext, type) in rules["mime"] as! [String: String] { precondition(WebPathRules.mimeType(forExtension: ext) == type, ext) }
+for (ext, type) in rules["mime"] as! [String: String] { precondition(WebPathRules.mimeType(forExtension: ext) == type, "\(ext): \(fix)") }
 let ok = "GET / HTTP/1.1\r\nHost: 127.0.0.1:47823\r\n"
 precondition(WebPathRules.allowsRequest(head: ok, port: 47823))
 precondition(WebPathRules.allowsRequest(head: ok + "Origin: http://127.0.0.1:47823", port: 47823))
