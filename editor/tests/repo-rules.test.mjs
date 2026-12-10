@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -96,4 +96,63 @@ test('TESTS.md의 TEST-ID는 모두 REGRESSION.md 영향 범위에 있다', () =
   const ids = (path) => new Set(read(path).match(/TEST-[A-Z0-9-]*[A-Z0-9]/g));
   const listed = ids('REGRESSION.md');
   assert.deepEqual([...ids('TESTS.md')].filter((id) => !listed.has(id)), [], 'REGRESSION.md의 해당 영역 Related test points에 더한다');
+});
+
+// 앱이 알리는 rhwp 버전은 lock의 rhwpVersion 하나에서 온다. pipeline.mjs가 그 값을 원본 Cargo.toml과 대조한다.
+const RHWP_VERSION_MENTIONS = [
+  ['apps/macos/NOTICE.md', /rhwp (\d+\.\d+\.\d+)/g],
+  ['apps/macos/README.md', /rhwp (\d+\.\d+\.\d+)/g],
+  ['apps/macos/main.js', /rhwp (\d+\.\d+\.\d+)/g],
+  ['docs/patch-stack.md', /태그 v(\d+\.\d+\.\d+)/g],
+];
+
+function staleRhwpVersions(version, files) {
+  return files.flatMap(([path, re, text]) => {
+    const found = [...text.matchAll(re)].map((m) => m[1]);
+    return found.length ? found.filter((v) => v !== version).map((v) => `${path}: ${v}`) : [`${path}: 표기 없음`];
+  });
+}
+
+test('앱·문서의 rhwp 버전 표기는 lock의 rhwpVersion과 같다', () => {
+  const { rhwpVersion } = JSON.parse(read('editor/upstream.lock.json'));
+  assert.match(rhwpVersion, /^\d+\.\d+\.\d+$/);
+  assert.deepEqual(staleRhwpVersions('0.9.2', [['a.md', /rhwp (\d+\.\d+\.\d+)/g, 'rhwp 0.9.1']]), ['a.md: 0.9.1'], '판정기가 낡은 표기를 잡아야 한다');
+  const files = RHWP_VERSION_MENTIONS.map(([path, re]) => [path, re, read(path)]);
+  assert.deepEqual(staleRhwpVersions(rhwpVersion, files), [], `rhwp 버전 표기를 editor/upstream.lock.json의 rhwpVersion(${rhwpVersion})으로 고친다`);
+});
+
+// 공개 저장소 문서가 가리키는 비공개 작업노트(agent-memory projects/docwork/...)가 실제로 있는지 본다.
+// agent-memory는 공개 CI에 없으므로 그 checkout이 있는 기기에서만 확인한다.
+function agentMemoryDir() {
+  if (process.env.AGENT_MEMORY_DIR) return process.env.AGENT_MEMORY_DIR;
+  const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root }).toString().trim();
+  return join(dirname(common), '..', 'agent-memory');
+}
+
+function brokenPrivateRefs(files, exists, readPrivate) {
+  const out = [];
+  for (const { path, text } of files) {
+    for (const m of text.matchAll(/agent-memory[: ]+projects\/docwork\/([A-Za-z0-9_./-]*[A-Za-z0-9_/-])`?(?:의 '([^']+)')?/g)) {
+      const [, rel, section] = m;
+      if (!exists(rel)) out.push(`${path}: ${rel} 없음`);
+      else if (section && rel.endsWith('.md') && !readPrivate(rel).split('\n').some((l) => /^#+ /.test(l) && l.includes(section))) {
+        out.push(`${path}: ${rel}의 '${section}' 절 없음`);
+      }
+    }
+  }
+  return out;
+}
+
+test('비공개 작업노트 참조는 있는 파일·절을 가리킨다', (t) => {
+  const fake = { 'worklog/a.md': '## 현재 상태\n' };
+  assert.deepEqual(
+    brokenPrivateRefs([{ path: 'x.md', text: "`agent-memory projects/docwork/worklog/gone.md` `agent-memory projects/docwork/worklog/a.md`의 '이관 작업 인계'" }],
+      (p) => p in fake, (p) => fake[p]),
+    ['x.md: worklog/gone.md 없음', "x.md: worklog/a.md의 '이관 작업 인계' 절 없음"], '판정기가 없는 파일·절을 잡아야 한다');
+  const dir = agentMemoryDir();
+  if (!existsSync(join(dir, 'projects', 'docwork'))) { t.skip('agent-memory checkout 없음(공개 CI)'); return; }
+  const paths = execFileSync('git', ['grep', '-l', 'projects/docwork/', '--', ':!editor/patches', ':!editor/tests/repo-rules.test.mjs'], { cwd: root }).toString().split('\n').filter(Boolean);
+  const base = join(dir, 'projects', 'docwork');
+  const found = brokenPrivateRefs(paths.map((path) => ({ path, text: read(path) })), (p) => existsSync(join(base, p)), (p) => readFileSync(join(base, p), 'utf8'));
+  assert.deepEqual(found, [], '없어진 비공개 문서를 가리키는 줄은 지우거나 지금 있는 파일·절로 바꾼다');
 });

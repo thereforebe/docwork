@@ -1,8 +1,8 @@
 diff --git a/src/paint/json.rs b/src/paint/json.rs
-index 48f2f53f..83aece6d 100644
+index af0ebf79..fcc91a75 100644
 --- a/src/paint/json.rs
 +++ b/src/paint/json.rs
-@@ -775,6 +775,11 @@ impl PaintOp {
+@@ -774,6 +774,11 @@ impl PaintOp {
                          let list: Vec<String> = chars.iter().map(usize::to_string).collect();
                          let _ = write!(buf, ",\"hancomBatangChars\":[{}]", list.join(","));
                      }
@@ -15,7 +15,7 @@ index 48f2f53f..83aece6d 100644
                  if let Some(display_text) = &display_text {
                      buf.push_str(",\"displayPositions\":");
 diff --git a/src/renderer/canvas_text_font.rs b/src/renderer/canvas_text_font.rs
-index e2dbe116..aa39da3b 100644
+index e2dbe116..819e2737 100644
 --- a/src/renderer/canvas_text_font.rs
 +++ b/src/renderer/canvas_text_font.rs
 @@ -47,6 +47,13 @@ impl CanvasTextFont {
@@ -33,10 +33,10 @@ index e2dbe116..aa39da3b 100644
          &self.old_hangul_descriptor
      }
 diff --git a/src/renderer/docwork_glyph_widths.rs b/src/renderer/docwork_glyph_widths.rs
-index 85577025..8319392b 100644
+index c595d857..c70e68b7 100644
 --- a/src/renderer/docwork_glyph_widths.rs
 +++ b/src/renderer/docwork_glyph_widths.rs
-@@ -46,6 +46,11 @@ pub(crate) fn hft_has_bold_table(name: &str, italic: bool) -> bool {
+@@ -40,6 +40,11 @@ pub(crate) fn hft_has_bold_table(name: &str, italic: bool) -> bool {
      hft_table(name, true, italic).is_some() || hft_table(name, true, false).is_some()
  }
  
@@ -49,23 +49,23 @@ index 85577025..8319392b 100644
      DOCWORK_HFT_WIDTHS
          .binary_search_by(|(n, b, i, ..)| (*n, *b, *i).cmp(&(name, bold, italic)))
 diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
-index b5d85da3..bbb9f642 100644
+index cac1c4a7..b6c26f2c 100644
 --- a/src/renderer/layout.rs
 +++ b/src/renderer/layout.rs
-@@ -4115,7 +4115,7 @@ pub(crate) use text_measurement::{
+@@ -4215,7 +4215,7 @@ pub(crate) use text_measurement::{
      char_width_decision, compute_char_positions, compute_glyph_fit_positions, estimate_text_width,
      estimate_text_width_exact, estimate_text_width_unrounded,
      estimate_text_width_unrounded_with_storage, extract_tab_leaders_with_extended,
 -    find_next_tab_stop, hancom_batang_paint_chars, hancom_regenerated_space_width, has_hft_bold_tracking, is_cjk_char,
 +    find_next_tab_stop, hancom_batang_paint_chars, hcr_batang_paint_chars, hancom_regenerated_space_width, has_hft_bold_tracking, is_cjk_char,
-     is_halfwidth_cjk_quote, kopub_declared_space_em, kopub_space_advance_em,
+     is_halfwidth_cjk_quote, kopub_declared_space_em, kopub_space_advance_em, line_break_text_width,
      resolved_letter_spacing, resolved_to_text_style, split_into_clusters,
      trace_char_width_decisions, try_resolved_to_text_style, verified_source_projection_face,
 diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
-index db88adde..12038455 100644
+index 77a9a34d..eb3fe32d 100644
 --- a/src/renderer/layout/text_measurement.rs
 +++ b/src/renderer/layout/text_measurement.rs
-@@ -1775,6 +1775,39 @@ impl CharWidthDecision<'_> {
+@@ -1835,6 +1835,39 @@ impl CharWidthDecision<'_> {
          self.width_source == "docworkHancomBatangFallback"
              || self.metric.as_ref().is_some_and(|m| m.requested_name == "Haansoft Batang")
      }
@@ -105,7 +105,7 @@ index db88adde..12038455 100644
  }
  
  /// [docwork] CSS 글꼴 체인의 첫 이름이 휴먼명조인가.
-@@ -1787,7 +1820,7 @@ pub(crate) fn hancom_batang_paint_chars(text: &str, style: &TextStyle) -> Vec<us
+@@ -1846,7 +1879,7 @@ pub(crate) fn hancom_batang_paint_chars(text: &str, style: &TextStyle) -> Vec<us
      let human = [&style.font_family, style.metric_font_family.as_ref().unwrap_or(&style.font_family)]
          .iter()
          .any(|f| f.contains("휴먼명조") || f.contains("HumanMyeongJo"));
@@ -114,7 +114,7 @@ index db88adde..12038455 100644
          return Vec::new();
      }
      trace_char_width_decisions(text, style)
-@@ -1798,6 +1831,23 @@ pub(crate) fn hancom_batang_paint_chars(text: &str, style: &TextStyle) -> Vec<us
+@@ -1857,6 +1890,23 @@ pub(crate) fn hancom_batang_paint_chars(text: &str, style: &TextStyle) -> Vec<us
          .collect()
  }
  
@@ -138,7 +138,7 @@ index db88adde..12038455 100644
  /// 측정이 전각 글리프를 반각 advance 로 눌렀을 때의 `width_source`.
  ///
  /// 페인트(`forces_halfwidth_cjk_quote`)가 같은 판정을 되묻는 데 쓰므로 문자열
-@@ -2303,6 +2353,7 @@ fn char_width_decision_with_hft_tracking<'a>(
+@@ -2421,6 +2471,7 @@ fn measure_scalar_advance<'a>(
          } else {
              metric_family
          };
@@ -146,12 +146,7 @@ index db88adde..12038455 100644
          let display_family = latin.map_or(&style.font_family, |l| &l.font_family);
          let measured_family =
              crate::renderer::legacy_font_advances::measurement_face(metric_family);
-@@ -2360,11 +2411,12 @@ fn char_width_decision_with_hft_tracking<'a>(
-         });
-         // [docwork] 한글 2022가 HFT(Type3)로 그리는 run 은 HFT 폭 표로 잰다(검증 문서 5.31). HWP3 변환본의
-         // HFT 한글 전용 face ASCII 반각(#7051)과 공백 규칙은 종전대로 둔다.
-         let hft_width = latin
-             .is_none()
+@@ -2543,6 +2594,7 @@ fn measure_scalar_advance<'a>(
              .then_some(style.hft_drawn_face.as_deref())
              .flatten()
              .filter(|_| !(style.hft_hangul_face && c.is_ascii_graphic()))
@@ -159,7 +154,7 @@ index db88adde..12038455 100644
              // 원본 PUA 글자를 표시용 Unicode로 바꾼 경우 HFT 표는 표시 글자의 폭이다. 원본 프로그램 폭을
              // 확인한 글자(원본 반각 괘선 U+F080F → 표시 `─` 등, 원본 sample10 한컴 Print)는 그 폭을 쓴다.
              .filter(|_| chars[i] == c || declared_original_em.is_none())
-@@ -2419,7 +2471,7 @@ fn char_width_decision_with_hft_tracking<'a>(
+@@ -2595,7 +2647,7 @@ fn measure_scalar_advance<'a>(
                  latin.map_or(style.font_metric_trusted, |l| l.font_metric_trusted),
                  latin.is_none() && style.hft_hangul_face,
                  regular_bold_advance,
@@ -168,7 +163,7 @@ index db88adde..12038455 100644
              )
          };
          if hft_width.is_none() && original_glyph_em.is_none() && metric_character != c && embedded.width_px.is_some() {
-@@ -2888,6 +2940,7 @@ fn char_width_decision_with_hft_tracking<'a>(
+@@ -3100,6 +3152,7 @@ fn measure_scalar_advance<'a>(
          // [docwork] HFT에 없는 보충 블록 글자를 한컴바탕 TrueType으로 대체해 잰 폭에도 추가분이 없다
          // (요청 N1b 가는한 굵게 U+3200 등: 한/글 2022 2500u, 추가분을 더하면 2625u).
          && width_source != "docworkHancomBatangFallback"
@@ -176,7 +171,7 @@ index db88adde..12038455 100644
      {
              if otf_advance.is_some() {
                  // 합성 굵기는 실제 글꼴 폭을 바꾸지 않는다. 원본에 독립적으로
-@@ -3690,6 +3743,56 @@ mod tests {
+@@ -3919,6 +3972,56 @@ mod tests {
          assert_eq!(compute_char_positions("\u{00A0}", &s)[1], compute_char_positions("\u{00A0}", &plain)[1]);
      }
  
@@ -233,7 +228,7 @@ index db88adde..12038455 100644
      /// 요청 N1b(한/글 2022 PDF): 한글 슬롯이 HFT인 가는한 굵게에서 HFT에 없는 보충 블록 글자는 한컴바탕
      /// TrueType 폭(100pt 2500u)이고 굵게 추가분이 없다. 같은 run 의 HFT 한글 `가`는 추가분이 그대로다.
      #[test]
-@@ -3713,6 +3816,33 @@ mod tests {
+@@ -3941,6 +4044,33 @@ mod tests {
          assert_eq!(hancom_batang_paint_chars("가\u{3200}가", &style), [1]);
      }
  
@@ -268,10 +263,10 @@ index db88adde..12038455 100644
      #[test]
      fn hancom_batang_paint_marks_only_batang_measured_chars() {
 diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
-index c3ebf086..6d003043 100644
+index 5cd89fde..509bbb7c 100644
 --- a/src/renderer/mod.rs
 +++ b/src/renderer/mod.rs
-@@ -3945,6 +3945,32 @@ pub(crate) fn render_font_family_names_for_weight(font_family: &str, bold: bool)
+@@ -4142,6 +4142,32 @@ pub(crate) fn render_font_family_names_for_weight(font_family: &str, bold: bool)
      families
  }
  
@@ -305,10 +300,10 @@ index c3ebf086..6d003043 100644
  ///
  /// [#3314] Canvas API가 요구하는 인용 형식을 유지하면서, 굵기 접미사 face
 diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
-index 66afe758..eb89476a 100644
+index 378e2e8e..8f9bf67a 100644
 --- a/src/renderer/style_resolver.rs
 +++ b/src/renderer/style_resolver.rs
-@@ -1005,7 +1005,11 @@ pub(crate) fn try_resolve_single_char_style<A: storage::Storage>(
+@@ -1074,7 +1074,11 @@ pub(crate) fn try_resolve_single_char_style<A: storage::Storage>(
                      && decision
                          .requested_face
                          .as_deref()
@@ -322,10 +317,10 @@ index 66afe758..eb89476a 100644
          font_families_glyph_fallback_advance_explicit.push(false);
          font_families_hft_hangul
 diff --git a/src/renderer/svg.rs b/src/renderer/svg.rs
-index f2d75f21..08b862d1 100644
+index 69b318cc..f9e7bf76 100644
 --- a/src/renderer/svg.rs
 +++ b/src/renderer/svg.rs
-@@ -190,6 +190,7 @@ pub struct SvgRenderer {
+@@ -252,6 +252,7 @@ pub struct SvgRenderer {
      /// 직교 장치 선에만 raster 힌트를 전달한다. 그룹 변환을 벗어나면 이전 상태로 복원한다.
      axis_stroke_hint_allowed: bool,
      axis_stroke_hint_stack: Vec<bool>,
@@ -333,7 +328,7 @@ index f2d75f21..08b862d1 100644
  }
  
  /// 디버그 오버레이용 문단 경계 정보
-@@ -285,6 +286,7 @@ impl SvgRenderer {
+@@ -440,6 +441,7 @@ impl SvgRenderer {
              active_decoration_width: None,
              axis_stroke_hint_allowed: true,
              axis_stroke_hint_stack: Vec::new(),
@@ -341,7 +336,7 @@ index f2d75f21..08b862d1 100644
          }
      }
  
-@@ -923,6 +925,10 @@ impl SvgRenderer {
+@@ -1078,6 +1080,10 @@ impl SvgRenderer {
                      // [#6451] 장식선은 레이아웃 폭을 따른다 — 작성기 자체 측정과
                      // 어긋나면 run 경계마다 실틈이 남는다.
                      self.active_decoration_width = Some(node.bbox.width);
@@ -352,7 +347,7 @@ index f2d75f21..08b862d1 100644
                      self.draw_text_positioned(
                          run.metric_or_display_text(),
                          node.bbox.x,
-@@ -932,6 +938,7 @@ impl SvgRenderer {
+@@ -1087,6 +1093,7 @@ impl SvgRenderer {
                      );
                      self.active_decoration_trim = 0;
                      self.active_decoration_width = None;
@@ -360,7 +355,7 @@ index f2d75f21..08b862d1 100644
                  }
                  if self.show_paragraph_marks || self.show_control_codes {
                      // 조판부호 마커 TextRun은 공백 기호 표시 건너뛰기
-@@ -3461,6 +3468,7 @@ impl Renderer for SvgRenderer {
+@@ -3670,6 +3677,7 @@ impl Renderer for SvgRenderer {
          // 보이지 않게 처리. HWP/HWPX 의 inline 도형/표/그림 등 treat_as_char 컨트롤이
          // paragraph text 자체에 U+FFFC 로 표현됨 — 도형 path 는 별도 emit 되므로 본
          // placeholder character 는 시각적으로 invisible 해야 한다. 한컴 정답지 정합.
@@ -368,7 +363,7 @@ index f2d75f21..08b862d1 100644
          let metric_source: String = text.chars().filter(|&c| c != '\u{FFFC}').collect();
          let text = metric_source.as_str();
          if text.is_empty() {
-@@ -3505,6 +3513,11 @@ impl Renderer for SvgRenderer {
+@@ -3714,6 +3722,11 @@ impl Renderer for SvgRenderer {
              super::render_font_family_chain_for_weight(&style.font_family, style.is_visually_bold())
          };
          let old_hangul_font_family = format!("'RHWP Old Hangul',{}", font_family);
@@ -380,7 +375,7 @@ index f2d75f21..08b862d1 100644
  
          // HFT와 TrueType의 장평 변환을 같은 스타일 계약에서 소비한다.
          let (font_size, ratio) = style.ratio_draw_params(font_size);
-@@ -3570,7 +3583,7 @@ impl Renderer for SvgRenderer {
+@@ -3779,7 +3792,7 @@ impl Renderer for SvgRenderer {
                  .text_faces
                  .select(&font_family, &glyph, style.is_visually_bold(), true)
          };
@@ -389,7 +384,7 @@ index f2d75f21..08b862d1 100644
              let glyph = pua_glyph::display(&source_coverage, cluster_str, style);
              let measured_family =
                  super::measured_glyph_supplier::family(style, cluster_str).map(|family| {
-@@ -3582,6 +3595,8 @@ impl Renderer for SvgRenderer {
+@@ -3791,6 +3804,8 @@ impl Renderer for SvgRenderer {
                  && super::contains_old_hangul_jamo(&glyph)
              {
                  &old_hangul_font_family
@@ -398,7 +393,7 @@ index f2d75f21..08b862d1 100644
              } else {
                  measured_family.as_ref().unwrap_or(&font_family)
              };
-@@ -3740,7 +3755,7 @@ impl Renderer for SvgRenderer {
+@@ -3962,7 +3977,7 @@ impl Renderer for SvgRenderer {
                          script_advance_scale,
                          ratio,
                      );
@@ -407,16 +402,16 @@ index f2d75f21..08b862d1 100644
                      let skew = italic_face(cluster_str)
                          .filter(|face| !face.slanted)
                          .map_or(0.0, |_| super::text_italic::SKEW_X);
-@@ -3849,7 +3864,7 @@ impl Renderer for SvgRenderer {
+@@ -4075,7 +4090,7 @@ impl Renderer for SvgRenderer {
                      } else {
                          &color
                      };
 -                    let attrs = attrs_for_cluster(cluster_str, fill);
 +                    let attrs = attrs_for_cluster(*char_idx, cluster_str, fill);
                      let outline = outline_attrs.as_deref().unwrap_or("");
-                     self.output.push_str(&format!(
-                         "<ellipse cx=\"{:.4}\" cy=\"{:.4}\" rx=\"{rx:.4}\" ry=\"{ry:.4}\" {attrs}{outline}/>\n",
-@@ -3927,8 +3942,8 @@ impl Renderer for SvgRenderer {
+                     self.output.push_str(&implicit_symbol_svg(
+                         shape,
+@@ -4157,8 +4172,8 @@ impl Renderer for SvgRenderer {
                      ratio,
                  );
                  let common_attrs = match &outline_attrs {
@@ -428,10 +423,10 @@ index f2d75f21..08b862d1 100644
                  let glyph_text = pua_glyph::display(&source_coverage, cluster_str, style);
                  let skew = italic_face(cluster_str)
 diff --git a/src/renderer/svg/tests.rs b/src/renderer/svg/tests.rs
-index 88d70eba..12978925 100644
+index 08f5c833..81e749ff 100644
 --- a/src/renderer/svg/tests.rs
 +++ b/src/renderer/svg/tests.rs
-@@ -1467,3 +1467,46 @@ fn char_overlap_with_border_keeps_charsz_reduction() {
+@@ -1451,3 +1451,46 @@ fn char_overlap_with_border_keeps_charsz_reduction() {
          "border_type=4 는 사각 테두리를 그린다: {output}"
      );
  }
@@ -479,7 +474,7 @@ index 88d70eba..12978925 100644
 +    assert!(crate::renderer::drawn_substitute_faces(vec![Some("한컴바탕")], "\u{F53A}", "ᄒᆞᆫ").is_empty());
 +}
 diff --git a/src/renderer/web_canvas.rs b/src/renderer/web_canvas.rs
-index 66270773..e285b200 100644
+index 31079abd..8f586091 100644
 --- a/src/renderer/web_canvas.rs
 +++ b/src/renderer/web_canvas.rs
 @@ -469,6 +469,7 @@ pub struct WebCanvasRenderer {
@@ -498,7 +493,7 @@ index 66270773..e285b200 100644
          })
      }
  
-@@ -1130,6 +1132,9 @@ impl WebCanvasRenderer {
+@@ -1133,6 +1135,9 @@ impl WebCanvasRenderer {
              let _ = self.ctx.fill_text(run.display_or_text(), 0.0, 0.0);
              self.ctx.restore();
          } else {
@@ -508,7 +503,7 @@ index 66270773..e285b200 100644
              self.draw_text_positioned(
                  run.metric_or_display_text(),
                  bbox.x,
-@@ -1137,6 +1142,7 @@ impl WebCanvasRenderer {
+@@ -1140,6 +1145,7 @@ impl WebCanvasRenderer {
                  &run.style,
                  run.validated_layout_positions_for(run.display_or_text()),
              );
@@ -516,7 +511,7 @@ index 66270773..e285b200 100644
          }
          if self.show_paragraph_marks || self.show_control_codes {
              let is_marker = !matches!(
-@@ -2753,6 +2759,7 @@ impl Renderer for WebCanvasRenderer {
+@@ -2827,6 +2833,7 @@ impl Renderer for WebCanvasRenderer {
      ) {
          // [Task #1067] inline 컨트롤 placeholder (U+FFFC OBJECT REPLACEMENT CHARACTER) skip.
          // svg.rs::draw_text 와 동일 정합.
@@ -524,7 +519,7 @@ index 66270773..e285b200 100644
          let metric_source: String = text.chars().filter(|&c| c != '\u{FFFC}').collect();
          let text = metric_source.as_str();
          if text.is_empty() {
-@@ -2772,6 +2779,11 @@ impl Renderer for WebCanvasRenderer {
+@@ -2846,6 +2853,11 @@ impl Renderer for WebCanvasRenderer {
          let has_ratio = style.has_horizontal_ratio();
          let font = font_setup.descriptor();
          let old_hangul_font = font_setup.old_hangul_descriptor();
@@ -535,8 +530,8 @@ index 66270773..e285b200 100644
 +                .collect();
          self.ctx.set_font(font);
  
-         let symbol_sources = super::implicit_symbol::sources(&metric_source, text);
-@@ -2836,6 +2848,7 @@ impl Renderer for WebCanvasRenderer {
+         let symbol_sources = super::implicit_symbol::sources(&metric_source, text, style);
+@@ -2910,6 +2922,7 @@ impl Renderer for WebCanvasRenderer {
                      has_ratio,
                      font,
                      old_hangul_font,
@@ -544,7 +539,7 @@ index 66270773..e285b200 100644
                  );
                  // 효과 pass에서는 raw PUA를 건너뛰고, 합성 PUA 기호는 한 번만 합성한다.
                  // CanvasKit도 이 대역에 글리프가 없을 때 동일한 bounded vector fallback을 쓴다.
-@@ -2901,17 +2914,23 @@ impl Renderer for WebCanvasRenderer {
+@@ -2975,17 +2988,23 @@ impl Renderer for WebCanvasRenderer {
                          .source_glyph(cluster_str, style)
                          .map(|ch| ch.to_string());
                      let glyph_text = source_glyph.as_deref().unwrap_or(cluster_str);
@@ -570,7 +565,7 @@ index 66270773..e285b200 100644
                      if measured_descriptor.is_some_and(|descriptor| descriptor != self.ctx.font()) {
                          self.metric_descriptor_mismatch.set(true);
                      }
-@@ -2981,7 +3000,7 @@ impl Renderer for WebCanvasRenderer {
+@@ -3055,7 +3074,7 @@ impl Renderer for WebCanvasRenderer {
                          ch,
                          '\u{20A9}' | '\u{20AC}' | '\u{00A3}' | '\u{00A5}' // ₩€£¥
                      );
@@ -579,7 +574,7 @@ index 66270773..e285b200 100644
                          self.ctx.save();
                          let fallback_font = format!(
                              "{}{}{:.3}px 'Malgun Gothic','맑은 고딕',sans-serif",
-@@ -3784,6 +3803,7 @@ impl WebCanvasRenderer {
+@@ -3938,6 +3957,7 @@ impl WebCanvasRenderer {
          has_ratio: bool,
          font: &str,
          old_hangul_font: &str,
@@ -587,7 +582,7 @@ index 66270773..e285b200 100644
      ) {
          let text_color_css = color_to_css(style.color);
  
-@@ -3828,18 +3848,23 @@ impl WebCanvasRenderer {
+@@ -3982,18 +4002,23 @@ impl WebCanvasRenderer {
                  }
                  let source_glyph = self.source_glyph(cs, style).map(|ch| ch.to_string());
                  let glyph_text = source_glyph.as_deref().unwrap_or(cs);

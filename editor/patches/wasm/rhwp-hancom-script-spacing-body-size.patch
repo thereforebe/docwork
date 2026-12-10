@@ -1,8 +1,8 @@
 diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
-index 40e2df97..10144c3e 100644
+index 50664319..b2a3bd8d 100644
 --- a/src/renderer/layout/text_measurement.rs
 +++ b/src/renderer/layout/text_measurement.rs
-@@ -126,6 +126,14 @@ fn style_params(style: &TextStyle) -> (f64, f64, f64) {
+@@ -124,6 +124,14 @@ fn style_params(style: &TextStyle) -> (f64, f64, f64) {
      (font_size, ratio, tab_w)
  }
  
@@ -17,7 +17,7 @@ index 40e2df97..10144c3e 100644
  /// 재조판 반각 빈칸은 글리프의 위/아래첨자 축소가 아니라 본문 em 격자를
  /// 소비한다. 독립 한컴 Print의 `0.509cd/m2 이상`은 첨자2 뒤 빈칸도 앞의
  /// 본문 빈칸과 같은 advance/양쪽 정렬 증가분을 가진다. 저장 글꼴 공백은
-@@ -2291,7 +2299,7 @@ fn char_width_decision_with_hft_tracking<'a>(
+@@ -2382,7 +2390,7 @@ fn measure_scalar_advance<'a>(
              font_size * 0.25
          };
          let applied_letter_spacing_px =
@@ -26,7 +26,7 @@ index 40e2df97..10144c3e 100644
          let final_width_px =
              base_width_px * ratio + applied_letter_spacing_px + style.extra_char_spacing;
          return CharWidthDecision {
-@@ -3028,7 +3036,7 @@ fn char_width_decision_with_hft_tracking<'a>(
+@@ -3225,7 +3233,7 @@ fn measure_scalar_advance<'a>(
      // 보충 메트릭은 백엔드가 실제로 그리는 전진폭이라 그 값을 그대로 쓴다(#7084).
      let glyph_advance_px = if supplemented {
          let advanced = (base_width_px + font_tracking) * ratio;
@@ -35,7 +35,7 @@ index 40e2df97..10144c3e 100644
      } else {
          let em_fraction = match em_exact {
              Some(em) if !clamp_dash_leader => em,
-@@ -3036,7 +3044,7 @@ fn char_width_decision_with_hft_tracking<'a>(
+@@ -3233,7 +3241,7 @@ fn measure_scalar_advance<'a>(
              _ => 0.0,
          };
          let spacing_fraction = if font_size > 0.0 {

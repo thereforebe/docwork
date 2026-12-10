@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
-index 3c5f6d99..920c8154 100644
+index 23749558..7ed6ec57 100644
 --- a/src/document_core/commands/document.rs
 +++ b/src/document_core/commands/document.rs
-@@ -714,6 +714,7 @@ impl DocumentCore {
+@@ -748,6 +748,7 @@ impl DocumentCore {
                          | crate::model::shape::CaptionDirection::Right => caption.width as i32,
                      };
                      let width = crate::renderer::hwpunit_to_px(width_hu, dpi);
@@ -10,7 +10,7 @@ index 3c5f6d99..920c8154 100644
                      for caption_para in &mut caption.paragraphs {
                          if caption_para.line_segs.is_empty()
                              && width > 0.0
-@@ -741,6 +742,9 @@ impl DocumentCore {
+@@ -775,6 +776,9 @@ impl DocumentCore {
                              );
                          }
                      }
@@ -20,7 +20,7 @@ index 3c5f6d99..920c8154 100644
                      Self::reflow_unstored_caption_paragraphs(
                          &mut caption.paragraphs,
                          styles,
-@@ -5016,3 +5020,156 @@ mod set_document_tests {
+@@ -5329,3 +5333,156 @@ mod set_document_tests {
          );
      }
  }

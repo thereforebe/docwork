@@ -1,8 +1,8 @@
 diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
-index 53b653e6..7cd3972f 100644
+index 10478326..bbca4650 100644
 --- a/src/renderer/layout/table_layout.rs
 +++ b/src/renderer/layout/table_layout.rs
-@@ -17575,7 +17575,25 @@ impl LayoutEngine {
+@@ -18376,7 +18376,25 @@ impl LayoutEngine {
                  && source_controls.iter().enumerate().all(|(index, control)| {
                      !matches!(control, Control::Table(_)) || comp.frame_owns_inline_table(index)
                  });
@@ -29,7 +29,7 @@ index 53b653e6..7cd3972f 100644
              let para_has_top_and_bottom_non_inline_control =
                  source_controls.iter().any(|control| match control {
                      Control::Picture(pic) => matches!(pic.common.text_wrap, TextWrap::TopAndBottom),
-@@ -31164,6 +31182,85 @@ mod row_cut_tests {
+@@ -32803,6 +32821,85 @@ mod row_cut_tests {
          );
      }
  

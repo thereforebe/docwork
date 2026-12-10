@@ -1,9 +1,8 @@
 diff --git a/src/renderer/typeset/controls/decoration_host.rs b/src/renderer/typeset/controls/decoration_host.rs
-index c8ea6a3d..d6e20cb0 100644
+index c8ea6a3d..cddb3611 100644
 --- a/src/renderer/typeset/controls/decoration_host.rs
 +++ b/src/renderer/typeset/controls/decoration_host.rs
-@@ -159,8 +159,8 @@ fn stored_decoration_host_line_advance_hu(
-             })
+@@ -160,7 +160,7 @@ fn stored_decoration_host_line_advance_hu(
              .unwrap_or(0)
      };
      let expected = host_line_height

@@ -1,8 +1,8 @@
 diff --git a/src/document_core/queries/search_query.rs b/src/document_core/queries/search_query.rs
-index d20d3bc5..1336d715 100644
+index 7ee2dc0e..a971da66 100644
 --- a/src/document_core/queries/search_query.rs
 +++ b/src/document_core/queries/search_query.rs
-@@ -173,7 +173,7 @@ fn push_container_hits(
+@@ -189,7 +189,7 @@ fn push_container_hits(
      matcher: Matcher<'_>,
      results: &mut Vec<SearchHit>,
  ) {
@@ -11,7 +11,7 @@ index d20d3bc5..1336d715 100644
          results.push(SearchHit {
              sec: sec_idx,
              para: para_idx,
-@@ -189,7 +189,7 @@ fn push_container_hits(
+@@ -205,7 +205,7 @@ fn push_container_hits(
      // 별도 equation_control 로 표시해 커서 이동 대상에서는 제외한다.
      for (equation_index, control) in container.controls.iter().enumerate() {
          if let Control::Equation(equation) = control {
@@ -20,7 +20,7 @@ index d20d3bc5..1336d715 100644
                  results.push(SearchHit {
                      sec: sec_idx,
                      para: para_idx,
-@@ -293,12 +293,7 @@ fn search_nested_controls(
+@@ -309,12 +309,7 @@ fn search_nested_controls(
  
  /// 문서 전체를 순회하며 query와 일치하는 모든 위치를 반환
  fn search_all(doc: &DocumentCore, query: &str, case_sensitive: bool) -> Vec<SearchHit> {
@@ -34,7 +34,7 @@ index d20d3bc5..1336d715 100644
      search_all_with(doc, &matcher)
  }
  
-@@ -306,6 +301,19 @@ fn search_all(doc: &DocumentCore, query: &str, case_sensitive: bool) -> Vec<Sear
+@@ -322,6 +317,19 @@ fn search_all(doc: &DocumentCore, query: &str, case_sensitive: bool) -> Vec<Sear
  ///
  /// [docwork] 개인 정보 찾아서 보호가 같은 순회(본문·표 셀·글상자·중첩 표)를 쓰도록
  /// 검색어 대신 규칙을 받는다 — 순회를 둘로 두면 "찾는 곳"이 서로 어긋난다.
@@ -54,7 +54,7 @@ index d20d3bc5..1336d715 100644
  
  /// 문서 전체를 순회하며 `matcher` 가 찾은 모든 위치를 문서 순서로 반환한다.
  fn search_all_with(doc: &DocumentCore, matcher: Matcher<'_>) -> Vec<SearchHit> {
-@@ -343,6 +351,7 @@ fn search_all_with(doc: &DocumentCore, matcher: Matcher<'_>) -> Vec<SearchHit> {
+@@ -359,6 +367,7 @@ fn search_all_with(doc: &DocumentCore, matcher: Matcher<'_>) -> Vec<SearchHit> {
  /// 본문·표 셀·글상자에서 문서 순서로 찾는다(수식 스크립트 제외). 종류는 `pii_scan::detect_editor_spans`.
  fn personal_info_hits(doc: &DocumentCore, kinds: &[&str], custom: &str) -> Vec<(SearchHit, &'static str)> {
      let found_kinds = std::cell::RefCell::new(Vec::new());
@@ -62,7 +62,7 @@ index d20d3bc5..1336d715 100644
          let spans = crate::document_core::queries::pii_scan::detect_editor_spans(text, kinds, custom);
          found_kinds.borrow_mut().extend(spans.iter().map(|&(k, _, _)| k));
          spans.into_iter().map(|(_, s, l)| (s, l)).collect()
-@@ -355,6 +364,34 @@ fn personal_info_hits(doc: &DocumentCore, kinds: &[&str], custom: &str) -> Vec<(
+@@ -371,6 +380,34 @@ fn personal_info_hits(doc: &DocumentCore, kinds: &[&str], custom: &str) -> Vec<(
  }
  
  impl DocumentCore {
@@ -97,7 +97,7 @@ index d20d3bc5..1336d715 100644
      /// [docwork] 개인 정보 찾기. `kinds_csv` 는 `ssn,phone,…`. 반환은 `searchAllText` 와 같은
      /// 주소 JSON 에 `kind` 를 더한 배열이다.
      pub fn find_personal_info_native(&self, kinds_csv: &str, custom: &str) -> Result<String, HwpError> {
-@@ -1000,6 +1037,79 @@ fn format_search_hit(hit: &SearchHit, wrapped: bool, total_match_count: usize) -
+@@ -1011,6 +1048,79 @@ fn format_search_hit(hit: &SearchHit, wrapped: bool, total_match_count: usize) -
  mod tests {
      use super::*;
  
@@ -177,16 +177,16 @@ index d20d3bc5..1336d715 100644
      #[test]
      fn find_in_text_case_sensitive() {
          assert_eq!(find_in_text("hello world", "world", true), vec![(6, 5)]);
-@@ -1038,3 +1148,4 @@ mod tests {
+@@ -1049,3 +1159,4 @@ mod tests {
          assert_eq!(find_in_text("가나가나", "가나", true), vec![(0, 2), (2, 2)]);
      }
  }
 +
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index b3b83a94..854263d1 100644
+index 4ae438af..9d9c8f4a 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -6874,6 +6874,11 @@ impl HwpDocument {
+@@ -7648,6 +7648,11 @@ impl HwpDocument {
          crate::document_core::DocumentCore::mail_merge_records_from_document(data).map_err(|e| e.into())
      }
  

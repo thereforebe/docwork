@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index 197f11ce..efacfe6a 100644
+index 5cbccf64..bee77fbd 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
-@@ -1081,6 +1081,29 @@ mod tests {
+@@ -1146,6 +1146,29 @@ mod tests {
          assert_eq!(core.document.sections[1].paragraphs[0].text, "Xcd");
      }
  
@@ -33,10 +33,10 @@ index 197f11ce..efacfe6a 100644
      #[test]
      fn erase_controls_inside_table_cells() {
 diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core/commands/object_ops/common.rs
-index c7b8af9e..d04fb99a 100644
+index ac4b00c7..53666f2b 100644
 --- a/src/document_core/commands/object_ops/common.rs
 +++ b/src/document_core/commands/object_ops/common.rs
-@@ -717,6 +717,140 @@ impl crate::document_core::DocumentCore {
+@@ -859,6 +859,140 @@ impl crate::document_core::DocumentCore {
      }
  }
  
@@ -178,10 +178,10 @@ index c7b8af9e..d04fb99a 100644
      /// [docwork] 한글 2022 정렬(셀 안): cell_path_json 이 가리키는 셀의 문단 first.. 을 order 순서로 바꾼다.
      /// 경로 마지막 칸의 cellParaIndex 는 보지 않는다. 결과 `{"ok":true}`.
 diff --git a/src/document_core/commands/table_ops.rs b/src/document_core/commands/table_ops.rs
-index d56cfb84..398861d5 100644
+index 55c41b77..18adc23a 100644
 --- a/src/document_core/commands/table_ops.rs
 +++ b/src/document_core/commands/table_ops.rs
-@@ -900,6 +900,19 @@ impl DocumentCore {
+@@ -970,6 +970,19 @@ impl DocumentCore {
          )))
      }
  
@@ -202,10 +202,10 @@ index d56cfb84..398861d5 100644
      pub fn transpose_table_cells_in_place_native(
          &mut self,
 diff --git a/src/model/table.rs b/src/model/table.rs
-index 9030dc27..6f19dbda 100644
+index 3a3d94b8..4f00a748 100644
 --- a/src/model/table.rs
 +++ b/src/model/table.rs
-@@ -1357,6 +1357,60 @@ impl Table {
+@@ -1378,6 +1378,60 @@ impl Table {
          Ok(changed)
      }
  
@@ -267,10 +267,10 @@ index 9030dc27..6f19dbda 100644
      pub fn transpose_unmerged_table_in_place(&mut self) -> Result<Vec<(usize, usize)>, String> {
          if self.row_count == 0 || self.col_count == 0 {
 diff --git a/src/model/table/tests.rs b/src/model/table/tests.rs
-index 58183dc7..e1e40bca 100644
+index 4e818639..24a74bef 100644
 --- a/src/model/table/tests.rs
 +++ b/src/model/table/tests.rs
-@@ -1417,3 +1417,38 @@ fn insert_column_inherits_shape_when_row_has_only_merged_cells() {
+@@ -1415,3 +1415,38 @@ fn insert_column_inherits_shape_when_row_has_only_merged_cells() {
          assert_inherited(cell, "insert_column");
      }
  }
@@ -310,10 +310,10 @@ index 58183dc7..e1e40bca 100644
 +    assert!(t.flip_table_in_place(9, false).is_err());
 +}
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 016fe713..e57a1489 100644
+index 015849b8..1c0da8e8 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -3028,6 +3028,11 @@ impl HwpDocument {
+@@ -3226,6 +3226,11 @@ impl HwpDocument {
          .map_err(|e| e.into())
      }
  
@@ -325,7 +325,7 @@ index 016fe713..e57a1489 100644
      /// 선택된 전체 표를 제자리에서 전치한다.
      ///
      /// 반환값: JSON `{"ok":true,"sourceRows":N,"sourceCols":N,"targetRows":N,"targetCols":N}`
-@@ -3130,6 +3135,38 @@ impl HwpDocument {
+@@ -3334,6 +3339,38 @@ impl HwpDocument {
          self.reorder_cell_paragraphs_native(section_idx as usize, parent_para_idx as usize, cell_path_json, first as usize, &order).map_err(|e| e.into())
      }
  

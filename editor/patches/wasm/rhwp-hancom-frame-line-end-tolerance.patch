@@ -1,25 +1,25 @@
 diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
-index 7f5a756a..ba1f6cab 100755
+index a2ee0d15..c2604c67 100644
 --- a/src/renderer/composer/line_breaking.rs
 +++ b/src/renderer/composer/line_breaking.rs
-@@ -2058,6 +2058,8 @@ struct FillCursor {
-     word_gap_natural_hwp: Option<i32>,
-     /// 물리 프레임의 폭이 확정되면 추정 메트릭의 초과 허용을 얹지 않는다.
+@@ -2102,6 +2102,8 @@ struct FillCursor {
      allow_metric_tolerance: bool,
+     /// 문단 끝의 자동 줄바꿈은 마지막 글자의 끝 자간을 제외한 폭으로 판정한다.
+     fit_terminal_ink: bool,
 +    /// [docwork] 허용 오차가 꺼진 채움에서도 문단 끝·강제 줄바꿈 바로 앞 글자 토큰에는 허용 오차를 준다.
 +    terminal_tolerance: bool,
      /// 등간격 탭 격자가 속한 단/셀 좌표계의 현재 줄 원점.
      tab_grid_origin_px: Option<f64>,
      finished: bool,
-@@ -2082,6 +2084,7 @@ impl FillCursor {
-             fs_at_last_break: 0.0,
+@@ -2127,6 +2129,7 @@ impl FillCursor {
              word_gap_natural_hwp: None,
              allow_metric_tolerance: true,
+             fit_terminal_ink: false,
 +            terminal_tolerance: false,
              tab_grid_origin_px: None,
              finished: false,
              emitted_any: false,
-@@ -2821,6 +2824,25 @@ fn fill_one_interval(
+@@ -2863,6 +2866,25 @@ fn fill_one_interval(
                      effective_width,
                      new_word_natural,
                  );
@@ -37,7 +37,7 @@ index 7f5a756a..ba1f6cab 100755
 +                        && text_token_fits_in_line_with_tolerance_hwp(
 +                            cursor.lw,
 +                            w_hwp_fit.with_pair_adjustment(pair_adjustment_hwp),
-+                            cursor.line_space_savings,
++                            whole_space_savings_hwp(cursor.line_condense_budget),
 +                            effective_width,
 +                            new_word_natural,
 +                            line_break_tolerance_hwp(effective_width),
@@ -45,7 +45,7 @@ index 7f5a756a..ba1f6cab 100755
  
                  // 단일 문자 CJK/한글 토큰의 줄바꿈 가능 지점 처리
                  // 이 글자를 포함한 후 break point 갱신 (end_idx 사용)
-@@ -5104,6 +5126,7 @@ fn try_layout_paragraph_in_frame_impl<S: Storage>(
+@@ -5490,6 +5512,7 @@ fn try_layout_paragraph_in_frame_impl<S: Storage>(
      // 확정된 물리 구간은 원본 격자 폭 자체가 경계다. 추정 여유를 더하면
      // 4 HU 격자로 내린 칸에도 26 HU 초과 글자가 들어가 격자 계약이 무효화된다.
      cursor.allow_metric_tolerance = false;
@@ -53,15 +53,15 @@ index 7f5a756a..ba1f6cab 100755
  
      let result = (|| {
          while !cursor.finished {
-@@ -5237,6 +5260,7 @@ fn try_layout_paragraph_in_frame_impl<S: Storage>(
-                             cursor.is_first_line,
+@@ -5625,6 +5648,7 @@ fn try_layout_paragraph_in_frame_impl<S: Storage>(
                          );
                          replay.allow_metric_tolerance = false;
+                         replay.fit_terminal_ink = cursor.fit_terminal_ink;
 +                        replay.terminal_tolerance = crate::renderer::para_has_no_stored_line_segs(para);
                          replay.tab_grid_origin_px = Some(tab_grid_origin_px);
                          let filled = fill_one_interval(
                              terminal_tokens,
-@@ -7491,6 +7515,44 @@ fn compute_line_spacing_hwp(
+@@ -8195,6 +8219,44 @@ fn compute_line_spacing_hwp(
  mod fill_cursor_tests {
      use super::*;
  

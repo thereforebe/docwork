@@ -1,6 +1,6 @@
 diff --git a/src/renderer/docwork_glyph_widths.rs b/src/renderer/docwork_glyph_widths.rs
 new file mode 100644
-index 00000000..c7f28823
+index 00000000..9462185d
 --- /dev/null
 +++ b/src/renderer/docwork_glyph_widths.rs
 @@ -0,0 +1,136 @@
@@ -142,7 +142,7 @@ index 00000000..c7f28823
 +}
 diff --git a/src/renderer/docwork_glyph_widths_data.rs b/src/renderer/docwork_glyph_widths_data.rs
 new file mode 100644
-index 00000000..4d7e6703
+index 00000000..0937bd7a
 --- /dev/null
 +++ b/src/renderer/docwork_glyph_widths_data.rs
 @@ -0,0 +1,143 @@
@@ -291,7 +291,7 @@ index 00000000..4d7e6703
 +];
 diff --git a/src/renderer/docwork_hft_widths_data.rs b/src/renderer/docwork_hft_widths_data.rs
 new file mode 100644
-index 00000000..51ed08d7
+index 00000000..bb0b6877
 --- /dev/null
 +++ b/src/renderer/docwork_hft_widths_data.rs
 @@ -0,0 +1,242 @@
@@ -538,10 +538,10 @@ index 00000000..51ed08d7
 +    ("휴먼명조", false, false, 1000, 0, &[(0x21, 1, 277), (0x22, 1, 369), (0x23, 1, 605), (0x24, 1, 498), (0x25, 1, 839), (0x26, 1, 777), (0x27, 1, 277), (0x28, 2, 332), (0x2A, 1, 388), (0x2B, 1, 605), (0x2C, 1, 248), (0x2D, 1, 332), (0x2E, 1, 248), (0x2F, 1, 605), (0x30, 10, 498), (0x3A, 2, 248), (0x3C, 3, 605), (0x3F, 1, 443), (0x40, 1, 746), (0x41, 1, 777), (0x42, 1, 609), (0x43, 1, 707), (0x44, 1, 773), (0x45, 1, 609), (0x46, 1, 554), (0x47, 1, 761), (0x48, 1, 830), (0x49, 1, 335), (0x4A, 1, 332), (0x4B, 1, 726), (0x4C, 1, 609), (0x4D, 1, 945), (0x4E, 1, 830), (0x4F, 1, 785), (0x50, 1, 603), (0x51, 1, 785), (0x52, 1, 667), (0x53, 1, 525), (0x54, 1, 613), (0x55, 1, 777), (0x56, 1, 722), (0x57, 1, 998), (0x58, 3, 667), (0x5B, 1, 332), (0x5C, 1, 605), (0x5D, 1, 332), (0x5E, 1, 605), (0x5F, 1, 498), (0x60, 1, 277), (0x61, 1, 498), (0x62, 1, 552), (0x63, 1, 443), (0x64, 1, 609), (0x65, 1, 478), (0x66, 1, 332), (0x67, 1, 554), (0x68, 1, 582), (0x69, 1, 291), (0x6A, 1, 232), (0x6B, 1, 554), (0x6C, 1, 291), (0x6D, 1, 882), (0x6E, 1, 582), (0x6F, 1, 546), (0x70, 1, 599), (0x71, 1, 560), (0x72, 1, 394), (0x73, 1, 423), (0x74, 1, 324), (0x75, 1, 603), (0x76, 1, 564), (0x77, 1, 832), (0x78, 1, 515), (0x79, 1, 554), (0x7A, 1, 498), (0x7B, 1, 332), (0x7C, 1, 605), (0x7D, 1, 332), (0x7E, 1, 605), (0xA2, 1, 500), (0xA3, 1, 520), (0xA4, 1, 561), (0xA5, 1, 571), (0xA6, 1, 250), (0xA7, 1, 486), (0xA8, 1, 380), (0xA9, 1, 785), (0xAA, 1, 297), (0xAB, 1, 501), (0xAC, 1, 999), (0xAE, 1, 788), (0xAF, 1, 494), (0xB0, 1, 409), (0xB1, 1, 617), (0xB2, 2, 383), (0xB4, 1, 376), (0xB5, 1, 523), (0xB6, 1, 479), (0xB7, 1, 384), (0xB8, 1, 350), (0xB9, 1, 313), (0xBA, 1, 375), (0xBB, 1, 500), (0xBC, 3, 421), (0xBF, 1, 500), (0xC0, 6, 794), (0xC6, 1, 934), (0xC7, 1, 687), (0xC8, 4, 677), (0xCC, 4, 337), (0xD0, 1, 749), (0xD1, 1, 777), (0xD2, 5, 748), (0xD7, 1, 616), (0xD8, 1, 748), (0xD9, 5, 770), (0xDE, 1, 576), (0xDF, 1, 553), (0xE0, 6, 509), (0xE6, 1, 672), (0xE7, 1, 482), (0xE8, 4, 490), (0xEC, 4, 269), (0xF0, 1, 482), (0xF1, 1, 564), (0xF2, 5, 519), (0xF7, 1, 623), (0xF8, 1, 519), (0xF9, 4, 560), (0xFD, 3, 566), (0x111, 1, 543), (0x126, 1, 784), (0x127, 1, 560), (0x131, 1, 269), (0x132, 1, 774), (0x133, 1, 528), (0x138, 1, 525), (0x13F, 1, 645), (0x140, 1, 393), (0x141, 1, 645), (0x142, 1, 265), (0x149, 1, 564), (0x14A, 1, 709), (0x14B, 1, 564), (0x152, 1, 927), (0x153, 1, 723), (0x166, 1, 770), (0x167, 1, 361), (0x2013, 3, 1000), (0x2018, 2, 277), (0x201C, 2, 498), (0x201E, 1, 390), (0x2020, 3, 1000), (0x2025, 2, 1000), (0x2030, 1, 1000), (0x2032, 2, 1000), (0x203B, 1, 1000), (0x2074, 1, 1000), (0x207F, 1, 1000), (0x2081, 4, 1000), (0x20AC, 1, 1000), (0x2103, 1, 1000), (0x2109, 1, 1000), (0x2113, 1, 1000), (0x2116, 1, 1000), (0x2121, 2, 1000), (0x2126, 1, 1000), (0x212B, 1, 1000), (0x2153, 2, 1000), (0x215B, 4, 1000), (0x2160, 10, 1000), (0x2170, 10, 1000), (0x2190, 10, 1000), (0x21D2, 1, 1000), (0x21D4, 1, 1000), (0x2200, 1, 1000), (0x2202, 2, 1000), (0x2207, 2, 1000), (0x220B, 1, 1000), (0x220F, 1, 1000), (0x2211, 1, 1000), (0x221A, 1, 1000), (0x221D, 2, 1000), (0x2220, 1, 1000), (0x2225, 1, 1000), (0x2227, 6, 1000), (0x222E, 1, 1000), (0x2234, 2, 1000), (0x223C, 2, 1000), (0x2252, 1, 1000), (0x2260, 2, 1000), (0x2264, 2, 1000), (0x226A, 2, 1000), (0x2282, 2, 1000), (0x2286, 2, 1000), (0x2299, 1, 1000), (0x22A5, 1, 1000), (0x2312, 1, 1000), (0x2460, 15, 1000), (0x2474, 15, 1000), (0x249C, 26, 1000), (0x24D0, 26, 1000), (0x2500, 4, 1000), (0x250C, 64, 1000), (0x2592, 1, 1000), (0x25A0, 2, 1000), (0x25A3, 7, 1000), (0x25B2, 2, 1000), (0x25B6, 2, 1000), (0x25BC, 2, 1000), (0x25C0, 2, 1000), (0x25C6, 3, 1000), (0x25CB, 1, 1000), (0x25CE, 4, 1000), (0x2605, 2, 1000), (0x260E, 2, 1000), (0x261C, 1, 1000), (0x261E, 1, 1000), (0x2640, 1, 1000), (0x2642, 1, 1000), (0x2660, 2, 1000), (0x2663, 3, 1000), (0x2667, 4, 1000), (0x266C, 2, 1000), (0x3000, 1, 1000), (0x3008, 10, 1000), (0x3013, 3, 1000), (0x3041, 83, 1000), (0x30A1, 86, 1000), (0x3200, 29, 1000), (0x3260, 28, 1000), (0x327F, 1, 1000), (0x3380, 5, 1000), (0x3388, 67, 1000), (0x33CF, 2, 1000), (0x33D3, 1, 1000), (0x33D6, 1, 1000), (0x33D8, 1, 1000), (0x33DB, 3, 1000), (0xF53A, 1, 1000), (0xFF01, 94, 1000), (0xFFE0, 4, 1000), (0xFFE5, 2, 1000)]),
 +];
 diff --git a/src/renderer/font_metrics_data.rs b/src/renderer/font_metrics_data.rs
-index 6b85ad23..10482b40 100644
+index 3868125a..db15fd80 100644
 --- a/src/renderer/font_metrics_data.rs
 +++ b/src/renderer/font_metrics_data.rs
-@@ -547,6 +547,17 @@ pub(crate) fn find_metric_decision_for_character<'a>(
+@@ -691,6 +691,17 @@ pub(crate) fn find_metric_decision_for_character<'a>(
      Some(decision)
  }
  
@@ -559,7 +559,7 @@ index 6b85ad23..10482b40 100644
  /// [#4709] 이 스타일의 글자폭 배치에 실제로 쓰인 내장 메트릭 face 이름.
  ///
  /// `measure_char_width_embedded`(text_measurement.rs)의 해석 순서를 따른다:
-@@ -574,7 +585,7 @@ pub fn layout_metric_face_name(font_family: &str, bold: bool, italic: bool) -> O
+@@ -718,7 +729,7 @@ pub fn layout_metric_face_name(font_family: &str, bold: bool, italic: bool) -> O
      {
          return Some(primary.to_string());
      }
@@ -569,7 +569,7 @@ index 6b85ad23..10482b40 100644
  
  /// 기존 선형 스캔 구현 — 색인 등가성 검증 전용으로 보존 (수정 금지).
 diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
-index a6c4d951..39f1e9eb 100644
+index f5245b5c..31952668 100644
 --- a/src/renderer/layout/text_measurement.rs
 +++ b/src/renderer/layout/text_measurement.rs
 @@ -70,6 +70,12 @@ const HANCOM_DEVICE_UNIT_HU: f64 = 4.0;
@@ -585,7 +585,7 @@ index a6c4d951..39f1e9eb 100644
  fn hancom_device_advance_px(
      em_fraction: f64,
      font_size: f64,
-@@ -1063,6 +1069,8 @@ fn try_char_style_to_text_style<S: crate::renderer::style_resolver::storage::Sto
+@@ -1122,6 +1128,8 @@ fn try_char_style_to_text_style<S: crate::renderer::style_resolver::storage::Sto
              hft_hangul_face: styles.hft_ascii_halfwidth && cs.hft_hangul_face_for_lang(lang_index),
              hft_font_face: cs.hft_hangul_face_for_lang(lang_index),
              hft_fullwidth_dot: cs.hft_fullwidth_dot_for_lang(lang_index),
@@ -594,7 +594,7 @@ index a6c4d951..39f1e9eb 100644
              font_size: cs.font_size_for_lang(lang_index),
              resolved_font_size: true,
              font_position: (cs.font_position_for_lang(lang_index) != 0)
-@@ -1791,6 +1799,7 @@ fn measure_char_width_embedded_decision<'a>(
+@@ -1855,6 +1863,7 @@ fn measure_char_width_embedded_decision<'a>(
          false,
          false,
          false,
@@ -602,7 +602,7 @@ index a6c4d951..39f1e9eb 100644
      )
  }
  
-@@ -1829,6 +1838,7 @@ fn measure_char_width_embedded_decision_for_font<'a>(
+@@ -1893,6 +1902,7 @@ fn measure_char_width_embedded_decision_for_font<'a>(
      font_metric_trusted: bool,
      hft_hangul_face: bool,
      regular_bold_advance: bool,
@@ -610,7 +610,7 @@ index a6c4d951..39f1e9eb 100644
  ) -> EmbeddedWidthDecision<'a> {
      let primary_name = css_primary_face(font_family);
      if let Some(em) = font_metrics_data::original_glyph_advance_em(primary_name, bold, italic, c) {
-@@ -1853,6 +1863,7 @@ fn measure_char_width_embedded_decision_for_font<'a>(
+@@ -1917,6 +1927,7 @@ fn measure_char_width_embedded_decision_for_font<'a>(
      }
      let Some(mm) =
          font_metrics_data::find_metric_decision_for_character(primary_name, bold, italic, c)
@@ -618,10 +618,10 @@ index a6c4d951..39f1e9eb 100644
      else {
          return EmbeddedWidthDecision {
              width_px: None,
-@@ -1883,6 +1894,22 @@ fn measure_char_width_embedded_decision_for_font<'a>(
-         }
-     } else {
-         let Some(glyph_w) = mm.metric.get_width(c) else {
+@@ -1951,6 +1962,22 @@ fn measure_char_width_embedded_decision_for_font<'a>(
+             .then(|| font_metrics_data::verified_program_punctuation_width(mm.metric, c))
+             .flatten();
+         let Some(glyph_w) = verified_true_type_width.or_else(|| mm.metric.get_width(c)) else {
 +            if let Some((em, width_source)) = crate::renderer::docwork_glyph_widths::block_width_em(
 +                mm.metric.name,
 +                mm.metric.bold,
@@ -641,10 +641,10 @@ index a6c4d951..39f1e9eb 100644
              return EmbeddedWidthDecision {
                  width_px: None,
                  em_fraction: None,
-@@ -2262,7 +2289,47 @@ fn char_width_decision_with_hft_tracking<'a>(
+@@ -2456,7 +2483,47 @@ fn measure_scalar_advance<'a>(
                  })
              })
-         });
+             .or(verified_non_hft_em);
 -        let mut embedded = if let Some(em) = original_glyph_em {
 +        let declared_original_em = original_glyph_face.and_then(|face| {
 +            font_metrics_data::declared_original_glyph_advance_em(face, style.bold, style.italic, chars[i])
@@ -690,7 +690,7 @@ index a6c4d951..39f1e9eb 100644
              EmbeddedWidthDecision {
                  width_px: Some(quantize_hwp_px(font_size * em)),
                  em_fraction: Some(em),
-@@ -2284,9 +2351,10 @@ fn char_width_decision_with_hft_tracking<'a>(
+@@ -2478,9 +2545,10 @@ fn measure_scalar_advance<'a>(
                  latin.map_or(style.font_metric_trusted, |l| l.font_metric_trusted),
                  latin.is_none() && style.hft_hangul_face,
                  regular_bold_advance,
@@ -702,7 +702,7 @@ index a6c4d951..39f1e9eb 100644
              embedded.width_source = "canonicalHangulMetric";
              measurement_character = Some(metric_character);
          }
-@@ -2338,6 +2406,7 @@ fn char_width_decision_with_hft_tracking<'a>(
+@@ -2555,6 +2623,7 @@ fn measure_scalar_advance<'a>(
                  false,
                  false,
                  regular_bold_advance,
@@ -710,7 +710,7 @@ index a6c4d951..39f1e9eb 100644
              );
              if display_metric.width_px.is_some() {
                  embedded = display_metric;
-@@ -2357,6 +2426,7 @@ fn char_width_decision_with_hft_tracking<'a>(
+@@ -2574,6 +2643,7 @@ fn measure_scalar_advance<'a>(
                  latin.map_or(style.font_metric_trusted, |l| l.font_metric_trusted),
                  latin.is_none() && style.hft_hangul_face,
                  regular_bold_advance,
@@ -718,7 +718,7 @@ index a6c4d951..39f1e9eb 100644
              );
              if fallback.width_px.is_some() {
                  embedded = fallback;
-@@ -2440,6 +2510,7 @@ fn char_width_decision_with_hft_tracking<'a>(
+@@ -2660,6 +2730,7 @@ fn measure_scalar_advance<'a>(
                      false,
                      false,
                      regular_bold_advance,
@@ -726,7 +726,7 @@ index a6c4d951..39f1e9eb 100644
                  );
                  if fallback.width_px.is_some()
                      && fallback.metric.is_some_and(|found| {
-@@ -2461,6 +2532,7 @@ fn char_width_decision_with_hft_tracking<'a>(
+@@ -2681,6 +2752,7 @@ fn measure_scalar_advance<'a>(
                          false,
                          false,
                          regular_bold_advance,
@@ -734,7 +734,7 @@ index a6c4d951..39f1e9eb 100644
                      );
                      embedded.width_source = "declaredGlyphFallbackMetric";
                      break;
-@@ -2707,8 +2779,36 @@ fn char_width_decision_with_hft_tracking<'a>(
+@@ -2946,8 +3018,36 @@ fn measure_scalar_advance<'a>(
      // 원본 HFT의 굵기는 intrinsic 글리프 폭을 바꾸지 않고 약0.05em의
      // 추가 전진을 준다. 독립 Print 22행의 굵기·크기·자간 대조를 따른다.
      // 표시용 TTF의 bold 메트릭이나 배분 자간과 구분하고 원본 자간을 함께 소비한다.
@@ -773,7 +773,7 @@ index a6c4d951..39f1e9eb 100644
              if otf_advance.is_some() {
                  // 합성 굵기는 실제 글꼴 폭을 바꾸지 않는다. 원본에 독립적으로
                  // 확인된 꾸밈 전진 계약이 있는 경우에만 추가 폭을 적용한다.
-@@ -2810,7 +2910,11 @@ fn char_width_decision_with_hft_tracking<'a>(
+@@ -3058,7 +3158,11 @@ fn measure_scalar_advance<'a>(
          original_glyph_face.map(String::as_str),
      );
      let bold_tracking_px =
@@ -786,7 +786,7 @@ index a6c4d951..39f1e9eb 100644
              bold_tracking_px
          } else {
              0.0
-@@ -3198,6 +3302,7 @@ pub fn forces_halfwidth_punct_paint(style: &TextStyle, c: char) -> bool {
+@@ -3473,6 +3577,7 @@ pub fn forces_halfwidth_punct_paint(style: &TextStyle, c: char) -> bool {
          style.font_metric_trusted,
          style.hft_hangul_face,
          !style.source_font_is_hft,
@@ -794,7 +794,7 @@ index a6c4d951..39f1e9eb 100644
      );
      // 측정이 실제로 좁힌 프로그램만 같은 paint 보정을 소비한다.
      // 전각 기호의 metric miss나 원 프로그램 폭은 문자 범위만으로 다시 누르지 않는다.
-@@ -3409,6 +3514,71 @@ pub(crate) fn vertical_punctuation_forms(items: &[(char, usize)]) -> Vec<char> {
+@@ -3675,6 +3780,71 @@ pub(crate) fn vertical_punctuation_forms(items: &[(char, usize)]) -> Vec<char> {
  mod tests {
      use super::*;
  
@@ -866,7 +866,7 @@ index a6c4d951..39f1e9eb 100644
      #[test]
      fn issue_4442_noto_sans_kr_regular_ascii_shared_width_uses_tracked_advances() {
          let style = TextStyle {
-@@ -3802,6 +3972,23 @@ mod tests {
+@@ -4068,6 +4238,23 @@ mod tests {
          );
      }
  
@@ -891,10 +891,10 @@ index a6c4d951..39f1e9eb 100644
  
      #[test]
 diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
-index db3c2184..0c947c81 100644
+index b250c0f3..f67388a5 100644
 --- a/src/renderer/mod.rs
 +++ b/src/renderer/mod.rs
-@@ -37,6 +37,7 @@ pub(crate) mod font_decision;
+@@ -38,6 +38,7 @@ pub(crate) mod font_decision;
  pub mod font_environment;
  mod font_fallback;
  pub mod font_metrics_data;
@@ -902,7 +902,7 @@ index db3c2184..0c947c81 100644
  #[cfg(not(target_arch = "wasm32"))]
  pub mod font_paths;
  #[path = "font_rule_projections/layout_metric.rs"]
-@@ -620,6 +621,11 @@ pub struct TextStyle {
+@@ -636,6 +637,11 @@ pub struct TextStyle {
      /// 원본 한글 HFT 기호 슬롯의 전각 폭 보존 여부. ASCII 반각 판정과 별개다.
      #[serde(skip_serializing)]
      pub hft_fullwidth_dot: bool,
@@ -914,16 +914,16 @@ index db3c2184..0c947c81 100644
      /// [#7418] 이 run 이 한글 슬롯이고 글자 모양이 `ascii_punct_latin_slot` 이면, ASCII
      /// 구두점을 잴 때 쓸 **영문 슬롯**의 기본 메트릭. run 을 쪼개지 않고 글자 단위로 폭만
      /// 영문 슬롯으로 잰다(#7051 HFT 반각 ASCII 와 같은 자리). 양쪽 정렬 여분 등 배치가 얹는
-@@ -629,7 +635,7 @@ pub struct TextStyle {
+@@ -645,7 +651,7 @@ pub struct TextStyle {
      #[serde(skip_serializing)]
      pub ascii_punct_latin: Option<Box<LatinSlotMetrics>>,
  }
--crate::storage::clone_fields!(TextStyle, {literal_soft_hyphen, text_paint, continuous_shadow, inherited_half_space_em, script_metrics, shadow_offset_percent, space_compression, literal_figure_space, literal_figure_space_em, native_pua_metrics, native_otf_metrics, bidi_layout, emphasis_skip_first_cluster, top_underline_font_size, top_underline_phase, supplemental_metrics, isolated_jamo_font, font_family, font_size, fixed_glyph_advances, source_font_is_hft, source_font_is_ttf, selected_primary_font_program, source_verified_hft_bold_tracking, source_hwp3_hft_bold, resolved_font_size, print_ink_font_size, font_position, hft_print_frame, print_text_device_frame, preserve_glyph_ink, natural_program_metrics, color, bold, italic, underline, strikethrough, kerning, letter_spacing, ratio, default_tab_width, tab_stops, auto_tab_right, auto_left_tab_position, available_width, line_x_offset, text_start_offset, right_tab_block_width_override, tab_leaders, inline_tabs, extra_word_spacing, unjustified_leading_spaces, extra_char_spacing, extra_dash_advance, outline_type, shadow_type, shadow_color, shadow_offset_x, shadow_offset_y, emboss, engrave, superscript, subscript, emphasis_dot, underline_shape, strike_shape, underline_color, strike_color, shade_color, font_metric_trusted, glyph_fallback_advance_explicit, metric_font_family, original_glyph_metric_family, font_space_em, layout_half_space, layout_half_space_em, regenerated_font_metrics, hft_hangul_face, hft_font_face, hft_fullwidth_dot, ascii_punct_latin});
-+crate::storage::clone_fields!(TextStyle, {font_rule_substituted, hft_drawn_face, literal_soft_hyphen, text_paint, continuous_shadow, inherited_half_space_em, script_metrics, shadow_offset_percent, space_compression, literal_figure_space, literal_figure_space_em, native_pua_metrics, native_otf_metrics, bidi_layout, emphasis_skip_first_cluster, top_underline_font_size, top_underline_phase, supplemental_metrics, isolated_jamo_font, font_family, font_size, fixed_glyph_advances, source_font_is_hft, source_font_is_ttf, selected_primary_font_program, source_verified_hft_bold_tracking, source_hwp3_hft_bold, resolved_font_size, print_ink_font_size, font_position, hft_print_frame, print_text_device_frame, preserve_glyph_ink, natural_program_metrics, color, bold, italic, underline, strikethrough, kerning, letter_spacing, ratio, default_tab_width, tab_stops, auto_tab_right, auto_left_tab_position, available_width, line_x_offset, text_start_offset, right_tab_block_width_override, tab_leaders, inline_tabs, extra_word_spacing, unjustified_leading_spaces, extra_char_spacing, extra_dash_advance, outline_type, shadow_type, shadow_color, shadow_offset_x, shadow_offset_y, emboss, engrave, superscript, subscript, emphasis_dot, underline_shape, strike_shape, underline_color, strike_color, shade_color, font_metric_trusted, glyph_fallback_advance_explicit, metric_font_family, original_glyph_metric_family, font_space_em, layout_half_space, layout_half_space_em, regenerated_font_metrics, hft_hangul_face, hft_font_face, hft_fullwidth_dot, ascii_punct_latin});
+-crate::storage::clone_fields!(TextStyle, {literal_soft_hyphen, text_paint, continuous_shadow, inherited_half_space_em, script_metrics, shadow_offset_percent, space_compression, literal_figure_space, literal_figure_space_em, native_pua_metrics, native_otf_metrics, bidi_layout, emphasis_skip_first_cluster, top_underline_font_size, top_underline_phase, supplemental_metrics, isolated_jamo_font, font_family, font_size, fixed_glyph_advances, source_font_is_hft, source_font_is_ttf, selected_primary_font_program, source_verified_hft_bold_tracking, source_hwp3_hft_bold, h2gtrm_faux_bold_tracking, resolved_font_size, print_ink_font_size, font_position, hft_print_frame, print_text_device_frame, source_dc_frame, preserve_glyph_ink, natural_program_metrics, latin_decimal_halfwidth, color, bold, italic, underline, strikethrough, kerning, letter_spacing, ratio, default_tab_width, tab_stops, auto_tab_right, auto_left_tab_position, available_width, line_x_offset, text_start_offset, right_tab_block_width_override, tab_leaders, inline_tabs, extra_word_spacing, unjustified_leading_spaces, extra_char_spacing, cell_advance_scale, extra_dash_advance, outline_type, shadow_type, shadow_color, shadow_offset_x, shadow_offset_y, emboss, engrave, superscript, subscript, emphasis_dot, underline_shape, strike_shape, underline_color, strike_color, shade_color, font_metric_trusted, glyph_fallback_advance_explicit, metric_font_family, original_glyph_metric_family, font_space_em, layout_half_space, layout_half_space_em, regenerated_font_metrics, hft_hangul_face, hft_font_face, hft_fullwidth_dot, ascii_punct_latin});
++crate::storage::clone_fields!(TextStyle, {font_rule_substituted, hft_drawn_face, literal_soft_hyphen, text_paint, continuous_shadow, inherited_half_space_em, script_metrics, shadow_offset_percent, space_compression, literal_figure_space, literal_figure_space_em, native_pua_metrics, native_otf_metrics, bidi_layout, emphasis_skip_first_cluster, top_underline_font_size, top_underline_phase, supplemental_metrics, isolated_jamo_font, font_family, font_size, fixed_glyph_advances, source_font_is_hft, source_font_is_ttf, selected_primary_font_program, source_verified_hft_bold_tracking, source_hwp3_hft_bold, h2gtrm_faux_bold_tracking, resolved_font_size, print_ink_font_size, font_position, hft_print_frame, print_text_device_frame, source_dc_frame, preserve_glyph_ink, natural_program_metrics, latin_decimal_halfwidth, color, bold, italic, underline, strikethrough, kerning, letter_spacing, ratio, default_tab_width, tab_stops, auto_tab_right, auto_left_tab_position, available_width, line_x_offset, text_start_offset, right_tab_block_width_override, tab_leaders, inline_tabs, extra_word_spacing, unjustified_leading_spaces, extra_char_spacing, cell_advance_scale, extra_dash_advance, outline_type, shadow_type, shadow_color, shadow_offset_x, shadow_offset_y, emboss, engrave, superscript, subscript, emphasis_dot, underline_shape, strike_shape, underline_color, strike_color, shade_color, font_metric_trusted, glyph_fallback_advance_explicit, metric_font_family, original_glyph_metric_family, font_space_em, layout_half_space, layout_half_space_em, regenerated_font_metrics, hft_hangul_face, hft_font_face, hft_fullwidth_dot, ascii_punct_latin});
  
  /// [#7418] 영문 슬롯의 기본 메트릭 — [`TextStyle::ascii_punct_latin`] 참조.
  #[derive(Debug, Clone, PartialEq)]
-@@ -911,6 +917,8 @@ impl Default for TextStyle {
+@@ -931,6 +937,8 @@ impl Default for TextStyle {
              hft_hangul_face: false,
              hft_font_face: false,
              hft_fullwidth_dot: false,
@@ -933,10 +933,10 @@ index db3c2184..0c947c81 100644
          }
      }
 diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
-index 038cc54b..66afe758 100644
+index 4d5d3ee1..378e2e8e 100644
 --- a/src/renderer/style_resolver.rs
 +++ b/src/renderer/style_resolver.rs
-@@ -458,6 +458,8 @@ pub(crate) fn resolve_styles_with_environment(
+@@ -551,6 +551,8 @@ pub(crate) fn resolve_styles_with_environment(
                                  || matches!(target, "휴먼명조" | "HumanMyeongJo"));
                      }
                      if explicit_true_type {
@@ -945,7 +945,7 @@ index 038cc54b..66afe758 100644
                          style.font_families_hft_hangul[lang] = false;
                          style.font_families_hft_fullwidth_dot[lang] = false;
                          style.font_families_metric_face[lang] = None;
-@@ -863,7 +865,8 @@ pub(crate) fn declared_space_advance_em(
+@@ -920,7 +922,8 @@ pub(crate) fn declared_space_advance_em(
      if let Some(em) = crate::renderer::layout::kopub_declared_space_em(primary) {
          return Some(em);
      }
@@ -955,7 +955,7 @@ index 038cc54b..66afe758 100644
      let em = decision.metric.em_size;
      if em == 0 {
          return None;
-@@ -944,6 +947,8 @@ pub(crate) fn try_resolve_single_char_style<A: storage::Storage>(
+@@ -1008,6 +1011,8 @@ pub(crate) fn try_resolve_single_char_style<A: storage::Storage>(
      let mut letter_spacings = storage.vec(LANG_COUNT)?;
      let mut ratios = storage.vec(LANG_COUNT)?;
      let mut font_sizes = storage.vec(LANG_COUNT)?;
@@ -964,7 +964,7 @@ index 038cc54b..66afe758 100644
      let latin_slot_legacy = false;
      let mut latin_declared_hft = false;
      let latin_slot_explicit = false;
-@@ -1004,6 +1009,17 @@ pub(crate) fn try_resolve_single_char_style<A: storage::Storage>(
+@@ -1075,6 +1080,17 @@ pub(crate) fn try_resolve_single_char_style<A: storage::Storage>(
          font_families_hft_hangul
              .push(decision.substitution_boundary == Some(FontSubstitutionBoundary::Hft));
          font_families_hft_fullwidth_dot.push(decision.alt_type == Some(2) && !substituted);
@@ -982,16 +982,16 @@ index 038cc54b..66afe758 100644
          // 원 HFT의 그래픽 프레임과 TTF text device 프레임을 분리한다.
          // 표시 치환은 원문 유형을 바꾸지 않는다. HWP3의 유형 미상 HFT
          // 추론도 보존하며 실제 세션 TTF 선택은 환경 적용 단계에서 해소한다.
-@@ -1150,6 +1166,8 @@ pub(crate) fn try_resolve_single_char_style<A: storage::Storage>(
-         font_families_preserve_glyph_ink: vec![false; LANG_COUNT],
+@@ -1227,6 +1243,8 @@ pub(crate) fn try_resolve_single_char_style<A: storage::Storage>(
          font_families_natural_program_metrics: vec![false; LANG_COUNT],
+         latin_decimal_halfwidth: false,
          font_families_hft_fullwidth_dot,
 +        font_families_rule_substituted,
 +        font_families_hft_drawn_face,
          ascii_punct_latin_slot,
          explicit_latin_slot,
          font_families_metric_face,
-@@ -1470,7 +1488,7 @@ pub(crate) struct FontNameDecision {
+@@ -1547,7 +1565,7 @@ pub(crate) struct FontNameDecision {
  ///
  /// 아직 넣지 않은 것 — `휴먼고딕`(글꼴 파일은 512/512 이고 정본 2문서 n=9 가 1.0em 이지만
  /// 저장소에 TTF 로 선언한 짝 표본이 없다).
@@ -1000,7 +1000,7 @@ index 038cc54b..66afe758 100644
      matches!(
          face.trim(),
          "HY신명조"
-@@ -1489,6 +1507,8 @@ fn metric_widths_verified_face(face: &str) -> bool {
+@@ -1566,6 +1584,8 @@ fn metric_widths_verified_face(face: &str) -> bool {
              | "HumanMyeongJo"
              | "Times New Roman"
              | "휴먼고딕"
@@ -1009,7 +1009,7 @@ index 038cc54b..66afe758 100644
      )
  }
  
-@@ -1740,6 +1760,10 @@ pub(crate) fn resolve_font_substitution_decision(
+@@ -1819,6 +1839,10 @@ pub(crate) fn resolve_font_substitution_decision(
          ));
      }
  
@@ -1020,7 +1020,7 @@ index 038cc54b..66afe758 100644
      // HFT(type=2) 폰트 치환
      if alt_type == 2 {
          if let Some(rule) =
-@@ -1763,6 +1787,32 @@ pub(crate) fn resolve_font_substitution_decision(
+@@ -1842,6 +1866,32 @@ pub(crate) fn resolve_font_substitution_decision(
      })
  }
  
@@ -1053,7 +1053,7 @@ index 038cc54b..66afe758 100644
  fn resolve_projected_font_rule(
      boundary: FontSubstitutionBoundary,
      name: &str,
-@@ -2165,3 +2215,14 @@ fn image_fill_effect(effect: u8) -> ImageEffect {
+@@ -2244,3 +2294,14 @@ fn image_fill_effect(effect: u8) -> ImageEffect {
  
  #[cfg(test)]
  mod tests;
@@ -1069,11 +1069,11 @@ index 038cc54b..66afe758 100644
 +    }
 +}
 diff --git a/src/renderer/style_resolver/resolved.rs b/src/renderer/style_resolver/resolved.rs
-index d77aa7d9..5ffbaf24 100644
+index 91ca4be7..e1937b96 100644
 --- a/src/renderer/style_resolver/resolved.rs
 +++ b/src/renderer/style_resolver/resolved.rs
-@@ -40,6 +40,8 @@ pub struct ResolvedCharStyle {
-     pub font_families_natural_program_metrics: Vec<bool>,
+@@ -46,6 +46,8 @@ pub struct ResolvedCharStyle {
+     pub latin_decimal_halfwidth: bool,
      /// 언어 슬롯이 대체되지 않은 원본 HFT 기호 전각 폭을 갖는지.
      pub font_families_hft_fullwidth_dot: Vec<bool>,
 +    pub font_families_rule_substituted: Vec<bool>,
@@ -1081,16 +1081,16 @@ index d77aa7d9..5ffbaf24 100644
      /// [#7418] 한/글이 한글 뒤 ASCII 구두점도 **영문 슬롯** 글꼴로 재고 그리는가.
      ///
      /// 영문 슬롯이 한컴 옛 영문 글꼴(`LegacyLatin` 치환)이고 그 치환이 **한글 글리프가 없는
-@@ -157,6 +159,8 @@ impl Default for ResolvedCharStyle {
-             font_families_preserve_glyph_ink: Vec::new(),
+@@ -166,6 +168,8 @@ impl Default for ResolvedCharStyle {
              font_families_natural_program_metrics: Vec::new(),
+             latin_decimal_halfwidth: false,
              font_families_hft_fullwidth_dot: Vec::new(),
 +            font_families_rule_substituted: Vec::new(),
 +            font_families_hft_drawn_face: Vec::new(),
              ascii_punct_latin_slot: false,
              explicit_latin_slot: false,
              font_families_metric_face: Vec::new(),
-@@ -314,6 +318,28 @@ impl ResolvedCharStyle {
+@@ -323,6 +327,28 @@ impl ResolvedCharStyle {
              .unwrap_or(false)
      }
  
@@ -1119,12 +1119,12 @@ index d77aa7d9..5ffbaf24 100644
      pub fn print_text_device_frame_for_lang(&self, lang_index: usize) -> bool {
          let slot = if lang_index < self.font_families.len()
              && !self.font_families[lang_index].is_empty()
-@@ -791,7 +817,7 @@ impl Drop for SectionTabScope {
+@@ -824,7 +850,7 @@ impl Drop for SectionTabScope {
      }
  }
  
--crate::storage::clone_fields!(ResolvedCharStyle, {text_paint, font_family, font_families, font_families_metric_trusted, font_families_glyph_fallback_advance_explicit, font_families_hft_hangul, font_families_source_hft, font_families_source_ttf, font_families_primary_program, font_families_verified_hft_bold_tracking, font_families_hft_print_frame, font_families_print_text_device_frame, font_families_preserve_glyph_ink, font_families_natural_program_metrics, font_families_hft_fullwidth_dot, ascii_punct_latin_slot, explicit_latin_slot, font_families_metric_face, font_families_original_glyph_metric_face, font_space_em, font_size, font_sizes, font_positions, bold, italic, text_color, underline, underline_color, strike_color, strikethrough, letter_spacing, letter_spacings, ratio, ratios, border_fill_id, outline_type, shadow_type, shadow_color, shadow_offset_x, shadow_offset_y, emboss, engrave, superscript, subscript, emphasis_dot, underline_shape, strike_shape, kerning, shade_color});
-+crate::storage::clone_fields!(ResolvedCharStyle, {text_paint, font_family, font_families, font_families_metric_trusted, font_families_glyph_fallback_advance_explicit, font_families_hft_hangul, font_families_source_hft, font_families_source_ttf, font_families_primary_program, font_families_verified_hft_bold_tracking, font_families_hft_print_frame, font_families_print_text_device_frame, font_families_preserve_glyph_ink, font_families_natural_program_metrics, font_families_hft_fullwidth_dot, font_families_rule_substituted, font_families_hft_drawn_face, ascii_punct_latin_slot, explicit_latin_slot, font_families_metric_face, font_families_original_glyph_metric_face, font_space_em, font_size, font_sizes, font_positions, bold, italic, text_color, underline, underline_color, strike_color, strikethrough, letter_spacing, letter_spacings, ratio, ratios, border_fill_id, outline_type, shadow_type, shadow_color, shadow_offset_x, shadow_offset_y, emboss, engrave, superscript, subscript, emphasis_dot, underline_shape, strike_shape, kerning, shade_color});
+-crate::storage::clone_fields!(ResolvedCharStyle, {text_paint, font_family, font_families, font_families_metric_trusted, font_families_glyph_fallback_advance_explicit, font_families_hft_hangul, font_families_source_hft, font_families_source_hft_substitute, font_families_source_ttf, font_families_primary_program, font_families_verified_hft_bold_tracking, font_families_hft_print_frame, font_families_print_text_device_frame, font_families_source_dc_frame, font_families_preserve_glyph_ink, font_families_natural_program_metrics, latin_decimal_halfwidth, font_families_hft_fullwidth_dot, ascii_punct_latin_slot, explicit_latin_slot, font_families_metric_face, font_families_original_glyph_metric_face, font_space_em, font_size, font_sizes, font_positions, bold, italic, text_color, underline, underline_color, strike_color, strikethrough, letter_spacing, letter_spacings, ratio, ratios, border_fill_id, outline_type, shadow_type, shadow_color, shadow_offset_x, shadow_offset_y, emboss, engrave, superscript, subscript, emphasis_dot, underline_shape, strike_shape, kerning, shade_color});
++crate::storage::clone_fields!(ResolvedCharStyle, {text_paint, font_family, font_families, font_families_metric_trusted, font_families_glyph_fallback_advance_explicit, font_families_hft_hangul, font_families_source_hft, font_families_source_hft_substitute, font_families_source_ttf, font_families_primary_program, font_families_verified_hft_bold_tracking, font_families_hft_print_frame, font_families_print_text_device_frame, font_families_source_dc_frame, font_families_preserve_glyph_ink, font_families_natural_program_metrics, latin_decimal_halfwidth, font_families_hft_fullwidth_dot, font_families_rule_substituted, font_families_hft_drawn_face, ascii_punct_latin_slot, explicit_latin_slot, font_families_metric_face, font_families_original_glyph_metric_face, font_space_em, font_size, font_sizes, font_positions, bold, italic, text_color, underline, underline_color, strike_color, strikethrough, letter_spacing, letter_spacings, ratio, ratios, border_fill_id, outline_type, shadow_type, shadow_color, shadow_offset_x, shadow_offset_y, emboss, engrave, superscript, subscript, emphasis_dot, underline_shape, strike_shape, kerning, shade_color});
  
  crate::storage::clone_fields!(ResolvedParaStyle, {alignment, vertical_alignment, line_spacing, line_spacing_type, margin_left, margin_right, indent, spacing_before, spacing_after, head_type, para_level, numbering_id, border_fill_id, border_spacing, border_connect, border_ignore_margin, default_tab_width, tab_stops, auto_tab_left, auto_tab_right, condense_min_space, english_break_unit, korean_break_unit, widow_orphan, keep_with_next, keep_lines, page_break_before, line_wrap_squeeze});
  

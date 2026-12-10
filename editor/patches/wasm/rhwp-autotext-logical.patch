@@ -1,9 +1,8 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index 67c6d8ce..106d91b1 100644
+index 82e01aac..62972abb 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -270,6 +270,10 @@ path = "tests/cases/issue_4969_shaping_shadow_context.rs"
- path = "tests/overflow_cell_baseline.rs"
+@@ -275,6 +275,10 @@ path = "tests/overflow_cell_baseline.rs"
  
  # END RHWP GENERATED TEST TARGETS
  
@@ -15,10 +14,10 @@ index 67c6d8ce..106d91b1 100644
  chrono = "0.4"
  rhwp-codec-resource = { path = "vendor/rhwp-codec-resource", version = "=0.1.1" }
 diff --git a/src/document_core/commands/clipboard.rs b/src/document_core/commands/clipboard.rs
-index f4cc5ebb..d2e38ae1 100644
+index b22631d6..7208dced 100644
 --- a/src/document_core/commands/clipboard.rs
 +++ b/src/document_core/commands/clipboard.rs
-@@ -442,6 +442,27 @@ impl DocumentCore {
+@@ -472,6 +472,27 @@ impl DocumentCore {
          end_para_idx: usize,
          end_logical: usize,
      ) -> Result<String, HwpError> {
@@ -46,7 +45,7 @@ index f4cc5ebb..d2e38ae1 100644
          let para = |para_idx: usize| {
              self.document
                  .sections
-@@ -460,9 +481,6 @@ impl DocumentCore {
+@@ -490,9 +511,6 @@ impl DocumentCore {
                  "복사할 논리 범위가 올바르지 않습니다".into(),
              ));
          }
@@ -56,7 +55,7 @@ index f4cc5ebb..d2e38ae1 100644
          if has_only_inline_forms(para(start_para_idx).unwrap())
              || has_only_inline_forms(para(end_para_idx).unwrap())
          {
-@@ -500,7 +518,7 @@ impl DocumentCore {
+@@ -530,7 +548,7 @@ impl DocumentCore {
                      ));
                  }
              }
@@ -65,7 +64,7 @@ index f4cc5ebb..d2e38ae1 100644
          }
          let start = para(start_para_idx).map_or((start_logical, false), |p| {
              logical_to_text_offset(p, start_logical)
-@@ -511,10 +529,22 @@ impl DocumentCore {
+@@ -541,10 +559,22 @@ impl DocumentCore {
          // 문단 논리 끝에서 끝나면 copySelection 처럼 문단 끝에 붙은 개체(글자처럼 취급하지
          // 않는 도형·그림·표 등)도 담는다. 이 개체들은 논리 오프셋에 칸이 없다.
          end.1 |= para(end_para_idx).is_some_and(|p| end_logical >= logical_paragraph_length(p));
@@ -90,7 +89,7 @@ index f4cc5ebb..d2e38ae1 100644
      fn selection_paragraphs(
          &self,
          section_idx: usize,
-@@ -577,7 +607,7 @@ impl DocumentCore {
+@@ -607,7 +637,7 @@ impl DocumentCore {
              ));
          }
  
@@ -99,7 +98,7 @@ index f4cc5ebb..d2e38ae1 100644
      }
  
      fn store_clipboard(&mut self, mut clip_paragraphs: Vec<Paragraph>) -> String {
-@@ -586,20 +616,6 @@ impl DocumentCore {
+@@ -616,20 +646,6 @@ impl DocumentCore {
              strip_structural_controls_for_text_clipboard(para);
          }
  
@@ -120,7 +119,7 @@ index f4cc5ebb..d2e38ae1 100644
          // 플레인 텍스트 추출
          let plain_text: String = clip_paragraphs
              .iter()
-@@ -619,34 +635,39 @@ impl DocumentCore {
+@@ -649,34 +665,39 @@ impl DocumentCore {
      }
  
      /// 선택 범위를 서식·개체째 담은 HWPX 문서를 만든다(본문 상용구 등록). 내부 클립보드는 바꾸지 않는다.
@@ -174,7 +173,7 @@ index f4cc5ebb..d2e38ae1 100644
      }
 diff --git a/tests/cases/docwork_autotext_logical.rs b/tests/cases/docwork_autotext_logical.rs
 new file mode 100644
-index 00000000..c0614e15
+index 00000000..21d82334
 --- /dev/null
 +++ b/tests/cases/docwork_autotext_logical.rs
 @@ -0,0 +1,324 @@

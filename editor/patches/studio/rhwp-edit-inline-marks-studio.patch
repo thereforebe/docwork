@@ -1,5 +1,5 @@
 diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
-index a02369b8..35eaf72f 100644
+index db6ec953..952df32c 100644
 --- a/rhwp-studio/index.html
 +++ b/rhwp-studio/index.html
 @@ -71,6 +71,7 @@
@@ -10,7 +10,7 @@ index a02369b8..35eaf72f 100644
            <div class="md-sep"></div>
            <div class="md-item disabled" data-cmd="edit:change-case"><span class="md-icon"></span><span class="md-label" data-i18n="command.edit.changeCase.label">대문자/소문자 바꾸기</span></div>
            <div class="md-item disabled" data-cmd="edit:change-width"><span class="md-icon"></span><span class="md-label" data-i18n="command.edit.changeWidth.label">전각/반각 바꾸기</span></div>
-@@ -161,13 +162,16 @@
+@@ -171,7 +172,9 @@
                <div class="md-item disabled" data-cmd="insert:caption-none"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.captionNone.label">캡션 없음</span></div>
              </div>
            </div>
@@ -19,8 +19,9 @@ index a02369b8..35eaf72f 100644
 +          <div class="md-item disabled" data-cmd="insert:ruby"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.ruby.label">덧말 넣기</span></div>
 +          <div class="md-item disabled" data-cmd="insert:char-overlap"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.charOverlap.label">글자 겹치기</span></div>
            <div class="md-sep"></div>
-           <div class="md-item disabled" data-cmd="insert:comment"><span class="md-icon icon-comment"></span><span class="md-label" data-i18n="command.insert.comment.label">주석</span></div>
-           <div class="md-item" data-cmd="insert:footnote"><span class="md-icon icon-footnote"></span><span class="md-label" data-i18n="command.insert.footnote.label">각주</span></div>
+           <div class="md-item disabled" data-cmd="insert:memo-here"><span class="md-icon icon-comment"></span><span class="md-label" data-i18n="command.insert.comment.label">메모 넣기</span></div>
+           <div class="md-item disabled" data-cmd="insert:comment"><span class="md-icon icon-comment"></span><span class="md-label" data-i18n="dialog.memo.viewList">메모 내용 보기</span></div>
+@@ -179,6 +182,7 @@
            <div class="md-item" data-cmd="insert:endnote"><span class="md-icon icon-endnote"></span><span class="md-label" data-i18n="command.insert.endnote.label">미주</span></div>
            <div class="md-item" data-cmd="insert:endnote-shape"><span class="md-icon icon-endnote"></span><span class="md-label" data-i18n="command.insert.endnoteShape.label">미주 모양</span></div>
            <div class="md-item disabled" data-cmd="insert:note-convert"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.noteConvert.label">각주↔미주</span></div>
@@ -29,10 +30,10 @@ index a02369b8..35eaf72f 100644
            <div class="md-item" data-cmd="insert:symbols"><span class="md-icon icon-symbols"></span><span class="md-label" data-i18n="command.insert.symbols.label">문자표</span><span class="md-shortcut">Alt+F10</span></div>
            <div class="md-item disabled" data-cmd="insert:romanize"><span class="md-icon"></span><span class="md-label" data-i18n="command.insert.romanize.label">로마자로 바꾸기</span></div>
 diff --git a/rhwp-studio/src/command/commands/edit.ts b/rhwp-studio/src/command/commands/edit.ts
-index e8301eb1..449b5905 100644
+index 35dc1178..12f595b0 100644
 --- a/rhwp-studio/src/command/commands/edit.ts
 +++ b/rhwp-studio/src/command/commands/edit.ts
-@@ -4,6 +4,9 @@ import { FindDialog, navigateToSearchHit } from '@/ui/find-dialog';
+@@ -5,6 +5,9 @@ import { FindDialog, navigateToSearchHit } from '@/ui/find-dialog';
  import { GotoDialog } from '@/ui/goto-dialog';
  import { CharConvertDialog } from '@/ui/char-convert-dialog';
  import { EraseCodeDialog } from '@/ui/erase-code-dialog';
@@ -42,7 +43,7 @@ index e8301eb1..449b5905 100644
  import { CASE_MODES, WIDTH_TARGETS, convertCase, convertKana, convertWidth, type CaseMode, type WidthTarget } from '@/engine/char-convert';
  import { convertChina } from '@/engine/china-convert';
  import { hangulOf, hanjaCandidates, hanjaReplacement, isHangulSyllable, isHanja, toHangul } from '@/engine/hanja';
-@@ -309,6 +312,45 @@ export const editCommands: CommandDef[] = [
+@@ -305,6 +308,45 @@ export const editCommands: CommandDef[] = [
        new EraseCodeDialog(counts, (kinds) => { ih.eraseControls(kinds); }).show();
      },
    },
@@ -89,10 +90,10 @@ index e8301eb1..449b5905 100644
      id: 'edit:goto',
      opensDialog: true,
 diff --git a/rhwp-studio/src/command/commands/insert.ts b/rhwp-studio/src/command/commands/insert.ts
-index f8c09834..1c48afce 100644
+index d17d4d12..4a0294c4 100644
 --- a/rhwp-studio/src/command/commands/insert.ts
 +++ b/rhwp-studio/src/command/commands/insert.ts
-@@ -10,6 +10,9 @@ import { AutotextListDialog, runAutotext } from '@/ui/autotext-dialog';
+@@ -11,6 +11,9 @@ import { AutotextListDialog, runAutotext } from '@/ui/autotext-dialog';
  import { BookmarkDialog } from '@/ui/bookmark-dialog';
  import { EndnoteShapeDialog } from '@/ui/endnote-shape-dialog';
  import { NoteConvertDialog } from '@/ui/note-convert-dialog';
@@ -102,7 +103,7 @@ index f8c09834..1c48afce 100644
  import { FieldInsertDialog } from '@/ui/field-insert-dialog';
  import {
    MAX_FIELD_GUIDE_LEN,
-@@ -395,6 +398,95 @@ export const insertCommands: CommandDef[] = [
+@@ -393,6 +396,95 @@ export const insertCommands: CommandDef[] = [
        (ih as any).textarea?.focus();
      },
    },
@@ -199,10 +200,10 @@ index f8c09834..1c48afce 100644
      // [docwork] 한글 2022 입력-주석-각주↔미주: 파일 전체를 바꾼다.
      id: 'insert:note-convert',
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 3f4eb161..8aa56fe8 100644
+index 0a3544e3..f6108caf 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -3039,6 +3039,62 @@ export class WasmBridge {
+@@ -3318,6 +3318,62 @@ export class WasmBridge {
      return (this.doc as any).overwriteChars(sec, para, cellPathJson, logicalStart, text);
    }
  
@@ -265,7 +266,7 @@ index 3f4eb161..8aa56fe8 100644
    /** [docwork] 한글 2022 표 뒤집기. kind: 0 줄 기준, 1 칸 기준, 2 줄/칸, 3 반시계 90도, 4 180도, 5 시계 90도. */
    flipTable(sec: number, para: number, ci: number, kind: number, swapPadding: boolean): { ok: boolean } {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
-@@ -3046,6 +3102,12 @@ export class WasmBridge {
+@@ -3325,6 +3381,12 @@ export class WasmBridge {
    }
  
    /** [docwork] 차례 만들기(asField: 필드로 넣기, 아니면 문자열로 넣기, 글자 위치). 모을 항목이 없으면 throw. end = 넣은 차례 뒤 커서. */
@@ -279,7 +280,7 @@ index 3f4eb161..8aa56fe8 100644
    convertNotes(mode: string): { changed: number } {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
 diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
-index 301bb044..12c85780 100644
+index e89bb169..82cf9ec3 100644
 --- a/rhwp-studio/src/i18n/locales/en.ts
 +++ b/rhwp-studio/src/i18n/locales/en.ts
 @@ -51,6 +51,7 @@ const catalog = {
@@ -301,7 +302,7 @@ index 301bb044..12c85780 100644
    "command.insert.endnoteShape.toolbarLabel": "Footnote/Endnote\nStyles",
    "command.insert.endnoteShape.tooltip": "Footnote/Endnote Styles",
 diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
-index 753099ec..7d79f2bd 100644
+index e06cd5d3..ac02e898 100644
 --- a/rhwp-studio/src/i18n/locales/ko.ts
 +++ b/rhwp-studio/src/i18n/locales/ko.ts
 @@ -51,6 +51,7 @@ const catalog = {
@@ -324,7 +325,7 @@ index 753099ec..7d79f2bd 100644
    "command.insert.endnoteShape.tooltip": "각주/미주 모양",
 diff --git a/rhwp-studio/src/ui/char-overlap-dialog.ts b/rhwp-studio/src/ui/char-overlap-dialog.ts
 new file mode 100644
-index 00000000..48a42dbe
+index 00000000..2dfd70f7
 --- /dev/null
 +++ b/rhwp-studio/src/ui/char-overlap-dialog.ts
 @@ -0,0 +1,32 @@
@@ -391,7 +392,7 @@ index 00000000..8f617091
 +}
 diff --git a/rhwp-studio/src/ui/ruby-dialog.ts b/rhwp-studio/src/ui/ruby-dialog.ts
 new file mode 100644
-index 00000000..0a19d1dd
+index 00000000..b51732ce
 --- /dev/null
 +++ b/rhwp-studio/src/ui/ruby-dialog.ts
 @@ -0,0 +1,41 @@
@@ -437,10 +438,10 @@ index 00000000..0a19d1dd
 +  }
 +}
 diff --git a/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts b/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts
-index e00002dd..1788a2f4 100644
+index 83b796ae..81447cc1 100644
 --- a/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts
 +++ b/rhwp-studio/tests/hancom-2022-table-page-keys.test.ts
-@@ -24,6 +24,7 @@ test('쉬운 계산식: 표 안에서만 Ctrl+Shift+H/V/J/B/K/N', () => {
+@@ -23,6 +23,7 @@ test('쉬운 계산식: 표 안에서만 Ctrl+Shift+H/V/J/B/K/N', () => {
  test('쪽 번호 매기기: Ctrl+N,P와 메뉴 표시', () => {
    assert.deepEqual(chord('n', 'p'), { command: 'page:page-number' });
    assert.deepEqual(chord('n', 'l'), { command: 'insert:para-band' });

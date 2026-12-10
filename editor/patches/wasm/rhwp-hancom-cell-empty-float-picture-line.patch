@@ -1,8 +1,8 @@
 diff --git a/src/renderer/height_measurer.rs b/src/renderer/height_measurer.rs
-index 603613e7..4796d281 100644
+index f09e1a1e..7c7a2f2d 100644
 --- a/src/renderer/height_measurer.rs
 +++ b/src/renderer/height_measurer.rs
-@@ -4279,6 +4279,9 @@ let body_height=match nested_body_heights
+@@ -4521,6 +4521,9 @@ let body_height=match nested_body_heights
                              {
                                  return Ok(spacing_before + extent + spacing_after);
                              }
@@ -12,7 +12,7 @@ index 603613e7..4796d281 100644
      Ok(if comp.lines.is_empty() {
                                  // [#2169] NO_LS 순수 빈 문단 = em 줄박스 (한글 공식).
                                  let h = if crate::renderer::para_has_no_stored_line_segs(p)
-@@ -5389,6 +5392,9 @@ let body_height=match nested_body_heights
+@@ -5688,6 +5691,9 @@ let body_height=match nested_body_heights
                              } else {
                                  0.0
                              };
@@ -23,10 +23,10 @@ index 603613e7..4796d281 100644
                                  // [#2169] NO_LS 순수 빈 문단 = em 줄박스 (한글 공식).
                                  let h = if crate::renderer::para_has_no_stored_line_segs(p)
 diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
-index 2a433028..fd33e525 100644
+index 7c143c02..1ed9b280 100644
 --- a/src/renderer/layout/table_layout.rs
 +++ b/src/renderer/layout/table_layout.rs
-@@ -6739,6 +6739,9 @@ impl LayoutEngine {
+@@ -6991,6 +6991,9 @@ impl LayoutEngine {
          } else {
              0.0
          };
@@ -36,7 +36,7 @@ index 2a433028..fd33e525 100644
          if lines.is_empty() {
              // [#2169] NO_LS 순수 빈 문단 = em 줄박스 (한글 공식).
              let h = if crate::renderer::para_has_no_stored_line_segs(para)
-@@ -30947,6 +30950,54 @@ mod row_cut_tests {
+@@ -32571,6 +32574,54 @@ mod row_cut_tests {
          );
      }
  
@@ -92,10 +92,10 @@ index 2a433028..fd33e525 100644
          ComposedParagraph {
              lines: vec![ComposedLine {
 diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
-index 3d5bc819..dc81b057 100644
+index 7800912f..e4f92de5 100644
 --- a/src/renderer/mod.rs
 +++ b/src/renderer/mod.rs
-@@ -2060,6 +2060,24 @@ pub(crate) fn para_has_no_stored_line_segs(p: &crate::model::paragraph::Paragrap
+@@ -2111,6 +2111,24 @@ pub(crate) fn para_has_no_stored_line_segs(p: &crate::model::paragraph::Paragrap
      p.line_segs.is_empty() || p.line_segs.iter().all(|s| s.tag & 0x8000_0000 != 0)
  }
  

@@ -1,8 +1,8 @@
 diff --git a/src/renderer/equation/layout.rs b/src/renderer/equation/layout.rs
-index 77826d89..9cb6a8e9 100644
+index c654c1b0..875a15ae 100644
 --- a/src/renderer/equation/layout.rs
 +++ b/src/renderer/equation/layout.rs
-@@ -1246,6 +1246,47 @@ mod tests {
+@@ -1308,6 +1308,47 @@ mod tests {
          );
      }
  

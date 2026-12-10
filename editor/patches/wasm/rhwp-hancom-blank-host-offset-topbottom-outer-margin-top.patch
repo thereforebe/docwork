@@ -1,8 +1,8 @@
 diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
-index e5699fd9..0f64f1b3 100644
+index 3b37c3d8..ad3ab5af 100644
 --- a/src/renderer/float_placement.rs
 +++ b/src/renderer/float_placement.rs
-@@ -10601,8 +10601,7 @@ pub(crate) fn column_relative_left_aligned_square_outer_margin_left_hu(
+@@ -11735,7 +11735,6 @@ pub(crate) fn stored_column_square_table_outer_margin_left_hu(
  /// 한/글 2022는 이 표의 위 테두리를 앵커 문단 위끝 + `outMargin.top` 에 둔다(PDF 실측,
  /// `comp/omtop/rules3.md`: 표 위 테두리가 앞 줄 끝 + 141HU, 첫 칸 글자 dy −1.39pt 해소).
  /// 글자 있는 호스트는 본문 호출부의 `visible_outer_top_px` 가 같은 몫을 싣는다.
@@ -10,8 +10,7 @@ index e5699fd9..0f64f1b3 100644
  /// (그림 위끝 PDF 대조: W50 +0.6pt, 여백을 실으면 +3.4pt) 열지 않는다.
  pub(crate) fn blank_host_para_topbottom_outer_margin_top_hu(
      table: &Table,
-     para: &Paragraph,
-@@ -10625,6 +10624,25 @@ pub(crate) fn blank_host_para_topbottom_outer_margin_top_hu(
+@@ -11759,6 +11758,25 @@ pub(crate) fn blank_host_para_topbottom_outer_margin_top_hu(
      Some(i32::from(table.outer_margin_top))
  }
  
@@ -37,7 +36,7 @@ index e5699fd9..0f64f1b3 100644
  /// [#7063] 왼쪽 정렬 **자리차지(TopAndBottom)** 표의 왼쪽 바깥여백 (HU).
  ///
  /// 위 [`para_relative_left_aligned_outer_margin_left_hu`] 와 같은 규칙이지만 **다른
-@@ -12300,4 +12318,48 @@ mod tests {
+@@ -13489,4 +13507,48 @@ mod tests {
              assert_eq!(f(tbl, host, *ci), *want, "case {i}");
          }
      }
@@ -87,10 +86,10 @@ index e5699fd9..0f64f1b3 100644
 +    }
  }
 diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
-index e910b233..ea92c266 100644
+index 863bd45c..178537f8 100644
 --- a/src/renderer/layout.rs
 +++ b/src/renderer/layout.rs
-@@ -1249,7 +1249,7 @@ fn stored_seg_is_side_lane(
+@@ -1290,7 +1290,7 @@ fn stored_seg_is_side_lane(
      (col_w_hu as i64 - sw) * 2 >= object_w_hu
  }
  
@@ -99,7 +98,7 @@ index e910b233..ea92c266 100644
      para.text.chars().any(|c| c > '\u{001F}' && c != '\u{FFFC}')
  }
  
-@@ -3998,6 +3998,7 @@ pub struct LayoutEngine {
+@@ -4093,6 +4093,7 @@ pub struct LayoutEngine {
      /// [#8735] 지금 배치하는 문단 기준 자리차지 표의 host 가 공백 글자만 가진 문단이다.
      /// 이 표의 바깥 상자 원점은 문단 상단이고, 보이는 표 위끝은 그 아래 바깥 위 여백이다.
      para_float_host_is_whitespace: std::cell::Cell<bool>,
@@ -107,7 +106,7 @@ index e910b233..ea92c266 100644
      /// [#8735] 공백 host 표 뒤에 이어지는 그 host 의 밀린 줄. 저장 사다리는 이 줄을
      /// 「표 아래끝 + 바깥 아래 여백」에 두므로 문단 앞 간격을 다시 더하지 않는다.
      whitespace_float_host_line_owner: std::cell::Cell<Option<usize>>,
-@@ -4221,6 +4222,7 @@ impl LayoutEngine {
+@@ -4320,6 +4321,7 @@ impl LayoutEngine {
              confirmed_paragraph_spacing: std::cell::Cell::new(None),
              para_float_host_has_text: std::cell::Cell::new(false),
              para_float_host_is_whitespace: std::cell::Cell::new(false),
@@ -115,15 +114,15 @@ index e910b233..ea92c266 100644
              whitespace_float_host_line_owner: std::cell::Cell::new(None),
              whitespace_host_frames: std::cell::RefCell::new(Vec::new()),
              whitespace_host_pending_frame: std::cell::Cell::new(None),
-@@ -12956,6 +12958,7 @@ impl LayoutEngine {
+@@ -13424,6 +13426,7 @@ impl LayoutEngine {
                  );
                  self.table_push_floor.set(None);
                  self.para_float_host_is_whitespace.set(false);
 +                self.para_float_host_blank_offset_om.set(false);
-                 return out;
-             }
-             PageItem::PartialTable {
-@@ -15542,6 +15545,13 @@ impl LayoutEngine {
+                 // 뒤 저장 줄의 그림·도형은 자기 줄만 전진한다. 표 줄에서 뺀 문단 뒤
+                 // 간격은 문단의 마지막 항목 뒤에 한 번 더한다.
+                 if let Some(spacing) =
+@@ -16138,6 +16141,13 @@ impl LayoutEngine {
                  && !para_has_non_whitespace_text(para);
              self.para_float_host_is_whitespace
                  .set(is_current_whitespace_para_float);
@@ -138,10 +137,10 @@ index e910b233..ea92c266 100644
              // 앞 표의 바깥 아래 끝만 push 바닥이 된다. 저장 사다리는 겹치는 표만 쌓는다 —
              // 156564488 1쪽(가로 겹침 셋): 16381 = 3560 + 3363 + 9458, 1190000-200700032 1쪽
 diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
-index 58102dc4..2a433028 100644
+index 00ca1290..7c143c02 100644
 --- a/src/renderer/layout/table_layout.rs
 +++ b/src/renderer/layout/table_layout.rs
-@@ -7541,6 +7541,11 @@ impl LayoutEngine {
+@@ -7831,6 +7831,11 @@ impl LayoutEngine {
                      && matches!(table_text_wrap, TextWrap::TopAndBottom)
                      && depth == 0
                      && self.para_float_host_is_whitespace.get())

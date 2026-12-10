@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index c819af7c..7841c492 100644
+index e5ddcb24..90859af1 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
-@@ -1520,6 +1520,31 @@ mod tests {
+@@ -1559,6 +1559,31 @@ mod tests {
          assert!(empty.insert_index_native(0, 0, 0).is_err());
      }
  
@@ -34,7 +34,7 @@ index c819af7c..7841c492 100644
      /// [docwork] 파일 이름 넣기: `%pat` `$F`, 경계 입력은 필드 밖, 이름 바꾸면 다시 계산, HWP·HWPX 왕복.
      #[test]
      fn file_name_field_insert_refresh_roundtrip() {
-@@ -1545,6 +1570,25 @@ mod tests {
+@@ -1584,6 +1609,25 @@ mod tests {
          }
      }
  
@@ -60,7 +60,7 @@ index c819af7c..7841c492 100644
      /// [docwork] 상호 참조: 한컴 실물(사용자 샘플)과 같은 `%xrf`·Command·HWPX 인자, 쪽·이름·위/아래, 다시 계산.
      #[test]
      fn cross_ref_insert_roundtrip_refresh() {
-@@ -1618,6 +1662,29 @@ mod tests {
+@@ -1654,6 +1698,29 @@ mod tests {
          }
      }
  
@@ -91,10 +91,10 @@ index c819af7c..7841c492 100644
      /// 범위 안에 개체가 있으면 거절. 표시 글자 바꾸기·링크 지우기·HWP/HWPX 왕복.
      #[test]
 diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core/commands/object_ops/common.rs
-index e346d52c..8c4d51c6 100644
+index 93c35c0d..fe15525e 100644
 --- a/src/document_core/commands/object_ops/common.rs
 +++ b/src/document_core/commands/object_ops/common.rs
-@@ -1331,6 +1331,46 @@ impl crate::document_core::DocumentCore {
+@@ -1442,6 +1442,46 @@ impl crate::document_core::DocumentCore {
          }.to_string())
      }
  
@@ -142,10 +142,10 @@ index e346d52c..8c4d51c6 100644
      pub fn set_hidden_comment_native(&mut self, section_idx: usize, para_idx: usize, control_idx: usize, text: &str) -> Result<String, crate::error::HwpError> {
          use crate::model::control::Control;
 diff --git a/src/document_core/queries/search_query.rs b/src/document_core/queries/search_query.rs
-index aeeb9d05..150474cd 100644
+index b1a39ae3..c6b84e4b 100644
 --- a/src/document_core/queries/search_query.rs
 +++ b/src/document_core/queries/search_query.rs
-@@ -821,6 +821,33 @@ impl DocumentCore {
+@@ -837,6 +837,33 @@ impl DocumentCore {
          )))
      }
  
@@ -180,10 +180,10 @@ index aeeb9d05..150474cd 100644
      pub fn get_page_of_position_native(
          &self,
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 9e8ae0c4..76bc54e9 100644
+index e5b17564..ae182f8f 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -3210,6 +3210,11 @@ impl HwpDocument {
+@@ -3401,6 +3401,11 @@ impl HwpDocument {
          self.refresh_cross_refs_native() as u32
      }
  
@@ -195,7 +195,7 @@ index 9e8ae0c4..76bc54e9 100644
      #[wasm_bindgen(js_name = setHiddenComment)]
      pub fn set_hidden_comment(&mut self, sec: u32, para: u32, control_idx: u32, text: &str) -> Result<String, JsValue> {
          self.set_hidden_comment_native(sec as usize, para as usize, control_idx as usize, text).map_err(|e| e.into())
-@@ -6825,6 +6830,14 @@ impl HwpDocument {
+@@ -7613,6 +7618,14 @@ impl HwpDocument {
              .map_err(|e| e.into())
      }
  

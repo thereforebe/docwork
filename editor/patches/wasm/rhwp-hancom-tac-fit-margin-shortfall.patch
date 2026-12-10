@@ -1,8 +1,8 @@
 diff --git a/src/renderer/typeset/controls/tac_fit.rs b/src/renderer/typeset/controls/tac_fit.rs
-index 54d6fb92..ce84ed94 100644
+index 230ba875..e044bd87 100644
 --- a/src/renderer/typeset/controls/tac_fit.rs
 +++ b/src/renderer/typeset/controls/tac_fit.rs
-@@ -121,16 +121,21 @@ pub(super) fn prepare(
+@@ -124,16 +124,21 @@ pub(super) fn prepare<S: crate::storage::Storage>(
          // 이다(본 문서 TAC 개체 18/18 일치, 2248+283+283=2814). 이 항이 빠져 쪽마다
          // 566 HU 씩 덜 쌓였고, 소제목 표가 앞 쪽 바닥에 남아 이후 쪽이 통째로 밀렸다.
          // 소유 줄이 상하 여백까지 담는 경로는 위에서 한 번만 계상한다.

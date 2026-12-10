@@ -1,8 +1,8 @@
 diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
-index 1adeae1a..96122433 100644
+index 8b8514d9..466ade6a 100644
 --- a/src/renderer/style_resolver.rs
 +++ b/src/renderer/style_resolver.rs
-@@ -273,6 +273,23 @@ pub(crate) fn resolve_styles_with_environment(
+@@ -305,6 +305,23 @@ pub(crate) fn resolve_styles_with_environment(
                          .as_deref()
                          .unwrap_or_else(|| primary_font_name(&style.font_families[lang]))
                          .to_owned();
@@ -27,7 +27,7 @@ index 1adeae1a..96122433 100644
                      style.font_families_glyph_fallback_advance_explicit[lang] = decision.embedded
                          != Some(true)
 diff --git a/src/renderer/style_resolver/tests.rs b/src/renderer/style_resolver/tests.rs
-index 939eba70..1c777cd7 100644
+index 939eba70..37bba714 100644
 --- a/src/renderer/style_resolver/tests.rs
 +++ b/src/renderer/style_resolver/tests.rs
 @@ -5,6 +5,81 @@ use crate::model::document::DocInfo;

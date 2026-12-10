@@ -1,6 +1,6 @@
 diff --git a/src/document_core/commands/doc_summary.rs b/src/document_core/commands/doc_summary.rs
 new file mode 100644
-index 00000000..8150a340
+index 00000000..2f3a163a
 --- /dev/null
 +++ b/src/document_core/commands/doc_summary.rs
 @@ -0,0 +1,203 @@
@@ -208,26 +208,26 @@ index 00000000..8150a340
 +    }
 +}
 diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
-index dd3e6cc5..d150cc0a 100644
+index 14cc9457..12d154f4 100644
 --- a/src/document_core/commands/document.rs
 +++ b/src/document_core/commands/document.rs
-@@ -2836,6 +2836,7 @@ impl DocumentCore {
-         Self::apply_managed_line_cache_updates(&mut snapshot, cache_updates);
+@@ -3031,6 +3031,7 @@ impl DocumentCore {
          grown_table_heights::apply_grown_table_heights(&mut snapshot, &grown_tables);
          self.write_page_starts(&mut snapshot, &page_starts);
+         Self::write_nested_row_page_starts(&mut snapshot, &nested_starts);
 +        Self::apply_tab_extents(&mut snapshot, tabs);
          self.writeback_reflowed_table_frames(&mut snapshot);
-         crate::serializer::serialize_document(&snapshot)
-             .map_err(|e| HwpError::RenderError(e.to_string()))
-@@ -3218,6 +3219,7 @@ impl DocumentCore {
+         // [#9871] 머리말/꼬리말 필드 마커도 adapter 저장(`try_prepare_hwp_export_snapshot`)과
+         // 같은 컨트롤로 바꾼다. 마커를 그대로 쓰면 HWP 문단이 깨진다(#7528).
+@@ -3494,6 +3495,7 @@ impl DocumentCore {
          let cache_updates = self.managed_line_cache_updates_with_storage(storage)?;
          Self::apply_managed_line_cache_updates(&mut snapshot, cache_updates);
          grown_table_heights::apply_grown_table_heights(&mut snapshot, &grown_tables);
 +        Self::apply_tab_extents(&mut snapshot, self.tab_extents_for_export());
          self.write_page_starts(&mut snapshot, &self.shifted_page_starts());
-         self.writeback_reflowed_table_frames_with_storage(&mut snapshot, storage)?;
-         let _report = try_convert_if_hwpx_source(&mut snapshot, self.source_format, storage)?;
-@@ -3414,6 +3416,13 @@ impl DocumentCore {
+         Self::write_nested_row_page_starts(
+             &mut snapshot,
+@@ -3712,6 +3714,13 @@ impl DocumentCore {
          let lower_markers = |doc: &mut Document| {
              super::header_footer_ops::lower_header_footer_field_markers(doc, &self.file_name, true)
          };
@@ -241,31 +241,31 @@ index dd3e6cc5..d150cc0a 100644
          let grown_tables = self.grown_table_heights();
          let grows_tables = grown_tables.iter().any(Option::is_some);
          let page_starts = self.shifted_page_starts();
-@@ -3429,6 +3438,7 @@ impl DocumentCore {
-             Self::apply_managed_line_cache_updates(&mut doc, cache_updates);
+@@ -3729,6 +3738,7 @@ impl DocumentCore {
              grown_table_heights::apply_grown_table_heights(&mut doc, &grown_tables);
              self.write_page_starts(&mut doc, &page_starts);
+             Self::write_nested_row_page_starts(&mut doc, &nested_starts);
 +            Self::apply_tab_extents(&mut doc, tabs);
-             if let Some((_, value)) = doc
-                 .hwpx_aux_entries
-                 .iter_mut()
-@@ -3447,6 +3457,7 @@ impl DocumentCore {
-             }
+             let Ok(()) = self.writeback_reflowed_table_frames_with_storage(
+                 &mut doc,
+                 false,
+@@ -3753,6 +3763,7 @@ impl DocumentCore {
+             self.write_word_compatibility_rows(&mut doc);
              Self::materialize_hwp5_missing_linesegs_for_hwpx_export(&mut doc);
              lower_markers(&mut doc);
 +            add_summary(&mut doc);
              consume(&doc)
          } else if hwp3_origin
              || self
-@@ -3459,6 +3470,7 @@ impl DocumentCore {
-             Self::apply_managed_line_cache_updates(&mut doc, cache_updates);
+@@ -3766,6 +3777,7 @@ impl DocumentCore {
              grown_table_heights::apply_grown_table_heights(&mut doc, &grown_tables);
              self.write_page_starts(&mut doc, &page_starts);
+             Self::write_nested_row_page_starts(&mut doc, &nested_starts);
 +            Self::apply_tab_extents(&mut doc, tabs);
-             if let Some((_, value)) = doc
-                 .hwpx_aux_entries
-                 .iter_mut()
-@@ -3470,6 +3482,13 @@ impl DocumentCore {
+             let Ok(()) = self.writeback_reflowed_table_frames_with_storage(
+                 &mut doc,
+                 false,
+@@ -3782,6 +3794,13 @@ impl DocumentCore {
                  Self::push_hwp3_origin_marker(&mut doc);
              }
              lower_markers(&mut doc);
@@ -277,9 +277,9 @@ index dd3e6cc5..d150cc0a 100644
 +            Self::apply_tab_extents(&mut doc, tabs);
 +            add_summary(&mut doc);
              consume(&doc)
-         } else if grows_tables || !page_starts.is_empty() || !cache_updates.is_empty() {
-             let mut doc = self.document.clone();
-@@ -3482,6 +3501,38 @@ impl DocumentCore {
+         } else if grows_tables
+             || !page_starts.is_empty()
+@@ -3805,6 +3824,38 @@ impl DocumentCore {
          }
      }
  
@@ -320,7 +320,7 @@ index dd3e6cc5..d150cc0a 100644
          if !doc
 diff --git a/src/document_core/commands/font_replace.rs b/src/document_core/commands/font_replace.rs
 new file mode 100644
-index 00000000..90047eb7
+index 00000000..ca8f34ab
 --- /dev/null
 +++ b/src/document_core/commands/font_replace.rs
 @@ -0,0 +1,72 @@
@@ -397,10 +397,10 @@ index 00000000..90047eb7
 +    }
 +}
 diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
-index 7971809d..d5d3265b 100644
+index 083ffe0b..f7f44518 100644
 --- a/src/document_core/commands/mod.rs
 +++ b/src/document_core/commands/mod.rs
-@@ -18,6 +18,8 @@ pub(crate) use document::HwpExportSnapshot;
+@@ -21,6 +21,8 @@ pub(crate) use document::HwpExportSnapshot;
  mod source_line_ladder;
  // [jb] 외부 문서(다른 서식표)를 커서에 끼워 넣기 — 한글 클립보드 문서모델 붙여넣기용
  mod cell_format_origin;
@@ -411,7 +411,7 @@ index 7971809d..d5d3265b 100644
  mod formatting;
 diff --git a/src/document_core/queries/document_stats.rs b/src/document_core/queries/document_stats.rs
 new file mode 100644
-index 00000000..83593b30
+index 00000000..38df8057
 --- /dev/null
 +++ b/src/document_core/queries/document_stats.rs
 @@ -0,0 +1,300 @@
@@ -716,23 +716,23 @@ index 00000000..83593b30
 +    }
 +}
 diff --git a/src/document_core/queries/mod.rs b/src/document_core/queries/mod.rs
-index dca3805e..36f96605 100644
+index 10a19e9d..1da08f52 100644
 --- a/src/document_core/queries/mod.rs
 +++ b/src/document_core/queries/mod.rs
-@@ -2,6 +2,8 @@ mod body_page_fields;
- pub(crate) mod bookmark_query;
+@@ -3,6 +3,8 @@ pub(crate) mod bookmark_query;
+ pub use bookmark_query::{parse_bookmark_place, BookmarkHeaderFooter, BookmarkPlace};
  mod cursor_nav;
  mod cursor_rect;
 +/// [docwork] 파일-문서 정보의 문서 통계 — 읽기 전용.
 +pub(crate) mod document_stats;
  pub(crate) mod doc_tree_nav;
- /// [#3828] `explain` 명령 전용 집계(각주/미주 개수) — 다른 조회가 채우지 못하는 구멍.
- pub mod explain;
+ /// 한컴 문서 정보 창의 문서 요약·그림 정보·저작권·개체 수.
+ pub mod document_info;
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 76bc54e9..0aba4ed2 100644
+index ae182f8f..273d6a04 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -3144,6 +3144,27 @@ impl HwpDocument {
+@@ -3344,6 +3344,28 @@ impl HwpDocument {
          self.hidden_comment_at_native(sec as usize, para as usize, logical_offset as usize).map_err(|e| e.into())
      }
  
@@ -752,11 +752,28 @@ index 76bc54e9..0aba4ed2 100644
 +        self.set_document_summary_native(json)
 +    }
 +
++    // Rust 이름은 원본 DocumentCore::document_summary(Deref)를 가리지 않게 _api 를 붙인다.
 +    #[wasm_bindgen(js_name = documentSummary)]
-+    pub fn document_summary(&self) -> String {
++    pub fn document_summary_api(&self) -> String {
 +        self.document_summary_native()
 +    }
 +
      /// [docwork] 날짜/시간 코드 넣기(글자 위치)·불러올 때 오늘 날짜로 바꾸기.
      #[wasm_bindgen(js_name = insertDateCode)]
      pub fn insert_date_code(&mut self, sec: u32, para: u32, text_offset: u32, y: i32, m: u32, d: u32) -> Result<String, JsValue> {
+@@ -8112,13 +8134,8 @@ impl HwpDocument {
+         self.core.document_summary_json()
+     }
+ 
+-    /// 문서 요약을 고친다. JSON 에 든 칸만 바꾸고 HWP·HWPX 저장 자리를 함께 쓴다.
+-    #[wasm_bindgen(js_name = setDocumentSummary)]
+-    pub fn set_document_summary(&mut self, json: &str) -> Result<String, JsValue> {
+-        self.core
+-            .set_document_summary_json(json)
+-            .map_err(|e| e.into())
+-    }
++    // [docwork] setDocumentSummary 는 rhwp-edit-doc-info 패치의 것(JSON 결과, 예외 없음)을 쓴다.
++    // 원본의 같은 이름 바인딩(set_document_summary_json 호출)은 이름이 겹쳐 뺐다.
+ 
+     /// 문서에 든 그림 파일(BinData) — 삽입·연결, 경로, 처음 그리는 쪽. 문서 정보 > 그림 정보.
+     #[wasm_bindgen(js_name = getBinDataList)]

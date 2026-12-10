@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
-index d150cc0a..80af389f 100644
+index 12d154f4..8059ce57 100644
 --- a/src/document_core/commands/document.rs
 +++ b/src/document_core/commands/document.rs
-@@ -2820,6 +2820,7 @@ impl DocumentCore {
+@@ -3001,6 +3001,7 @@ impl DocumentCore {
          // [#7114] 어댑터 없는 경로도 같은 저장 프레임을 낸다 — 두 진입점이 다른 조판을
          // 저장하면 «저장본을 다시 열면 배치가 달라진다» 가 경로마다 갈린다.
          // 재래핑된 표가 없으면 복제 없이 live IR 을 그대로 쓴다.
@@ -10,17 +10,17 @@ index d150cc0a..80af389f 100644
          let grown_tables = self.grown_table_heights();
          let grows_tables = grown_tables.iter().any(Option::is_some);
          let page_starts = self.shifted_page_starts();
-@@ -2828,6 +2829,7 @@ impl DocumentCore {
-             && page_starts.is_empty()
+@@ -3014,6 +3015,7 @@ impl DocumentCore {
              && self.render_normalization.text_reflowed_tables.is_empty()
              && cache_updates.is_empty()
+             && !has_hf_field_markers
 +            && tabs.is_empty()
          {
-             return crate::serializer::serialize_document(&self.document)
-                 .map_err(|e| HwpError::RenderError(e.to_string()));
+             return self
+                 .with_edit_orphaned_bin_data_pruned(
 diff --git a/src/document_core/commands/drop_cap.rs b/src/document_core/commands/drop_cap.rs
 new file mode 100644
-index 00000000..7b8c2a07
+index 00000000..d14dc5c6
 --- /dev/null
 +++ b/src/document_core/commands/drop_cap.rs
 @@ -0,0 +1,192 @@
@@ -217,10 +217,10 @@ index 00000000..7b8c2a07
 +    }
 +}
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index 7841c492..d59d5e90 100644
+index 90859af1..95146c51 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
-@@ -1088,12 +1088,14 @@ mod tests {
+@@ -1152,12 +1152,14 @@ mod tests {
          core.create_blank_document_native().unwrap();
          core.insert_text_native(0, 0, 0, "abcd").unwrap();
          assert!(core.insert_multicolumn_break_native(0, 0, 2).unwrap().contains("\"paraIdx\":1"));
@@ -235,7 +235,7 @@ index 7841c492..d59d5e90 100644
          assert!(cols(&core, 0).starts_with("{\"columnCount\":3,"));
          assert!(cols(&core, 1).starts_with("{\"columnCount\":2,"));
          for bytes in [core.export_hwp_native().unwrap(), core.export_hwpx_native().unwrap()] {
-@@ -1105,6 +1107,33 @@ mod tests {
+@@ -1169,6 +1171,33 @@ mod tests {
          assert!(core.render_page_svg_native(0).is_ok());
      }
  
@@ -270,10 +270,10 @@ index 7841c492..d59d5e90 100644
      #[test]
      fn overwrite_chars_keeps_shapes() {
 diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
-index d5d3265b..34270ae6 100644
+index f7f44518..196a2120 100644
 --- a/src/document_core/commands/mod.rs
 +++ b/src/document_core/commands/mod.rs
-@@ -19,6 +19,7 @@ mod source_line_ladder;
+@@ -22,6 +22,7 @@ mod source_line_ladder;
  // [jb] 외부 문서(다른 서식표)를 커서에 끼워 넣기 — 한글 클립보드 문서모델 붙여넣기용
  mod cell_format_origin;
  mod doc_summary;
@@ -282,10 +282,10 @@ index d5d3265b..34270ae6 100644
  mod footnote_ops;
  mod foreign_paste;
 diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core/commands/object_ops/common.rs
-index 8c4d51c6..954c47c6 100644
+index fe15525e..08c27ce4 100644
 --- a/src/document_core/commands/object_ops/common.rs
 +++ b/src/document_core/commands/object_ops/common.rs
-@@ -797,11 +797,18 @@ impl crate::document_core::DocumentCore {
+@@ -933,7 +933,14 @@ impl crate::document_core::DocumentCore {
              ColumnType::Distribute => 1,
              ColumnType::Parallel => 2,
          };
@@ -300,11 +300,7 @@ index 8c4d51c6..954c47c6 100644
          )
      }
  
-     /// 문단이 속한 다단 구간의 단 정의를 바꾼다. 구역 첫 구간이면 기존 단 설정과 같다.
-     pub fn set_column_def_at_native(
-         &mut self,
-         section_idx: usize,
-@@ -810,13 +817,33 @@ impl crate::document_core::DocumentCore {
+@@ -946,13 +953,33 @@ impl crate::document_core::DocumentCore {
          column_type: u8,
          same_width: bool,
          spacing_hu: i16,
@@ -338,7 +334,7 @@ index 8c4d51c6..954c47c6 100644
          };
          let section = &mut self.document.sections[section_idx];
          if let Some(Control::ColumnDef(cd)) = section.paragraphs[zone]
-@@ -832,6 +859,9 @@ impl crate::document_core::DocumentCore {
+@@ -968,6 +995,9 @@ impl crate::document_core::DocumentCore {
              };
              cd.same_width = same_width;
              cd.spacing = spacing_hu;
@@ -349,29 +345,28 @@ index 8c4d51c6..954c47c6 100644
              if same_width || cd.widths.len() != column_count as usize {
                  cd.widths.clear();
 diff --git a/src/model/shape.rs b/src/model/shape.rs
-index 16b98157..940ed47d 100644
+index b0514bb1..944e9266 100644
 --- a/src/model/shape.rs
 +++ b/src/model/shape.rs
-@@ -120,6 +120,14 @@ pub struct CommonObjAttr {
+@@ -134,7 +134,13 @@ pub struct CommonObjAttr {
      pub locked: bool,
  }
  
 +pub const DROP_CAP_DESCRIPTION: &str = "문단 첫 글자 장식입니다.";
 +
-+impl CommonObjAttr {
+ impl CommonObjAttr {
 +    pub fn is_drop_cap(&self) -> bool {
 +        self.drop_cap_style != DropCapStyle::None || self.description == DROP_CAP_DESCRIPTION
 +    }
-+}
 +
- /// HWPX 개체 `numberingType` (캡션 번호 범주)
- #[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize)]
- pub enum ObjectNumberingType {
+     pub(crate) fn set_locked(&mut self, locked: bool) {
+         self.locked = locked;
+         let lock_bit = 1 << 30;
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 0aba4ed2..0f283936 100644
+index 273d6a04..84b7e0e0 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -3150,6 +3150,16 @@ impl HwpDocument {
+@@ -3349,6 +3349,16 @@ impl HwpDocument {
          self.document_statistics_native()
      }
  
@@ -388,7 +383,7 @@ index 0aba4ed2..0f283936 100644
      /// [docwork] 파일-문서 정보-글꼴 정보: 사용된 글꼴을 다른 글꼴로 바꾸기(모든 언어 목록).
      #[wasm_bindgen(js_name = replaceFontFace)]
      pub fn replace_font_face(&mut self, from: &str, to: &str) -> String {
-@@ -3321,6 +3331,7 @@ impl HwpDocument {
+@@ -3508,6 +3518,7 @@ impl HwpDocument {
          column_type: u32,
          same_width: u32,
          spacing_hu: i32,
@@ -396,7 +391,7 @@ index 0aba4ed2..0f283936 100644
      ) -> Result<String, JsValue> {
          self.set_column_def_at_native(
              section_idx as usize,
-@@ -3329,6 +3340,7 @@ impl HwpDocument {
+@@ -3516,6 +3527,7 @@ impl HwpDocument {
              column_type as u8,
              same_width != 0,
              spacing_hu.clamp(i16::MIN as i32, i16::MAX as i32) as i16,

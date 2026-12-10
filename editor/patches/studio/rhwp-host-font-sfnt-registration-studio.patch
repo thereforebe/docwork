@@ -1,5 +1,5 @@
 diff --git a/rhwp-studio/src/core/host-canvas-fonts.ts b/rhwp-studio/src/core/host-canvas-fonts.ts
-index a5e40747..000d8e7b 100644
+index 5f2db8e0..0cd772d2 100644
 --- a/rhwp-studio/src/core/host-canvas-fonts.ts
 +++ b/rhwp-studio/src/core/host-canvas-fonts.ts
 @@ -1,4 +1,5 @@
@@ -8,26 +8,28 @@ index a5e40747..000d8e7b 100644
  import { getHostFontState, localFontFaceKey, loadRendererLocalFont,
    onHostFontsChanged, resolveRendererLocalFontCandidates, type LocalFontRecord } from './local-fonts.ts';
  import { parseCssFontFamilyList, formatCssFontFamilyList } from './font-substitution.ts';
-@@ -126,7 +127,7 @@ export class HostCanvasFontSession {
-       const key = localFontFaceKey(record);
-       if (!record.hostReference || this.failures.has(key)) continue;
-       const register = (loaded: CanvasHostFace) => {
--        if (!isCurrent()) return;
-+        if (!isCurrent() || skipsWasmFontRegistration(loaded.bytes)) return;
-         for (const family of new Set([record.family, ...record.aliases])) {
-           const face = record.hostReference!.face;
-           const candidates = resolveRendererLocalFontCandidates(family,
-@@ -195,7 +196,8 @@ export class HostCanvasFontSession {
-       const loaded = candidates.map(record => this.faces.get(localFontFaceKey(record)));
-       if (loaded.some(face => !face)) continue;
-       if (loaded.every(face => face && face.bytes.byteLength >= 4
--        && new DataView(face.bytes).getUint32(0) === 0x4f54544f)) {
-+        && new DataView(face.bytes).getUint32(0) === 0x4f54544f
-+        && !skipsWasmFontRegistration(face.bytes))) {
-         sourceOwner?.registerHftOutlineFontCandidates?.(family,
-           loaded.map(face => new Uint8Array(face!.bytes)));
+@@ -201,7 +202,9 @@ export class HostCanvasFontSession {
+       const face = record.hostReference?.face;
+       if (!face) continue;
+       const style = { weight: Number(face.weight ?? 400), slant: face.slant ?? 'normal' };
+-      const loaded = this.faces.get(localFontFaceKey(record));
++      const prepared = this.faces.get(localFontFaceKey(record));
++      // [docwork] WOFF 래퍼·WASM 등록 상한을 넘는 바이트는 WASM에 넘기지 않는다.
++      const loaded = prepared && !skipsWasmFontRegistration(prepared.bytes) ? prepared : undefined;
+       for (const family of new Set([record.family, ...record.aliases])) {
+         const key = registrationFamilyKey(family);
+         const split = resolveRendererLocalFontCandidates(family, style).length > 1;
+@@ -240,7 +243,8 @@ export class HostCanvasFontSession {
+         // Use the same order as Canvas. Mixed formats stay with the existing painter.
+         const candidates = resolveRendererLocalFontCandidates(family, { weight: 400, slant: 'normal' });
+         const loaded = candidates.map(record => this.faces.get(localFontFaceKey(record)));
+-        if (loaded.length > 1 && loaded.every((face): face is CanvasHostFace => Boolean(face) && isCff(face))) {
++        if (loaded.length > 1 && loaded.every((face): face is CanvasHostFace => Boolean(face) && isCff(face)
++          && !skipsWasmFontRegistration(face!.bytes))) {
+           outlines = loaded;
+         }
        }
-@@ -219,7 +221,7 @@ export class HostCanvasFontSession {
+@@ -277,7 +281,7 @@ export class HostCanvasFontSession {
          const loaded = candidates.map(record => this.faces.get(localFontFaceKey(record)));
          if (!loaded.length || loaded.some(face => !face)) continue;
          const allCff = loaded.every(isCff);
@@ -36,7 +38,7 @@ index a5e40747..000d8e7b 100644
            installed.push(family);
            owner.registerHftOutlineFontFaces!(family, loaded.map(face => face!.source));
          }
-@@ -227,14 +229,14 @@ export class HostCanvasFontSession {
+@@ -285,14 +289,14 @@ export class HostCanvasFontSession {
          const primary = canvasHostOrder(loaded, false)?.[0];
          const knownRange = (face: CanvasHostFace) => !face.unicodeRange
            || face.unicodeRange === owner.getFontSymbolUnicodeRange?.(new Uint8Array(face.bytes), 0);
@@ -56,7 +58,7 @@ index a5e40747..000d8e7b 100644
            owner.registerPrintFontPrimary!(alias, new Uint8Array(ttf.bytes), 0, loaded.length === 1);
 diff --git a/rhwp-studio/src/core/host-wasm-font-guard.ts b/rhwp-studio/src/core/host-wasm-font-guard.ts
 new file mode 100644
-index 00000000..54153e9d
+index 00000000..7ff957f9
 --- /dev/null
 +++ b/rhwp-studio/src/core/host-wasm-font-guard.ts
 @@ -0,0 +1,10 @@

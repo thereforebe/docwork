@@ -1,8 +1,8 @@
 diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
-index c1aff99d..277dd480 100644
+index e438a1a2..b9adf66a 100644
 --- a/src/document_core/queries/rendering.rs
 +++ b/src/document_core/queries/rendering.rs
-@@ -4011,6 +4011,28 @@ impl DocumentCore {
+@@ -4177,6 +4177,28 @@ impl DocumentCore {
                      String::new()
                  };
  
@@ -31,7 +31,7 @@ index c1aff99d..277dd480 100644
                  let escaped_font = super::super::helpers::json_escape(&text_run.style.font_family);
                  let font_info = format!(
                      ",\"fontFamily\":\"{}\",\"fontSize\":{:.1},\"bold\":{},\"italic\":{},\"ratio\":{:.2},\"letterSpacing\":{:.1}",
-@@ -4044,7 +4066,7 @@ impl DocumentCore {
+@@ -4210,7 +4232,7 @@ impl DocumentCore {
                  };
  
                  runs.push(format!(
@@ -40,7 +40,7 @@ index c1aff99d..277dd480 100644
                      escaped_text,
                      node.bbox.x,
                      node.bbox.y,
-@@ -4057,6 +4079,7 @@ impl DocumentCore {
+@@ -4223,6 +4245,7 @@ impl DocumentCore {
                      doc_coords,
                      cell_coords,
                      display_info,

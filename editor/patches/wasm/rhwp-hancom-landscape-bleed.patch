@@ -1,8 +1,8 @@
 diff --git a/src/renderer/layout/integration_tests.rs b/src/renderer/layout/integration_tests.rs
-index b309f25a..689aeb23 100644
+index c90c8c0f..fdabbd6a 100644
 --- a/src/renderer/layout/integration_tests.rs
 +++ b/src/renderer/layout/integration_tests.rs
-@@ -1243,6 +1243,61 @@ mod tests {
+@@ -1231,6 +1231,61 @@ mod tests {
          assert_eq!(row6.iter().map(|c| (c.0, hu(c.3))).collect::<Vec<_>>(), vec![(3, 20000)], "{got:?}");
      }
  
@@ -65,10 +65,10 @@ index b309f25a..689aeb23 100644
      /// flowWithText=0이면 표는 앵커 쪽에 남아 본문 아래로 넘치고, =1이면 앵커 + 바깥 여백 포함 높이 4,412가
      /// 본문 안(같으면 들어감)일 때만 그 쪽이며 아니면 표만 다음 쪽으로 가고 뒤 문단이 이 쪽을 채운다.
 diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
-index 48813c21..d3756ba2 100755
+index 56c0b6da..d5d47412 100755
 --- a/src/renderer/typeset.rs
 +++ b/src/renderer/typeset.rs
-@@ -2108,6 +2108,32 @@ pub(in crate::renderer) fn cell_unit_row_is_atomic_here(
+@@ -2114,6 +2114,32 @@ pub(in crate::renderer) fn cell_unit_row_is_atomic_here(
      )
  }
  
@@ -99,10 +99,10 @@ index 48813c21..d3756ba2 100755
 +}
 +
  /// RowBreak 표 셀 안에 저장된 vpos reset이 있는지 판별한다.
- fn rowbreak_table_has_internal_saved_vpos_reset(table: &crate::model::table::Table) -> bool {
-     // [#7639] 행마다 전체 셀을 다시 거르지 않고 셀을 한 번만 훑는다(행×셀 → 셀).
+ pub(in crate::renderer) fn rowbreak_table_has_internal_saved_vpos_reset(
+     table: &crate::model::table::Table,
 diff --git a/src/renderer/typeset/table/scan/runner/row_step.rs b/src/renderer/typeset/table/scan/runner/row_step.rs
-index ecd6cbb5..c778a362 100644
+index 89f8ed46..962d0b93 100644
 --- a/src/renderer/typeset/table/scan/runner/row_step.rs
 +++ b/src/renderer/typeset/table/scan/runner/row_step.rs
 @@ -4,7 +4,7 @@ use crate::renderer::typeset::{
@@ -114,7 +114,7 @@ index ecd6cbb5..c778a362 100644
      Control, TypesetEngine, MIN_TOP_KEEP_PX, TERMINAL_ROW_BOTTOM_SQUEEZE_MAX_REST_PX,
      TERMINAL_ROW_BOTTOM_SQUEEZE_MIN_HEADROOM_PX, TERMINAL_ROW_BOTTOM_SQUEEZE_TOLERANCE_PX,
  };
-@@ -653,8 +653,9 @@ impl TypesetEngine {
+@@ -659,8 +659,9 @@ impl TypesetEngine {
                      avail_for_rows,
                  },
              };
@@ -126,7 +126,7 @@ index ecd6cbb5..c778a362 100644
              if landscape_whole_row_shape
              // [#6307] 행내 분할 가능한 다줄 행은 얹지 않는다 — 한컴 2022 는 이런 행을
              // 본문 하한에서 가른다 (hwpctl_ParameterSetID p11 실측: 2줄 행
-@@ -674,7 +675,8 @@ impl TypesetEngine {
+@@ -680,7 +681,8 @@ impl TypesetEngine {
                  landscape_short_row_max_height,
                  landscape_short_row_tolerance,
                  || rowbreak_row_has_internal_saved_vpos_reset(table, r),

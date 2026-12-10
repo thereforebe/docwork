@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index bb63ecd7..c819af7c 100644
+index 9de8d3d8..e5ddcb24 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
-@@ -1274,6 +1274,39 @@ mod tests {
+@@ -1331,6 +1331,39 @@ mod tests {
          }
      }
  
@@ -43,10 +43,10 @@ index bb63ecd7..c819af7c 100644
      #[test]
      fn bookmark_hyperlink_insert_and_update() {
 diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
-index 9750f2c6..b3d550cb 100644
+index b23f6e11..9fcff5c6 100644
 --- a/src/document_core/commands/formatting.rs
 +++ b/src/document_core/commands/formatting.rs
-@@ -2682,6 +2682,19 @@ impl DocumentCore {
+@@ -2747,6 +2747,19 @@ impl DocumentCore {
              _ => None,
          };
  
@@ -66,7 +66,7 @@ index 9750f2c6..b3d550cb 100644
          self.document.sections[section_idx].paragraphs[para_idx].numbering_restart = restart;
          self.document.sections[section_idx].raw_stream = None;
  
-@@ -2691,6 +2704,65 @@ impl DocumentCore {
+@@ -2756,6 +2769,65 @@ impl DocumentCore {
          Ok(crate::document_core::helpers::json_ok())
      }
  
@@ -132,7 +132,7 @@ index 9750f2c6..b3d550cb 100644
      /// 감추기(PageHide) 컨트롤을 현재 문단에 삽입 또는 갱신한다.
      /// flags: { hideHeader, hideFooter, hideMasterPage, hideBorder, hideFill, hidePageNum }
      pub fn set_page_hide_native(
-@@ -2971,6 +3043,30 @@ fn last_page_number_position(
+@@ -3322,6 +3394,30 @@ fn last_page_number_position(
      })
  }
  
@@ -163,7 +163,7 @@ index 9750f2c6..b3d550cb 100644
  #[cfg(test)]
  mod tests {
      use super::{
-@@ -3227,6 +3323,67 @@ mod tests {
+@@ -3578,6 +3674,67 @@ mod tests {
              "복원 전에는 안쪽 셀만 새 ID여야 한다"
          );
      }
@@ -231,17 +231,17 @@ index 9750f2c6..b3d550cb 100644
  }
  
  #[cfg(test)]
-@@ -3640,4 +3797,5 @@ mod cell_reflow_width_tests {
+@@ -3991,4 +4148,5 @@ mod cell_reflow_width_tests {
              "깊이 2 안쪽 셀 폭(200)으로 재래핑되면 40자가 여러 줄이어야 함 (실제 {line_count}줄)"
          );
      }
 +
  }
 diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
-index 9328c58c..b0fac215 100644
+index 3dc9f2a3..6283a8f0 100644
 --- a/src/document_core/queries/rendering.rs
 +++ b/src/document_core/queries/rendering.rs
-@@ -3463,6 +3463,9 @@ impl DocumentCore {
+@@ -3609,6 +3609,9 @@ impl DocumentCore {
          if let Some(v) = json_bool(json, "wonggojiFormat") {
              sd.set_wonggoji_format(v);
          }
@@ -251,7 +251,7 @@ index 9328c58c..b0fac215 100644
  
          // flags 비트플래그 재구성 (파서와 동일한 비트 위치)
          let flags = &mut sd.flags;
-@@ -3539,6 +3542,9 @@ impl DocumentCore {
+@@ -3687,6 +3690,9 @@ impl DocumentCore {
          // 구역 기본 탭은 composition/측정/배치가 현재 SectionDef에서 읽는다.
          // 공통 문단·글꼴 스타일을 다시 해소할 필요가 없다.
          self.refit_cell_grid(section_idx, grid_before);
@@ -261,7 +261,7 @@ index 9328c58c..b0fac215 100644
          let page_count = self.recompose_and_paginate();
          Ok(format!("{{\"ok\":true,\"pageCount\":{}}}", page_count))
      }
-@@ -3584,6 +3590,9 @@ impl DocumentCore {
+@@ -3747,6 +3753,9 @@ impl DocumentCore {
          for (idx, grid_before) in grids_before.into_iter().enumerate() {
              self.refit_cell_grid(idx, grid_before);
          }

@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
-index 3ca7dc6c..4990509a 100644
+index c6bb438b..daec5612 100644
 --- a/src/document_core/commands/document.rs
 +++ b/src/document_core/commands/document.rs
-@@ -2674,8 +2674,11 @@ impl DocumentCore {
+@@ -2853,8 +2853,11 @@ impl DocumentCore {
      pub fn create_blank_document_native(&mut self) -> Result<String, HwpError> {
          const BLANK_TEMPLATE: &[u8] = include_bytes!("../../../saved/blank2010.hwp");
  
@@ -16,10 +16,10 @@ index 3ca7dc6c..4990509a 100644
          let composed = document
              .sections
 diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
-index 485fb989..d1a8f7b7 100644
+index 698e9ab3..6922748c 100644
 --- a/src/renderer/float_placement.rs
 +++ b/src/renderer/float_placement.rs
-@@ -10278,6 +10278,20 @@ pub(crate) fn stored_empty_offset_rowbreak_fragment_repeats_outer_margin(
+@@ -11380,6 +11380,20 @@ pub(crate) fn stored_empty_offset_rowbreak_fragment_repeats_outer_margin(
          && ParagraphFloatPlacement::stored_host_lines_are_valid(para, table, 0)
  }
  
@@ -41,10 +41,10 @@ index 485fb989..d1a8f7b7 100644
  ///
  /// 한글은 다쪽으로 이어지는 CellBreak 조각을 쪽마다 표 바깥 여백(상·하)을 다시
 diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
-index bbb9f642..6213d139 100644
+index b6c26f2c..7778aadf 100644
 --- a/src/renderer/layout.rs
 +++ b/src/renderer/layout.rs
-@@ -3971,6 +3971,7 @@ pub struct LayoutEngine {
+@@ -4068,6 +4068,7 @@ pub struct LayoutEngine {
      /// 저장한다. 앵커가 다른 단에 있어도 문단 안 줄 사이의 저장 vpos 점프가 이 높이와
      /// 같으면 그 문단의 줄을 저장 vpos 로 놓는다.
      page_spanning_float_frames: std::cell::RefCell<shape_layout::PageSpanningFloatFrames>,
@@ -52,7 +52,7 @@ index bbb9f642..6213d139 100644
      /// [#5601] 셀 저장-앵커 스냅이 `para_y = anchored − spacing_before` 로 준비한
      /// 문단에서만 set. 스냅 계약은 composed 가 spacing_before 를 재가산하는 것인데,
      /// Center/Bottom 셀의 column-top 문단은 suppress 플래그가 그 재가산까지 막아
-@@ -4215,6 +4216,7 @@ impl LayoutEngine {
+@@ -4316,6 +4317,7 @@ impl LayoutEngine {
              )),
              keep_continuation_column_top_spacing_before: std::cell::Cell::new(false),
              page_spanning_float_frames: std::cell::RefCell::new(Default::default()),
@@ -60,7 +60,7 @@ index bbb9f642..6213d139 100644
              reapply_snap_anchored_spacing_before: std::cell::Cell::new(false),
              page_top_float_caption_spacing_para: std::cell::Cell::new(None),
              page_top_axis_restart_spacing: std::cell::Cell::new(None),
-@@ -5068,6 +5070,8 @@ impl LayoutEngine {
+@@ -5170,6 +5172,8 @@ impl LayoutEngine {
          // 바탕쪽이 없는 페이지의 머리말도 현재 용지·본문 좌표계를 소비한다.
          self.prime_page_layout_env(layout);
          self.section_grid_hu.set(vertical_section::section_grid_hu(paragraphs));
@@ -69,7 +69,7 @@ index bbb9f642..6213d139 100644
          // [#6175] 본문 저장 행 admission의 외부-기하 증거 - 조판이 구역당 한 번
          // 계산하는 것과 **같은 함수·같은 입력**이라 두 경로가 갈리지 않는다.
          *self.body_float_carve_evidence.borrow_mut() =
-@@ -13722,7 +13726,8 @@ impl LayoutEngine {
+@@ -14232,7 +14236,8 @@ impl LayoutEngine {
                          // 별도 flow snap이 있으면 아래 raw_top 선택에서 우선한다.
                          // 한컴 2020 #7265 셀 서식 편집본: 본문 132.3px,
                          // 표 테두리 136.0px = 본문 + 283HU.
@@ -79,7 +79,7 @@ index bbb9f642..6213d139 100644
                              && !is_current_empty_square_sibling_float
                              && is_para_topbottom_float(&t.common)
                              && matches!(t.layout_page_break(), TablePageBreak::None)
-@@ -16491,7 +16496,21 @@ impl LayoutEngine {
+@@ -17176,7 +17181,21 @@ impl LayoutEngine {
                                      _ => None,
                                  }
                              })
@@ -103,10 +103,10 @@ index bbb9f642..6213d139 100644
                      // 예약량이다. 앞 표 때문에 저장 원점과 paint 원점이 달라져도
                      // 두 원점의 차이를 높이에 더하지 않는다. 테두리 원점만 알려진
 diff --git a/src/renderer/layout/integration_tests.rs b/src/renderer/layout/integration_tests.rs
-index c318e18c..9cf195d3 100644
+index 7db3469a..5f1aa108 100644
 --- a/src/renderer/layout/integration_tests.rs
 +++ b/src/renderer/layout/integration_tests.rs
-@@ -1156,4 +1156,114 @@ mod tests {
+@@ -1155,4 +1155,114 @@ mod tests {
              assert_eq!(core.page_count(), pages, "{path} 끝 입력 직후");
          }
      }
@@ -222,10 +222,10 @@ index c318e18c..9cf195d3 100644
 +    }
  }
 diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
-index 4c22f9f5..99b30bb4 100755
+index bf6610fd..84bad377 100755
 --- a/src/renderer/layout/paragraph_layout.rs
 +++ b/src/renderer/layout/paragraph_layout.rs
-@@ -6183,6 +6183,10 @@ impl LayoutEngine {
+@@ -6548,6 +6548,10 @@ impl LayoutEngine {
              // 같은 선택 문단에서 확정한 앞 간격을 한 번만 소비한다.
              y += spacing.before;
          } else if start_line == 0 && spacing_before > 0.0 {
@@ -236,7 +236,7 @@ index 4c22f9f5..99b30bb4 100755
              if !is_column_top
                  || keep_continuation_spacing_before
                  || reapply_snap_spacing_before
-@@ -6190,6 +6194,7 @@ impl LayoutEngine {
+@@ -6555,6 +6559,7 @@ impl LayoutEngine {
                      .confirmed_paragraph_spacing
                      .get()
                      .is_some_and(|(owner, _)| owner == para_index)
@@ -245,10 +245,10 @@ index 4c22f9f5..99b30bb4 100755
                  y += spacing_before;
              } else if para_index == 0 && !suppress_column_top_vpos_fallback {
 diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
-index 92017b22..48813c21 100755
+index fc29364d..56c0b6da 100755
 --- a/src/renderer/typeset.rs
 +++ b/src/renderer/typeset.rs
-@@ -3376,6 +3376,10 @@ mod inline_flow;
+@@ -3379,6 +3379,10 @@ mod inline_flow;
  mod notes;
  pub(crate) use notes::endnotes::content::endnote_first_para_render_offset;
  mod paragraph;
@@ -258,8 +258,8 @@ index 92017b22..48813c21 100755
 +}
  mod section;
  mod state;
- mod stored_table_frame;
-@@ -6047,6 +6051,16 @@ impl TypesetEngine {
+ mod stored_reset_ownership;
+@@ -6278,6 +6282,16 @@ impl TypesetEngine {
                  st.advance_flow_by(
                      pre_height + table_total_height + hwpunit_to_px(extras_hu as i32, self.dpi),
                  );
@@ -277,7 +277,7 @@ index 92017b22..48813c21 100755
                  st.advance_flow_by(pre_height + table_total_height);
              }
 diff --git a/src/renderer/typeset/paragraph/fit.rs b/src/renderer/typeset/paragraph/fit.rs
-index 216d062e..0e461e3b 100644
+index 216d062e..a0d58eaf 100644
 --- a/src/renderer/typeset/paragraph/fit.rs
 +++ b/src/renderer/typeset/paragraph/fit.rs
 @@ -13,6 +13,36 @@ pub(in crate::renderer::typeset) fn layout_drift_safety_px(_paragraphs: &[Paragr
@@ -331,10 +331,10 @@ index 9c087fc1..122413f6 100644
              // 누적 추정으로는 fit 실패하지만 HWP 파일 자체가 다음 줄(li+1)에
              // vpos-reset(=0) 을 인코딩한 경우, 한컴 엔진이 직접 li 까지를 현재
 diff --git a/src/renderer/typeset/paragraph/whole_decision.rs b/src/renderer/typeset/paragraph/whole_decision.rs
-index 24d3bb87..acf5ad5e 100644
+index 3c263b83..449291b9 100644
 --- a/src/renderer/typeset/paragraph/whole_decision.rs
 +++ b/src/renderer/typeset/paragraph/whole_decision.rs
-@@ -109,7 +109,7 @@ pub(in crate::renderer::typeset) fn decide_whole_fit(
+@@ -112,7 +112,7 @@ pub(in crate::renderer::typeset) fn decide_whole_fit(
              && !stored_first_line_bottom_outside_body
              && !stored_vpos_rewind_break
              && (hangul2024_blank_spill
@@ -344,7 +344,7 @@ index 24d3bb87..acf5ad5e 100644
                  || saved_list_tail_body_vpos_fits),
          stored_vpos_rewind_break,
 diff --git a/src/renderer/typeset/paragraph/whole_fit.rs b/src/renderer/typeset/paragraph/whole_fit.rs
-index 19afe106..f703d2c1 100644
+index 52f5dff7..a951e17b 100644
 --- a/src/renderer/typeset/paragraph/whole_fit.rs
 +++ b/src/renderer/typeset/paragraph/whole_fit.rs
 @@ -53,6 +53,7 @@ pub(in crate::renderer::typeset) struct WholeFitPage<'a> {
@@ -379,10 +379,10 @@ index 19afe106..f703d2c1 100644
      // 차지한 쪽을 빈 쪽으로 읽는다.** 1613000-202200037 182쪽은 29×3 표가
      // `184.3..960.6` 을 이미 그려 놓았는데 흐름 계상은 118.0 에 머문다 — 자리차지
 diff --git a/src/renderer/typeset/section.rs b/src/renderer/typeset/section.rs
-index e7abf56e..c03f2a88 100644
+index 0aa5c353..34a94671 100644
 --- a/src/renderer/typeset/section.rs
 +++ b/src/renderer/typeset/section.rs
-@@ -110,6 +110,7 @@ impl TypesetEngine {
+@@ -111,6 +111,7 @@ impl TypesetEngine {
          ) {
              st.initialize_stored_column_band(band);
          }
@@ -391,10 +391,10 @@ index e7abf56e..c03f2a88 100644
          // (#2383, 빈 host 표 성장 시점)보다 앞서 페이지말 fit 규칙에 적용되도록
          // 구역 시작 시점에 확정한다. lazy 경로는 사전 스캔 미검출 형상의
 diff --git a/src/renderer/typeset/state.rs b/src/renderer/typeset/state.rs
-index 0a7ae4ac..643ad8c3 100644
+index 2140a249..7a6d7e09 100644
 --- a/src/renderer/typeset/state.rs
 +++ b/src/renderer/typeset/state.rs
-@@ -804,6 +804,7 @@ impl TypesetState {
+@@ -925,6 +925,7 @@ impl TypesetState {
              body_height: self.base_available_height(),
              visible_float_exclusions: &self.data.visible_float_exclusions,
              hangul2024_reclaimed: self.data.hangul2024_reclaimed,
@@ -403,10 +403,10 @@ index 0a7ae4ac..643ad8c3 100644
      }
  
 diff --git a/src/renderer/typeset/state/commands.rs b/src/renderer/typeset/state/commands.rs
-index 68f209bc..d7ca4aca 100644
+index 73edd6e8..a3b9d949 100644
 --- a/src/renderer/typeset/state/commands.rs
 +++ b/src/renderer/typeset/state/commands.rs
-@@ -927,6 +927,12 @@ impl TypesetState {
+@@ -972,6 +972,12 @@ impl TypesetState {
          self.data.has_stored_line_segs = has_stored_line_segs;
          self.data.skip_spacing_before_prededuct = skip_spacing_before_prededuct;
      }
@@ -420,10 +420,10 @@ index 68f209bc..d7ca4aca 100644
          self.data.omit_fresh_recalc_doc = omitted;
      }
 diff --git a/src/renderer/typeset/state/data.rs b/src/renderer/typeset/state/data.rs
-index fe5f1f9b..ece8e5a8 100644
+index b22dbe68..d183ef05 100644
 --- a/src/renderer/typeset/state/data.rs
 +++ b/src/renderer/typeset/state/data.rs
-@@ -284,6 +284,7 @@ pub(in crate::renderer::typeset) struct StateView {
+@@ -291,6 +291,7 @@ pub(in crate::renderer::typeset) struct StateView {
      /// 문서 전체에 실제 저장 LineSeg가 있는지 여부. HWP5-origin CFB라도 LineSeg가 전부
      /// 비어 있으면 저장 vpos 기반 흐름이 아니라 재조판 흐름으로 취급한다.
      pub(in crate::renderer::typeset) has_stored_line_segs: bool,
@@ -432,10 +432,10 @@ index fe5f1f9b..ece8e5a8 100644
      /// overflow 유발하는 빈 paragraph 최대 2개까지 height=0 처리.
      pub(in crate::renderer::typeset) hide_empty_line: bool,
 diff --git a/src/renderer/typeset/state/transition.rs b/src/renderer/typeset/state/transition.rs
-index 45e43e7b..91db43b7 100644
+index 94e9d6fa..2a4bb562 100644
 --- a/src/renderer/typeset/state/transition.rs
 +++ b/src/renderer/typeset/state/transition.rs
-@@ -105,6 +105,7 @@ impl TypesetState {
+@@ -107,6 +107,7 @@ impl TypesetState {
                  strict_plain_text_fit_after_empty_host_float_once: false,
                  profile: Default::default(),
                  has_stored_line_segs: false,

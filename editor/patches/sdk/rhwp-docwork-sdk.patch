@@ -1,9 +1,9 @@
 diff --git a/npm/editor/index.d.ts b/npm/editor/index.d.ts
-index 9ee1935e..f76e9d35 100644
+index 44313315..510649ca 100644
 --- a/npm/editor/index.d.ts
 +++ b/npm/editor/index.d.ts
-@@ -299,11 +299,20 @@ export interface RhwpDocumentAgentError extends Error {
-   recovered?: boolean;
+@@ -354,11 +354,20 @@ export interface HostSaveResult {
+   wasDirty: boolean;
  }
  
 +export interface ContentLossReport {
@@ -24,10 +24,10 @@ index 9ee1935e..f76e9d35 100644
    /** 특정 페이지를 SVG 문자열로 렌더링합니다. `profile: 'print'` 는 편집 화면 전용 요소를 뺀 인쇄용 SVG 입니다 */
    getPageSvg(page?: number, options?: { profile?: 'fastPreview' | 'screen' | 'print' | 'highQuality' }): Promise<string>;
 diff --git a/npm/editor/index.js b/npm/editor/index.js
-index 4637059e..0252bb56 100644
+index 78a6bec1..e63b2091 100644
 --- a/npm/editor/index.js
 +++ b/npm/editor/index.js
-@@ -165,6 +165,29 @@ export class RhwpEditor {
+@@ -174,6 +174,29 @@ export class RhwpEditor {
     * 현재 문서의 페이지 수를 반환합니다.
     * @returns 페이지 수
     */
@@ -58,7 +58,7 @@ index 4637059e..0252bb56 100644
      return this._request('pageCount');
    }
 diff --git a/npm/editor/tests/transport.test.mjs b/npm/editor/tests/transport.test.mjs
-index 6f83d3cb..13fe2a8c 100644
+index 5099f6b6..153cbeb3 100644
 --- a/npm/editor/tests/transport.test.mjs
 +++ b/npm/editor/tests/transport.test.mjs
 @@ -20,6 +20,8 @@ test('EditorTransport는 exact origin의 v1 port로 binary를 caller detach 없
@@ -71,10 +71,10 @@ index 6f83d3cb..13fe2a8c 100644
          'selection-context-v1',
          'document-agent-command-v1',
 diff --git a/npm/editor/transport.js b/npm/editor/transport.js
-index 82a32e36..61c574d9 100644
+index 603f1294..5b442ef5 100644
 --- a/npm/editor/transport.js
 +++ b/npm/editor/transport.js
-@@ -5,6 +5,8 @@ const CAPABILITIES = [
+@@ -11,6 +11,8 @@ const CAPABILITIES = [
    'renderer-diagnostics-v1',
    'font-decision-trace-v1',
    'notify-saved-v1',
@@ -83,20 +83,20 @@ index 82a32e36..61c574d9 100644
    'document-state-v1',
    'selection-context-v1',
    'document-agent-command-v1',
-@@ -18,7 +20,7 @@ const EVENT_CAPABILITIES = {
+@@ -25,7 +27,7 @@ const EVENT_CAPABILITIES = {
    fieldChanged: 'field-focus-events-v1',
  };
  const LONG_RUNNING_METHODS = new Set([
 -  'loadFile', 'getFontDecisionTrace', 'exportHwp', 'exportHwpVerify', 'exportHwpx', 'exportHml',
 +  'newDocument', 'exportWithReport', 'loadFile', 'getFontDecisionTrace', 'exportHwp', 'exportHwpVerify', 'exportHwpx', 'exportHml',
+   'exportPasswordProtectedDocument',
  ]);
  
- export function requestTimeoutFor(method, configuredTimeout) {
 diff --git a/rhwp-studio/src/embed/protocol.ts b/rhwp-studio/src/embed/protocol.ts
-index 67857196..d9d8a511 100644
+index 8c9e9483..4a984ca2 100644
 --- a/rhwp-studio/src/embed/protocol.ts
 +++ b/rhwp-studio/src/embed/protocol.ts
-@@ -5,6 +5,8 @@ export const EMBED_CAPABILITIES = [
+@@ -7,6 +7,8 @@ export const EMBED_CAPABILITIES = [
    'renderer-diagnostics-v1',
    'font-decision-trace-v1',
    'notify-saved-v1',
@@ -106,15 +106,18 @@ index 67857196..d9d8a511 100644
    // 구버전 studio 에 붙은 신버전 SDK 는 기능만 비활성되고 기존 임베드는 그대로 돈다.
    'automation-v1',
 diff --git a/rhwp-studio/src/embed/rpc-router.ts b/rhwp-studio/src/embed/rpc-router.ts
-index 2a1bc711..fcca761c 100644
+index 62c652ba..e00352d9 100644
 --- a/rhwp-studio/src/embed/rpc-router.ts
 +++ b/rhwp-studio/src/embed/rpc-router.ts
-@@ -1,3 +1,4 @@
+@@ -11,6 +11,7 @@ import type {
+   PasswordProtectedDocumentRequest,
+   SaveProtectionState,
+ } from '../../../npm/editor/index.js';
 +import type { DocumentExportArtifact } from '../core/export-content-loss.ts';
  import type { HmlSaveState } from '../core/hml-save-capability.ts';
  import type { EmbedFontDecisionTraceV1 } from '../core/font-decision-trace.ts';
  import {
-@@ -40,6 +41,8 @@ export interface EmbedRpcHandlers {
+@@ -53,6 +54,8 @@ export interface EmbedRpcHandlers {
      skipUnsavedGuard: boolean,
      suppressDialogs: boolean,
    ): Promise<{ pageCount: number }>;
@@ -123,7 +126,7 @@ index 2a1bc711..fcca761c 100644
    pageCount(): Promise<number>;
    getRendererDiagnostics(page: number): Promise<EmbedRendererDiagnosticsV1>;
    getFontDecisionTrace(page: number, maxCharacters: number): Promise<EmbedFontDecisionTraceV1>;
-@@ -138,6 +141,14 @@ export async function routeEmbedRequest(
+@@ -156,6 +159,14 @@ export async function routeEmbedRequest(
      case 'getCommandErrorState':
        if (!handlers.getCommandErrorState) throw new Error('command-error-v1 is unavailable');
        return handlers.getCommandErrorState();
@@ -139,21 +142,21 @@ index 2a1bc711..fcca761c 100644
      case 'getRendererDiagnostics': {
        const page = params.page ?? 0;
 diff --git a/rhwp-studio/src/embed/runtime.ts b/rhwp-studio/src/embed/runtime.ts
-index b786f835..c2f027db 100644
+index 6361c4ab..afd3d4a1 100644
 --- a/rhwp-studio/src/embed/runtime.ts
 +++ b/rhwp-studio/src/embed/runtime.ts
-@@ -75,6 +75,8 @@ function bindPort(
-     }
-     const requiredCapability = {
+@@ -90,6 +90,8 @@ function bindPort(
+     const passwordSave = isPasswordSaveMethod(data.method);
+     const requiredCapability = passwordSave ? PASSWORD_SAVE_CAPABILITY : {
        getCommandErrorState: 'command-error-v1',
 +      newDocument: 'docwork-new-document-v1',
 +      exportWithReport: 'docwork-export-report-v1',
        getDocumentState: 'document-state-v1',
        getSelectionContext: 'selection-context-v1',
        applyTextCommand: 'document-agent-command-v1',
-@@ -154,7 +156,8 @@ async function handleLegacy(
-   const params = isHwpctl ? message : message.params;
-   const response: Record<string, unknown> = { type: 'rhwp-response', id: message.id };
+@@ -185,7 +187,8 @@ async function handleLegacy(
+     return;
+   }
    try {
 -    if (method === 'applyTextCommand' || method === 'revertTextCommand') {
 +    if (method === 'applyTextCommand' || method === 'revertTextCommand'
@@ -162,10 +165,10 @@ index b786f835..c2f027db 100644
      }
      const result = await routeEmbedRequest(method, params, handlers, true);
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index 50b4215d..743aae62 100644
+index b0079fb7..21ca8cfb 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
-@@ -2067,7 +2067,7 @@ async function restoreAutosaveDraft(draft: AutosaveDraft): Promise<void> {
+@@ -2095,7 +2095,7 @@ async function restoreAutosaveDraft(draft: AutosaveDraft): Promise<void> {
  }
  
  
@@ -174,7 +177,7 @@ index 50b4215d..743aae62 100644
    const signal = beginDocumentOpen();
    cancelPdfImport();
    const msg = sbMessage();
-@@ -2091,6 +2091,7 @@ async function createNewDocument(): Promise<void> {
+@@ -2119,6 +2119,7 @@ async function createNewDocument(): Promise<void> {
      if (signal.aborted) return;
      msg.textContent = `새 문서 생성 실패: ${error}`;
      console.error('[main] 새 문서 생성 실패:', error);
@@ -182,7 +185,7 @@ index 50b4215d..743aae62 100644
    } finally {
      documentOpenSession.finish(signal);
    }
-@@ -2340,6 +2341,20 @@ installEmbedRuntime({
+@@ -2486,6 +2487,20 @@ installEmbedRuntime({
        await initPromise;
        return inputHandler?.getCommandErrorState() ?? null;
      },
@@ -204,7 +207,7 @@ index 50b4215d..743aae62 100644
        await initPromise;
        return wasm.pageCount;
 diff --git a/rhwp-studio/tests/embed-protocol.test.ts b/rhwp-studio/tests/embed-protocol.test.ts
-index 9954b01d..ff56fc55 100644
+index 47fa7b84..98dfa0c0 100644
 --- a/rhwp-studio/tests/embed-protocol.test.ts
 +++ b/rhwp-studio/tests/embed-protocol.test.ts
 @@ -50,6 +50,8 @@ test('embed protocol은 capability를 포함한 v1 connect와 session-bound requ

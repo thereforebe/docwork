@@ -1,6 +1,6 @@
 diff --git a/src/document_core/commands/master_page.rs b/src/document_core/commands/master_page.rs
 new file mode 100644
-index 00000000..f4c1a36b
+index 00000000..4e11e106
 --- /dev/null
 +++ b/src/document_core/commands/master_page.rs
 @@ -0,0 +1,355 @@
@@ -360,10 +360,10 @@ index 00000000..f4c1a36b
 +    }
 +}
 diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
-index 960f9bac..eaf93664 100644
+index bae5bd05..f8cb13c1 100644
 --- a/src/document_core/commands/mod.rs
 +++ b/src/document_core/commands/mod.rs
-@@ -23,6 +23,7 @@ mod drop_cap;
+@@ -26,6 +26,7 @@ mod drop_cap;
  mod font_replace;
  mod footnote_ops;
  mod mail_merge;
@@ -372,10 +372,10 @@ index 960f9bac..eaf93664 100644
  mod formatting;
  mod formatting_runs;
 diff --git a/src/model/document.rs b/src/model/document.rs
-index 85731454..679870b6 100644
+index 7b6bd9ce..729ec70e 100644
 --- a/src/model/document.rs
 +++ b/src/model/document.rs
-@@ -410,6 +410,8 @@ pub struct SectionDef {
+@@ -437,6 +437,8 @@ pub struct SectionDef {
      /// [docwork] 쪽-줄 번호(HWPX `visibility@showLineNumber`·`lineNumberShape`). HWP5 저장 형식은
      /// 공개 명세·표본이 없어 HWPX 경로 전용이다.
      pub line_number: LineNumberSetting,
@@ -385,7 +385,7 @@ index 85731454..679870b6 100644
  
  /// [docwork] 한글 2022 쪽-줄 번호 설정(도움말 `view/line_number_setting.htm`).
 diff --git a/src/model/header_footer.rs b/src/model/header_footer.rs
-index f07a1834..9c6d19ec 100644
+index f07a1834..eea15e98 100644
 --- a/src/model/header_footer.rs
 +++ b/src/model/header_footer.rs
 @@ -109,6 +109,12 @@ pub struct MasterPage {
@@ -403,7 +403,7 @@ index f07a1834..9c6d19ec 100644
      use super::*;
 diff --git a/src/model/master_edit.rs b/src/model/master_edit.rs
 new file mode 100644
-index 00000000..7e0c6737
+index 00000000..4cb43d80
 --- /dev/null
 +++ b/src/model/master_edit.rs
 @@ -0,0 +1,174 @@
@@ -582,10 +582,10 @@ index 00000000..7e0c6737
 +    Cow::Owned(copy)
 +}
 diff --git a/src/model/mod.rs b/src/model/mod.rs
-index a21ed1b6..bd1b6449 100644
+index 661fec0d..6df05257 100644
 --- a/src/model/mod.rs
 +++ b/src/model/mod.rs
-@@ -22,6 +22,7 @@ pub mod memo_extended;
+@@ -23,6 +23,7 @@ pub mod memo_extended;
  pub mod memo_shape;
  pub(crate) mod native_font_program;
  pub(crate) mod owned_work;
@@ -594,10 +594,10 @@ index a21ed1b6..bd1b6449 100644
  pub mod paragraph;
  pub mod path;
 diff --git a/src/serializer/body_text.rs b/src/serializer/body_text.rs
-index c77b2eae..30f62811 100644
+index f3aa5952..6c7666e3 100644
 --- a/src/serializer/body_text.rs
 +++ b/src/serializer/body_text.rs
-@@ -310,7 +310,7 @@ fn try_serialize_master_page_tail<S: crate::storage::Storage>(
+@@ -320,7 +320,7 @@ fn try_serialize_master_page_tail<S: crate::storage::Storage>(
          .section_def
          .master_pages
          .iter()
@@ -606,8 +606,7 @@ index c77b2eae..30f62811 100644
      {
          super::control::try_serialize_master_page(master_page, 1, records, storage)?;
      }
-@@ -1822,8 +1822,7 @@ fn should_serialize_figure_space_as_hwp_fixed_blank(para: &Paragraph) -> bool {
- ///   0x0011: 각주/미주 (fn, en)
+@@ -1873,7 +1873,6 @@ fn should_serialize_figure_space_as_hwp_fixed_blank(para: &Paragraph) -> bool {
  ///   0x0012: 자동번호 (atno)
  ///   0x0015: 페이지 컨트롤/새 번호 (pgnp, pghi, nwno)
  ///   0x0016: 책갈피 (bokm)
@@ -615,7 +614,7 @@ index c77b2eae..30f62811 100644
  /// 이 컨트롤이 CTRL_HEADER 레코드를 만드는가.
  ///
  /// [#4424] `serialize_control` 의 catch-all arm(`Hyperlink | Ruby | Unknown`)은
-@@ -1855,13 +1854,7 @@ fn control_char_code_and_id(ctrl: &Control) -> (u16, u32) {
+@@ -1905,13 +1904,7 @@ fn control_char_code_and_id(ctrl: &Control) -> (u16, u32) {
          Control::Table(_) => (0x000B, tags::CTRL_TABLE),
          Control::Shape(_) => (0x000B, tags::CTRL_GEN_SHAPE),
          Control::Picture(_) => (0x000B, tags::CTRL_GEN_SHAPE),
@@ -630,7 +629,7 @@ index c77b2eae..30f62811 100644
          Control::Header(_) => (0x0010, tags::CTRL_HEADER),
          Control::Footer(_) => (0x0010, tags::CTRL_FOOTER),
          Control::Footnote(_) => (0x0011, tags::CTRL_FOOTNOTE),
-@@ -2820,6 +2813,21 @@ mod tests {
+@@ -2870,6 +2863,21 @@ mod tests {
              control_char_code_and_id(&Control::NewNumber(NewNumber::default())).0,
              0x0015
          );
@@ -652,7 +651,7 @@ index c77b2eae..30f62811 100644
      }
  
      #[test]
-@@ -3153,4 +3161,17 @@ mod tests {
+@@ -3203,4 +3211,17 @@ mod tests {
  
          assert_eq!(parsed.paragraphs[0].column_type, ColumnBreakType::Page);
      }
@@ -671,7 +670,7 @@ index c77b2eae..30f62811 100644
 +    }
  }
 diff --git a/src/serializer/cfb_writer.rs b/src/serializer/cfb_writer.rs
-index 722245d8..14377784 100644
+index 1e6b0653..505ea6e6 100644
 --- a/src/serializer/cfb_writer.rs
 +++ b/src/serializer/cfb_writer.rs
 @@ -13,6 +13,7 @@ use std::io::Write;
@@ -692,7 +691,7 @@ index 722245d8..14377784 100644
          .map_err(SerializeError::UnsupportedInput)?;
      let storage_error = |error| SerializeError::CfbError(format!("{error}"));
 diff --git a/src/serializer/control.rs b/src/serializer/control.rs
-index 7243dca3..d5f21335 100644
+index 28284d5f..44b42fd7 100644
 --- a/src/serializer/control.rs
 +++ b/src/serializer/control.rs
 @@ -568,14 +568,8 @@ fn try_serialize_section_def<S: crate::storage::Storage>(
@@ -712,7 +711,7 @@ index 7243dca3..d5f21335 100644
              try_serialize_master_page(master_page, level + 1, records, storage)?;
          }
      }
-@@ -611,7 +605,7 @@ fn write_section_def<W: std::io::Write>(
+@@ -612,7 +606,7 @@ fn write_section_def<W: std::io::Write>(
          flags = (flags & !MASTER_PAGE_KIND_FLAGS)
              | sd.master_pages
                  .iter()
@@ -722,10 +721,10 @@ index 7243dca3..d5f21335 100644
                      bits | master_page_kind_flag(master.apply_to)
                  });
 diff --git a/src/serializer/hwpx/mod.rs b/src/serializer/hwpx/mod.rs
-index ab470834..684245ea 100644
+index 01eee677..4ee623bb 100644
 --- a/src/serializer/hwpx/mod.rs
 +++ b/src/serializer/hwpx/mod.rs
-@@ -126,6 +126,8 @@ where
+@@ -135,6 +135,8 @@ where
      S::Error: std::fmt::Display,
  {
      use static_assets::*;
@@ -735,10 +734,10 @@ index ab470834..684245ea 100644
      // 1-pass: ID 풀 구성
      let mut ctx = SerializeContext::try_collect_from_document(doc, storage, reservation)?;
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 551b0a41..b3b83a94 100644
+index bce71db6..4ae438af 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -6832,6 +6832,36 @@ impl HwpDocument {
+@@ -7612,6 +7612,36 @@ impl HwpDocument {
          self.core.set_line_number_setting_native(sec as usize, json).map_err(|e| e.into())
      }
  

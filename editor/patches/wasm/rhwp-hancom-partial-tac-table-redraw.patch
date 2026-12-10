@@ -1,8 +1,8 @@
 diff --git a/src/renderer/layout/table_partial.rs b/src/renderer/layout/table_partial.rs
-index 0480f4f1..d67eb996 100644
+index 6da1b85d..5d58696d 100644
 --- a/src/renderer/layout/table_partial.rs
 +++ b/src/renderer/layout/table_partial.rs
-@@ -5108,6 +5108,31 @@ impl LayoutEngine {
+@@ -5556,6 +5556,31 @@ impl LayoutEngine {
                                              || s.offset_within_start > 0.5
                                              || s.visible_height + 0.5 < nested_h
                                      });

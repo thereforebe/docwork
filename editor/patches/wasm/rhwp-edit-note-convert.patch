@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index 0e54d190..803e380d 100644
+index b647ddf3..aac645bd 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
-@@ -1124,6 +1124,41 @@ mod tests {
+@@ -1187,6 +1187,41 @@ mod tests {
          assert_eq!(back.document.sections[0].paragraphs[0].text, "ABC ｄｅｆ");
      }
  
@@ -45,10 +45,10 @@ index 0e54d190..803e380d 100644
          assert_eq!(core.page_count(), 1);
          core.insert_footnote_native(0, 0, 1).unwrap();
 diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core/commands/object_ops/common.rs
-index e639d8af..614902b4 100644
+index d46206cd..dc9e073d 100644
 --- a/src/document_core/commands/object_ops/common.rs
 +++ b/src/document_core/commands/object_ops/common.rs
-@@ -1100,6 +1100,104 @@ impl crate::document_core::DocumentCore {
+@@ -1226,6 +1226,104 @@ impl crate::document_core::DocumentCore {
      }
  }
  
@@ -154,10 +154,10 @@ index e639d8af..614902b4 100644
      /// [docwork] 한글 2022 정렬(셀 안): cell_path_json 이 가리키는 셀의 문단 first.. 을 order 순서로 바꾼다.
      /// 경로 마지막 칸의 cellParaIndex 는 보지 않는다. 결과 `{"ok":true}`.
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 43ca694a..8bf4956d 100644
+index a64dabc9..b101d623 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -3130,6 +3130,12 @@ impl HwpDocument {
+@@ -3333,6 +3333,12 @@ impl HwpDocument {
      }
  
      /// 새 번호 지정 컨트롤 삽입 (쪽 > 새 번호로 시작)

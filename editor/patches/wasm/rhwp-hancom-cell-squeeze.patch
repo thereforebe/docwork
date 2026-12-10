@@ -1,54 +1,8 @@
-diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
-index 4990509a..7f81ea9e 100644
---- a/src/document_core/commands/document.rs
-+++ b/src/document_core/commands/document.rs
-@@ -998,6 +998,7 @@ impl DocumentCore {
-                                         && cell.col <= z.end_col
-                                         && bf_has_diagonal(z.border_fill_id)
-                                 });
-+                            let cell_line_wrap = cell.line_wrap;
-                             for cell_para in &mut cell.paragraphs {
-                                 // [#2195] 셀 NO_LS 확장은 **컨트롤 없는 순수 빈 문단**
-                                 // 한정 — CharPr 크기 기반 줄박스 합성(86712 1pt 빈
-@@ -1043,6 +1044,9 @@ impl DocumentCore {
-                                                 .para_styles
-                                                 .get(cell_para.para_shape_id as usize),
-                                             dpi,
-+                                        )
-+                                        .with_line_wrap_squeeze(
-+                                            cell_line_wrap == crate::model::table::CELL_LINE_WRAP_SQUEEZE,
-                                         ),
-                                         styles,
-                                         dpi,
-diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
-index 7b145c63..706c05e4 100755
---- a/src/renderer/composer/line_breaking.rs
-+++ b/src/renderer/composer/line_breaking.rs
-@@ -5161,7 +5161,8 @@ fn try_layout_paragraph_in_frame_impl<S: Storage>(
-                 let line_wrap_squeeze = styles
-                     .para_styles
-                     .get(para.para_shape_id as usize)
--                    .is_some_and(|style| style.line_wrap_squeeze);
-+                    .is_some_and(|style| style.line_wrap_squeeze)
-+                    || frame.line_wrap_squeeze;
-                 let interval_width = |index: usize, interval: &std::ops::Range<i32>| {
-                     if line_wrap_squeeze {
-                         return UNBROKEN_LINE_WIDTH_PX;
-@@ -6374,7 +6375,8 @@ fn try_reflow_line_segs_impl<S: Storage>(
-     let (marker_hang_px, indent_px) = list_marker_breaker_box(para, styles, indent_px);
-     let available_width_px = (paragraph_box.width_px(dpi) - marker_hang_px).max(1.0);
-     // "한 줄로 입력" 문단은 글이 폭을 넘어도 줄을 나누지 않는다.
--    let line_wrap_squeeze = para_style.is_some_and(|style| style.line_wrap_squeeze);
-+    let line_wrap_squeeze = para_style.is_some_and(|style| style.line_wrap_squeeze)
-+        || paragraph_box.line_wrap_squeeze();
-     let available_width_px = if line_wrap_squeeze {
-         UNBROKEN_LINE_WIDTH_PX
-     } else {
 diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
-index 99b30bb4..24d63e3e 100755
+index 84bad377..ae29e076 100755
 --- a/src/renderer/layout/paragraph_layout.rs
 +++ b/src/renderer/layout/paragraph_layout.rs
-@@ -67,6 +67,83 @@ use leading_justification::LeadingSpacePlan;
+@@ -68,6 +68,83 @@ use leading_justification::LeadingSpacePlan;
  
  const CAPTION_CELL_SENTINEL: usize = 65534;
  
@@ -132,7 +86,7 @@ index 99b30bb4..24d63e3e 100755
  mod inline_table_geometry;
  pub(crate) use inline_table_geometry::InlineTableParagraphGeometry;
  mod inline_text_advance;
-@@ -1397,6 +1474,7 @@ struct RunEmitVars<'a> {
+@@ -1492,6 +1569,7 @@ struct RunEmitVars<'a> {
      text_start_offset: f64,
      end: usize,
      extra_char_sp: f64,
@@ -140,20 +94,21 @@ index 99b30bb4..24d63e3e 100755
      extra_dash_sp: f64,
      dash_extra_by_run: Option<&'a [f64]>,
      extra_word_sp: f64,
-@@ -7838,8 +7916,11 @@ impl LayoutEngine {
+@@ -8389,9 +8467,12 @@ impl LayoutEngine {
                  });
              // 문단 「한 줄로 입력」은 줄을 나누지 않고 자간을 좁혀 한 줄에 담는다.
              // 한 줄로 조합된 이 문단의 넘침은 잘라낼 내용이 아니라 좁힐 대상이다.
 +            let cell_squeeze_line = cell_ctx.as_ref().is_some_and(|ctx| !ctx.in_textbox)
 +                && CELL_SQUEEZE_CONTEXT.with(|c| c.get())
 +                && composed.lines.len() == 1;
-             let line_wrap_squeeze = composed.lines.len() == 1
--                && para_style.is_some_and(|style| style.line_wrap_squeeze);
-+                && (para_style.is_some_and(|style| style.line_wrap_squeeze) || cell_squeeze_line);
+             let line_wrap_squeeze = squeeze_reflowed_cell
+                 || composed.lines.len() == 1
+-                    && para_style.is_some_and(|style| style.line_wrap_squeeze);
++                    && (para_style.is_some_and(|style| style.line_wrap_squeeze) || cell_squeeze_line);
              let suppress_cell_overflow_spacing = cell_ctx.is_some()
                  && !line_wrap_squeeze
                  && total_text_width > available_width * 1.15
-@@ -7897,6 +7978,38 @@ impl LayoutEngine {
+@@ -8484,6 +8565,38 @@ impl LayoutEngine {
                      .map(|(pos, _, _)| *pos)
                      .max(),
              );
@@ -192,7 +147,7 @@ index 99b30bb4..24d63e3e 100755
              let soft_wrap_separator_width = if !is_last_line_of_para && !has_forced_break {
                  trailing_space_width_after_last_inline_object(
                      comp_line,
-@@ -7920,6 +8033,7 @@ impl LayoutEngine {
+@@ -8507,6 +8620,7 @@ impl LayoutEngine {
              // 가운데 정렬은 가시 줄 끝을 쓰는 기존 글리프 fit을 유지한다.
              // 공백 최소값의 줄 수용 예산을 공백 전용 paint 축소로 재배정하지 않는다.
              let compression = if condense > 0
@@ -200,7 +155,7 @@ index 99b30bb4..24d63e3e 100755
                  && matches!(alignment, Alignment::Left | Alignment::Right)
                  && !needs_justify
                  && !needs_distribute
-@@ -7957,6 +8071,7 @@ impl LayoutEngine {
+@@ -8544,6 +8658,7 @@ impl LayoutEngine {
                  true,
              );
              let negative_justified_last_line = if alignment == Alignment::Justify
@@ -208,29 +163,32 @@ index 99b30bb4..24d63e3e 100755
                  && !needs_justify
                  && !needs_distribute
                  && !has_tabs
-@@ -8039,7 +8154,11 @@ impl LayoutEngine {
-                         && line.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY == 0
-                 })
+@@ -8647,11 +8762,14 @@ impl LayoutEngine {
                  .map(|(_, (_, correction))| hwpunit_to_px(i32::from(*correction) * 4, self.dpi));
--            let (mut extra_word_sp, extra_char_sp, extra_dash_sp) = if compression.is_some() {
-+            let (mut extra_word_sp, extra_char_sp, extra_dash_sp) = if let Some((word, character)) =
-+                cell_squeeze_plan
-+            {
-+                (word, character, 0.0)
-+            } else if compression.is_some() {
-                 (0.0, 0.0, 0.0)
-             } else if is_hancom_company_pua_logo_line {
-                 // 이 줄의 trailing space는 뒤의 treat-as-char logo 그림 앞 공백이다.
-@@ -8091,7 +8210,7 @@ impl LayoutEngine {
-                     note_line.trailing_slots,
-                 )
-             };
+             // 실제 탭 정지와 선행 공백까지 배치한 뒤 같은 문자 경계를 paint와 커서에 전달한다.
+             let fit_cell_text = squeeze_reflowed_cell
++                && cell_squeeze_plan.is_none()
+                 && total_text_width > available_width
+                 && line_tac_offsets_for_width.is_empty()
+                 && note_line.positions.is_empty();
+             let (mut extra_word_sp, extra_char_sp, extra_dash_sp) =
+-                if compression.is_some() || fit_cell_text {
++                if let Some((word, character)) = cell_squeeze_plan {
++                    (word, character, 0.0)
++                } else if compression.is_some() || fit_cell_text {
+                     (0.0, 0.0, 0.0)
+                 } else if is_hancom_company_pua_logo_line {
+                     // 이 줄의 trailing space는 뒤의 treat-as-char logo 그림 앞 공백이다.
+@@ -8703,7 +8821,7 @@ impl LayoutEngine {
+                         note_line.trailing_slots,
+                     )
+                 };
 -            if compression.is_none() && !is_hancom_company_pua_logo_line {
 +            if compression.is_none() && cell_squeeze_plan.is_none() && !is_hancom_company_pua_logo_line {
                  if let Some(correction) = hwp3_saved_space {
                      // 저장 보정은 당시 글꼴 메트릭으로 계산한 값이다. 현재 줄 구성의
                      // 수용 예산을 원본 1 hunit의 양자화 범위보다 초과하면 낡은
-@@ -8120,7 +8239,9 @@ impl LayoutEngine {
+@@ -8732,7 +8850,9 @@ impl LayoutEngine {
              // 셀 overflow/underflow 분기로 자간 보정된 경우 정렬 기준 폭은 실제 렌더 폭이어야 함.
              // 특히 #1285 답안지 `수험번호` 라벨은 음수 자간으로 압축된 텍스트를 자연 폭 기준으로
              // 정렬하면 압축 후 남은 폭만큼 왼쪽에 붙는다. 일반 셀은 기존 단순 보정 경로를 유지한다.
@@ -241,7 +199,7 @@ index 99b30bb4..24d63e3e 100755
                  total_text_width - compression.saving_px
              } else if is_answer_sheet_number_label
                  && extra_char_sp.abs() > 0.001
-@@ -8294,6 +8415,11 @@ impl LayoutEngine {
+@@ -8906,6 +9026,11 @@ impl LayoutEngine {
                  }
                  _ => x_base + inline_offset + num_x_offset, // Left, Justify, Split, Distribute(분배중)
              };
@@ -253,7 +211,7 @@ index 99b30bb4..24d63e3e 100755
  
              // TextRun 노드 생성
              // 선행 공백은 x좌표 오프셋으로 처리하여 SVG 뷰어의 폰트 메트릭과 무관하게 정렬
-@@ -8480,6 +8606,7 @@ impl LayoutEngine {
+@@ -9061,6 +9186,7 @@ impl LayoutEngine {
                      text_start_offset,
                      end,
                      extra_char_sp,
@@ -261,7 +219,7 @@ index 99b30bb4..24d63e3e 100755
                      extra_dash_sp,
                      dash_extra_by_run: dash_extra_by_run.as_deref(),
                      extra_word_sp,
-@@ -9319,6 +9446,7 @@ impl LayoutEngine {
+@@ -9884,6 +10010,7 @@ impl LayoutEngine {
              text_start_offset,
              end,
              extra_char_sp,
@@ -269,7 +227,7 @@ index 99b30bb4..24d63e3e 100755
              extra_dash_sp,
              dash_extra_by_run,
              extra_word_sp,
-@@ -9639,6 +9767,7 @@ impl LayoutEngine {
+@@ -10184,6 +10311,7 @@ impl LayoutEngine {
              let fixed_spacing = run_idx < natural_prefix_runs || body_field;
              text_style.extra_word_spacing = if fixed_spacing { 0.0 } else { extra_word_sp };
              text_style.extra_char_spacing = if fixed_spacing { 0.0 } else { extra_char_sp };
@@ -278,10 +236,10 @@ index 99b30bb4..24d63e3e 100755
                  .and_then(|runs| runs.get(run_idx))
                  .and_then(Clone::clone);
 diff --git a/src/renderer/layout/table_cell_content.rs b/src/renderer/layout/table_cell_content.rs
-index aa00fd66..4816e279 100644
+index c67e1aff..42114560 100644
 --- a/src/renderer/layout/table_cell_content.rs
 +++ b/src/renderer/layout/table_cell_content.rs
-@@ -1204,6 +1204,9 @@ impl LayoutEngine {
+@@ -1252,6 +1252,9 @@ impl LayoutEngine {
                  };
                  let numbered_comp = self.apply_paragraph_numbering(Some(composed), para, styles, 0);
                  let composed_for_layout = numbered_comp.as_ref().unwrap_or(composed);
@@ -292,10 +250,10 @@ index aa00fd66..4816e279 100644
                      tree,
                      &mut cell_node,
 diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
-index 7cd3972f..ee8218c3 100644
+index bbca4650..00ca1290 100644
 --- a/src/renderer/layout/table_layout.rs
 +++ b/src/renderer/layout/table_layout.rs
-@@ -8423,6 +8423,9 @@ impl LayoutEngine {
+@@ -8762,6 +8762,9 @@ impl LayoutEngine {
                      styles,
                      fragment_cut_units,
                  );
@@ -303,23 +261,23 @@ index 7cd3972f..ee8218c3 100644
 +                    cell.line_wrap == crate::model::table::CELL_LINE_WRAP_SQUEEZE,
 +                );
                  para_y = self.layout_composed_paragraph_in_frame(
+                     reflow_lead,
                      tree,
-                     cell_node,
-@@ -8564,6 +8567,9 @@ impl LayoutEngine {
-                         .flatten();
-                     // 반환값(다음 문단 y)은 버린다 — 흐름 전진은 저장 vpos 계약 그대로.
-                     // 이 문단의 블록 표는 아래 `layout_table` 이 저장 좌표로 배치한다.
+@@ -8915,6 +8918,9 @@ impl LayoutEngine {
+                         } else {
+                             para_y
+                         };
 +                    let _cell_squeeze = super::paragraph_layout::CellSqueezeGuard::enter(
 +                        cell.line_wrap == crate::model::table::CELL_LINE_WRAP_SQUEEZE,
 +                    );
-                     let _ = self.layout_composed_paragraph_in_frame(
+                     let host_text_end = self.layout_composed_paragraph_in_frame(
+                         None,
                          tree,
-                         cell_node,
 diff --git a/src/renderer/layout/table_partial.rs b/src/renderer/layout/table_partial.rs
-index d67eb996..29c6ff08 100644
+index 5d58696d..a3541c55 100644
 --- a/src/renderer/layout/table_partial.rs
 +++ b/src/renderer/layout/table_partial.rs
-@@ -3505,6 +3505,9 @@ impl LayoutEngine {
+@@ -3749,6 +3749,9 @@ impl LayoutEngine {
                      let picture_closing_line = self
                          .stored_partitioned_picture_closing_line(cell, table, styles, cut_units);
                      let lines_before = cell_node.children.len();
@@ -327,21 +285,21 @@ index d67eb996..29c6ff08 100644
 +                        cell.line_wrap == crate::model::table::CELL_LINE_WRAP_SQUEEZE,
 +                    );
                      para_y = self.layout_composed_paragraph_in_frame(
+                         reflow_lead,
                          tree,
-                         &mut cell_node,
 diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
-index 12038455..d7d66e79 100644
+index eb3fe32d..50664319 100644
 --- a/src/renderer/layout/text_measurement.rs
 +++ b/src/renderer/layout/text_measurement.rs
-@@ -1103,6 +1103,7 @@ fn try_char_style_to_text_style<S: crate::renderer::style_resolver::storage::Sto
+@@ -1160,6 +1160,7 @@ fn try_char_style_to_text_style<S: crate::renderer::style_resolver::storage::Sto
              inline_tabs: Vec::new(),
              extra_word_spacing: 0.0,
              unjustified_leading_spaces: 0,
 +            cell_squeeze_unclamped: false,
              extra_char_spacing: 0.0,
+             cell_advance_scale: None,
              extra_dash_advance: 0.0,
-             text_paint: cs.text_paint,
-@@ -3085,7 +3086,7 @@ fn char_width_decision_with_hft_tracking<'a>(
+@@ -3285,7 +3286,7 @@ fn measure_scalar_advance<'a>(
      // 줄을 맞춘다(요청 N NXL006 문턱 1448, 하한을 두면 1456). −60% 이하는 한/글이 두 글자 줄을 나누지 않아
      // 문턱을 잴 수 없었다(NXL007·008). 양쪽 정렬이 줄이는 몫(`extra_char_spacing` < 0)에는 종전 하한을 둔다.
      let mut negative_spacing_clamped = false;
@@ -350,7 +308,7 @@ index 12038455..d7d66e79 100644
          let min_width = base_width_px * ratio * 0.5;
          without_bold_tracking_px = without_bold_tracking_px.max(min_width);
          if final_width_px < min_width {
-@@ -3242,7 +3243,10 @@ pub(crate) fn hancom_regenerated_space_width(style: &TextStyle) -> Option<f64> {
+@@ -3462,7 +3463,10 @@ pub(crate) fn hancom_regenerated_space_width(style: &TextStyle) -> Option<f64> {
          + style.extra_char_spacing
          + style.extra_word_spacing;
      // [docwork] 음수 자간 하한은 양쪽 정렬이 줄이는 몫이 있을 때만 둔다(`char_width_decision`과 같음).
@@ -362,71 +320,32 @@ index 12038455..d7d66e79 100644
          width = width.max(base_w * ratio * 0.5);
      }
      let stored_width = estimate_text_width_unrounded(" ", style);
-diff --git a/src/renderer/layout_frame.rs b/src/renderer/layout_frame.rs
-index d121b922..ade74eaf 100644
---- a/src/renderer/layout_frame.rs
-+++ b/src/renderer/layout_frame.rs
-@@ -370,6 +370,7 @@ impl ParagraphBox {
-         // [#7408] `effective()` 가 원점을 접었으면 그 사실을 프레임이 알아야 한다.
-         // 모르면 저장 행의 **참 원점**을 접힌 0 과 그대로 견주어 반드시 어긋난다.
-         frame.origin_is_authoritative = self.origin_is_derivable;
-+        frame.line_wrap_squeeze = self.line_wrap_squeeze;
-         frame
-     }
- 
-@@ -508,8 +509,9 @@ pub(crate) struct LayoutFrame {
-     /// 본문은 [`ParagraphBox::body`]가 단 폭을, 셀 등 내용 흐름은
-     /// [`ParagraphBox::content_width_px`]가 내용 폭을 4 HWPUNIT 격자로 내린다(#7412).
-     rows: Vec<PhysicalRow>,
-+    pub(crate) line_wrap_squeeze: bool,
- }
--crate::storage::clone_fields!(LayoutFrame, {horizontal, top, exclusions, current_intervals, next_geometry_event, minimum_width, kopub_justified_space, origin_is_authoritative, rows});
-+crate::storage::clone_fields!(LayoutFrame, {horizontal, top, exclusions, current_intervals, next_geometry_event, minimum_width, kopub_justified_space, origin_is_authoritative, rows, line_wrap_squeeze});
- 
- /// Snapshot for operations that only carve geometry and append physical rows.
- /// Previously committed rows and immutable frame geometry remain in the frame.
-@@ -534,6 +536,7 @@ impl LayoutFrame {
-             kopub_justified_space: false,
-             origin_is_authoritative: true,
-             rows: Vec::new(),
-+            line_wrap_squeeze: false,
-         }
-     }
- 
-@@ -1217,6 +1220,7 @@ mod tests {
-             kopub_justified_space: false,
-             origin_is_authoritative: true,
-             rows: Vec::new(),
-+            line_wrap_squeeze: false,
-         }
-     }
- 
 diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
-index 6d003043..bcbbc7fb 100644
+index 509bbb7c..203ba7bb 100644
 --- a/src/renderer/mod.rs
 +++ b/src/renderer/mod.rs
-@@ -505,6 +505,8 @@ pub struct TextStyle {
-     pub unjustified_leading_spaces: usize,
-     /// 배분/나눔 정렬용: 글자당 추가 간격 (px)
-     pub extra_char_spacing: f64,
+@@ -521,6 +521,8 @@ pub struct TextStyle {
+     /// 한 줄 셀의 문자·탭 원점 배율. 글리프의 장평과는 독립이다.
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub cell_advance_scale: Option<f64>,
 +    #[serde(skip)]
 +    pub cell_squeeze_unclamped: bool,
      /// Task #352: dash leader (3+ 연속 '-') 시퀀스의 글자당 추가 간격 (px).
      /// PDF 와 같이 라인 슬랙을 dash leader 가 흡수하도록 하여, 공백 분배
      /// 부담을 줄이고 자연스러운 단어 간격을 유지한다. 0 이면 미적용.
-@@ -640,7 +642,7 @@ pub struct TextStyle {
+@@ -653,7 +655,7 @@ pub struct TextStyle {
      #[serde(skip_serializing)]
      pub ascii_punct_latin: Option<Box<LatinSlotMetrics>>,
  }
--crate::storage::clone_fields!(TextStyle, {font_rule_substituted, hft_drawn_face, latin_slot_human_myeongjo, literal_soft_hyphen, text_paint, continuous_shadow, inherited_half_space_em, script_metrics, shadow_offset_percent, space_compression, literal_figure_space, literal_figure_space_em, native_pua_metrics, native_otf_metrics, bidi_layout, emphasis_skip_first_cluster, top_underline_font_size, top_underline_phase, supplemental_metrics, isolated_jamo_font, font_family, font_size, fixed_glyph_advances, source_font_is_hft, source_font_is_ttf, selected_primary_font_program, source_verified_hft_bold_tracking, source_hwp3_hft_bold, resolved_font_size, print_ink_font_size, font_position, hft_print_frame, print_text_device_frame, preserve_glyph_ink, natural_program_metrics, color, bold, italic, underline, strikethrough, kerning, letter_spacing, ratio, default_tab_width, tab_stops, auto_tab_right, auto_left_tab_position, available_width, line_x_offset, text_start_offset, right_tab_block_width_override, tab_leaders, inline_tabs, extra_word_spacing, unjustified_leading_spaces, extra_char_spacing, extra_dash_advance, outline_type, shadow_type, shadow_color, shadow_offset_x, shadow_offset_y, emboss, engrave, superscript, subscript, emphasis_dot, underline_shape, strike_shape, underline_color, strike_color, shade_color, font_metric_trusted, glyph_fallback_advance_explicit, metric_font_family, original_glyph_metric_family, font_space_em, layout_half_space, layout_half_space_em, regenerated_font_metrics, hft_hangul_face, hft_font_face, hft_fullwidth_dot, ascii_punct_latin});
-+crate::storage::clone_fields!(TextStyle, {font_rule_substituted, hft_drawn_face, latin_slot_human_myeongjo, literal_soft_hyphen, text_paint, continuous_shadow, inherited_half_space_em, script_metrics, shadow_offset_percent, space_compression, literal_figure_space, literal_figure_space_em, native_pua_metrics, native_otf_metrics, bidi_layout, emphasis_skip_first_cluster, top_underline_font_size, top_underline_phase, supplemental_metrics, isolated_jamo_font, font_family, font_size, fixed_glyph_advances, source_font_is_hft, source_font_is_ttf, selected_primary_font_program, source_verified_hft_bold_tracking, source_hwp3_hft_bold, resolved_font_size, print_ink_font_size, font_position, hft_print_frame, print_text_device_frame, preserve_glyph_ink, natural_program_metrics, color, bold, italic, underline, strikethrough, kerning, letter_spacing, ratio, default_tab_width, tab_stops, auto_tab_right, auto_left_tab_position, available_width, line_x_offset, text_start_offset, right_tab_block_width_override, tab_leaders, inline_tabs, extra_word_spacing, unjustified_leading_spaces, cell_squeeze_unclamped, extra_char_spacing, extra_dash_advance, outline_type, shadow_type, shadow_color, shadow_offset_x, shadow_offset_y, emboss, engrave, superscript, subscript, emphasis_dot, underline_shape, strike_shape, underline_color, strike_color, shade_color, font_metric_trusted, glyph_fallback_advance_explicit, metric_font_family, original_glyph_metric_family, font_space_em, layout_half_space, layout_half_space_em, regenerated_font_metrics, hft_hangul_face, hft_font_face, hft_fullwidth_dot, ascii_punct_latin});
+-crate::storage::clone_fields!(TextStyle, {font_rule_substituted, hft_drawn_face, latin_slot_human_myeongjo, literal_soft_hyphen, text_paint, continuous_shadow, inherited_half_space_em, script_metrics, shadow_offset_percent, space_compression, literal_figure_space, literal_figure_space_em, native_pua_metrics, native_otf_metrics, bidi_layout, emphasis_skip_first_cluster, top_underline_font_size, top_underline_phase, supplemental_metrics, isolated_jamo_font, font_family, font_size, fixed_glyph_advances, source_font_is_hft, source_font_is_ttf, selected_primary_font_program, source_verified_hft_bold_tracking, source_hwp3_hft_bold, h2gtrm_faux_bold_tracking, resolved_font_size, print_ink_font_size, font_position, hft_print_frame, print_text_device_frame, source_dc_frame, preserve_glyph_ink, natural_program_metrics, latin_decimal_halfwidth, color, bold, italic, underline, strikethrough, kerning, letter_spacing, ratio, default_tab_width, tab_stops, auto_tab_right, auto_left_tab_position, available_width, line_x_offset, text_start_offset, right_tab_block_width_override, tab_leaders, inline_tabs, extra_word_spacing, unjustified_leading_spaces, extra_char_spacing, cell_advance_scale, extra_dash_advance, outline_type, shadow_type, shadow_color, shadow_offset_x, shadow_offset_y, emboss, engrave, superscript, subscript, emphasis_dot, underline_shape, strike_shape, underline_color, strike_color, shade_color, font_metric_trusted, glyph_fallback_advance_explicit, metric_font_family, original_glyph_metric_family, font_space_em, layout_half_space, layout_half_space_em, regenerated_font_metrics, hft_hangul_face, hft_font_face, hft_fullwidth_dot, ascii_punct_latin});
++crate::storage::clone_fields!(TextStyle, {font_rule_substituted, hft_drawn_face, latin_slot_human_myeongjo, literal_soft_hyphen, text_paint, continuous_shadow, inherited_half_space_em, script_metrics, shadow_offset_percent, space_compression, literal_figure_space, literal_figure_space_em, native_pua_metrics, native_otf_metrics, bidi_layout, emphasis_skip_first_cluster, top_underline_font_size, top_underline_phase, supplemental_metrics, isolated_jamo_font, font_family, font_size, fixed_glyph_advances, source_font_is_hft, source_font_is_ttf, selected_primary_font_program, source_verified_hft_bold_tracking, source_hwp3_hft_bold, h2gtrm_faux_bold_tracking, resolved_font_size, print_ink_font_size, font_position, hft_print_frame, print_text_device_frame, source_dc_frame, preserve_glyph_ink, natural_program_metrics, latin_decimal_halfwidth, color, bold, italic, underline, strikethrough, kerning, letter_spacing, ratio, default_tab_width, tab_stops, auto_tab_right, auto_left_tab_position, available_width, line_x_offset, text_start_offset, right_tab_block_width_override, tab_leaders, inline_tabs, extra_word_spacing, unjustified_leading_spaces, cell_squeeze_unclamped, extra_char_spacing, cell_advance_scale, extra_dash_advance, outline_type, shadow_type, shadow_color, shadow_offset_x, shadow_offset_y, emboss, engrave, superscript, subscript, emphasis_dot, underline_shape, strike_shape, underline_color, strike_color, shade_color, font_metric_trusted, glyph_fallback_advance_explicit, metric_font_family, original_glyph_metric_family, font_space_em, layout_half_space, layout_half_space_em, regenerated_font_metrics, hft_hangul_face, hft_font_face, hft_fullwidth_dot, ascii_punct_latin});
  
  /// [#7418] 영문 슬롯의 기본 메트릭 — [`TextStyle::ascii_punct_latin`] 참조.
  #[derive(Debug, Clone, PartialEq)]
-@@ -889,6 +891,7 @@ impl Default for TextStyle {
-             extra_word_spacing: 0.0,
+@@ -906,6 +908,7 @@ impl Default for TextStyle {
              unjustified_leading_spaces: 0,
              extra_char_spacing: 0.0,
+             cell_advance_scale: None,
 +            cell_squeeze_unclamped: false,
              extra_dash_advance: 0.0,
              text_paint: None,

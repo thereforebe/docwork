@@ -24,7 +24,7 @@ git grep --no-index --exclude-standard -nE '(#|//|/[*]) ?(shortcut|ponytail):'
 - `tools/hancom_layout_probe.rs:166`, 경로 클립 건너뜀. 트리거: 그림이 경로 클립에 자주 들면(미집계: 렌더 트리를 출력에 남기지 않음).
 - `tools/hancom_layout_probe.rs:198`, 둥근 모서리도 네 변 전체. 트리거: 둥근 테두리가 M8 손실에 크게 들면(미집계).
 - `tools/hancom_layout_probe.rs:216`, 회전 그림은 외접 사각형. 트리거: 회전 그림이 지표에 많이 들면(미집계).
-- `tools/hancom_layout_probe.sh:30`, 오프라인 고정. 트리거: 패치가 새 크레이트를 더하면.
+- `tools/hancom_layout_probe.sh:37`, 오프라인 고정. 트리거: 패치가 새 크레이트를 더하면.
 - `tools/hft_build.py:62`, 한 수준 안 블록을 파일 순서로 씀. 트리거: 저장·조합 블록이 섞인 글꼴(require가 실패시킴).
 
 한/글 일치 엔진 패치(`editor/patches/wasm/`, 트리거 = 반례·한/글 근거):

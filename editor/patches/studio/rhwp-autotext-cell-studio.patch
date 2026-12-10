@@ -1,5 +1,5 @@
 diff --git a/rhwp-studio/src/core/autotext.ts b/rhwp-studio/src/core/autotext.ts
-index 1e715e27..23f46b6e 100644
+index 8a6f8b95..151c35c6 100644
 --- a/rhwp-studio/src/core/autotext.ts
 +++ b/rhwp-studio/src/core/autotext.ts
 @@ -2,6 +2,8 @@
@@ -11,7 +11,7 @@ index 1e715e27..23f46b6e 100644
  export type AutotextKind = 'text' | 'body';
  
  export interface AutotextEntry {
-@@ -130,3 +132,8 @@ export function bytesToBase64(bytes: Uint8Array): string {
+@@ -116,3 +118,8 @@ export function bytesToBase64(bytes: Uint8Array): string {
  export function base64ToBytes(base64: string): Uint8Array {
    return Uint8Array.from(atob(base64), c => c.charCodeAt(0));
  }
@@ -21,10 +21,10 @@ index 1e715e27..23f46b6e 100644
 +  return { ...pos, cellParaIndex, charOffset, ...(cellPath ? { cellPath } : {}) };
 +}
 diff --git a/rhwp-studio/src/core/mutation-method-registry.ts b/rhwp-studio/src/core/mutation-method-registry.ts
-index d327a6d8..bce3b0f6 100755
+index 77d83fdf..60e08139 100755
 --- a/rhwp-studio/src/core/mutation-method-registry.ts
 +++ b/rhwp-studio/src/core/mutation-method-registry.ts
-@@ -57,7 +57,7 @@ export const MUTATING_METHODS: readonly string[] = [
+@@ -62,7 +62,7 @@ export const MUTATING_METHODS: readonly string[] = [
    'mergeParagraphInFootnote', 'applyParaFormatInFootnote',
    // 붙여넣기
    'pasteInternal', 'pasteInternalInCell', 'pasteInternalInCellByPath', 'pasteControl',
@@ -34,10 +34,10 @@ index d327a6d8..bce3b0f6 100755
    'applyCharFormat', 'setCharShapeId', 'applyCharFormatInCell', 'applyCharFormatInCellByPath',
    'setCharShapeIdInCell', 'setCharShapeIdInCellByPath',
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index f53ce956..730c1be3 100644
+index 8fafb292..a77af4fe 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -3862,6 +3862,11 @@ export class WasmBridge {
+@@ -4103,6 +4103,11 @@ export class WasmBridge {
      return result;
    }
  
@@ -50,10 +50,10 @@ index f53ce956..730c1be3 100644
    exportSelectionHwpx(sec: number, startPara: number, startOffset: number, endPara: number, endOffset: number): Uint8Array {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
 diff --git a/rhwp-studio/src/ui/autotext-dialog.ts b/rhwp-studio/src/ui/autotext-dialog.ts
-index 8123f86c..52fe6663 100644
+index 6ca0eaf9..6b81d2e4 100644
 --- a/rhwp-studio/src/ui/autotext-dialog.ts
 +++ b/rhwp-studio/src/ui/autotext-dialog.ts
-@@ -9,7 +9,7 @@ import type { DocumentPosition } from '@/core/types';
+@@ -5,7 +5,7 @@ import type { DocumentPosition } from '@/core/types';
  import type { WasmBridge } from '@/core/wasm-bridge';
  import { deleteTextWithMutationEffects, insertTextWithMutationEffects } from '@/engine/command';
  import {
@@ -62,7 +62,7 @@ index 8123f86c..52fe6663 100644
    loadAutotext, longestAbbrLength, mergeAutotext, readAutotextFile, saveAutotext, type AutotextEntry, type AutotextKind,
  } from '@/core/autotext';
  
-@@ -45,10 +45,6 @@ export function insertAutotext(services: CommandServices, entry: AutotextEntry,
+@@ -39,10 +39,6 @@ export function insertAutotext(services: CommandServices, entry: AutotextEntry,
    // 남기면 다음 글자가 치환 전 준말에 붙어 다시 써지거나(세 → 치환 → ㅂ = 셉) 조합 글자와 합쳐진다(▴셉).
    ih.endIosInputSession(true);
    const pos = ih.getCursorPosition();
@@ -73,7 +73,7 @@ index 8123f86c..52fe6663 100644
    const start: DocumentPosition = { ...pos, charOffset: pos.charOffset - abbrLength };
    // 본문 문서는 문서를 바꾸기 전에 해독한다. 끼워 넣기가 실패하면 snapshot 명령이 준말 지우기까지 함께 되돌린다.
    const problem = autotextEntryProblem(entry);
-@@ -67,6 +63,14 @@ export function insertAutotext(services: CommandServices, entry: AutotextEntry,
+@@ -61,6 +57,14 @@ export function insertAutotext(services: CommandServices, entry: AutotextEntry,
            insertTextWithMutationEffects(wasm, start, entry.text);
            return { ...start, charOffset: start.charOffset + codePointLength(entry.text) };
          }
@@ -89,7 +89,7 @@ index 8123f86c..52fe6663 100644
          if (!result.ok) throw new Error(result.error ?? '본문 상용구를 넣지 못했습니다');
          return { sectionIndex: start.sectionIndex, paragraphIndex: result.paraIdx, charOffset: result.charOffset };
 diff --git a/rhwp-studio/tests/autotext.test.ts b/rhwp-studio/tests/autotext.test.ts
-index 059f3def..e4c77792 100644
+index 9ab6ff9d..9076c28e 100644
 --- a/rhwp-studio/tests/autotext.test.ts
 +++ b/rhwp-studio/tests/autotext.test.ts
 @@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
@@ -102,7 +102,7 @@ index 059f3def..e4c77792 100644
  
  const HWPX = bytesToBase64(Uint8Array.of(0x50, 0x4b, 0x03, 0x04, 0x14, 0x00)); // ZIP 시작
  const HWP = bytesToBase64(Uint8Array.of(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0)); // 복합 문서 시작
-@@ -73,3 +75,18 @@ test('저장 공간이 모자라면 예외를 내고 저장소의 기존 목록
+@@ -72,3 +74,18 @@ test('저장 공간이 모자라면 예외를 내고 저장소의 기존 목록
    assert.deepEqual(loadAutotext(storage), entries);
    assert.throws(() => saveAutotext(Array(AUTOTEXT_LIMITS.entries + 1).fill(entries[0]), storage), /까지/);
  });
@@ -122,15 +122,15 @@ index 059f3def..e4c77792 100644
 +  assert.equal(nested.cellPath[1].cellParaIndex, 0, '입력 위치는 바꾸지 않는다');
 +});
 diff --git a/rhwp-studio/tests/mutation-routing-guard.test.ts b/rhwp-studio/tests/mutation-routing-guard.test.ts
-index bb25ad21..25849e2f 100644
+index 05528331..e680b7cf 100644
 --- a/rhwp-studio/tests/mutation-routing-guard.test.ts
 +++ b/rhwp-studio/tests/mutation-routing-guard.test.ts
-@@ -268,7 +268,7 @@ const BASELINE: Readonly<Record<string, number>> = {
+@@ -269,7 +269,7 @@ const BASELINE: Readonly<Record<string, number>> = {
    'src/ui/style-edit-dialog.ts': 6,
-   'src/ui/table-cell-props-dialog.ts': 2,
+   'src/ui/table-cell-props-dialog.ts': 4, // +2 [#9146]: 중첩 표 setCellPropertiesByPath·setTablePropertiesByPath 분기 (기존 objectProps executeOperation snapshot 내부, 평면 호출과 배타)
    'src/ui/toolbar.ts': 4,
 -  'src/ui/autotext-dialog.ts': 1, // [docwork] 상용구 본문 넣기 pasteDocument — executeOperation snapshot 내부
 +  'src/ui/autotext-dialog.ts': 2, // [docwork] 상용구 본문 넣기 pasteDocument·표 칸 pasteDocumentInCellByPath — executeOperation snapshot 내부
    // engine/input-handler* — 드래그/nudge 등 직접-뮤테이션 최고밀도 영역.
-   'src/engine/input-handler.ts': 59, // +1: 누름틀 제거 이관 시 removeFieldAt 이 양식모드(직접 유지)/일반모드(snapshot) 두 분기로 분리 / +1: Edit 오버레이 커밋이 셀 내부는 setFormValueInCell 로 분기(CheckBox 와 동일 조건 — 기존 flat 호출은 표 컨트롤 슬롯을 가리켜 실패) / +1: 셀 블록 글자 서식이 applyCharFormatInCell 을 executeOperation snapshot 안에서 호출(여러 셀에 걸친 글자 서식 커맨드 부재) / +1: 중첩 셀 블록 글자 서식도 applyCharFormatInCellByPath 를 같은 snapshot 안에서 호출 / +2: 머리말·꼬리말(applyParaFormatInHf)과 각주(applyParaFormatInFootnote) 문단 서식 배선 — 둘 다 snapshot 라우팅 / +2: #4121 HF 범위 치환·부분 글자 서식을 SubmodeSelectionSnapshotCommand 안에서 원자 기록 / +2: #6741 셀 블록 내용 지우기가 deleteRangeInCell·deleteRangeInCellByPath 를 executeOperation snapshot 안에서 호출(선택 칸 전체를 한 엔트리로) / [docwork] +18: 겹쳐쓰기·로마자로 바꾸기 overwriteChars 4·논리 오프셋 insertTextLogical·표 만들기/지우기·셀 블록 지우기·정렬(reorderParagraphs·reorderCellParagraphs·reorderTableRows)·조판 부호 지우기 eraseControls 실행·문단 나누기 등은 executeOperation 내부. eraseControls(range, []) 개수 세기와 언어별 글꼴 id 사전 등록(findOrCreateFontIdForLang·findOrCreateFontIds)만 밖이며 문서 내용을 바꾸지 않는다 / [docwork] +3: 쪽 붙이기(insertPageBreak 2·pasteDocument 1)는 executeOperation snapshot 내부
+   'src/engine/input-handler.ts': 61, // +1: 누름틀 제거 이관 시 removeFieldAt 이 양식모드(직접 유지)/일반모드(snapshot) 두 분기로 분리 / +1: Edit 오버레이 커밋이 셀 내부는 setFormValueInCell 로 분기(CheckBox 와 동일 조건 — 기존 flat 호출은 표 컨트롤 슬롯을 가리켜 실패) / +1: 셀 블록 글자 서식이 applyCharFormatInCell 을 executeOperation snapshot 안에서 호출(여러 셀에 걸친 글자 서식 커맨드 부재) / +1: 중첩 셀 블록 글자 서식도 applyCharFormatInCellByPath 를 같은 snapshot 안에서 호출 / +2: 머리말·꼬리말(applyParaFormatInHf)과 각주(applyParaFormatInFootnote) 문단 서식 배선 — 둘 다 snapshot 라우팅 / +2: #4121 HF 범위 치환·부분 글자 서식을 SubmodeSelectionSnapshotCommand 안에서 원자 기록 / +2: #6741 셀 블록 내용 지우기가 deleteRangeInCell·deleteRangeInCellByPath 를 executeOperation snapshot 안에서 호출(선택 칸 전체를 한 엔트리로) / [docwork] +18: 겹쳐쓰기·로마자로 바꾸기 overwriteChars 4·논리 오프셋 insertTextLogical·표 만들기/지우기·셀 블록 지우기·정렬(reorderParagraphs·reorderCellParagraphs·reorderTableRows)·조판 부호 지우기 eraseControls 실행·문단 나누기 등은 executeOperation 내부. eraseControls(range, []) 개수 세기와 언어별 글꼴 id 사전 등록(findOrCreateFontIdForLang·findOrCreateFontIds)만 밖이며 문서 내용을 바꾸지 않는다 / [docwork] +3: 쪽 붙이기(insertPageBreak 2·pasteDocument 1)는 executeOperation snapshot 내부 / +1 [#9146]: 중첩 표 삭제·셀 블록 구조 삭제 ByPath 분기 (모두 기존 executeOperation snapshot 내부, 평면 호출과 배타)
    // #8174: addressed form updates + text insertion, both inside one formAction SnapshotCommand.

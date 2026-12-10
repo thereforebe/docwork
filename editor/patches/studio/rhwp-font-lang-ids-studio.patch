@@ -1,5 +1,5 @@
 diff --git a/rhwp-studio/src/command/commands/format.ts b/rhwp-studio/src/command/commands/format.ts
-index 99fa75dd..23db3919 100644
+index edd7bd35..cf6eafba 100644
 --- a/rhwp-studio/src/command/commands/format.ts
 +++ b/rhwp-studio/src/command/commands/format.ts
 @@ -259,10 +259,9 @@ export const formatCommands: CommandDef[] = [
@@ -16,10 +16,10 @@ index 99fa75dd..23db3919 100644
          }
          ih.applyCharPropsToRange(savedSel.start, savedSel.end, mods);
 diff --git a/rhwp-studio/src/core/mutation-method-registry.ts b/rhwp-studio/src/core/mutation-method-registry.ts
-index 9ef037ca..fda19547 100755
+index 48aab867..e6c30326 100755
 --- a/rhwp-studio/src/core/mutation-method-registry.ts
 +++ b/rhwp-studio/src/core/mutation-method-registry.ts
-@@ -67,7 +67,7 @@ export const MUTATING_METHODS: readonly string[] = [
+@@ -72,7 +72,7 @@ export const MUTATING_METHODS: readonly string[] = [
    // 스타일/번호 정의 (DocInfo 변이 포함)
    'updateStyle', 'updateStyleShapes', 'createStyle', 'deleteStyle', 'applyStyle',
    'applyCellStyle', 'createNumbering', 'ensureDefaultNumbering', 'ensureDefaultBullet',
@@ -29,10 +29,10 @@ index 9ef037ca..fda19547 100755
    'createHeaderFooter', 'deleteHeaderFooter', 'toggleHideHeaderFooter',
    'insertTextInHeaderFooter', 'deleteTextInHeaderFooter', 'replaceRangeInHeaderFooter',
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 96e424d9..c67bc540 100644
+index 61dd64f6..d8103659 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -3320,6 +3320,11 @@ export class WasmBridge {
+@@ -3622,6 +3622,11 @@ export class WasmBridge {
      return this.doc.findOrCreateFontId(name);
    }
  
@@ -45,10 +45,10 @@ index 96e424d9..c67bc540 100644
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
      return (this.doc as any).findOrCreateFontIdForLang(lang, name) as number;
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index c3d8f6d9..dc2edede 100644
+index fe8e461c..b7b31717 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
-@@ -6034,10 +6034,11 @@ export class InputHandler {
+@@ -6201,10 +6201,11 @@ export class InputHandler {
      const currentCharProps = this.getCharProperties();
      const charProps = pickDefined(currentCharProps, FORMAT_COPY_CHAR_KEYS) as Partial<CharProperties>;
      if (charProps.fontIds === undefined && charProps.fontId === undefined) {
@@ -63,7 +63,7 @@ index c3d8f6d9..dc2edede 100644
 +        charProps.fontIds = this.wasm.findOrCreateFontIds(currentCharProps.fontFamily);
        }
      }
-     const paraProps = normalizeFormatCopyParaProps(
+     const paraProps = normalizeFormatCopyParaProps(this.getParaProperties('spacing'));
 diff --git a/rhwp-studio/src/ui/style-edit-dialog.ts b/rhwp-studio/src/ui/style-edit-dialog.ts
 index 1ca31dcc..030d0946 100644
 --- a/rhwp-studio/src/ui/style-edit-dialog.ts
@@ -89,10 +89,10 @@ index 1ca31dcc..030d0946 100644
          }
          this.charModsJson = JSON.stringify(mods);
 diff --git a/rhwp-studio/src/ui/toolbar.ts b/rhwp-studio/src/ui/toolbar.ts
-index 2ae37d13..d848f3f1 100644
+index 67edf767..d2380799 100644
 --- a/rhwp-studio/src/ui/toolbar.ts
 +++ b/rhwp-studio/src/ui/toolbar.ts
-@@ -285,10 +285,7 @@ export class Toolbar {
+@@ -287,10 +287,7 @@ export class Toolbar {
        const langVal = this.fontLang.value;
        if (langVal === 'all') {
          // 전체 언어 일괄 적용

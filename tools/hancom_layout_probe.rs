@@ -11,7 +11,8 @@
 //!   편집 함수가 오류를 내면 그 문단을 건너뛰고 edit_fail로 센다. 넣고 지운 뒤 글자열이 처음과 다르면
 //!   출력은 그대로 내되 error를 edit-text-changed로 한다.
 //!
-//! 환경 변수: PROBE_LIST(한 줄에 `<id>\t<문서 경로>`), PROBE_OUT(출력 폴더), PROBE_JOBS(스레드 수, 기본 6).
+//! 환경 변수: PROBE_LIST(한 줄에 `<id>\t<문서 경로>`), PROBE_OUT(출력 폴더), PROBE_JOBS(스레드 수, 기본 6),
+//! PROBE_MODES(쉼표로 고른 경로만, 비우면 네 경로 모두).
 //! 출력: `<id>.<open|reflow|edit1|edit>.json` = {"pages", "size": [[쪽 폭 px, 높이 px]...], "overflow": [[쪽, px]...],
 //! "layout": [쪽별 엔진 JSON], "baselines", "lines", "rects", "images"},
 //! 위치 지표(M7~M9)용 쪽별 배열(좌표는 px, 쪽 왼쪽 위 원점):
@@ -629,18 +630,24 @@ fn insert_delete(doc: &mut DocumentCore, targets: &[Target]) -> Result<(usize, u
     Ok((edits, fail, changed))
 }
 
+const MODES: [&str; 4] = ["open", "reflow", "edit1", "edit"];
+
 fn probe_one(id: &str, path: &str, out: &str) -> Vec<String> {
     // 앞 실행의 segs.json이 남으면 읽기 실패 문서에서 줄 지표가 옛 값을 쓰므로 먼저 지운다.
     let _ = std::fs::remove_file(format!("{out}/{id}.segs.json"));
-    let modes = ["open", "reflow", "edit1", "edit"];
+    let want = std::env::var("PROBE_MODES").unwrap_or_default();
+    let modes: Vec<&str> = MODES
+        .into_iter()
+        .filter(|m| want.is_empty() || want.split(',').any(|w| w == *m))
+        .collect();
     let Ok(bytes) = std::fs::read(path) else {
-        return modes.map(|m| format!("{id}\t{m}\t-\t-\t-\t-\t-\tread-error")).to_vec();
+        return modes.iter().map(|m| format!("{id}\t{m}\t-\t-\t-\t-\t-\tread-error")).collect();
     };
     // segs.json 조각. 수집 실패·panic은 그 조각만 null로 두고 네 경로의 결과에 번지지 않게 한다.
     let (mut segs_open, mut segs_reflow) = ("null".to_string(), "null".to_string());
     let mut natural: Option<Natural> = None;
     let mut rows = Vec::new();
-    for mode in modes {
+    for &mode in &modes {
         let result = catch_unwind(AssertUnwindSafe(|| {
             let mut doc = DocumentCore::from_bytes(&bytes).map_err(|_| "open-error")?;
             if mode == "open" {
@@ -724,6 +731,13 @@ fn layer_op_rectangle_stroke_edges() {
 fn hancom_layout_probe() {
     let list = std::env::var("PROBE_LIST").expect("PROBE_LIST");
     let out = std::env::var("PROBE_OUT").expect("PROBE_OUT");
+    // 모르는 이름만 주면 경로가 하나도 안 돌고 머리 줄뿐인 summary.tsv로 성공해 보이므로 먼저 멈춘다.
+    let want = std::env::var("PROBE_MODES").unwrap_or_default();
+    let picked: Vec<&str> = want.split(',').filter(|w| !w.is_empty()).collect();
+    assert!(want.is_empty() || !picked.is_empty(), "PROBE_MODES: 고른 경로가 없음 {want:?}");
+    for w in picked {
+        assert!(MODES.contains(&w), "PROBE_MODES: 알 수 없는 경로 {w:?} (open·reflow·edit1·edit 중에서)");
+    }
     let jobs: usize = std::env::var("PROBE_JOBS").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
     let items: Vec<(String, String)> = std::fs::read_to_string(list)
         .expect("list")

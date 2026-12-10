@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
-  "rhwpCommit": "981ce66b4183b13c1a3b5907e04a8969c8c42034",
+  "rhwpCommit": "c5208776a4d6c53eb228ad240a5253f79934eb19",
+  "rhwpVersion": "0.9.2",
   "toolchain": {
     "nodeImage": "node:24.21.0-bookworm@sha256:3d27e5c11e5786e309ec3e03f93ae536eb36e6e5eb3714d5eb3300a36157add0",
     "node": "24.21.0",
@@ -66,8 +67,6 @@
     "wasm/rhwp-hancom-cell-squeeze.patch",
     "wasm/rhwp-hancom-float-after-tac.patch",
     "wasm/rhwp-hancom-reflow-control-line-owner.patch",
-    "wasm/rhwp-hancom-batang-2027-supplier.patch",
-    "wasm/rhwp-hancom-monospace-dquote-fullwidth.patch",
     "wasm/rhwp-hancom-stored-text-center-baseline.patch",
     "wasm/rhwp-hancom-script-scale-064.patch",
     "wasm/rhwp-hancom-script-spacing-body-size.patch",

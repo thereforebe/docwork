@@ -1,8 +1,8 @@
 diff --git a/src/paint/json.rs b/src/paint/json.rs
-index 83aece6d..3b58471e 100644
+index fcc91a75..e6be21b3 100644
 --- a/src/paint/json.rs
 +++ b/src/paint/json.rs
-@@ -4365,11 +4365,12 @@ mod tests {
+@@ -4379,11 +4379,12 @@ mod tests {
  
          let value: Value = serde_json::from_str(&tree.to_json()).expect("valid layer JSON");
          let ops = value["root"]["ops"].as_array().expect("leaf ops");
@@ -18,10 +18,10 @@ index 83aece6d..3b58471e 100644
          assert_eq!(decoration["positions"], ops[0]["displayPositions"]);
          assert_eq!(decoration["positionsComplete"], true);
 diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
-index bcbbc7fb..3d5bc819 100644
+index 203ba7bb..7800912f 100644
 --- a/src/renderer/mod.rs
 +++ b/src/renderer/mod.rs
-@@ -4909,8 +4909,6 @@ mod tests {
+@@ -5144,8 +5144,6 @@ mod tests {
              );
          }
  
@@ -30,7 +30,7 @@ index bcbbc7fb..3d5bc819 100644
          let sup = TextStyle {
              superscript: true,
              ..base.clone()
-@@ -4921,8 +4919,7 @@ mod tests {
+@@ -5156,8 +5154,7 @@ mod tests {
          };
          for style in [&sup, &sub] {
              assert_eq!(style.script_advance_scale(), 1.0);
@@ -41,10 +41,10 @@ index bcbbc7fb..3d5bc819 100644
      }
  
 diff --git a/src/renderer/script_metrics.rs b/src/renderer/script_metrics.rs
-index 201a3790..165b6484 100644
+index 2087991e..2eca97bc 100644
 --- a/src/renderer/script_metrics.rs
 +++ b/src/renderer/script_metrics.rs
-@@ -32,7 +32,7 @@ impl ScriptMetricsContract {
+@@ -39,7 +39,7 @@ impl ScriptMetricsContract {
          }
          base_size
              * match self {
@@ -54,10 +54,10 @@ index 201a3790..165b6484 100644
                  Self::NoteReference => 0.75,
              }
 diff --git a/src/renderer/svg/tests.rs b/src/renderer/svg/tests.rs
-index 12978925..cf7f7236 100644
+index 81e749ff..8a31d85d 100644
 --- a/src/renderer/svg/tests.rs
 +++ b/src/renderer/svg/tests.rs
-@@ -433,7 +433,8 @@ fn test_svg_draw_text_superscript_adjusts_baseline_and_size() {
+@@ -417,7 +417,8 @@ fn test_svg_draw_text_superscript_adjusts_baseline_and_size() {
          },
      );
      let output = renderer.output();
@@ -67,7 +67,7 @@ index 12978925..cf7f7236 100644
      assert!(output.contains("y=\"94\""));
  }
  
-@@ -505,12 +506,9 @@ fn test_svg_draw_text_script_scales_text_length_by_glyph_size() {
+@@ -489,12 +490,9 @@ fn test_svg_draw_text_script_scales_text_length_by_glyph_size() {
          renderer.begin_page(800.0, 600.0);
          renderer.draw_text("1", 10.0, 100.0, &style);
          let script_length = text_length_of(renderer.output(), "1");

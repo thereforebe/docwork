@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
-index 3e027afd..e644b78b 100755
+index 782c577d..48b1296c 100755
 --- a/rhwp-studio/src/engine/input-handler-keyboard.ts
 +++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
-@@ -749,6 +749,13 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -800,6 +800,13 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
      return;
    }
  
@@ -16,7 +16,7 @@ index 3e027afd..e644b78b 100755
    // [iOS] 이름 있는 편집·이동 키는 아래에서 문서·캐럿을 직접 바꾼다. 글자 키(조합 중 229·Unidentified)와
    // 수식 키는 iOS 입력 묶음을 이어 간다.
    if (this._isIOS && e.key.length > 1 && !(e.isComposing || e.keyCode === 229)
-@@ -2088,9 +2095,12 @@ export function onPaste(this: any, e: ClipboardEvent): void {
+@@ -2136,9 +2143,12 @@ export function onPaste(this: any, e: ClipboardEvent): void {
      this.wasm.clipboardHasControl?.() === true &&
      !!internalClipboardText &&
      text === internalClipboardText;
@@ -31,10 +31,10 @@ index 3e027afd..e644b78b 100755
    // 내부 복사 marker가 있으면 내부 클립보드를 사용한다.
    // 이미지 컨트롤은 브라우저가 marker 없는 plain text만 paste 이벤트에 넘기는 경우가 있어
 diff --git a/rhwp-studio/src/engine/input-handler-text.ts b/rhwp-studio/src/engine/input-handler-text.ts
-index ea949238..1947522d 100644
+index 3c93a6d8..e9252966 100644
 --- a/rhwp-studio/src/engine/input-handler-text.ts
 +++ b/rhwp-studio/src/engine/input-handler-text.ts
-@@ -27,6 +27,7 @@ import type { DocumentPosition } from '@/core/types';
+@@ -28,6 +28,7 @@ import type { DocumentPosition } from '@/core/types';
  import { showConfirm } from '@/ui/confirm-dialog';
  import { tryConfirmDeleteHyperlink } from './input-handler-hyperlink-delete';
  import { tryDeleteInlineObjectAtCursor } from './inline-object-delete';
@@ -62,7 +62,7 @@ index ea949238..1947522d 100644
      if (!this._iosAnchor) {
        this._iosRequiresFullRefresh = false;
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index b768c312..34a3ec11 100644
+index 5d4a51b9..a9346b37 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
 @@ -13,6 +13,7 @@ import { CursorState } from './cursor';
@@ -82,7 +82,7 @@ index b768c312..34a3ec11 100644
    private _iosAnchor: DocumentPosition | null = null;
    private _iosBeforePageIndex: number | undefined = undefined;
    private _iosLength = 0;
-@@ -3562,9 +3565,15 @@ export class InputHandler {
+@@ -3661,9 +3664,15 @@ export class InputHandler {
     * iOS 입력 묶음을 끝낸다. iOS 폴백은 묶음 기준점부터 textarea 값 전체를 다시 쓰므로, Studio가
     * 문서·캐럿을 직접 바꾼 뒤(Enter·Backspace·방향키·탭)에도 묶음이 이어지면 다음 글자가 옛 기준점에
     * 이전 묶음+새 글자를 다시 써 앞 줄로 돌아가거나 지운 글자가 되살아난다. textarea도 비워 iOS
@@ -100,7 +100,7 @@ index b768c312..34a3ec11 100644
      if (!this._iosAnchor) return;
      this._iosAnchor = null;
      this._iosLength = 0;
-@@ -4683,6 +4692,7 @@ export class InputHandler {
+@@ -4785,6 +4794,7 @@ export class InputHandler {
      this._iosAnchor = null;
      this._iosBeforePageIndex = undefined;
      this._iosComposing = false;
@@ -108,7 +108,7 @@ index b768c312..34a3ec11 100644
      this._iosLength = 0;
      this._iosPrevText = '';
      this._iosRequiresFullRefresh = false;
-@@ -4746,6 +4756,7 @@ export class InputHandler {
+@@ -4849,6 +4859,7 @@ export class InputHandler {
      this._iosAnchor = null;
      this._iosBeforePageIndex = undefined;
      this._iosComposing = false;
@@ -116,7 +116,7 @@ index b768c312..34a3ec11 100644
      this._iosLength = 0;
      this._iosPrevText = '';
      this._iosRequiresFullRefresh = false;
-@@ -5739,6 +5750,10 @@ export class InputHandler {
+@@ -5878,6 +5889,10 @@ export class InputHandler {
        });
        return;
      }
@@ -127,7 +127,7 @@ index b768c312..34a3ec11 100644
      // 텍스트 선택 → textarea 포커스 후 execCommand
      this.focusTextarea();
      document.execCommand('copy');
-@@ -5802,6 +5817,26 @@ export class InputHandler {
+@@ -5941,6 +5956,26 @@ export class InputHandler {
      return false;
    }
  
@@ -154,7 +154,7 @@ index b768c312..34a3ec11 100644
    /** 붙이기 (커맨드 시스템용 — 컨텍스트 메뉴/도구 상자에서 호출) */
    performPaste(): boolean {
      if (this.editMode === 'form') return false;
-@@ -5818,6 +5853,10 @@ export class InputHandler {
+@@ -5957,6 +5992,10 @@ export class InputHandler {
        });
        return;
      }
@@ -167,7 +167,7 @@ index b768c312..34a3ec11 100644
      document.execCommand('cut');
 diff --git a/rhwp-studio/src/engine/ios-stale-syllable.ts b/rhwp-studio/src/engine/ios-stale-syllable.ts
 new file mode 100644
-index 00000000..319f7b07
+index 00000000..fb3a0b8b
 --- /dev/null
 +++ b/rhwp-studio/src/engine/ios-stale-syllable.ts
 @@ -0,0 +1,73 @@
@@ -245,10 +245,10 @@ index 00000000..319f7b07
 +  return compose(all.slice(head.length));
 +}
 diff --git a/rhwp-studio/src/ui/autotext-dialog.ts b/rhwp-studio/src/ui/autotext-dialog.ts
-index 61e7beac..8123f86c 100644
+index a92c3e35..6ca0eaf9 100644
 --- a/rhwp-studio/src/ui/autotext-dialog.ts
 +++ b/rhwp-studio/src/ui/autotext-dialog.ts
-@@ -41,6 +41,9 @@ function textAt(wasm: WasmBridge, pos: DocumentPosition, charOffset: number, cou
+@@ -35,6 +35,9 @@ function textAt(wasm: WasmBridge, pos: DocumentPosition, charOffset: number, cou
  export function insertAutotext(services: CommandServices, entry: AutotextEntry, abbrLength = 0): void {
    const ih = services.getInputHandler();
    if (!ih) return;
@@ -260,7 +260,7 @@ index 61e7beac..8123f86c 100644
      toast('본문 상용구는 표 칸 밖 본문에서만 넣을 수 있습니다');
 diff --git a/rhwp-studio/tests/ios-stale-syllable.test.ts b/rhwp-studio/tests/ios-stale-syllable.test.ts
 new file mode 100644
-index 00000000..95ee91dd
+index 00000000..6b8da791
 --- /dev/null
 +++ b/rhwp-studio/tests/ios-stale-syllable.test.ts
 @@ -0,0 +1,30 @@

@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
-index 7f81ea9e..3c5f6d99 100644
+index daec5612..23749558 100644
 --- a/src/document_core/commands/document.rs
 +++ b/src/document_core/commands/document.rs
-@@ -1507,6 +1507,16 @@ impl DocumentCore {
+@@ -1566,6 +1566,16 @@ impl DocumentCore {
                                  }),
                          );
                      }
@@ -19,7 +19,7 @@ index 7f81ea9e..3c5f6d99 100644
                      // 문단의 첫 LINE_SEG vpos를 running_vpos로 갱신
                      if let Some(first_seg) = para.line_segs.first_mut() {
                          first_seg.vertical_pos = running_vpos;
-@@ -1584,7 +1594,7 @@ impl DocumentCore {
+@@ -1643,7 +1653,7 @@ impl DocumentCore {
                      // 비-TAC TopAndBottom Picture/Table: 개체 높이를 vpos에 반영
                      let host_first_vpos = running_vpos;
                      for ctrl in para.controls.iter() {
@@ -29,10 +29,10 @@ index 7f81ea9e..3c5f6d99 100644
                              continue;
                          }
 diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
-index 0f64f1b3..b1f50338 100644
+index ad3ab5af..a297cf7e 100644
 --- a/src/renderer/float_placement.rs
 +++ b/src/renderer/float_placement.rs
-@@ -10652,6 +10652,44 @@ pub(crate) fn blank_host_offset_para_topbottom_owns_outer_margin_top(
+@@ -11777,6 +11777,44 @@ pub(crate) fn blank_host_offset_para_topbottom_owns_outer_margin_top(
              .any(Control::is_treat_as_char_object)
  }
  
@@ -77,7 +77,7 @@ index 0f64f1b3..b1f50338 100644
  /// [#7063] 왼쪽 정렬 **자리차지(TopAndBottom)** 표의 왼쪽 바깥여백 (HU).
  ///
  /// 위 [`para_relative_left_aligned_outer_margin_left_hu`] 와 같은 규칙이지만 **다른
-@@ -12372,4 +12410,71 @@ mod tests {
+@@ -13551,4 +13589,71 @@ mod tests {
              assert_eq!(f(tbl, host, *ci), *want, "case {i}");
          }
      }
@@ -150,10 +150,10 @@ index 0f64f1b3..b1f50338 100644
 +    }
  }
 diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
-index ea92c266..b5b59b75 100644
+index 178537f8..b2f68471 100644
 --- a/src/renderer/layout.rs
 +++ b/src/renderer/layout.rs
-@@ -16170,7 +16170,7 @@ impl LayoutEngine {
+@@ -16819,7 +16819,7 @@ impl LayoutEngine {
                          return None;
                      };
                      crate::renderer::reflow_float_host_line::trailing_advance(
@@ -163,10 +163,10 @@ index ea92c266..b5b59b75 100644
                  });
                  // [#8426] 비-TAC 표 뒤의 host 저장 줄을 typeset 이 별도 문단 조각으로 남겼으면 그 조각이
 diff --git a/src/renderer/reflow_float_host_line.rs b/src/renderer/reflow_float_host_line.rs
-index 399e70e0..5e70fce7 100644
+index 929543a7..c814170b 100644
 --- a/src/renderer/reflow_float_host_line.rs
 +++ b/src/renderer/reflow_float_host_line.rs
-@@ -152,11 +152,25 @@ pub(crate) fn hwp_topbottom_band_host_metrics(
+@@ -238,11 +238,25 @@ pub(crate) fn hwp_topbottom_band_host_metrics(
  pub(crate) fn trailing_advance(
      para: &Paragraph,
      table: &Table,
@@ -194,10 +194,10 @@ index 399e70e0..5e70fce7 100644
          || !table.common.flow_with_text
          || table.common.vert_align != VertAlign::Top
 diff --git a/src/renderer/typeset/table/host_spacing.rs b/src/renderer/typeset/table/host_spacing.rs
-index c27338e8..fe200b66 100644
+index 765215a2..c8d75352 100644
 --- a/src/renderer/typeset/table/host_spacing.rs
 +++ b/src/renderer/typeset/table/host_spacing.rs
-@@ -214,7 +214,7 @@ pub(super) fn resolve(
+@@ -223,7 +223,7 @@ pub(super) fn resolve(
                  if is_para_topbottom_float(&following.common) || following.common.treat_as_char)
          });
      let reflow_host_tail = crate::renderer::reflow_float_host_line::trailing_advance(

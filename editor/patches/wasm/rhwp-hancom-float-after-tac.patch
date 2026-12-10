@@ -1,8 +1,8 @@
 diff --git a/src/renderer/composer/composition.inc.rs b/src/renderer/composer/composition.inc.rs
-index a6bf3524..7789a99f 100644
+index 99601d18..ebd89a5c 100644
 --- a/src/renderer/composer/composition.inc.rs
 +++ b/src/renderer/composer/composition.inc.rs
-@@ -618,7 +618,17 @@ pub(crate) fn tac_host_trailing_spacing(
+@@ -624,7 +624,17 @@ pub(crate) fn tac_host_trailing_spacing(
                      .and_then(|end| end.checked_add(seg.line_spacing))
                      == Some(pair[1].vertical_pos)
          });
@@ -22,11 +22,11 @@ index a6bf3524..7789a99f 100644
      } else if current_owned_row
          || (native_stored_layout
 diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
-index fcb5df36..42b215d0 100644
+index 1e5c003b..a7111e2a 100644
 --- a/src/renderer/float_placement.rs
 +++ b/src/renderer/float_placement.rs
-@@ -9565,6 +9565,56 @@ pub(crate) fn is_para_topbottom_float(common: &CommonObjAttr) -> bool {
-         && matches!(common.vert_rel_to, VertRelTo::Para)
+@@ -10451,6 +10451,56 @@ pub(crate) fn terminal_table_outer_bottom_flow_px(table: &Table, dpi: f64) -> f6
+     }
  }
  
 +/// 저장 줄 없는 host(재조판)에서 배열상 앞에 글자처럼 취급(TAC) 표가 있고 그 뒤에 앵커된
@@ -83,10 +83,10 @@ index fcb5df36..42b215d0 100644
  /// 밀어 내리는 형상이다. 문단 기준 표와 같은 `#7330` 앞 간격 규칙을 따른다.
  ///
 diff --git a/src/renderer/typeset/controls/order.rs b/src/renderer/typeset/controls/order.rs
-index 5b2bd6a1..0c027f34 100644
+index 03b20a1e..546e2522 100644
 --- a/src/renderer/typeset/controls/order.rs
 +++ b/src/renderer/typeset/controls/order.rs
-@@ -311,12 +311,25 @@ pub(in crate::renderer::typeset) fn for_paragraph_with_storage<S: crate::storage
+@@ -542,12 +542,25 @@ pub(in crate::renderer::typeset) fn for_paragraph_with_storage<S: crate::storage
      } else {
          None
      };

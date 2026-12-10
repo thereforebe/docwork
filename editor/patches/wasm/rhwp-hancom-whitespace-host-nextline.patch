@@ -1,8 +1,8 @@
 diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
-index 5bc42855..fcb5df36 100644
+index 0eee631c..1e5c003b 100644
 --- a/src/renderer/float_placement.rs
 +++ b/src/renderer/float_placement.rs
-@@ -7405,19 +7405,90 @@ impl ParagraphFloatPlacement {
+@@ -8092,19 +8092,90 @@ impl ParagraphFloatPlacement {
          text_origin: f64,
          lines: &[ParagraphHostLine],
          table_height: f64,
@@ -95,7 +95,7 @@ index 5bc42855..fcb5df36 100644
      }
  
      fn from_computed_host_at(
-@@ -11962,4 +12033,77 @@ mod tests {
+@@ -13195,4 +13266,77 @@ mod tests {
              Some(&next),
          ));
      }
@@ -174,10 +174,10 @@ index 5bc42855..fcb5df36 100644
 +    }
  }
 diff --git a/src/renderer/typeset/table/block/entry.rs b/src/renderer/typeset/table/block/entry.rs
-index 151b01b8..b22a65a6 100644
+index 65cc4c17..2015a0ea 100644
 --- a/src/renderer/typeset/table/block/entry.rs
 +++ b/src/renderer/typeset/table/block/entry.rs
-@@ -2541,6 +2541,8 @@ impl TypesetEngine {
+@@ -2769,6 +2769,8 @@ impl TypesetEngine {
                  text_origin,
                  lines,
                  ft.effective_height,

@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index 3786a8b7..bb63ecd7 100644
+index ea03621d..9de8d3d8 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
-@@ -1274,6 +1274,330 @@ mod tests {
+@@ -1331,6 +1331,330 @@ mod tests {
          }
      }
  
@@ -335,7 +335,7 @@ index 3786a8b7..bb63ecd7 100644
      fn para_relative_shape_width_follows_column() {
 diff --git a/src/document_core/commands/memo.rs b/src/document_core/commands/memo.rs
 new file mode 100644
-index 00000000..6e068387
+index 00000000..126c9c08
 --- /dev/null
 +++ b/src/document_core/commands/memo.rs
 @@ -0,0 +1,24 @@
@@ -364,7 +364,7 @@ index 00000000..6e068387
 +        let ft = super::iso_to_filetime("2026-10-24T08:31:07+09:00");
 +        let hancom = (31286086u64 << 32) | 2484586544; // 한글 값은 초 미만까지 담는다
 diff --git a/src/document_core/hyperlink.rs b/src/document_core/hyperlink.rs
-index 95546722..ee8e4cbb 100644
+index 5a3eec72..e1fe4098 100644
 --- a/src/document_core/hyperlink.rs
 +++ b/src/document_core/hyperlink.rs
 @@ -7,7 +7,7 @@ use crate::error::HwpError;
@@ -376,7 +376,7 @@ index 95546722..ee8e4cbb 100644
  };
  use crate::model::paragraph::{FieldRange, Paragraph};
  use crate::parser::tags;
-@@ -104,6 +104,29 @@ impl DocumentCore {
+@@ -111,6 +111,29 @@ impl DocumentCore {
          start: usize,
          end: usize,
          command: String,
@@ -404,9 +404,9 @@ index 95546722..ee8e4cbb 100644
 +        end: usize,
 +        make: impl FnOnce(u32, Option<Box<crate::model::hyperlink_format::OriginalFormat>>) -> Field,
      ) -> Result<u32, HwpError> {
-         self.validate_hyperlink_paragraph(target)?;
+         self.validate_hyperlink_paragraph(target, start, end)?;
          let mut candidate = self.hyperlink_paragraph(target)?.clone();
-@@ -132,6 +155,13 @@ impl DocumentCore {
+@@ -139,6 +162,13 @@ impl DocumentCore {
              .ok_or_else(|| invalid("필드 ID 공간이 소진되었습니다"))?;
          // FieldRange가 정확한 위치 정본이다. END 갭을 controls[] 슬롯으로 오인하지 않는다.
          let positions = candidate.control_text_positions();
@@ -420,7 +420,7 @@ index 95546722..ee8e4cbb 100644
          let insert_idx = candidate
              .controls
              .iter()
-@@ -151,7 +181,7 @@ impl DocumentCore {
+@@ -174,7 +204,7 @@ impl DocumentCore {
              start,
              end,
          );
@@ -429,7 +429,7 @@ index 95546722..ee8e4cbb 100644
          let start_raw = raw_boundary(&candidate, start);
          shift_axis(&mut candidate, end_raw, 8)?;
          shift_axis(&mut candidate, start_raw, 8)?;
-@@ -160,17 +190,7 @@ impl DocumentCore {
+@@ -183,17 +213,7 @@ impl DocumentCore {
                  r.control_idx += 1;
              }
          }
@@ -448,7 +448,7 @@ index 95546722..ee8e4cbb 100644
          candidate
              .ctrl_data_records
              .resize(candidate.controls.len() - 1, None);
-@@ -287,13 +307,23 @@ impl DocumentCore {
+@@ -316,11 +336,21 @@ impl DocumentCore {
          target: &HyperlinkTarget,
          field_id: u32,
          text: &str,
@@ -466,14 +466,12 @@ index 95546722..ee8e4cbb 100644
          if text.trim().is_empty() || text.chars().any(char::is_control) {
              return Err(invalid("표시할 글자를 한 줄로 입력해 주세요"));
          }
-         self.validate_hyperlink_paragraph(target)?;
+-        let edit = self.validate_existing_link(target, field_id)?;
++        let edit = self.validate_existing_field(target, field_id, field_type)?;
          let mut candidate = self.hyperlink_paragraph(target)?.clone();
--        let (range_idx, ctrl_idx) = find_link(&candidate, field_id)?;
-+        let (range_idx, ctrl_idx) = find_field(&candidate, field_id, field_type)?;
+         let (range_idx, ctrl_idx) = (edit.range_index, edit.control_index);
          let mut original_format = match &candidate.controls[ctrl_idx] {
-             Control::Field(f) => f.hyperlink_format.clone(),
-             _ => None,
-@@ -370,6 +400,493 @@ impl DocumentCore {
+@@ -414,6 +444,493 @@ impl DocumentCore {
          Ok(true)
      }
  
@@ -967,21 +965,40 @@ index 95546722..ee8e4cbb 100644
      /// 링크의 시작/끝 마커만 제거한다. 표시 문자열과 글자 서식은 남긴다.
      pub fn remove_hyperlink_native(
          &mut self,
-@@ -399,7 +916,11 @@ impl DocumentCore {
-                 .unwrap_or_default(),
-             _ => Vec::new(),
-         };
--        let end_raw = raw_boundary(&candidate, range.end_char_idx);
-+        let end_raw = if range.start_char_idx == range.end_char_idx {
-+            raw_boundary(&candidate, range.end_char_idx)
-+        } else {
-+            raw_after(&candidate, range.end_char_idx) + 8
-+        };
-         let start_raw = if range.start_char_idx == range.end_char_idx {
-             end_raw
-                 .checked_sub(8)
-@@ -504,14 +1025,13 @@ impl DocumentCore {
-         if self.document.header.version.major == 3
+@@ -451,7 +968,11 @@ impl DocumentCore {
+         let (start_raw, end_raw) = match edit.picture_marker_ends {
+             Some(ends) => ends,
+             None => {
+-                let end = raw_boundary(&candidate, range.end_char_idx);
++                let end = if range.start_char_idx == range.end_char_idx {
++                    raw_boundary(&candidate, range.end_char_idx)
++                } else {
++                    raw_after(&candidate, range.end_char_idx) + 8
++                };
+                 let start = if range.start_char_idx == range.end_char_idx {
+                     end.checked_sub(8)
+                         .ok_or_else(|| invalid("빈 필드 마커 좌표 오류"))?
+@@ -556,9 +1077,18 @@ impl DocumentCore {
+         &self,
+         target: &HyperlinkTarget,
+         field_id: u32,
++    ) -> Result<LinkEditTarget, HwpError> {
++        self.validate_existing_field(target, field_id, FieldType::Hyperlink)
++    }
++
++    fn validate_existing_field(
++        &self,
++        target: &HyperlinkTarget,
++        field_id: u32,
++        field_type: FieldType,
+     ) -> Result<LinkEditTarget, HwpError> {
+         let p = self.hyperlink_paragraph(target)?;
+-        let (range_index, control_index) = find_link(p, field_id)?;
++        let (range_index, control_index) = find_field(p, field_id, field_type)?;
+         let range = &p.field_ranges[range_index];
+         let (start, end) = (range.start_char_idx, range.end_char_idx);
+         self.validate_hyperlink_paragraph(target, start, end)?;
+@@ -622,7 +1152,6 @@ impl DocumentCore {
              || !p.orphan_field_ends.is_empty()
              || !p.title_marks.is_empty()
              || p.controls.iter().enumerate().any(|(idx, c)| match c {
@@ -989,14 +1006,16 @@ index 95546722..ee8e4cbb 100644
                  Control::Field(_) => !p.field_ranges.iter().any(|r| {
                      r.control_idx == idx
                          && r.start_char_idx <= r.end_char_idx
-                         && r.inner_slot_count == 0
-                 }),
+@@ -633,7 +1162,7 @@ impl DocumentCore {
+                     picture.image_attr.bin_data_id == 0
+                         || (start < positions[idx] && positions[idx] < end)
+                 }
 -                _ => true,
 +                _ => false,
              })
              || p.char_offsets.len() != p.text.chars().count()
          {
-@@ -594,16 +1114,38 @@ impl DocumentCore {
+@@ -716,14 +1245,32 @@ impl DocumentCore {
      }
  }
  
@@ -1013,6 +1032,7 @@ index 95546722..ee8e4cbb 100644
      HwpError::InvalidField(message.into())
  }
  
+-fn find_link(p: &Paragraph, id: u32) -> Result<(usize, usize), HwpError> {
 +pub(crate) const DATE_CODE_COMMAND: &str = ":1년 2월 3일";
 +pub(crate) fn date_code_text(command: &str, y: i32, m: u32, d: u32) -> Option<String> {
 +    let f = command.strip_prefix(':')?;
@@ -1022,21 +1042,15 @@ index 95546722..ee8e4cbb 100644
 +    Some(f.chars().map(|c| match c { '1' => y.to_string(), '2' => m.to_string(), '3' => d.to_string(), c => c.to_string() }).collect())
 +}
 +
- fn find_link(p: &Paragraph, id: u32) -> Result<(usize, usize), HwpError> {
-+    find_field(p, id, FieldType::Hyperlink)
-+}
-+
 +fn find_field(p: &Paragraph, id: u32, ty: FieldType) -> Result<(usize, usize), HwpError> {
-     p.field_ranges
-         .iter()
-         .enumerate()
-         .find_map(|(idx, r)| match p.controls.get(r.control_idx) {
+     let mut matches = p.field_ranges.iter().enumerate().filter_map(|(idx, r)| {
+         match p.controls.get(r.control_idx) {
 -            Some(Control::Field(f)) if f.field_type == FieldType::Hyperlink && f.field_id == id => {
 +            Some(Control::Field(f)) if f.field_type == ty && f.field_id == id => {
                  Some((idx, r.control_idx))
              }
              _ => None,
-@@ -618,6 +1160,13 @@ fn raw_boundary(p: &Paragraph, offset: usize) -> u32 {
+@@ -787,6 +1334,13 @@ fn raw_boundary(p: &Paragraph, offset: usize) -> u32 {
          .unwrap_or(p.char_count.saturating_sub(1))
  }
  
@@ -1050,7 +1064,7 @@ index 95546722..ee8e4cbb 100644
  /// 8-unit 마커를 넣거나 빼며 모든 raw UTF-16 참조 축을 함께 옮긴다.
  /// 첫 글자 서식의 0 anchor는 그대로 둔다. 표시 문자 인덱스는 변하지 않는다.
  fn shift_axis(p: &mut Paragraph, boundary: u32, delta: i32) -> Result<(), HwpError> {
-@@ -649,3 +1198,31 @@ fn shift_axis(p: &mut Paragraph, boundary: u32, delta: i32) -> Result<(), HwpErr
+@@ -818,3 +1372,31 @@ fn shift_axis(p: &mut Paragraph, boundary: u32, delta: i32) -> Result<(), HwpErr
          .ok_or_else(|| invalid("문단 길이 범위 초과"))?;
      Ok(())
  }
@@ -1083,10 +1097,10 @@ index 95546722..ee8e4cbb 100644
 +    (if make & 0x10 != 0 { level } else { 0 }, make & 0x40 != 0, make & 0x02 != 0, make & 0x04 != 0)
 +}
 diff --git a/src/document_core/queries/bookmark_query.rs b/src/document_core/queries/bookmark_query.rs
-index 61a3481b..8b89b979 100644
+index ac99b291..6f20906b 100644
 --- a/src/document_core/queries/bookmark_query.rs
 +++ b/src/document_core/queries/bookmark_query.rs
-@@ -422,7 +422,7 @@ fn collect_bookmarks_from_paragraphs(
+@@ -1262,7 +1262,7 @@ fn invalid(message: &str) -> HwpError {
  }
  
  /// 문단 내 char_offset에 해당하는 컨트롤 삽입 위치를 결정
@@ -1096,21 +1110,21 @@ index 61a3481b..8b89b979 100644
      char_offset: usize,
  ) -> usize {
 diff --git a/src/document_core/queries/mod.rs b/src/document_core/queries/mod.rs
-index c7ad51a4..dca3805e 100644
+index 248b7ee3..10a19e9d 100644
 --- a/src/document_core/queries/mod.rs
 +++ b/src/document_core/queries/mod.rs
 @@ -1,5 +1,5 @@
  mod body_page_fields;
 -mod bookmark_query;
 +pub(crate) mod bookmark_query;
+ pub use bookmark_query::{parse_bookmark_place, BookmarkHeaderFooter, BookmarkPlace};
  mod cursor_nav;
  mod cursor_rect;
- pub(crate) mod doc_tree_nav;
 diff --git a/src/model/hyperlink.rs b/src/model/hyperlink.rs
-index 2a3d032f..c34e8dfe 100644
+index 213b342a..c26681da 100644
 --- a/src/model/hyperlink.rs
 +++ b/src/model/hyperlink.rs
-@@ -160,3 +160,15 @@ pub fn destination_command(uri: &str) -> Result<String, HwpError> {
+@@ -181,3 +181,15 @@ pub fn destination_command(uri: &str) -> Result<String, HwpError> {
      }
      Ok(command)
  }
@@ -1127,33 +1141,39 @@ index 2a3d032f..c34e8dfe 100644
 +    ] }
 +}
 diff --git a/src/model/paragraph.rs b/src/model/paragraph.rs
-index 65d4ed29..a6ccafca 100644
+index d12d66ac..a800fd70 100644
 --- a/src/model/paragraph.rs
 +++ b/src/model/paragraph.rs
-@@ -561,7 +561,7 @@ pub const TAB_EXT_PLACEHOLDER: [u16; 7] = [0, 0, 0, 0, 0, 0, 0x0009];
- /// 코드 경계에서 친 글이 코드 안에 들어가면 그때 사라진다.
- fn keeps_boundary_text_outside(control: Option<&Control>) -> bool {
+@@ -577,7 +577,7 @@ fn keeps_boundary_text_outside(control: Option<&Control>) -> bool {
      matches!(control, Some(Control::Field(field))
--        if matches!(field.field_type, FieldType::Hyperlink | FieldType::Date | FieldType::Path))
-+        if matches!(field.field_type, FieldType::Hyperlink | FieldType::Date | FieldType::Path | FieldType::CrossRef))
+     if matches!(
+         field.field_type,
+-        FieldType::Hyperlink | FieldType::Date | FieldType::Path | FieldType::Bookmark
++        FieldType::Hyperlink | FieldType::Date | FieldType::Path | FieldType::Bookmark | FieldType::CrossRef
+     ))
  }
  
- impl Paragraph {
-@@ -1726,10 +1726,10 @@ impl Paragraph {
-             } else {
-                 0
-             };
--            char_end(self.char_offsets.len() - 1) + trailing_ctrl_count * 8
+@@ -1983,8 +1983,9 @@ impl Paragraph {
+                     }
+                 })
+                 .sum::<u32>();
 +            let trailing_marks = self.title_marks.iter().filter(|m| m.char_idx >= text_len).count() as u32;
-+            char_end(self.char_offsets.len() - 1) + (trailing_ctrl_count + trailing_marks) * 8
+             char_end(self.char_offsets.len() - 1)
+-                + (trailing_ctrl_count + outside_ends + empty_link_slots) * 8
++                + (trailing_ctrl_count + outside_ends + empty_link_slots + trailing_marks) * 8
          } else {
--            // 텍스트가 비어있을 때: 기존 컨트롤 뒤에 삽입 (각 컨트롤 = 8 code units)
--            (self.controls.len() as u32) * 8
-+            ((self.controls.len() + self.title_marks.len()) as u32) * 8
+             // 텍스트가 비어있을 때: 기존 컨트롤 뒤에 삽입 (각 컨트롤 = 8 code units).
+             // 글을 모두 지운 웹 링크(빈 범위)는 끝 표지(컨트롤이 아님)도 건너뛴다 — 친 글은 범위로는
+@@ -1998,7 +1999,7 @@ impl Paragraph {
+                             Some(Control::Field(field)) if field.field_type == FieldType::Hyperlink)
+                 })
+                 .count() as u32;
+-            (self.controls.len() as u32 + empty_link_ends) * 8
++            (self.controls.len() as u32 + self.title_marks.len() as u32 + empty_link_ends) * 8
          };
          let char_offset = effective_char_offset;
          // 링크 경계에 삽입하는 글자는 링크 밖에 둔다. 시작 경계에서는 링크의
-@@ -1755,7 +1755,7 @@ impl Paragraph {
+@@ -2035,7 +2036,7 @@ impl Paragraph {
              range.start_char_idx < range.end_char_idx
                  && range.end_char_idx == char_offset
                  && matches!(self.controls.get(range.control_idx),
@@ -1162,7 +1182,7 @@ index 65d4ed29..a6ccafca 100644
          });
  
          // 범위뿐 아니라 FIELD_BEGIN의 raw 슬롯도 새 글자 뒤에 있어야 한다.
-@@ -1808,6 +1808,14 @@ impl Paragraph {
+@@ -2131,6 +2132,14 @@ impl Paragraph {
                  }
              }
          }
@@ -1175,9 +1195,9 @@ index 65d4ed29..a6ccafca 100644
 +            }
 +        }
  
-         // 1. 텍스트 삽입
-         self.text.insert_str(byte_offset, new_text);
-@@ -1964,6 +1972,13 @@ impl Paragraph {
+         // 구역·단 정의 등의 원시 슬롯 뒤에서는 첫 글자 위치가 0보다
+         // 클 수 있다. 그 위치에 치는 글자도 첫 글자의 모양을 잇는다.
+@@ -2356,6 +2365,13 @@ impl Paragraph {
                  };
              }
          }
@@ -1191,7 +1211,7 @@ index 65d4ed29..a6ccafca 100644
  
          // 1. 텍스트 삭제
          self.text.drain(byte_start..byte_end);
-@@ -2229,13 +2244,13 @@ impl Paragraph {
+@@ -2657,13 +2673,13 @@ impl Paragraph {
          let new_title_marks: Vec<TitleMark> = self
              .title_marks
              .iter()
@@ -1208,10 +1228,10 @@ index 65d4ed29..a6ccafca 100644
              .markpen_marks
              .iter()
 diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
-index 2f953c2c..e720b4e0 100644
+index db90c150..d380b332 100644
 --- a/src/parser/hwpx/section.rs
 +++ b/src/parser/hwpx/section.rs
-@@ -5694,6 +5694,9 @@ fn parse_field_begin_attrs(e: &quick_xml::events::BytesStart) -> Field {
+@@ -5762,6 +5762,9 @@ fn parse_field_begin_attrs(e: &quick_xml::events::BytesStart) -> Field {
      if matches!(f.field_type, FieldType::ClickHere) {
          f.extra_properties = 0x09;
      }
@@ -1222,10 +1242,10 @@ index 2f953c2c..e720b4e0 100644
      if f.command.is_empty() {
          if let Some(name) = field_name.as_ref() {
 diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
-index 538bfdd1..7a214155 100644
+index bd157168..824a07ba 100644
 --- a/src/renderer/layout/text_measurement.rs
 +++ b/src/renderer/layout/text_measurement.rs
-@@ -3371,6 +3371,9 @@ pub(crate) fn estimate_text_width_with_storage<S: crate::storage::Storage>(
+@@ -3642,6 +3642,9 @@ pub(crate) fn estimate_text_width_with_storage<S: crate::storage::Storage>(
          .round())
  }
  
@@ -1236,10 +1256,10 @@ index 538bfdd1..7a214155 100644
  
  #[cfg(test)]
 diff --git a/src/serializer/control.rs b/src/serializer/control.rs
-index 827d8d0f..7243dca3 100644
+index a7c65071..28284d5f 100644
 --- a/src/serializer/control.rs
 +++ b/src/serializer/control.rs
-@@ -3149,7 +3149,7 @@ fn serialize_shape_fill<W: std::io::Write>(
+@@ -3204,7 +3204,7 @@ fn serialize_shape_fill<W: std::io::Write>(
          if let Some(ref solid) = fill.solid {
              w.write_color_ref(solid.background_color)?;
              w.write_color_ref(solid.pattern_color)?;
@@ -1248,10 +1268,7 @@ index 827d8d0f..7243dca3 100644
          }
      }
  
-@@ -3213,9 +3213,10 @@ fn serialize_list_header_with_paragraphs(
-     level: u16,
-     records: &mut Vec<Record>,
- ) {
+@@ -3271,6 +3271,7 @@ fn serialize_list_header_with_paragraphs(
      let mut w = ByteWriter::new();
      w.write_u16(paragraphs.len() as u16).unwrap();
      w.write_u32(0).unwrap(); // list_attr
@@ -1259,7 +1276,7 @@ index 827d8d0f..7243dca3 100644
  
      records.push(Record {
          tag_id: tags::HWPTAG_LIST_HEADER,
-@@ -3224,7 +3225,7 @@ fn serialize_list_header_with_paragraphs(
+@@ -3279,7 +3280,7 @@ fn serialize_list_header_with_paragraphs(
          data: w.into_bytes(),
      });
  
@@ -1269,7 +1286,7 @@ index 827d8d0f..7243dca3 100644
  
  struct HeaderFooterListLayout {
 diff --git a/src/serializer/control/tests.rs b/src/serializer/control/tests.rs
-index 73022ce7..74591f33 100644
+index 73022ce7..009f82d7 100644
 --- a/src/serializer/control/tests.rs
 +++ b/src/serializer/control/tests.rs
 @@ -1379,3 +1379,31 @@ fn field_serialization_no_longer_writes_unverified_ctrl_data_extension() {
@@ -1305,7 +1322,7 @@ index 73022ce7..74591f33 100644
 +    assert_eq!(para.level, 2);
 +}
 diff --git a/src/serializer/hwpx/field.rs b/src/serializer/hwpx/field.rs
-index 11cda4a3..6a6f6627 100644
+index 11cda4a3..2566b403 100644
 --- a/src/serializer/hwpx/field.rs
 +++ b/src/serializer/hwpx/field.rs
 @@ -31,6 +31,11 @@ pub fn write_bookmark<W: Write>(w: &mut Writer<W>, bm: &Bookmark) -> Result<(),
@@ -1339,10 +1356,10 @@ index 11cda4a3..6a6f6627 100644
      let dirty_str = bool01(field.is_dirty());
      match &fieldid_str {
 diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
-index 99d5224c..4df85907 100644
+index 22347f9f..4634bdf0 100644
 --- a/src/serializer/hwpx/section.rs
 +++ b/src/serializer/hwpx/section.rs
-@@ -1837,7 +1837,8 @@ where
+@@ -1866,7 +1866,8 @@ where
          // id(f.field_id, beginIDRef 로 사용)와 별개 값 — 파싱된 fr.end_field_id 를 그대로
          // 되돌려 써야 한다. 과거엔 write_field_end 로 beginIDRef 만 쓰고 fieldid 는 항상
          // 누락시켰다(고아 fieldEnd 경로만 write_field_end_full 로 보존, 비대칭).
@@ -1352,7 +1369,7 @@ index 99d5224c..4df85907 100644
              checked_xml_result(
                  writer_to_string_with_storage(|w| write_field_end(w, f.field_id), storage),
                  storage,
-@@ -1845,7 +1846,7 @@ where
+@@ -1874,7 +1875,7 @@ where
          } else {
              checked_xml_result(
                  writer_to_string_with_storage(
@@ -1362,10 +1379,10 @@ index 99d5224c..4df85907 100644
                  ),
                  storage,
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 76223c8a..9e8ae0c4 100644
+index 5875da37..e5b17564 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -1858,6 +1858,7 @@ impl HwpDocument {
+@@ -2005,6 +2005,7 @@ impl HwpDocument {
          if self.core.file_name != name {
              self.core.file_name = name.to_string();
              self.core.invalidate_page_tree_cache();
@@ -1373,7 +1390,7 @@ index 76223c8a..9e8ae0c4 100644
          }
      }
  
-@@ -3142,6 +3143,63 @@ impl HwpDocument {
+@@ -3343,6 +3344,63 @@ impl HwpDocument {
          self.hidden_comment_at_native(sec as usize, para as usize, logical_offset as usize).map_err(|e| e.into())
      }
  

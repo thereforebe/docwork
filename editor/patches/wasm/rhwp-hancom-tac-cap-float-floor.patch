@@ -1,8 +1,8 @@
 diff --git a/src/renderer/typeset/controls.rs b/src/renderer/typeset/controls.rs
-index 45906d84..36901c3e 100644
+index 8aa97e0b..be111118 100644
 --- a/src/renderer/typeset/controls.rs
 +++ b/src/renderer/typeset/controls.rs
-@@ -491,7 +491,11 @@ pub(super) fn reconcile_tac_height(
+@@ -499,7 +499,11 @@ pub(super) fn reconcile_tac_height(
  
      let capped_bottom =
          tac_reconcile::capped_bottom(para_idx, snapped_base, cap, st.tac_height_page());
@@ -16,10 +16,10 @@ index 45906d84..36901c3e 100644
  
  /// 표 문단의 비표 개체 배치 순서만 조정한다. 뒤쪽 문단 높이 보정은 호출자에 남는다.
 diff --git a/src/renderer/typeset/state.rs b/src/renderer/typeset/state.rs
-index 643ad8c3..04977c77 100644
+index 7a6d7e09..ffb4a8b6 100644
 --- a/src/renderer/typeset/state.rs
 +++ b/src/renderer/typeset/state.rs
-@@ -559,7 +559,21 @@ impl TypesetState {
+@@ -620,7 +620,21 @@ impl TypesetState {
          self.data.vpos_ladder_dirty = true;
      }
  
@@ -42,7 +42,7 @@ index 643ad8c3..04977c77 100644
          if self.data.current_height > capped_bottom {
              self.data.current_height = capped_bottom;
          }
-@@ -1669,3 +1683,49 @@ impl<T> std::ops::DerefMut for Revised<T> {
+@@ -1790,3 +1804,49 @@ impl<T> std::ops::DerefMut for Revised<T> {
          &mut self.value
      }
  }

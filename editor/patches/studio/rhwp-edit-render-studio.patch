@@ -1,5 +1,5 @@
 diff --git a/rhwp-studio/e2e/renderer-contract.test.mjs b/rhwp-studio/e2e/renderer-contract.test.mjs
-index 3ea1956d..61c1ce66 100644
+index 714c0ab5..aef109dd 100644
 --- a/rhwp-studio/e2e/renderer-contract.test.mjs
 +++ b/rhwp-studio/e2e/renderer-contract.test.mjs
 @@ -597,6 +597,7 @@ const directReplayOps = [
@@ -22,7 +22,7 @@ index 3ea1956d..61c1ce66 100644
  for (const [op, renderMethod] of directReplayOps) {
    const caseBody = extractSwitchCaseClusterBody(renderOpBody, op);
 diff --git a/rhwp-studio/src/view/canvas-view.ts b/rhwp-studio/src/view/canvas-view.ts
-index 7ae8d6a5..4cc156ec 100644
+index 11a1d374..638de1a2 100644
 --- a/rhwp-studio/src/view/canvas-view.ts
 +++ b/rhwp-studio/src/view/canvas-view.ts
 @@ -163,6 +163,7 @@ export class CanvasView {
@@ -33,7 +33,7 @@ index 7ae8d6a5..4cc156ec 100644
    private layoutViewportSize = { width: 0, height: 0 };
    private blankPagePlaceholder: HTMLElement | null = null;
    /**
-@@ -283,16 +284,19 @@ export class CanvasView {
+@@ -282,16 +283,19 @@ export class CanvasView {
    }
  
    private async loadPreparedDocument(): Promise<void> {
@@ -60,10 +60,10 @@ index 7ae8d6a5..4cc156ec 100644
        await new Promise<void>(resolve => { this.notifyInitialSelection = resolve; });
      }
 diff --git a/rhwp-studio/src/view/canvaskit-renderer.ts b/rhwp-studio/src/view/canvaskit-renderer.ts
-index 2e71eb60..eee204e5 100644
+index f01cec1f..e328a76d 100644
 --- a/rhwp-studio/src/view/canvaskit-renderer.ts
 +++ b/rhwp-studio/src/view/canvaskit-renderer.ts
-@@ -39,6 +39,7 @@ import type {
+@@ -47,6 +47,7 @@ import type {
  } from 'canvaskit-wasm';
  import canvaskitWasmUrl from '@/view/canvaskit-wasm-url';
  import { facesToRelease } from './font-retention';
@@ -71,7 +71,7 @@ index 2e71eb60..eee204e5 100644
  
  import type {
    LayerBounds,
-@@ -55,6 +56,7 @@ import type {
+@@ -63,6 +64,7 @@ import type {
    LayerGlyphRunOp,
    LayerFontResources,
    LayerImageOp,
@@ -79,7 +79,7 @@ index 2e71eb60..eee204e5 100644
    LayerInfo,
    LayerLeafNode,
    LayerLineOp,
-@@ -171,6 +173,7 @@ export interface CanvasKitLayerRendererOptions {
+@@ -179,6 +181,7 @@ export interface CanvasKitLayerRendererOptions {
    symbolFallbackFontUrl?: string;
    mathFallbackFontUrl?: string;
    additionalMathFallbackFontUrl?: string;
@@ -87,7 +87,7 @@ index 2e71eb60..eee204e5 100644
    oldHangulFontUrl?: string;
    requirePreparedFontFamilies?: boolean;
  }
-@@ -438,6 +441,10 @@ export class CanvasKitLayerRenderer {
+@@ -450,6 +453,10 @@ export class CanvasKitLayerRenderer {
    private currentBitmapPaperGrid: Float64Array | null = null;
    private recordingStaticPicture = false;
    private imageResourceRevision = 0;
@@ -98,7 +98,7 @@ index 2e71eb60..eee204e5 100644
    private readonly imageDecodeFailures = new Map<string, CanvasKitImageFailureReason>();
    private readonly pendingImageLoads = new Map<string, { promise: Promise<void>; cancel(): void }>();
    private readonly currentImageFailures = new Map<string, CanvasKitImageFailureDiagnostic>();
-@@ -529,6 +536,7 @@ export class CanvasKitLayerRenderer {
+@@ -541,6 +548,7 @@ export class CanvasKitLayerRenderer {
      private readonly mathFallbackFamily: string | null = null,
      private readonly additionalMathFallbackTypeface: Typeface | null = null,
      private readonly additionalMathFallbackFamily: string | null = null,
@@ -106,7 +106,7 @@ index 2e71eb60..eee204e5 100644
      private readonly brailleFallbackTypeface: Typeface | null = null,
    ) {
      this.glyphRunFonts = new CanvasKitGlyphRunFontCache(canvasKit);
-@@ -655,7 +663,19 @@ export class CanvasKitLayerRenderer {
+@@ -667,7 +675,19 @@ export class CanvasKitLayerRenderer {
        } catch (error) {
          console.warn('[CanvasKitLayerRenderer] 추가 수학 기호 face 준비 실패:', error);
        }
@@ -126,7 +126,7 @@ index 2e71eb60..eee204e5 100644
      }
      // [docwork] 점자로 바꾸기(8점 유니코드 U+2800~)의 점 모양: 번들 글꼴 어디에도 점자 영역이 없어 docwork가 만든 점 글꼴을 쓴다.
      let brailleFallbackTypeface: Typeface | null = null;
-@@ -722,6 +742,7 @@ export class CanvasKitLayerRenderer {
+@@ -734,6 +754,7 @@ export class CanvasKitLayerRenderer {
        mathFallbackFamily,
        additionalMathFallbackTypeface,
        additionalMathFallbackFamily,
@@ -142,7 +142,7 @@ index 2e71eb60..eee204e5 100644
        for (const replayPlane of CANVASKIT_REPLAY_PLANES) {
          this.renderNode(canvas, tree.root, tree.profile ?? 'screen', replayPlane, null);
        }
-@@ -1184,6 +1206,8 @@ export class CanvasKitLayerRenderer {
+@@ -1180,6 +1202,8 @@ export class CanvasKitLayerRenderer {
        const images = [...this.imageCache];
        const imagePixels = this.imageCachePixels;
        this.imageCache.clear();
@@ -151,7 +151,7 @@ index 2e71eb60..eee204e5 100644
        const keep = {
          local: new Map(this.localTypefaces), localFailures: new Set(this.localTypefaceLoadFailures),
          bundled: new Map(this.bundledTypefaces), aliases: new Map(this.bundledTypefaceAliases),
-@@ -1201,6 +1225,8 @@ export class CanvasKitLayerRenderer {
+@@ -1197,6 +1221,8 @@ export class CanvasKitLayerRenderer {
          this.imageCache.set(key.replace(/^document:\d+\|/, `document:${this.documentGeneration}|`), entry);
        }
        this.imageCachePixels = imagePixels;
@@ -160,7 +160,7 @@ index 2e71eb60..eee204e5 100644
        return;
      }
      this.documentGeneration += 1;
-@@ -1222,6 +1248,10 @@ export class CanvasKitLayerRenderer {
+@@ -1218,6 +1244,10 @@ export class CanvasKitLayerRenderer {
      this.mipmapImages.clear(true);
      this.imageCachePixels = 0;
      this.imageDecodeFailures.clear();
@@ -171,7 +171,7 @@ index 2e71eb60..eee204e5 100644
      this.svgGlyphPathCache.clear();
      this.svgGlyphParseFailures.clear();
      this.currentResources = undefined;
-@@ -1489,6 +1519,9 @@ export class CanvasKitLayerRenderer {
+@@ -1480,6 +1510,9 @@ export class CanvasKitLayerRenderer {
        ?? (primary?.typeface !== this.defaultTypeface
          ? observe(this.defaultTypeface, this.defaultFontFamily ?? 'CanvasKit default', 'default')
          : null)
@@ -181,7 +181,7 @@ index 2e71eb60..eee204e5 100644
        ?? observe(this.brailleFallbackTypeface, 'CanvasKit braille fallback', 'symbol')
        ?? (primary?.typeface !== this.symbolFallbackTypeface && this.defaultTypeface !== this.symbolFallbackTypeface
          ? observe(this.symbolFallbackTypeface, 'CanvasKit symbol fallback', 'symbol')
-@@ -1562,6 +1595,7 @@ export class CanvasKitLayerRenderer {
+@@ -1556,6 +1589,7 @@ export class CanvasKitLayerRenderer {
      this.symbolFallbackTypeface?.delete();
      this.mathFallbackTypeface?.delete();
      this.additionalMathFallbackTypeface?.delete();
@@ -198,7 +198,7 @@ index 2e71eb60..eee204e5 100644
          return;
        case 'charOverlap':
          this.renderCharOverlap(canvas, op);
-@@ -2488,6 +2522,78 @@ export class CanvasKitLayerRenderer {
+@@ -2489,6 +2523,78 @@ export class CanvasKitLayerRenderer {
      } catch { return false; }
    }
  
@@ -277,7 +277,7 @@ index 2e71eb60..eee204e5 100644
    private renderGlyphRun(canvas: SkCanvas, op: LayerGlyphRunOp): void {
      const font = this.glyphRunFonts.font(op, this.currentFontResources);
      if (!font) {
-@@ -3470,6 +3576,17 @@ export class CanvasKitLayerRenderer {
+@@ -3486,6 +3592,17 @@ export class CanvasKitLayerRenderer {
              candidateFontFamilies.push(this.defaultFontFamily ?? 'CanvasKit default');
              candidateGlyphIds.push(defaultFont.getGlyphIDs(glyphReplayText, codePoints.length));
            }
@@ -295,7 +295,7 @@ index 2e71eb60..eee204e5 100644
            if (codePoints.some((ch, index) => /[\u2800-\u28ff]/.test(ch) && candidateGlyphIds.every(ids => (ids[index] ?? 0) === 0))
              && this.brailleFallbackTypeface !== null) {
              const brailleFont = this.makeFont(this.brailleFallbackTypeface, fontSize);
-@@ -4021,6 +4138,7 @@ export class CanvasKitLayerRenderer {
+@@ -4129,6 +4246,7 @@ export class CanvasKitLayerRenderer {
                ...this.findPreparedFamilyFallbacks(style.fontFamily, style),
                { typeface: this.defaultTypeface, fontManager: this.defaultFontManager,
                  fontFamily: this.defaultFontFamily },
@@ -303,9 +303,7 @@ index 2e71eb60..eee204e5 100644
                { typeface: this.brailleFallbackTypeface, fontManager: null, fontFamily: null },
                { typeface: this.symbolFallbackTypeface, fontManager: null, fontFamily: null },
              ];
-@@ -4666,8 +4784,11 @@ export class CanvasKitLayerRenderer {
-     } catch { return null; }
-   }
+@@ -4776,6 +4894,9 @@ export class CanvasKitLayerRenderer {
  
    private makeFont(typeface: Typeface | null, size: number): Font {
      const font = new this.canvasKit.Font(typeface, size);
@@ -315,7 +313,7 @@ index 2e71eb60..eee204e5 100644
      let faceId = typeface ? this.typefaceIds.get(typeface) : 0;
      if (faceId === undefined && typeface) {
        faceId = this.nextTypefaceId++;
-@@ -5070,7 +5191,7 @@ export class CanvasKitLayerRenderer {
+@@ -5199,7 +5320,7 @@ export class CanvasKitLayerRenderer {
            layout.kind.text,
            x,
            y + layout.baseline,
@@ -324,7 +322,7 @@ index 2e71eb60..eee204e5 100644
            color,
            styled ? false : (italic ?? layout.kind.type === 'text'),
            styled ? false : bold,
-@@ -5105,7 +5226,7 @@ export class CanvasKitLayerRenderer {
+@@ -5234,7 +5355,7 @@ export class CanvasKitLayerRenderer {
            layout.kind.name,
            x,
            y + layout.baseline,
@@ -334,7 +332,7 @@ index 2e71eb60..eee204e5 100644
            italic ?? false,
            bold,
 diff --git a/rhwp-studio/src/view/canvaskit/glyph-run-fonts.ts b/rhwp-studio/src/view/canvaskit/glyph-run-fonts.ts
-index 4787cf20..5d8c536a 100644
+index 4787cf20..a6841607 100644
 --- a/rhwp-studio/src/view/canvaskit/glyph-run-fonts.ts
 +++ b/rhwp-studio/src/view/canvaskit/glyph-run-fonts.ts
 @@ -363,6 +363,8 @@ export class CanvasKitGlyphRunFontCache {
@@ -347,7 +345,7 @@ index 4787cf20..5d8c536a 100644
        font.setSkewX(instance.syntheticItalic === true ? BODY_SYNTHETIC_ITALIC_SKEW_X : 0);
        this.glyphRunFonts.set(key, font);
 diff --git a/rhwp-studio/src/view/page-renderer.ts b/rhwp-studio/src/view/page-renderer.ts
-index f21e857f..1a723428 100644
+index 8f82a351..48ba8a96 100644
 --- a/rhwp-studio/src/view/page-renderer.ts
 +++ b/rhwp-studio/src/view/page-renderer.ts
 @@ -97,6 +97,7 @@ export class PageRenderer {
@@ -358,7 +356,7 @@ index f21e857f..1a723428 100644
    /**
     * prefetch 를 끝낸 페이지의 그림 서명 (Task #3315).
     *
-@@ -435,6 +436,8 @@ export class PageRenderer {
+@@ -436,6 +437,8 @@ export class PageRenderer {
      if (!this.canvaskitRenderer) {
        throw new Error('CanvasKit renderer가 초기화되지 않았습니다');
      }
@@ -367,7 +365,7 @@ index f21e857f..1a723428 100644
  
      const parent = canvas.parentElement;
      const canvasChildIndex = parent
-@@ -467,6 +470,15 @@ export class PageRenderer {
+@@ -469,6 +472,15 @@ export class PageRenderer {
        this.canvaskitDiagnosticsByPage.set(pageIdx, this.canvaskitRenderer.diagnostics());
        this.cancelReRender(pageIdx);
        this.imageRetryCounts.delete(pageIdx);
@@ -377,14 +375,14 @@ index f21e857f..1a723428 100644
 +        void Promise.all(asyncLoads).then(() => {
 +          if (this.canvaskitRenderer !== renderer || this.canvaskitRawSvgTokens.get(pageIdx) !== rawSvgToken
 +            || !renderedCanvas.isConnected) return;
-+          this.renderPageCanvasKit(pageIdx, renderedCanvas, renderScale);
++          this.renderPageCanvasKit(pageIdx, renderedCanvas, renderScale, displayScale);
 +        });
 +      }
        return renderedCanvas;
      } catch (error) {
        this.canvaskitRenderer.recordRenderFailure(error, !renderStarted);
 diff --git a/rhwp-studio/src/view/raw-svg-prefetch.ts b/rhwp-studio/src/view/raw-svg-prefetch.ts
-index 58138564..2b84b76a 100644
+index 58138564..f7cb6ab1 100644
 --- a/rhwp-studio/src/view/raw-svg-prefetch.ts
 +++ b/rhwp-studio/src/view/raw-svg-prefetch.ts
 @@ -13,17 +13,19 @@ function utf8ToBase64(text: string): string {
@@ -411,7 +409,7 @@ index 58138564..2b84b76a 100644
  }
 diff --git a/rhwp-studio/tests/canvas-view-load-reselection.test.ts b/rhwp-studio/tests/canvas-view-load-reselection.test.ts
 new file mode 100644
-index 00000000..d7f86d72
+index 00000000..09ee08de
 --- /dev/null
 +++ b/rhwp-studio/tests/canvas-view-load-reselection.test.ts
 @@ -0,0 +1,25 @@
@@ -453,10 +451,10 @@ index 90ee0b59..e4732adc 100644
      };
      renderer.cancelReRender = () => {};
 diff --git a/rhwp-studio/tests/render-backend.test.ts b/rhwp-studio/tests/render-backend.test.ts
-index 3573feec..788547cd 100644
+index d8cd3735..c8b355e6 100644
 --- a/rhwp-studio/tests/render-backend.test.ts
 +++ b/rhwp-studio/tests/render-backend.test.ts
-@@ -412,6 +412,7 @@ test('CanvasKit은 공통 인쇄 종이의 소수 경계를 보존하고 편집
+@@ -409,6 +409,7 @@ test('CanvasKit은 공통 인쇄 종이의 소수 경계를 보존하고 편집
      const renderer = new Renderer();
      renderer.renderProfile = item.profile;
      renderer.canvaskitDiagnosticsByPage = new Map();
@@ -464,7 +462,7 @@ index 3573feec..788547cd 100644
      renderer.imageRetryCounts = new Map();
      renderer.cancelReRender = () => {};
      renderer.wasm = {
-@@ -425,6 +426,7 @@ test('CanvasKit은 공통 인쇄 종이의 소수 경계를 보존하고 편집
+@@ -422,6 +423,7 @@ test('CanvasKit은 공통 인쇄 종이의 소수 경계를 보존하고 편집
      let rendered = false;
      renderer.canvaskitRenderer = {
        diagnostics: () => ({}),

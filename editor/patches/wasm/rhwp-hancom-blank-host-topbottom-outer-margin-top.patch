@@ -1,9 +1,9 @@
 diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
-index 29e4a90b..e5699fd9 100644
+index 5fddbf34..3b37c3d8 100644
 --- a/src/renderer/float_placement.rs
 +++ b/src/renderer/float_placement.rs
-@@ -10597,6 +10597,34 @@ pub(crate) fn column_relative_left_aligned_square_outer_margin_left_hu(
-     Some(i32::from(table.outer_margin_left))
+@@ -11731,6 +11731,34 @@ pub(crate) fn stored_column_square_table_outer_margin_left_hu(
+     .then_some(margin_left)
  }
  
 +/// 글자 없는 호스트에 문단 기준으로 앵커한 **자리차지(TopAndBottom)** 표의 위쪽 바깥여백 (HU).
@@ -37,7 +37,7 @@ index 29e4a90b..e5699fd9 100644
  /// [#7063] 왼쪽 정렬 **자리차지(TopAndBottom)** 표의 왼쪽 바깥여백 (HU).
  ///
  /// 위 [`para_relative_left_aligned_outer_margin_left_hu`] 와 같은 규칙이지만 **다른
-@@ -12229,4 +12257,45 @@ mod tests {
+@@ -13420,4 +13448,45 @@ mod tests {
              assert_eq!(got, want, "{wrap:?} {rel:?} {align:?} tac={tac} om={om}");
          }
      }
@@ -84,10 +84,10 @@ index 29e4a90b..e5699fd9 100644
 +    }
  }
 diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
-index 1aaa8d7c..e910b233 100644
+index 3d95c183..863bd45c 100644
 --- a/src/renderer/layout.rs
 +++ b/src/renderer/layout.rs
-@@ -14369,7 +14369,23 @@ impl LayoutEngine {
+@@ -14887,7 +14887,23 @@ impl LayoutEngine {
                          margin_right,
                          tbl_inline_x,
                          None,

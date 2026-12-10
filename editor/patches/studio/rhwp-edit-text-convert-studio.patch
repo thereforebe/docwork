@@ -1,5 +1,5 @@
 diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
-index 147bf1ae..ad7848da 100644
+index eba2995f..696ec003 100644
 --- a/rhwp-studio/index.html
 +++ b/rhwp-studio/index.html
 @@ -71,6 +71,11 @@
@@ -14,7 +14,7 @@ index 147bf1ae..ad7848da 100644
          </div>
        </div>
        <!-- ── 보기 ── -->
-@@ -426,6 +431,7 @@
+@@ -437,6 +442,7 @@
        <div class="menu-item" data-menu="tool">
          <span class="menu-title" data-i18n="menu.tool">도구</span>
          <div class="menu-dropdown">
@@ -23,7 +23,7 @@ index 147bf1ae..ad7848da 100644
          </div>
        </div>
 diff --git a/rhwp-studio/src/command/commands/edit.ts b/rhwp-studio/src/command/commands/edit.ts
-index 5f645bbc..c641f452 100644
+index e46bfadb..b4734cef 100644
 --- a/rhwp-studio/src/command/commands/edit.ts
 +++ b/rhwp-studio/src/command/commands/edit.ts
 @@ -1,7 +1,12 @@
@@ -39,7 +39,7 @@ index 5f645bbc..c641f452 100644
  import { HistoryDialog } from '@/ui/history-dialog';
  import { CompareDialog } from '@/ui/compare-dialog';
  import { CompareSessionStore } from '@/compare/session';
-@@ -211,8 +216,42 @@ export const editCommands: CommandDef[] = [
+@@ -210,8 +215,42 @@ export const editCommands: CommandDef[] = [
        historyDialogInstance.show();
      },
    },
@@ -121,10 +121,10 @@ index a8e92021..88f7353c 100644
 +  },
  ];
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 00c61576..2372eafc 100644
+index 71d2b47c..e600578f 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -3033,6 +3033,11 @@ export class WasmBridge {
+@@ -3313,6 +3313,11 @@ export class WasmBridge {
  
    /** [docwork] 논리 오프셋 [from, to) 안의 글자처럼 취급 개체(컨트롤 순서). 옛 WASM이면 빈 목록. */
    /** [docwork] 본문 문단을 위·아래 이웃과 바꾼다(한글 2022 Alt+Shift+↑/↓). */
@@ -136,7 +136,7 @@ index 00c61576..2372eafc 100644
    /** [docwork] 한글 2022 표 뒤집기. kind: 0 줄 기준, 1 칸 기준, 2 줄/칸, 3 반시계 90도, 4 180도, 5 시계 90도. */
    flipTable(sec: number, para: number, ci: number, kind: number, swapPadding: boolean): { ok: boolean } {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
-@@ -3040,12 +3045,28 @@ export class WasmBridge {
+@@ -3320,12 +3325,28 @@ export class WasmBridge {
    }
  
    /** [docwork] 차례 만들기(asField: 필드로 넣기, 아니면 문자열로 넣기, 글자 위치). 모을 항목이 없으면 throw. end = 넣은 차례 뒤 커서. */
@@ -167,7 +167,7 @@ index 00c61576..2372eafc 100644
      return (this.doc as any).insertMulticolumnBreak(sec, para, charOffset);
 diff --git a/rhwp-studio/src/engine/char-convert.ts b/rhwp-studio/src/engine/char-convert.ts
 new file mode 100644
-index 00000000..7c7e0437
+index 00000000..26d49422
 --- /dev/null
 +++ b/rhwp-studio/src/engine/char-convert.ts
 @@ -0,0 +1,75 @@
@@ -247,7 +247,7 @@ index 00000000..7c7e0437
 +  }).join('');
 +}
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index 94a7fb79..fade0c19 100644
+index e4d53c10..b346417f 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
 @@ -15,6 +15,7 @@ import { bindTouchSelection } from './touch-selection';
@@ -258,7 +258,7 @@ index 94a7fb79..fade0c19 100644
  import { gridToLines, textToGrid, type SplitMode } from './table-text';
  import { PasteSpecialDialog, type PasteFormat } from '@/ui/paste-special-dialog';
  import { resolveGlyphStartRect, isCompositionBoxRepresentable } from './line-start-affinity';
-@@ -2681,6 +2682,7 @@ export class InputHandler {
+@@ -2713,6 +2714,7 @@ export class InputHandler {
      return true;
    }
  
@@ -266,7 +266,7 @@ index 94a7fb79..fade0c19 100644
     * [docwork] 한글 2022 문자열을 표로: 블록이 걸친 본문 문단을 줄, 구분자로 나눈 조각을 칸으로 하는 표로 바꾼다.
     * ponytail: 글자처럼 취급한 개체가 든 문단은 거절한다(텍스트·논리 오프셋이 달라짐).
     */
-@@ -2791,10 +2793,148 @@ export class InputHandler {
+@@ -2820,10 +2822,148 @@ export class InputHandler {
    }
  
    /**
@@ -417,7 +417,7 @@ index 94a7fb79..fade0c19 100644
      if (block) return this.getParaFormatTargetsForCellBlock(block);
 diff --git a/rhwp-studio/src/engine/sort-plan.ts b/rhwp-studio/src/engine/sort-plan.ts
 new file mode 100644
-index 00000000..ac0c25c5
+index 00000000..97a76bc7
 --- /dev/null
 +++ b/rhwp-studio/src/engine/sort-plan.ts
 @@ -0,0 +1,63 @@
@@ -485,7 +485,7 @@ index 00000000..ac0c25c5
 +  });
 +}
 diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
-index 3d169aae..c82d2de1 100644
+index cc82c5bb..ae33601f 100644
 --- a/rhwp-studio/src/i18n/locales/en.ts
 +++ b/rhwp-studio/src/i18n/locales/en.ts
 @@ -44,6 +44,10 @@ const catalog = {
@@ -508,7 +508,7 @@ index 3d169aae..c82d2de1 100644
    "command.view.ctrlMark.label": "Formatting Marks",
    "command.view.ctrlMark.toolbarLabel": "Formatting\nMarks",
 diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
-index 127dbfac..81ad4a50 100644
+index 2ba4c2d3..8086a30e 100644
 --- a/rhwp-studio/src/i18n/locales/ko.ts
 +++ b/rhwp-studio/src/i18n/locales/ko.ts
 @@ -44,6 +44,10 @@ const catalog = {
@@ -532,7 +532,7 @@ index 127dbfac..81ad4a50 100644
    "command.view.ctrlMark.toolbarLabel": "조판\n부호",
 diff --git a/rhwp-studio/src/ui/char-convert-dialog.ts b/rhwp-studio/src/ui/char-convert-dialog.ts
 new file mode 100644
-index 00000000..16e6fdd3
+index 00000000..39ccbe6a
 --- /dev/null
 +++ b/rhwp-studio/src/ui/char-convert-dialog.ts
 @@ -0,0 +1,40 @@
@@ -578,7 +578,7 @@ index 00000000..16e6fdd3
 +}
 diff --git a/rhwp-studio/src/ui/erase-code-dialog.ts b/rhwp-studio/src/ui/erase-code-dialog.ts
 new file mode 100644
-index 00000000..1d35d0b1
+index 00000000..de78c359
 --- /dev/null
 +++ b/rhwp-studio/src/ui/erase-code-dialog.ts
 @@ -0,0 +1,46 @@
@@ -630,7 +630,7 @@ index 00000000..1d35d0b1
 +}
 diff --git a/rhwp-studio/src/ui/sort-dialog.ts b/rhwp-studio/src/ui/sort-dialog.ts
 new file mode 100644
-index 00000000..e96e0213
+index 00000000..f93a49cc
 --- /dev/null
 +++ b/rhwp-studio/src/ui/sort-dialog.ts
 @@ -0,0 +1,77 @@
@@ -713,7 +713,7 @@ index 00000000..e96e0213
 +}
 diff --git a/rhwp-studio/tests/char-convert.test.ts b/rhwp-studio/tests/char-convert.test.ts
 new file mode 100644
-index 00000000..9ad50b5e
+index 00000000..04aa70b5
 --- /dev/null
 +++ b/rhwp-studio/tests/char-convert.test.ts
 @@ -0,0 +1,49 @@
@@ -768,7 +768,7 @@ index 00000000..9ad50b5e
 +});
 diff --git a/rhwp-studio/tests/sort-plan.test.ts b/rhwp-studio/tests/sort-plan.test.ts
 new file mode 100644
-index 00000000..8539beb1
+index 00000000..75a60cca
 --- /dev/null
 +++ b/rhwp-studio/tests/sort-plan.test.ts
 @@ -0,0 +1,34 @@

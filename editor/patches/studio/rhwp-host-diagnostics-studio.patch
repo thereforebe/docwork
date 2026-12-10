@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index 515d1c8f..2a3a0c3f 100644
+index 6a44bea7..3f3519ab 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
-@@ -190,6 +190,13 @@ function setHostCloseHandler(fn: unknown): void {
+@@ -197,6 +197,13 @@ function setHostCloseHandler(fn: unknown): void {
    if (hostCloseHandler && shortcut) shortcut.textContent = formatShortcutLabel('Ctrl+W');
  }
  
@@ -16,7 +16,7 @@ index 515d1c8f..2a3a0c3f 100644
  async function completeHostSave(
    fileName?: string,
    saved?: { size?: number; sha256?: string },
-@@ -228,6 +235,8 @@ async function completeHostSave(
+@@ -236,6 +243,8 @@ async function completeHostSave(
    close: { setHandler: setHostCloseHandler },
    // [docwork] 앱이 연 파일에 앱이 직접 저장한다(macOS Finder 열기). 쓰지 않았으면 false.
    files: { setWriter: setHostFileWriter },

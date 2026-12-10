@@ -1,8 +1,8 @@
 diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
-index d3756ba2..036147d0 100755
+index d5d47412..ae91fdc0 100755
 --- a/src/renderer/typeset.rs
 +++ b/src/renderer/typeset.rs
-@@ -6082,13 +6082,14 @@ impl TypesetEngine {
+@@ -6310,13 +6310,14 @@ impl TypesetEngine {
                  );
              } else if crate::renderer::float_placement::fresh_lone_float_table_host(para).is_some()
              {
@@ -22,9 +22,9 @@ index d3756ba2..036147d0 100755
                  );
              } else {
                  st.advance_flow_by(pre_height + table_total_height);
-@@ -9857,3 +9858,11 @@ fn title_mark_prefix_advance(para: &Paragraph, ctrl_idx: usize, dpi: f64) -> Opt
-         dpi,
-     ))
+@@ -10225,3 +10226,11 @@ fn stored_marker_prefix_advance(
+         numbering_line: !title_mark_prefix,
+     })
  }
 +
 +fn fresh_lone_host_physical_hu(table: &crate::model::table::Table) -> i32 {

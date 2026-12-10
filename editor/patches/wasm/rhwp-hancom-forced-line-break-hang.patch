@@ -1,8 +1,8 @@
 diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
-index 3dd384b3..9b378e77 100755
+index 5d4b110b..ac7f97a8 100644
 --- a/src/renderer/composer/line_breaking.rs
 +++ b/src/renderer/composer/line_breaking.rs
-@@ -2690,6 +2690,33 @@ fn fill_one_interval(
+@@ -2734,6 +2734,33 @@ fn fill_one_interval(
                              termination: FillTermination::ParagraphEnd,
                          });
                      }
@@ -20,7 +20,7 @@ index 3dd384b3..9b378e77 100755
 +                            };
 +                            cursor.line_start_idx = p + 1;
 +                            cursor.lw = 0;
-+                            cursor.line_space_savings = 0;
++                            cursor.line_condense_budget = 0;
 +                            cursor.line_max_fs = 0.0;
 +                            cursor.is_first_line = false;
 +                            cursor.last_break_token_idx = None;
@@ -36,7 +36,7 @@ index 3dd384b3..9b378e77 100755
                      let line = LineBreakResult {
                          start_idx: cursor.line_start_idx,
                          end_idx: cut,
-@@ -2966,6 +2993,26 @@ fn fill_one_interval(
+@@ -2995,6 +3022,26 @@ fn fill_one_interval(
                              while next_start < text_chars.len() && matches!(text_chars[next_start], ' ' | '\u{2007}') {
                                  next_start += 1;
                              }
@@ -44,7 +44,7 @@ index 3dd384b3..9b378e77 100755
 +                                let p = next_start;
 +                                cursor.line_start_idx = p + 1;
 +                                cursor.lw = 0;
-+                                cursor.line_space_savings = 0;
++                                cursor.line_condense_budget = 0;
 +                                cursor.line_max_fs = 0.0;
 +                                cursor.is_first_line = false;
 +                                cursor.last_break_token_idx = None;
@@ -62,8 +62,8 @@ index 3dd384b3..9b378e77 100755
 +                            }
                              cursor.line_start_idx = next_start;
                              cursor.lw = recalc_width_hwp(tokens, ti, next_start);
-                             cursor.line_space_savings = recalc_space_savings_hwp(
-@@ -8671,6 +8718,22 @@ mod frame_reflow_tests {
+                             cursor.line_condense_budget =
+@@ -9353,6 +9400,22 @@ mod frame_reflow_tests {
          assert!(hung > 0, "U+2007이 줄 끝에 걸리는 폭을 지나야 한다");
      }
  

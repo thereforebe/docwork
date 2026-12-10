@@ -1,5 +1,5 @@
 diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
-index f2c3ba6a..43c78a65 100644
+index 0de1c565..4bba8d52 100644
 --- a/rhwp-studio/index.html
 +++ b/rhwp-studio/index.html
 @@ -26,6 +26,7 @@
@@ -10,7 +10,7 @@ index f2c3ba6a..43c78a65 100644
            <div class="md-item" data-cmd="file:open"><span class="md-icon"></span><span class="md-label" data-i18n="command.file.open.label">열기</span></div>
            <div class="md-sub" data-recent>
              <span class="md-icon"></span><span class="md-label" data-i18n="menu.file.label.x625d99">최근 문서</span><span class="md-arrow">▶</span>
-@@ -247,6 +248,7 @@
+@@ -258,6 +259,7 @@
            <div class="md-item" data-cmd="format:line-spacing-decrease"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.lineSpacingDecrease.label">줄 간격 줄임</span><span class="md-shortcut">Alt+Shift+A</span></div>
            <div class="md-sep"></div>
            <div class="md-item disabled" data-cmd="format:style-dialog"><span class="md-icon"></span><span class="md-label" data-i18n="command.format.styleDialog.label">스타일</span><span class="md-shortcut">F6</span></div>
@@ -19,18 +19,18 @@ index f2c3ba6a..43c78a65 100644
            <div class="md-item" data-cmd="format:object-properties"><span class="md-icon icon-obj-props"></span><span class="md-label" data-i18n="command.format.objectProperties.label">개체 속성</span><span class="md-shortcut">P</span></div>
          </div>
 diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
-index 9c14661b..5606edcc 100644
+index 38850e26..558921ce 100644
 --- a/rhwp-studio/src/command/commands/file.ts
 +++ b/rhwp-studio/src/command/commands/file.ts
-@@ -72,6 +72,7 @@ import { openDocumentViaPicker } from '../file-open-picker';
+@@ -72,6 +72,7 @@ import { composePrintMemos, createPrintMemoOptions, type PrintMemoOptions } from
  import { PdfPrintDialog } from '@/ui/pdf-print-dialog';
  import { userSettings } from '@/core/user-settings';
  import { showToast } from '@/ui/toast';
 +import { DocTemplateDialog } from '@/ui/doc-template-dialog';
  import { addRecentDoc, clearRecentDocs, listRecentDocs, removeRecentDoc } from '@/recent/recent-store';
  import { getHostRecentReopener, openRecentEntry } from '@/recent/recent-open';
- 
-@@ -549,8 +550,9 @@ export async function confirmSaveBeforeReplacingDocument(
+ import { isDesktopFormat } from '@/desktop/desktop-host';
+@@ -560,8 +561,9 @@ export async function confirmSaveBeforeReplacingDocument(
    // canSave=false면 다이얼로그가 'save'를 낼 수 없다 — 방어적으로 취소와 동일 취급.
    if (!allowLocalSave) return false;
  
@@ -41,7 +41,7 @@ index 9c14661b..5606edcc 100644
  }
  
  function setupPrintDocument(
-@@ -811,6 +813,23 @@ export const fileCommands: CommandDef[] = [
+@@ -860,6 +862,23 @@ export const fileCommands: CommandDef[] = [
        services.eventBus.emit('create-new-document');
      },
    },
@@ -66,7 +66,7 @@ index 9c14661b..5606edcc 100644
    {
      id: 'file:open',
 diff --git a/rhwp-studio/src/command/commands/format.ts b/rhwp-studio/src/command/commands/format.ts
-index 069a381c..12f73164 100644
+index e5fedb6f..eb0c5f88 100644
 --- a/rhwp-studio/src/command/commands/format.ts
 +++ b/rhwp-studio/src/command/commands/format.ts
 @@ -10,6 +10,8 @@ import { PicturePropsDialog } from '@/ui/picture-props-dialog';
@@ -78,7 +78,7 @@ index 069a381c..12f73164 100644
  
  import { t } from '../../i18n/index.ts';
  export const formatCommands: CommandDef[] = [
-@@ -476,6 +478,30 @@ export const formatCommands: CommandDef[] = [
+@@ -473,6 +475,30 @@ export const formatCommands: CommandDef[] = [
        services.getInputHandler()?.changeOutlineLevel(1);
      },
    },
@@ -110,10 +110,10 @@ index 069a381c..12f73164 100644
    {
      id: 'format:style-dialog',
 diff --git a/rhwp-studio/src/command/hancom-shortcuts.ts b/rhwp-studio/src/command/hancom-shortcuts.ts
-index f635b7ab..d57b1513 100644
+index 7b9040eb..322f678a 100644
 --- a/rhwp-studio/src/command/hancom-shortcuts.ts
 +++ b/rhwp-studio/src/command/hancom-shortcuts.ts
-@@ -42,6 +42,7 @@ export const hancomSingles: Record<string, HancomTarget> = {
+@@ -39,6 +39,7 @@ export const hancomSingles: Record<string, HancomTarget> = {
    'A+ ': action('insert-fixed-space'), 'C+A+ ': action('insert-nonbreaking-space'),
    // [docwork] 문서 닫기 Ctrl+F4, 빠른 메뉴 Shift+F10(단축키 일람 '파일'·'기타').
    'C+f4': cmd('file:close'), 'S+f10': action('context-menu'),
@@ -122,10 +122,10 @@ index f635b7ab..d57b1513 100644
    'C+o': action('insert-document'), 'C+S+tab': action('hanging-indent'), 'S+tab': action('hanging-indent'),
  };
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index bd99c9fb..5e0e8673 100644
+index a1939291..30d1e0cb 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -3130,6 +3130,21 @@ export class WasmBridge {
+@@ -3400,6 +3400,21 @@ export class WasmBridge {
      return (this.doc as any).mailMerge(JSON.stringify(records));
    }
  
@@ -149,7 +149,7 @@ index bd99c9fb..5e0e8673 100644
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
 diff --git a/rhwp-studio/src/ui/doc-template-dialog.ts b/rhwp-studio/src/ui/doc-template-dialog.ts
 new file mode 100644
-index 00000000..4ae58013
+index 00000000..2ae7f233
 --- /dev/null
 +++ b/rhwp-studio/src/ui/doc-template-dialog.ts
 @@ -0,0 +1,58 @@
@@ -213,7 +213,7 @@ index 00000000..4ae58013
 +}
 diff --git a/rhwp-studio/src/ui/doc-templates.ts b/rhwp-studio/src/ui/doc-templates.ts
 new file mode 100644
-index 00000000..a215c4f5
+index 00000000..ce4688f5
 --- /dev/null
 +++ b/rhwp-studio/src/ui/doc-templates.ts
 @@ -0,0 +1,38 @@
@@ -257,7 +257,7 @@ index 00000000..a215c4f5
 +];
 diff --git a/rhwp-studio/src/ui/style-gallery-dialog.ts b/rhwp-studio/src/ui/style-gallery-dialog.ts
 new file mode 100644
-index 00000000..36e180ba
+index 00000000..ab501ddb
 --- /dev/null
 +++ b/rhwp-studio/src/ui/style-gallery-dialog.ts
 @@ -0,0 +1,62 @@
@@ -325,7 +325,7 @@ index 00000000..36e180ba
 +}
 diff --git a/rhwp-studio/src/ui/style-sets.ts b/rhwp-studio/src/ui/style-sets.ts
 new file mode 100644
-index 00000000..f06bfc3a
+index 00000000..f073ca9e
 --- /dev/null
 +++ b/rhwp-studio/src/ui/style-sets.ts
 @@ -0,0 +1,60 @@

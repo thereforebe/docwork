@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
-index 2de847a0..2283d732 100755
+index a5881d8c..5694d660 100755
 --- a/rhwp-studio/src/engine/input-handler-keyboard.ts
 +++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
-@@ -731,11 +731,10 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -786,11 +786,10 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
      return;
    }
  
@@ -17,7 +17,7 @@ index 2de847a0..2283d732 100755
    }
  
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index dc2edede..f923f075 100644
+index b7b31717..84cff6a6 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
 @@ -11,6 +11,7 @@ import type { DeferredFocusedPagePatch } from '@/core/wasm-bridge';
@@ -57,7 +57,7 @@ index dc2edede..f923f075 100644
      this.textarea.addEventListener('keydown', this.onKeyDownBound);
      // Capture keyup even when a replayed Tab/Escape moves focus away from the textarea.
      document.addEventListener('keyup', this.onKeyUpBound, true);
-@@ -4670,6 +4686,7 @@ export class InputHandler {
+@@ -4775,6 +4791,7 @@ export class InputHandler {
    dispose(): void {
      this.cancelPendingObjectCut?.();
      this.cancelPendingObjectCut = null;
@@ -67,7 +67,7 @@ index dc2edede..f923f075 100644
        this.cleanupResizeDrag();
 diff --git a/rhwp-studio/src/engine/touch-selection.ts b/rhwp-studio/src/engine/touch-selection.ts
 new file mode 100644
-index 00000000..2eb3f2ad
+index 00000000..7e39671a
 --- /dev/null
 +++ b/rhwp-studio/src/engine/touch-selection.ts
 @@ -0,0 +1,86 @@
@@ -158,7 +158,7 @@ index 00000000..2eb3f2ad
 +  };
 +}
 diff --git a/rhwp-studio/src/view/viewport-manager.ts b/rhwp-studio/src/view/viewport-manager.ts
-index b293ed8e..150bb97c 100644
+index b293ed8e..16f9788e 100644
 --- a/rhwp-studio/src/view/viewport-manager.ts
 +++ b/rhwp-studio/src/view/viewport-manager.ts
 @@ -35,6 +35,8 @@ export class ViewportManager {

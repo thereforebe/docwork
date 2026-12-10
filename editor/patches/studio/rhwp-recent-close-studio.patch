@@ -1,5 +1,5 @@
 diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
-index 42cb3e97..4ddd81a1 100644
+index 07fd3c67..1a8a63ca 100644
 --- a/rhwp-studio/index.html
 +++ b/rhwp-studio/index.html
 @@ -33,6 +33,7 @@
@@ -11,7 +11,7 @@ index 42cb3e97..4ddd81a1 100644
            <div class="md-item disabled" data-cmd="file:save-as"><span class="md-icon"></span><span class="md-label" data-i18n="command.file.saveAs.label">다른 이름으로 저장(A)...</span><span class="md-shortcut">Ctrl+Shift+S</span></div>
            <div class="md-item disabled" data-cmd="file:print-to-pdf" title="브라우저 인쇄 창에서 ‘대상 → PDF로 저장’을 선택합니다." data-i18n-title="command.file.printToPdf.tooltip"><span class="md-icon icon-pdf"></span><span class="md-label" data-i18n="command.file.printToPdf.label">PDF로 저장…</span></div>
 diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
-index 9b25054a..a3893126 100644
+index dd0d69d7..44a22c62 100644
 --- a/rhwp-studio/src/command/commands/file.ts
 +++ b/rhwp-studio/src/command/commands/file.ts
 @@ -69,7 +69,7 @@ import { PdfPrintDialog } from '@/ui/pdf-print-dialog';
@@ -20,10 +20,10 @@ index 9b25054a..a3893126 100644
  import { addRecentDoc, clearRecentDocs, listRecentDocs, removeRecentDoc } from '@/recent/recent-store';
 -import { openRecentEntry } from '@/recent/recent-open';
 +import { getHostRecentReopener, openRecentEntry } from '@/recent/recent-open';
+ import { isDesktopFormat } from '@/desktop/desktop-host';
  
  import { t } from '../../i18n/index.ts';
- /**
-@@ -812,6 +812,15 @@ export const fileCommands: CommandDef[] = [
+@@ -861,6 +861,15 @@ export const fileCommands: CommandDef[] = [
      label: t('command.file.open.label'),
      execute: openFileViaPicker,
    },
@@ -39,7 +39,7 @@ index 9b25054a..a3893126 100644
    {
      // 최근 문서 재열기 — 저장된 핸들 권한 재확인 후 라이브 파일 로드. params.id로 레코드 지정.
      // #2285 범위: 바이트 스냅샷 폴백 없음. 권한 거부는 항목 유지(다음에 다시 시도 가능),
-@@ -837,6 +846,7 @@ export const fileCommands: CommandDef[] = [
+@@ -886,6 +895,7 @@ export const fileCommands: CommandDef[] = [
          emitOpen: (payload) => services.eventBus.emit('open-document-bytes', payload),
          // 메타-only 항목: 핸들이 없어 자동 재열기 불가 → 열기 대화상자를 다시 연다.
          requestReopen: () => { void openFileViaPicker(services); },
@@ -48,7 +48,7 @@ index 9b25054a..a3893126 100644
      },
    },
 diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
-index 01c58472..9db5636b 100644
+index 32917e0e..3b7e21d9 100644
 --- a/rhwp-studio/src/i18n/locales/en.ts
 +++ b/rhwp-studio/src/i18n/locales/en.ts
 @@ -65,6 +65,7 @@ const catalog = {
@@ -60,7 +60,7 @@ index 01c58472..9db5636b 100644
    "command.file.open.label": "Open",
    "command.file.openRecent.registryLabel": "Open Recent Document",
 diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
-index bdfefc70..0f809409 100644
+index a3e7dadf..c9d69a6b 100644
 --- a/rhwp-studio/src/i18n/locales/ko.ts
 +++ b/rhwp-studio/src/i18n/locales/ko.ts
 @@ -65,6 +65,7 @@ const catalog = {
@@ -72,10 +72,10 @@ index bdfefc70..0f809409 100644
    "command.file.open.label": "열기",
    "command.file.openRecent.registryLabel": "최근 문서 열기",
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index ec2aef32..d95440a3 100644
+index 08d0e2a8..7f92c3d3 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
-@@ -60,6 +60,7 @@ import { MODAL_DIALOG_CLOSED_EVENT } from '@/ui/dialog';
+@@ -62,6 +62,7 @@ import { MODAL_DIALOG_CLOSED_EVENT } from '@/ui/dialog';
  import { showHmlImportWarning } from '@/ui/hml-import-warning';
  import { showToast } from '@/ui/toast';
  import { addRecentDoc, listRecentDocs } from '@/recent/recent-store';
@@ -83,7 +83,7 @@ index ec2aef32..d95440a3 100644
  import { showDropConfirmDialog } from '@/ui/drop-confirm-dialog';
  import { showHwpPasswordDialog } from '@/ui/hwp-password-dialog';
  import {
-@@ -210,6 +211,8 @@ async function completeHostSave(
+@@ -218,6 +219,8 @@ async function completeHostSave(
    links: { setHandler: setLinkHostHandler },
    forms: { setActionsEnabled: setFormActionsEnabled },
    fonts: { setProvider: setHostFontProvider, getState: getHostFontState },
@@ -93,7 +93,7 @@ index ec2aef32..d95440a3 100644
  
  // E2E 테스트용 전역 노출 (개발 모드 전용)
 diff --git a/rhwp-studio/src/recent/recent-open.ts b/rhwp-studio/src/recent/recent-open.ts
-index db34b47c..249f6a6a 100644
+index db34b47c..aa6bc70b 100644
 --- a/rhwp-studio/src/recent/recent-open.ts
 +++ b/rhwp-studio/src/recent/recent-open.ts
 @@ -27,6 +27,15 @@ export interface OpenRecentDeps {

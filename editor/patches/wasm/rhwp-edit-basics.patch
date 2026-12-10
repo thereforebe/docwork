@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/clipboard.rs b/src/document_core/commands/clipboard.rs
-index 7f8af2e1..dc04afc1 100644
+index c7503269..6d771379 100644
 --- a/src/document_core/commands/clipboard.rs
 +++ b/src/document_core/commands/clipboard.rs
-@@ -1785,12 +1785,15 @@ impl DocumentCore {
+@@ -1960,12 +1960,15 @@ impl DocumentCore {
          let chars: Vec<char> = para.text.chars().collect();
          let start_idx = start_offset.unwrap_or(0).min(chars.len());
          let end_idx = end_offset.unwrap_or(chars.len()).min(chars.len());
@@ -21,10 +21,10 @@ index 7f8af2e1..dc04afc1 100644
  
          // CharShapeRef 경계에서 스타일이 바뀌는 지점을 찾아 span 분할
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index d8f93609..197f11ce 100644
+index 9ea24fb5..5cbccf64 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
-@@ -146,6 +146,31 @@ impl DocumentCore {
+@@ -141,6 +141,31 @@ impl DocumentCore {
          })
      }
  
@@ -56,7 +56,7 @@ index d8f93609..197f11ce 100644
      /// [docwork] 논리 오프셋 `[from, to)` 안의 글자처럼 취급 개체를 컨트롤 순서로 돌려준다(선택 영역 삭제용).
      /// 반환: `[{"controlIndex":N,"kind":"..","charOffset":N}, ...]`.
      pub fn get_inline_objects_in_range_native(
-@@ -957,6 +982,166 @@ mod tests {
+@@ -1033,6 +1058,166 @@ mod tests {
          assert_eq!((text.as_str(), n), ("aYZXb", before - 1));
      }
  
@@ -224,10 +224,10 @@ index d8f93609..197f11ce 100644
      #[test]
      fn inline_objects_in_range_selects_only_objects_inside() {
 diff --git a/src/document_core/commands/html_import.rs b/src/document_core/commands/html_import.rs
-index 672ee84d..f29471cb 100644
+index a60c4c9f..c39a0525 100644
 --- a/src/document_core/commands/html_import.rs
 +++ b/src/document_core/commands/html_import.rs
-@@ -859,7 +859,8 @@ impl DocumentCore {
+@@ -834,7 +834,8 @@ impl DocumentCore {
  
                      let mut para = Paragraph::default();
                      para.para_shape_id = para_shape_id;
@@ -238,7 +238,7 @@ index 672ee84d..f29471cb 100644
  
                      pos = p_end;
 diff --git a/src/document_core/commands/html_import/inline_content.rs b/src/document_core/commands/html_import/inline_content.rs
-index 40af9694..7156a2b8 100644
+index 40af9694..6af0e842 100644
 --- a/src/document_core/commands/html_import/inline_content.rs
 +++ b/src/document_core/commands/html_import/inline_content.rs
 @@ -5,11 +5,16 @@ use super::*;
@@ -329,10 +329,10 @@ index 40af9694..7156a2b8 100644
          // [#3494] char_count 는 문단 종결자를 포함한다 (model/paragraph.rs:1042).
          para.char_count = para.text.encode_utf16().count() as u32 + 1;
 diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core/commands/object_ops/common.rs
-index d5f26176..c7b8af9e 100644
+index 3758d7a6..ac4b00c7 100644
 --- a/src/document_core/commands/object_ops/common.rs
 +++ b/src/document_core/commands/object_ops/common.rs
-@@ -631,3 +631,136 @@ impl crate::document_core::DocumentCore {
+@@ -776,3 +776,136 @@ impl crate::document_core::DocumentCore {
          )))
      }
  }
@@ -470,10 +470,10 @@ index d5f26176..c7b8af9e 100644
 +    }
 +}
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 8c4ea642..016fe713 100644
+index eee231bc..015849b8 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -3124,6 +3124,36 @@ impl HwpDocument {
+@@ -3328,6 +3328,36 @@ impl HwpDocument {
      }
  
      /// 새 번호 지정 컨트롤 삽입 (쪽 > 새 번호로 시작)
@@ -510,7 +510,7 @@ index 8c4ea642..016fe713 100644
      #[wasm_bindgen(js_name = insertNewNumber)]
      pub fn insert_new_number(
          &mut self,
-@@ -5795,6 +5825,11 @@ impl HwpDocument {
+@@ -6546,6 +6576,11 @@ impl HwpDocument {
          .map_err(|e| e.into())
      }
  

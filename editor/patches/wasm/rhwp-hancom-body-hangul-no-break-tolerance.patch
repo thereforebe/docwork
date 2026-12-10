@@ -1,24 +1,24 @@
 diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
-index ba1f6cab..025e9d0d 100755
+index c2604c67..5000414e 100644
 --- a/src/renderer/composer/line_breaking.rs
 +++ b/src/renderer/composer/line_breaking.rs
-@@ -2060,6 +2060,7 @@ struct FillCursor {
-     allow_metric_tolerance: bool,
+@@ -2104,6 +2104,7 @@ struct FillCursor {
+     fit_terminal_ink: bool,
      /// [docwork] 허용 오차가 꺼진 채움에서도 문단 끝·강제 줄바꿈 바로 앞 글자 토큰에는 허용 오차를 준다.
      terminal_tolerance: bool,
 +    body_flow: bool,
      /// 등간격 탭 격자가 속한 단/셀 좌표계의 현재 줄 원점.
      tab_grid_origin_px: Option<f64>,
      finished: bool,
-@@ -2085,6 +2086,7 @@ impl FillCursor {
-             word_gap_natural_hwp: None,
+@@ -2130,6 +2131,7 @@ impl FillCursor {
              allow_metric_tolerance: true,
+             fit_terminal_ink: false,
              terminal_tolerance: false,
 +            body_flow: false,
              tab_grid_origin_px: None,
              finished: false,
              emitted_any: false,
-@@ -2259,6 +2261,7 @@ fn fill_lines(
+@@ -2304,6 +2306,7 @@ fn fill_lines(
          initial_start_idx,
          initial_is_first_line,
          allow_metric_tolerance,
@@ -26,7 +26,7 @@ index ba1f6cab..025e9d0d 100755
          kerning,
          &Unbounded,
      ) {
-@@ -2279,11 +2282,13 @@ fn try_fill_lines<S: Storage>(
+@@ -2324,11 +2327,13 @@ fn try_fill_lines<S: Storage>(
      initial_start_idx: usize,
      initial_is_first_line: bool,
      allow_metric_tolerance: bool,
@@ -40,7 +40,7 @@ index ba1f6cab..025e9d0d 100755
      let mut results = Vec::new();
  
      while let Some(interval) = fill_one_interval(
-@@ -2824,6 +2829,23 @@ fn fill_one_interval(
+@@ -2866,6 +2871,23 @@ fn fill_one_interval(
                      effective_width,
                      new_word_natural,
                  );
@@ -53,7 +53,7 @@ index ba1f6cab..025e9d0d 100755
 +                    text_token_fits_in_line_with_tolerance_hwp(
 +                        cursor.lw,
 +                        w_hwp_fit.with_pair_adjustment(pair_adjustment_hwp),
-+                        cursor.line_space_savings,
++                        whole_space_savings_hwp(cursor.line_condense_budget),
 +                        effective_width,
 +                        new_word_natural,
 +                        0,
@@ -64,7 +64,7 @@ index ba1f6cab..025e9d0d 100755
                  // [docwork] 문단 끝·강제 줄바꿈 바로 앞 글자는 허용 오차가 꺼진 프레임 채움에서도 허용 오차로 잰다.
                  // 허용 오차가 하한에 묶이는 좁은 상자(폭 11,400 HU 미만)에서는 주지 않는다: 요청 Q 문단 끝 문턱
                  // 2,908 HU는 정확하다(`docwork_q_line_fit_section_head_paragraph`, rtol B2 → B3).
-@@ -6915,6 +6937,7 @@ fn try_reflow_line_segs_impl<S: Storage>(
+@@ -7524,6 +7546,7 @@ fn try_reflow_line_segs_impl<S: Storage>(
          // The legacy scalar estimate tolerance must not admit a token beyond
          // that box and change the persisted logical row partition.
          !split_stale_cell_reflow,
@@ -72,7 +72,7 @@ index ba1f6cab..025e9d0d 100755
          kerning_break_session.as_mut(),
          storage,
      )?;
-@@ -6944,6 +6967,7 @@ fn try_reflow_line_segs_impl<S: Storage>(
+@@ -7553,6 +7576,7 @@ fn try_reflow_line_segs_impl<S: Storage>(
              reflow_start_idx,
              reflow_is_first_line,
              !split_stale_cell_reflow,
@@ -80,7 +80,7 @@ index ba1f6cab..025e9d0d 100755
              None,
              storage,
          )?;
-@@ -7559,6 +7583,28 @@ mod fill_cursor_tests {
+@@ -8257,6 +8281,28 @@ mod fill_cursor_tests {
          assert!(!crate::renderer::para_has_no_stored_line_segs(&para));
      }
  
@@ -110,10 +110,10 @@ index ba1f6cab..025e9d0d 100755
          tokens: &[BreakToken],
          text_chars: &[char],
 diff --git a/src/renderer/layout_frame.rs b/src/renderer/layout_frame.rs
-index ade74eaf..020ff68f 100644
+index d66b856d..baf1abe8 100644
 --- a/src/renderer/layout_frame.rs
 +++ b/src/renderer/layout_frame.rs
-@@ -99,8 +99,9 @@ pub struct ParagraphBox {
+@@ -95,8 +95,9 @@ pub struct ParagraphBox {
      /// 표 칸의 "한 줄로 입력"(`lineWrap=SQUEEZE`). 한/글은 저장 줄 하나에 글을 자간으로
      /// 밀어 넣고 넘치면 겹쳐 찍는다 — 저장 줄이 상자보다 크게 넘쳐도 줄을 다시 나누지 않는다.
      line_wrap_squeeze: bool,
@@ -124,7 +124,7 @@ index ade74eaf..020ff68f 100644
  
  impl ParagraphBox {
      /// A column-relative box: `[margin_left, column_width - margin_right]`, the
-@@ -110,6 +111,7 @@ impl ParagraphBox {
+@@ -106,6 +107,7 @@ impl ParagraphBox {
              horizontal,
              origin_is_derivable: true,
              line_wrap_squeeze: false,
@@ -132,7 +132,7 @@ index ade74eaf..020ff68f 100644
          }
      }
  
-@@ -142,7 +144,10 @@ impl ParagraphBox {
+@@ -138,7 +140,10 @@ impl ParagraphBox {
          );
          let margin_left_hwp = crate::renderer::px_to_hwpunit(margin_left_px, dpi);
          let margin_right_hwp = crate::renderer::px_to_hwpunit(margin_right_px, dpi);
@@ -144,7 +144,7 @@ index ade74eaf..020ff68f 100644
      }
  
      /// [`ParagraphBox::body`] for a paragraph whose resolved style is known.
-@@ -209,6 +214,10 @@ impl ParagraphBox {
+@@ -205,6 +210,10 @@ impl ParagraphBox {
          self.line_wrap_squeeze
      }
  
@@ -155,7 +155,7 @@ index ade74eaf..020ff68f 100644
      pub(crate) fn with_derivable_origin(self, origin_is_derivable: bool) -> Self {
          Self {
              origin_is_derivable: self.origin_is_derivable && origin_is_derivable,
-@@ -248,6 +257,7 @@ impl ParagraphBox {
+@@ -244,6 +253,7 @@ impl ParagraphBox {
              horizontal,
              origin_is_derivable: true,
              line_wrap_squeeze: false,

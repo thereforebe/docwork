@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/core/mutation-method-registry.ts b/rhwp-studio/src/core/mutation-method-registry.ts
-index fda19547..a64a16a0 100755
+index e6c30326..ae5b4b2f 100755
 --- a/rhwp-studio/src/core/mutation-method-registry.ts
 +++ b/rhwp-studio/src/core/mutation-method-registry.ts
-@@ -126,7 +126,7 @@ export const EXCLUDED_NON_DOCUMENT: readonly string[] = [
+@@ -132,7 +132,7 @@ export const EXCLUDED_NON_DOCUMENT: readonly string[] = [
    // 저장 흐름(onBeforeExport)의 일부이기 때문이다 — 되돌릴 사용자 편집이 없다.
    'setCaretPosition',
    // [#7002] 내부 클립보드 적재 — 문서는 읽기만 하고 복사본을 코어 버퍼에 담는다.
@@ -12,10 +12,10 @@ index fda19547..a64a16a0 100755
    // [#7002] 조회 — 본문은 읽기뿐인데 `*_mut` 접근자를 거치느라 `&mut self` 가 됐다.
    'getCellCharPropertiesAtByPath', 'getCharShapeRunsInCellByPath',
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 1b968725..c7d8152f 100644
+index 86b7756d..a64c349c 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -1782,6 +1782,11 @@ export class WasmBridge {
+@@ -1839,6 +1839,11 @@ export class WasmBridge {
      return this.doc.getLogicalLength(sec, para);
    }
  
@@ -28,7 +28,7 @@ index 1b968725..c7d8152f 100644
    navigateNextEditable(
      sec: number, para: number, charOffset: number, delta: number,
 diff --git a/rhwp-studio/src/engine/command.ts b/rhwp-studio/src/engine/command.ts
-index ba20c0b6..94413f32 100644
+index 8a6d3471..94c2d301 100644
 --- a/rhwp-studio/src/engine/command.ts
 +++ b/rhwp-studio/src/engine/command.ts
 @@ -350,6 +350,26 @@ export function canUseLocalBodyTextReplace(
@@ -58,7 +58,7 @@ index ba20c0b6..94413f32 100644
  /** cellPath를 WASM용 JSON 문자열로 변환 */
  function cellPathJson(pos: DocumentPosition): string {
    return JSON.stringify(cellPathForEdit(pos));
-@@ -512,7 +532,7 @@ export function insertTextWithMutationEffects(
+@@ -513,7 +533,7 @@ export function insertTextWithMutationEffects(
    } else if (canUseLocalBodyTextReplace(pos, 0, text)) {
      return replaceBodyTextWithMutationEffects(wasm, pos, 0, text);
    } else {
@@ -67,7 +67,7 @@ index ba20c0b6..94413f32 100644
    }
    return IMMEDIATE_TEXT_MUTATION_EFFECTS;
  }
-@@ -523,13 +543,14 @@ export function replaceBodyTextWithMutationEffects(
+@@ -524,13 +544,14 @@ export function replaceBodyTextWithMutationEffects(
    deleteCount: number,
    text: string,
  ): TextMutationEffects {
@@ -89,7 +89,7 @@ index ba20c0b6..94413f32 100644
    const focusedPagePatch = !result.flowChanged ? result.focusedPagePatch : undefined;
    return {
      documentPaginationPending: result.documentPaginationPending,
-@@ -606,7 +627,7 @@ function doInsertTextImmediate(wasm: WasmBridge, pos: DocumentPosition, text: st
+@@ -607,7 +628,7 @@ function doInsertTextImmediate(wasm: WasmBridge, pos: DocumentPosition, text: st
    } else if (isCell(pos)) {
      wasm.insertTextInCell(pos.sectionIndex, pos.parentParaIndex!, pos.controlIndex!, pos.cellIndex!, pos.cellParaIndex!, pos.charOffset, text);
    } else {
@@ -98,7 +98,7 @@ index ba20c0b6..94413f32 100644
    }
  }
  
-@@ -634,7 +655,7 @@ export function deleteTextWithMutationEffects(
+@@ -635,7 +656,7 @@ export function deleteTextWithMutationEffects(
    } else if (canUseLocalBodyTextReplace(pos, count, '')) {
      return replaceBodyTextWithMutationEffects(wasm, pos, count, '');
    } else {
@@ -107,7 +107,7 @@ index ba20c0b6..94413f32 100644
    }
    return IMMEDIATE_TEXT_MUTATION_EFFECTS;
  }
-@@ -645,7 +666,7 @@ function doDeleteTextImmediate(wasm: WasmBridge, pos: DocumentPosition, count: n
+@@ -646,7 +667,7 @@ function doDeleteTextImmediate(wasm: WasmBridge, pos: DocumentPosition, count: n
    } else if (isCell(pos)) {
      wasm.deleteTextInCell(pos.sectionIndex, pos.parentParaIndex!, pos.controlIndex!, pos.cellIndex!, pos.cellParaIndex!, pos.charOffset, count);
    } else {
@@ -116,7 +116,7 @@ index ba20c0b6..94413f32 100644
    }
  }
  
-@@ -655,7 +676,7 @@ function doGetTextRange(wasm: WasmBridge, pos: DocumentPosition, count: number):
+@@ -656,7 +677,7 @@ function doGetTextRange(wasm: WasmBridge, pos: DocumentPosition, count: number):
    } else if (isCell(pos)) {
      return wasm.getTextInCell(pos.sectionIndex, pos.parentParaIndex!, pos.controlIndex!, pos.cellIndex!, pos.cellParaIndex!, pos.charOffset, count);
    } else {
@@ -125,7 +125,7 @@ index ba20c0b6..94413f32 100644
    }
  }
  
-@@ -677,7 +698,8 @@ export function applyCharShapeModsToRange(
+@@ -678,7 +699,8 @@ export function applyCharShapeModsToRange(
    if (isCell(pos)) {
      wasm.applyCharFormatInCellByPath(pos.sectionIndex, pos.parentParaIndex!, cellPathJson(pos), from, to, propsJson);
    } else {
@@ -135,7 +135,7 @@ index ba20c0b6..94413f32 100644
    }
  }
  
-@@ -742,7 +764,7 @@ export class InsertTextCommand implements EditCommand {
+@@ -743,7 +765,7 @@ export class InsertTextCommand implements EditCommand {
        try {
          wasm.insertTextLogical(this.position.sectionIndex, this.position.paragraphIndex, this.position.charOffset, this.text);
          if (this.charFormat) {
@@ -144,7 +144,7 @@ index ba20c0b6..94413f32 100644
            applyCharShapeModsToRange(wasm, this.position, from, from + charCount(this.text), this.charFormat);
          }
        } catch (error) {
-@@ -783,15 +805,7 @@ export class InsertTextCommand implements EditCommand {
+@@ -784,15 +806,7 @@ export class InsertTextCommand implements EditCommand {
      }
      // [#2337-review] 삭제 count 는 char(Unicode scalar) 단위다. UTF-16 length 를 넘기면
      // astral 문자에서 실제보다 많이 지워 인접 문자를 잃는다 → HF/FN 과 동일하게 charCount.
@@ -161,7 +161,7 @@ index ba20c0b6..94413f32 100644
      if (this.replacedText) doInsertTextImmediate(wasm, this.position, this.replacedText);
      return { ...this.position };
    }
-@@ -1043,7 +1057,7 @@ export class MergeParagraphCommand implements EditCommand {
+@@ -1044,7 +1058,7 @@ export class MergeParagraphCommand implements EditCommand {
    execute(wasm: WasmBridge): DocumentPosition {
      const { sectionIndex: sec, paragraphIndex: para } = this.position;
      // 병합 전 이전 문단 길이 기억
@@ -170,7 +170,7 @@ index ba20c0b6..94413f32 100644
      this.removedParaMeta = JSON.parse(wasm.mergeParagraph(sec, para)).removedParaMeta;
      return { sectionIndex: sec, paragraphIndex: para - 1, charOffset: this.mergePointOffset };
    }
-@@ -1221,8 +1235,8 @@ export class DeleteSelectionCommand implements EditCommand {
+@@ -1222,8 +1236,8 @@ export class DeleteSelectionCommand implements EditCommand {
          end.paragraphIndex,
          (wasm) => {
            wasm.deleteRange(
@@ -181,7 +181,7 @@ index ba20c0b6..94413f32 100644
            );
            return { ...start };
          },
-@@ -1321,11 +1335,12 @@ export class ApplyCharFormatCommand implements EditCommand {
+@@ -1322,11 +1336,12 @@ export class ApplyCharFormatCommand implements EditCommand {
      this.entries = [];
      for (let p = first; p <= last; p++) {
        const cellPathJson = cell ? cellPathJsonForPara(start, p) : undefined;
@@ -197,10 +197,10 @@ index ba20c0b6..94413f32 100644
        // 그대로 남아, 커서가 빈 줄에 있을 때 ⌘]/⌘[가 같은 크기만 되풀이해 적용된다.
        if (to <= from && length > 0) continue;
 diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
-index 08333054..735523b4 100755
+index e51c99ac..bb459648 100755
 --- a/rhwp-studio/src/engine/input-handler-keyboard.ts
 +++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
-@@ -1956,7 +1956,7 @@ export function onCopy(this: any, e: ClipboardEvent): boolean {
+@@ -2007,7 +2007,7 @@ export function onCopy(this: any, e: ClipboardEvent): boolean {
          end.cellParaIndex!, end.charOffset,
        );
      } else {
@@ -209,7 +209,7 @@ index 08333054..735523b4 100755
          start.sectionIndex,
          start.paragraphIndex, start.charOffset,
          end.paragraphIndex, end.charOffset,
-@@ -1986,8 +1986,8 @@ export function onCopy(this: any, e: ClipboardEvent): boolean {
+@@ -2037,8 +2037,8 @@ export function onCopy(this: any, e: ClipboardEvent): boolean {
          } else {
            html = this.wasm.exportSelectionHtml(
              start.sectionIndex,
@@ -221,10 +221,10 @@ index 08333054..735523b4 100755
          }
        } catch { /* HTML 내보내기 실패는 fallback HTML 사용 */ }
 diff --git a/rhwp-studio/src/engine/input-handler-text.ts b/rhwp-studio/src/engine/input-handler-text.ts
-index 4c810bb0..316f0285 100644
+index f64775ac..bd01a3a6 100644
 --- a/rhwp-studio/src/engine/input-handler-text.ts
 +++ b/rhwp-studio/src/engine/input-handler-text.ts
-@@ -75,10 +75,10 @@ function overwrittenTextAt(this: any, pos: DocumentPosition, text: string): stri
+@@ -76,10 +76,10 @@ function overwrittenTextAt(this: any, pos: DocumentPosition, text: string): stri
        if (next.length > limit || charCount(read) < n) break;
      }
      const inBody = pos.parentParaIndex === undefined;
@@ -238,7 +238,7 @@ index 4c810bb0..316f0285 100644
      let before = fi; // offset 자리의 누름틀 조회
      let covered = '';
      for (const ch of next.slice(0, limit)) {
-@@ -96,10 +96,9 @@ function overwrittenTextAt(this: any, pos: DocumentPosition, text: string): stri
+@@ -97,10 +97,9 @@ function overwrittenTextAt(this: any, pos: DocumentPosition, text: string): stri
          before = after;
        }
        if (inBody) {
@@ -252,7 +252,7 @@ index 4c810bb0..316f0285 100644
        }
        covered += ch;
        offset = end;
-@@ -350,7 +349,7 @@ export function handleDelete(this: any, pos: DocumentPosition, inCell: boolean):
+@@ -351,7 +350,7 @@ export function handleDelete(this: any, pos: DocumentPosition, inCell: boolean):
    } else {
      const { sectionIndex: sec, paragraphIndex: para } = pos;
      if (tryDeleteBodyFootnoteAtCursor.call(this, pos, 'forward')) return;
@@ -261,8 +261,8 @@ index 4c810bb0..316f0285 100644
      if (charOffset < paraLen) {
        this.executeOperation({ kind: 'command', command: new DeleteTextCommand(pos, 1, 'forward') });
      } else {
-@@ -509,11 +508,7 @@ export function onCompositionEnd(this: any): void {
-         this.executeOperation({ kind: 'record', command: new InsertTextInFootnoteCommand(target, this.cursor.fnInnerParaIdx, anchor.charOffset, composed) });
+@@ -513,11 +512,7 @@ export function onCompositionEnd(this: any): void {
+         this.executeOperation({ kind: 'record', command: new InsertTextInFootnoteCommand(target, this.cursor.fnInnerParaIdx, anchor.charOffset, composed, areaStart) });
        }
      } else {
 -      const textAnchor = bodyLogical ? {
@@ -274,7 +274,7 @@ index 4c810bb0..316f0285 100644
        const recorded = insertedText && (!bodyLogical
          || (insertedText === this._lastCompositionText && charCount(insertedText) === finalLength));
        if (recorded) {
-@@ -562,7 +557,9 @@ export function getTextAt(this: any, pos: DocumentPosition, count: number): stri
+@@ -565,7 +560,9 @@ export function getTextAt(this: any, pos: DocumentPosition, count: number): stri
      } else if (pos.parentParaIndex !== undefined) {
        return this.wasm.getTextInCell(pos.sectionIndex, pos.parentParaIndex, pos.controlIndex!, pos.cellIndex!, pos.cellParaIndex!, pos.charOffset, count);
      } else {
@@ -286,10 +286,10 @@ index 4c810bb0..316f0285 100644
    } catch {
      return '';
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index dec41af0..1a0a16c2 100644
+index df6e3110..263eae32 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
-@@ -2233,13 +2233,8 @@ export class InputHandler {
+@@ -2287,13 +2287,8 @@ export class InputHandler {
    applyPendingCharShapeToRange(anchor: DocumentPosition, count: number): void {
      const props = this.getPendingCharShape();
      if (!props) return;
@@ -304,7 +304,7 @@ index dec41af0..1a0a16c2 100644
      this.advancePendingCharShapeAnchor(previous, { ...anchor, charOffset: anchor.charOffset + count });
    }
  
-@@ -2420,7 +2415,8 @@ export class InputHandler {
+@@ -2474,7 +2469,8 @@ export class InputHandler {
          pos.cellIndex!, pos.cellParaIndex!, queryOffset,
        );
      }
@@ -315,7 +315,7 @@ index dec41af0..1a0a16c2 100644
  
    /** 커서 위치 문단에 문단 서식을 적용한다 */
 diff --git a/rhwp-studio/tests/cell-flow-boundary.test.ts b/rhwp-studio/tests/cell-flow-boundary.test.ts
-index 7fff5647..478e7d37 100644
+index 52ef53d6..35279ad4 100644
 --- a/rhwp-studio/tests/cell-flow-boundary.test.ts
 +++ b/rhwp-studio/tests/cell-flow-boundary.test.ts
 @@ -165,6 +165,11 @@ class FakeWasm {
@@ -377,7 +377,7 @@ index 7fff5647..478e7d37 100644
    history.recordWithoutExecute(new InsertTextCommand(position, '😀'), wasm);
    assert.equal(wasm.calls.length, calls);
 diff --git a/rhwp-studio/tests/clipboard-cut-safety.test.ts b/rhwp-studio/tests/clipboard-cut-safety.test.ts
-index 6609d590..7cfbac8b 100644
+index 6609d590..339d904f 100644
 --- a/rhwp-studio/tests/clipboard-cut-safety.test.ts
 +++ b/rhwp-studio/tests/clipboard-cut-safety.test.ts
 @@ -66,6 +66,8 @@ function fixture(keyboard: any, copy: (this: any, e: any) => boolean, mode: Mode
@@ -390,7 +390,7 @@ index 6609d590..7cfbac8b 100644
      copySelectionInCellByPath: (...args: unknown[]) => engineCopy('nested', args),
      copyControl: (...args: unknown[]) => engineCopy('object', args),
 diff --git a/rhwp-studio/tests/memo-delete-undo.test.ts b/rhwp-studio/tests/memo-delete-undo.test.ts
-index 34e99d97..818ba26f 100644
+index 34e99d97..01ace093 100644
 --- a/rhwp-studio/tests/memo-delete-undo.test.ts
 +++ b/rhwp-studio/tests/memo-delete-undo.test.ts
 @@ -87,6 +87,11 @@ class FakeWasm {
@@ -406,7 +406,7 @@ index 34e99d97..818ba26f 100644
  
    names() { return this.calls.map(call => call.name); }
 diff --git a/rhwp-studio/tests/support/crlf-insert-history.runner.mjs b/rhwp-studio/tests/support/crlf-insert-history.runner.mjs
-index f1ed722c..972a24b0 100644
+index 7518c887..d381bc3b 100644
 --- a/rhwp-studio/tests/support/crlf-insert-history.runner.mjs
 +++ b/rhwp-studio/tests/support/crlf-insert-history.runner.mjs
 @@ -36,6 +36,9 @@ for (const kind of ['body', 'cell', 'nested']) {
@@ -417,10 +417,10 @@ index f1ed722c..972a24b0 100644
 +      logicalToTextOffset: (_s, _p, offset) => offset, textToLogicalOffset: (_s, _p, offset) => offset,
 +      getLogicalLength: () => [...value].length,
        insertTextInCell: insert, deleteTextInCell: remove,
-       insertTextInCellByPath: insert, deleteTextInCellByPath: remove,
-     };
+       insertTextInCellByPath: (_sec, _parent, _path, offset, text, atCaret) => {
+         assert.equal(atCaret, true);
 diff --git a/rhwp-studio/tests/support/mixed-char-format-recovery.runner.mjs b/rhwp-studio/tests/support/mixed-char-format-recovery.runner.mjs
-index 19349f74..a3de992a 100644
+index 19349f74..c2c2d8e0 100644
 --- a/rhwp-studio/tests/support/mixed-char-format-recovery.runner.mjs
 +++ b/rhwp-studio/tests/support/mixed-char-format-recovery.runner.mjs
 @@ -42,6 +42,7 @@ function fixture(cell = false) {
@@ -441,7 +441,7 @@ index 19349f74..a3de992a 100644
  for (const bad of [null, 1, [1], [run(-1)], [run(1, 1, 3)], [run(1), run(2)], [{ ...run(1), extra: true }]]) {
    assert.throws(() => validateCharShapeRuns(bad, 0, 3));
 diff --git a/rhwp-studio/tests/support/overwrite-mode.runner.mjs b/rhwp-studio/tests/support/overwrite-mode.runner.mjs
-index f14d72c6..a1718aad 100644
+index f14d72c6..610ed6d5 100644
 --- a/rhwp-studio/tests/support/overwrite-mode.runner.mjs
 +++ b/rhwp-studio/tests/support/overwrite-mode.runner.mjs
 @@ -1015,7 +1015,7 @@ scenario('44. 다음 음절의 첫 조각 준비 거절은 지난 확정 글을
@@ -466,7 +466,7 @@ index f14d72c6..a1718aad 100644
  
  scenario('46. 논리 본문 조합과 기존 scalar 입력은 서로 다른 이력 주소를 합치지 않는다', () => {
 diff --git a/rhwp-studio/tests/support/pending-char-shape.runner.mjs b/rhwp-studio/tests/support/pending-char-shape.runner.mjs
-index de5e38cd..85dd63b8 100644
+index de5e38cd..f5dd9f89 100644
 --- a/rhwp-studio/tests/support/pending-char-shape.runner.mjs
 +++ b/rhwp-studio/tests/support/pending-char-shape.runner.mjs
 @@ -67,6 +67,8 @@ const wasm = {

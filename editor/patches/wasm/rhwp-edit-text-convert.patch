@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index efacfe6a..0e54d190 100644
+index bee77fbd..b647ddf3 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
-@@ -1105,6 +1105,60 @@ mod tests {
+@@ -1169,6 +1169,60 @@ mod tests {
          assert!(core.render_page_svg_native(0).is_ok());
      }
  
@@ -63,7 +63,7 @@ index efacfe6a..0e54d190 100644
      /// [docwork] 조판 부호 지우기: 표 셀(중첩 표 포함) 안 책갈피도 세고 지운다. 표를 함께 지우면 안쪽은 따로 세지 않는다.
      #[test]
      fn erase_controls_inside_table_cells() {
-@@ -1142,6 +1196,49 @@ mod tests {
+@@ -1205,6 +1259,49 @@ mod tests {
          }
      }
  
@@ -113,7 +113,7 @@ index efacfe6a..0e54d190 100644
          // 셀 안 문단 정렬: (0,0) 셀에 문단 셋.
          let c00 = cell_of(&core, 0, 0);
          core.split_paragraph_in_cell_native(0, ppi, ti, c00, 0, 2, None).unwrap();
-@@ -1160,6 +1257,13 @@ mod tests {
+@@ -1223,6 +1320,13 @@ mod tests {
          core.reorder_cell_paragraphs_native(0, ppi, &path, 1, &[1, 0]).unwrap();
          assert_eq!(cell_paras(&core), "이름|다|가");
          core.reorder_cell_paragraphs_native(0, ppi, &path, 1, &[1, 0]).unwrap();
@@ -128,10 +128,10 @@ index efacfe6a..0e54d190 100644
      #[test]
      fn html_paste_collapses_source_whitespace() {
 diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core/commands/object_ops/common.rs
-index d04fb99a..e639d8af 100644
+index 53666f2b..d46206cd 100644
 --- a/src/document_core/commands/object_ops/common.rs
 +++ b/src/document_core/commands/object_ops/common.rs
-@@ -829,8 +829,217 @@ impl crate::document_core::DocumentCore {
+@@ -966,8 +966,217 @@ impl crate::document_core::DocumentCore {
          Ok("{\"ok\":true}".to_string())
      }
  }
@@ -349,7 +349,7 @@ index d04fb99a..e639d8af 100644
          let mut cell_targets: Vec<(usize, usize, String, usize)> = Vec::new();
              path: &mut Vec<(usize, usize, usize)>,
              kinds: &[String],
-@@ -847,14 +1056,38 @@ impl crate::document_core::DocumentCore {
+@@ -984,14 +1193,38 @@ impl crate::document_core::DocumentCore {
                  path.pop();
              }
          }
@@ -389,10 +389,10 @@ index d04fb99a..e639d8af 100644
  impl crate::document_core::DocumentCore {
      /// [docwork] 한글 2022 정렬(셀 안): cell_path_json 이 가리키는 셀의 문단 first.. 을 order 순서로 바꾼다.
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index e57a1489..43ca694a 100644
+index 1c0da8e8..a64dabc9 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -3130,12 +3130,55 @@ impl HwpDocument {
+@@ -3333,12 +3333,55 @@ impl HwpDocument {
      }
  
      /// 새 번호 지정 컨트롤 삽입 (쪽 > 새 번호로 시작)

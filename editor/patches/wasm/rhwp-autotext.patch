@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/clipboard.rs b/src/document_core/commands/clipboard.rs
-index 4e5baf56..cdf81f88 100644
+index 45432416..cfd1c26a 100644
 --- a/src/document_core/commands/clipboard.rs
 +++ b/src/document_core/commands/clipboard.rs
-@@ -514,14 +514,15 @@ impl DocumentCore {
+@@ -544,14 +544,15 @@ impl DocumentCore {
          self.copy_selection_range(section_idx, start_para_idx, start, end_para_idx, end)
      }
  
@@ -21,7 +21,7 @@ index 4e5baf56..cdf81f88 100644
          // 인덱스 범위 검증
          if section_idx >= self.document.sections.len() {
              return Err(HwpError::RenderError(format!(
-@@ -585,6 +586,20 @@ impl DocumentCore {
+@@ -615,6 +616,20 @@ impl DocumentCore {
              strip_structural_controls_for_text_clipboard(para);
          }
  
@@ -42,7 +42,7 @@ index 4e5baf56..cdf81f88 100644
          // 플레인 텍스트 추출
          let plain_text: String = clip_paragraphs
              .iter()
-@@ -603,6 +618,39 @@ impl DocumentCore {
+@@ -633,6 +648,39 @@ impl DocumentCore {
          super::super::helpers::json_ok_with(&format!("\"text\":\"{}\"", escaped))
      }
  
@@ -83,10 +83,10 @@ index 4e5baf56..cdf81f88 100644
      pub fn copy_selection_in_cell_native(
          &mut self,
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 80882ecd..eba63331 100644
+index eaf4689a..6611e516 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -10058,6 +10058,43 @@ impl HwpDocument {
+@@ -11099,6 +11099,43 @@ impl HwpDocument {
          .map_err(|e| e.into())
      }
  

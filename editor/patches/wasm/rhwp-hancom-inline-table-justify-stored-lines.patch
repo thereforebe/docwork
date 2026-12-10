@@ -1,25 +1,15 @@
 diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
-index 6f322b08..f3b3cd3b 100755
+index c19d3625..f411507b 100755
 --- a/src/renderer/layout/paragraph_layout.rs
 +++ b/src/renderer/layout/paragraph_layout.rs
-@@ -4160,7 +4160,7 @@ impl LayoutEngine {
-             .map(|cs| cs.char_shape_id as u32)
-             .unwrap_or(0);
- 
--        let text_advance = inline_text_advance::InlineTextAdvance::new(
-+        let mut text_advance = inline_text_advance::InlineTextAdvance::new(
-             &text_chars,
-             &segments,
-             |ch_idx, language| {
-@@ -4177,6 +4177,43 @@ impl LayoutEngine {
+@@ -4417,6 +4417,51 @@ impl LayoutEngine {
                  )
              },
          );
-+        {
-+            let breaks: Vec<usize> = inline_table_stored_line_breaks(para)
-+                .iter()
-+                .map(|&(index, _)| index)
-+                .collect();
++        // 패치가 공백에 나눈 저장 줄은 아래 원본 justify_stored_lines가 다시 짜지 않는다.
++        let patch_justified_lines: Vec<usize> = {
++            let stored_breaks = inline_table_stored_line_breaks(para);
++            let breaks: Vec<usize> = stored_breaks.iter().map(|&(index, _)| index).collect();
 +            let positions = para.control_text_positions();
 +            let object_lines: Vec<usize> = para
 +                .controls
@@ -33,7 +23,7 @@ index 6f322b08..f3b3cd3b 100755
 +                .map(|index| breaks.partition_point(|&start| start <= index))
 +                .collect();
 +            let available = col_area.width - margin_left - margin_right;
-+            let extras: Vec<(usize, f64)> = text_advance
++            let justified: Vec<_> = text_advance
 +                .stored_line_words(&text_chars, &segments, inline_tables.len(), &breaks)
 +                .into_iter()
 +                .filter(|words| {
@@ -45,23 +35,40 @@ index 6f322b08..f3b3cd3b 100755
 +                        && needs_word_distribution(alignment, false, words.forced)
 +                        && available > words.natural
 +                })
++                .collect();
++            // 글줄 k(>0)는 stored_breaks[k-1]이 여는 저장 줄이다(합쳐진 표 줄 때문에 1:1이 아님).
++            let lines = justified
++                .iter()
++                .filter_map(|words| stored_breaks.get(words.line.checked_sub(1)?).map(|&(_, line)| line))
++                .collect();
++            let extras: Vec<(usize, f64)> = justified
++                .into_iter()
 +                .flat_map(|words| {
 +                    let extra = (available - words.natural) / words.spaces.len() as f64;
 +                    words.spaces.into_iter().map(move |index| (index, extra))
 +                })
 +                .collect();
 +            text_advance.add_extras(&extras);
-+        }
++            lines
++        };
          let text_metrics = inline_table_geometry::InlineTableTextMetrics::new(
              &text_chars,
              &segments,
+@@ -4641,6 +4686,7 @@ impl LayoutEngine {
+                 continuation_x: continuation_line_start_x,
+                 dpi: self.dpi,
+             },
++            &patch_justified_lines,
+             |index, language| {
+                 let utf16_pos = offsets[index];
+                 let style_id = para
 diff --git a/src/renderer/layout/paragraph_layout/inline_text_advance.rs b/src/renderer/layout/paragraph_layout/inline_text_advance.rs
-index d3a27778..dc89f7ba 100644
+index 2305fd7e..69361502 100644
 --- a/src/renderer/layout/paragraph_layout/inline_text_advance.rs
 +++ b/src/renderer/layout/paragraph_layout/inline_text_advance.rs
-@@ -5,6 +5,16 @@ use super::{estimate_text_width_exact, TextStyle};
- use crate::renderer::composer::is_lang_neutral;
- use crate::renderer::style_resolver::detect_lang_category;
+@@ -12,6 +12,16 @@ pub(super) struct StoredLineFrame {
+     pub dpi: f64,
+ }
  
 +#[derive(Debug, PartialEq)]
 +pub(super) struct StoredLineWords {
@@ -76,7 +83,23 @@ index d3a27778..dc89f7ba 100644
  pub(super) struct InlineTextAdvance {
      widths: Vec<f64>,
      prefix: Vec<f64>,
-@@ -61,6 +71,75 @@ impl InlineTextAdvance {
+@@ -69,6 +79,7 @@ impl InlineTextAdvance {
+         composed: Option<&super::ComposedParagraph>,
+         styles: &super::ResolvedStyleSet,
+         frame: StoredLineFrame,
++        skip_lines: &[usize],
+         mut style_at: impl FnMut(usize, usize) -> TextStyle,
+     ) {
+         let Some(composed) = composed.filter(|composed| {
+@@ -96,6 +107,7 @@ impl InlineTextAdvance {
+                 line_index + 1 == composed.lines.len(),
+                 line.has_line_break,
+             ) || start >= end
++                || skip_lines.contains(&line_index)
+                 || end > chars.len()
+                 || stored.tag & crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0
+                 || stored.column_start < 0
+@@ -210,6 +222,75 @@ impl InlineTextAdvance {
          self.prefix[end] - self.prefix[start]
      }
  
@@ -152,7 +175,7 @@ index d3a27778..dc89f7ba 100644
      pub(super) fn positions(&self, start: usize, end: usize) -> Vec<f64> {
          let origin = self.prefix[start];
          self.prefix[start..=end]
-@@ -69,3 +148,58 @@ impl InlineTextAdvance {
+@@ -218,3 +299,58 @@ impl InlineTextAdvance {
              .collect()
      }
  }

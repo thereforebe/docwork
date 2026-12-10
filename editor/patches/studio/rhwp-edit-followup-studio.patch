@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/core/document-dirty-state.ts b/rhwp-studio/src/core/document-dirty-state.ts
-index 0541a97a..456e7782 100644
+index cf5fc0ab..05d1d477 100644
 --- a/rhwp-studio/src/core/document-dirty-state.ts
 +++ b/rhwp-studio/src/core/document-dirty-state.ts
-@@ -52,6 +52,14 @@ export class DocumentDirtyState {
+@@ -51,6 +51,14 @@ export class DocumentDirtyState {
      return { epoch: this.epoch, generation: this.generation };
    }
  
@@ -19,7 +19,7 @@ index 0541a97a..456e7782 100644
      if (saved.epoch !== this.epoch || saved.generation !== this.generation) return false;
 diff --git a/rhwp-studio/tests/char-shape-pattern-none.test.ts b/rhwp-studio/tests/char-shape-pattern-none.test.ts
 new file mode 100644
-index 00000000..d35388ad
+index 00000000..f47c58f5
 --- /dev/null
 +++ b/rhwp-studio/tests/char-shape-pattern-none.test.ts
 @@ -0,0 +1,117 @@
@@ -141,7 +141,7 @@ index 00000000..d35388ad
 +  assert.equal(pagePopulate(3), '3');
 +});
 diff --git a/rhwp-studio/tests/host-save.test.ts b/rhwp-studio/tests/host-save.test.ts
-index 22ed5024..8544fe49 100644
+index 008b2ef7..73a03931 100644
 --- a/rhwp-studio/tests/host-save.test.ts
 +++ b/rhwp-studio/tests/host-save.test.ts
 @@ -30,6 +30,21 @@ test('다른 문서를 연 뒤 도착한 옛 저장 완료는 현재 문서를 

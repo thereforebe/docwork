@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
-index 735523b4..3e027afd 100755
+index bb459648..782c577d 100755
 --- a/rhwp-studio/src/engine/input-handler-keyboard.ts
 +++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
-@@ -722,6 +722,8 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -777,6 +777,8 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
    this._hancomAfterIme?.();
    if (hancomEnabled() && handleHancomKey.call(this, e)) return;
  
@@ -11,7 +11,7 @@ index 735523b4..3e027afd 100755
    if (['Delete', 'Backspace', 'Enter', 'Tab'].includes(e.key)
      && !(e.key === 'Tab' && this.isFormMode?.())
      && this.cursor.hasSelection()
-@@ -748,7 +750,7 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -801,7 +803,7 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
    // [iOS] 이름 있는 편집·이동 키는 아래에서 문서·캐럿을 직접 바꾼다. 글자 키(조합 중 229·Unidentified)와
    // 수식 키는 iOS 입력 묶음을 이어 간다.
    if (this._isIOS && e.key.length > 1 && !(e.isComposing || e.keyCode === 229)
@@ -21,7 +21,7 @@ index 735523b4..3e027afd 100755
    }
  
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index 1a0a16c2..b768c312 100644
+index 263eae32..5d4a51b9 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
 @@ -12,6 +12,7 @@ import { EventBus } from '@/core/event-bus';
@@ -71,7 +71,7 @@ index 1a0a16c2..b768c312 100644
        });
        // Return은 keydown에서 막지 않고(onKeyDown 참고) iOS 키보드가 조합을 확정한 뒤 오는 insertParagraph에서 나눈다.
        div.addEventListener('beforeinput', (e: InputEvent) => {
-@@ -4690,6 +4698,7 @@ export class InputHandler {
+@@ -4793,6 +4801,7 @@ export class InputHandler {
      this.cancelPendingObjectCut?.();
      this.cancelPendingObjectCut = null;
      this.touchCleanup?.();
@@ -81,7 +81,7 @@ index 1a0a16c2..b768c312 100644
        this.cleanupResizeDrag();
 diff --git a/rhwp-studio/src/engine/ios-trackpad.ts b/rhwp-studio/src/engine/ios-trackpad.ts
 new file mode 100644
-index 00000000..7cc9c068
+index 00000000..f5ed613d
 --- /dev/null
 +++ b/rhwp-studio/src/engine/ios-trackpad.ts
 @@ -0,0 +1,137 @@

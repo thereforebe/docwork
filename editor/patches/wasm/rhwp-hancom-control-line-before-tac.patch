@@ -1,11 +1,11 @@
 diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
-index 706c05e4..7f5a756a 100755
+index 4b3e3f13..a2ee0d15 100644
 --- a/src/renderer/composer/line_breaking.rs
 +++ b/src/renderer/composer/line_breaking.rs
-@@ -6470,6 +6470,34 @@ fn try_reflow_line_segs_impl<S: Storage>(
-         // [#9058] 줄 시작은 제어 위치(`control_source_positions`)와 같은 축으로 센다. 제어 앞에
+@@ -7033,6 +7033,34 @@ fn try_reflow_line_segs_impl<S: Storage>(
          // 놓인 `controls[]` 밖 슬롯(누름틀 끝·제목 차례 표시)을 빼면 그 뒤 개체가 저장 줄보다
          // 8유닛 앞에서 시작하고, 제어 위치와 비교할 때 한 줄 뒤로 판정된다.
+         let mut seen_object = false;
 +        let ctl_line_starts: Vec<u32> = {
 +            let positioned: Vec<(u32, &Control)> = para
 +                .controls
@@ -37,17 +37,20 @@ index 706c05e4..7f5a756a 100755
          let inline_sizes = storage.collect(
              para.controls
                  .iter()
-@@ -6487,7 +6515,8 @@ fn try_reflow_line_segs_impl<S: Storage>(
+@@ -7055,8 +7083,10 @@ fn try_reflow_line_segs_impl<S: Storage>(
+                     occupied
                          .map(|occupied| (start, Some(occupied)))
                          .or_else(|| {
-                             (matches!(ctrl, Control::Field(_))
--                                || inline_frame_input::is_nonflow_anchor(ctrl))
+-                            (marker || inline_frame_input::is_nonflow_anchor(ctrl))
+-                                .then_some((start, None))
++                            (marker
 +                                || inline_frame_input::is_nonflow_anchor(ctrl)
 +                                || ctl_line_starts.contains(&start))
-                             .then_some((start, None))
++                            .then_some((start, None))
                          })
                  }),
-@@ -6549,6 +6578,7 @@ fn try_reflow_line_segs_impl<S: Storage>(
+         )?;
+@@ -7117,6 +7147,7 @@ fn try_reflow_line_segs_impl<S: Storage>(
              } else {
                  0.0
              };
@@ -55,10 +58,10 @@ index 706c05e4..7f5a756a 100755
              for (line_idx, (start_pos, _line_width, height_hwp)) in
                  line_specs.into_iter().enumerate()
              {
-@@ -6570,6 +6600,25 @@ fn try_reflow_line_segs_impl<S: Storage>(
-                     };
+@@ -7139,6 +7170,25 @@ fn try_reflow_line_segs_impl<S: Storage>(
                  }
                  apply_inline_control_line_height(&mut seg, height_hwp);
+                 word_compat_object_row(para, styles, ls_type, dpi, &mut seg, height_hwp);
 +                let line_end = line_starts.get(line_idx + 1).copied().unwrap_or(u32::MAX);
 +                let ctl_start = ctl_line_starts
 +                    .iter()

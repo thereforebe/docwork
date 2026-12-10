@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/view/canvaskit-renderer.ts b/rhwp-studio/src/view/canvaskit-renderer.ts
-index 8ff53e251..da6bafc11 100644
+index 137b3914..1bc31ea0 100644
 --- a/rhwp-studio/src/view/canvaskit-renderer.ts
 +++ b/rhwp-studio/src/view/canvaskit-renderer.ts
-@@ -2245,7 +2245,7 @@ export class CanvasKitLayerRenderer {
+@@ -2241,7 +2241,7 @@ export class CanvasKitLayerRenderer {
              // requirePreparedFontFamilies 앱에서 쪽 전체가 그려지지 않았다. 항상 준비된 기본 글꼴로 그린다.
              fontFamily: this.defaultFontFamily ?? undefined,
              fontSize: op.fontSize ?? 10,
@@ -11,7 +11,7 @@ index 8ff53e251..da6bafc11 100644
            },
          });
          return;
-@@ -4317,6 +4317,7 @@ export class CanvasKitLayerRenderer {
+@@ -4415,6 +4415,7 @@ export class CanvasKitLayerRenderer {
        try {
          paint = this.makeStrokePaint('#0066ff', 0.75);
          for (const mark of op.marks) {
@@ -21,7 +21,7 @@ index 8ff53e251..da6bafc11 100644
            const size = mark.fontSize;
 diff --git a/rhwp-studio/tests/canvaskit-control-marks.test.ts b/rhwp-studio/tests/canvaskit-control-marks.test.ts
 new file mode 100644
-index 000000000..0ee7109e7
+index 00000000..bf1bfd0d
 --- /dev/null
 +++ b/rhwp-studio/tests/canvaskit-control-marks.test.ts
 @@ -0,0 +1,40 @@

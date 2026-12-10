@@ -1,12 +1,12 @@
 diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
-index 24d63e3e..6f322b08 100755
+index ae29e076..c19d3625 100755
 --- a/src/renderer/layout/paragraph_layout.rs
 +++ b/src/renderer/layout/paragraph_layout.rs
-@@ -7083,7 +7083,24 @@ impl LayoutEngine {
-                         })
-                 }))
-             .then_some(hwpunit_to_px(comp_line.baseline_distance, self.dpi));
--            let baseline = if let Some(center) = stored_equation_center {
+@@ -7534,7 +7534,24 @@ impl LayoutEngine {
+             let object_baseline = stored_shape_center.unwrap_or(object_baseline);
+             let text_center = stored_equation_center
+                 .or(stored_shape_center.filter(|_| !runs_all_whitespace && max_fs > 0.0));
+-            let baseline = if let Some(center) = text_center {
 +            let stored_text_center = (!runs_all_whitespace
 +                && !has_tac_shape
 +                && !source_metrics_reflowed
@@ -24,7 +24,7 @@ index 24d63e3e..6f322b08 100755
 +            .then_some(hwpunit_to_px(comp_line.baseline_distance, self.dpi));
 +            let baseline = if let Some(center) = stored_text_center {
 +                center + max_fs * (0.85 - 0.5)
-+            } else if let Some(center) = stored_equation_center {
-                 // 최소 글꼴 기준선으로 clamp한 값이 아닌 원래 정렬점을 소비한다.
++            } else if let Some(center) = text_center {
                  center + max_fs * (0.85 - 0.5)
              } else if centered_inline_table_baseline {
+                 baseline + max_fs * (0.85 - 0.5)

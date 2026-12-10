@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
-index f10a56d7..9750f2c6 100644
+index 05b61596..b23f6e11 100644
 --- a/src/document_core/commands/formatting.rs
 +++ b/src/document_core/commands/formatting.rs
-@@ -1094,6 +1094,41 @@ impl DocumentCore {
+@@ -1136,6 +1136,41 @@ impl DocumentCore {
          new_id as i32
      }
  
@@ -45,10 +45,10 @@ index f10a56d7..9750f2c6 100644
      pub fn find_or_create_font_id_for_lang(&mut self, lang: usize, name: &str) -> i32 {
          if lang >= 7 {
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index eba63331..8ec9367b 100644
+index 6611e516..1f39678f 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -9177,6 +9177,11 @@ impl HwpDocument {
+@@ -10101,6 +10101,11 @@ impl HwpDocument {
          self.find_or_create_font_id_native(name)
      }
  

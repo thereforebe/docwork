@@ -1,5 +1,5 @@
 diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
-index e6179c80..5c55ecf5 100644
+index 03886b35..2549c58f 100644
 --- a/rhwp-studio/index.html
 +++ b/rhwp-studio/index.html
 @@ -43,6 +43,7 @@
@@ -10,16 +10,16 @@ index e6179c80..5c55ecf5 100644
            <div class="md-item disabled" data-cmd="file:print"><span class="md-icon icon-print"></span><span class="md-label" data-i18n="command.file.print.label">인쇄</span><span class="md-shortcut">Ctrl+P</span></div>
            <div class="md-sep"></div>
            <div class="md-item disabled" data-cmd="file:document-info"><span class="md-label" data-i18n="command.file.documentInfo.label">문서 정보</span><span class="md-shortcut">Ctrl+Q,I</span></div>
-@@ -126,6 +127,8 @@
-           <div class="md-item" data-cmd="view:border-transparent"><span class="md-icon"></span><span class="md-label" data-i18n="command.view.borderTransparent.label">투명 선</span><span class="md-shortcut">Alt+V,T</span></div>
-           <div class="md-item" data-cmd="view:toggle-clip"><span class="md-icon"></span><span class="md-label" data-i18n="command.view.toggleClip.label">잘림 보기</span></div>
+@@ -136,6 +137,8 @@
+             </div>
+           </details>
            <div class="md-item" data-cmd="view:grayscale"><span class="md-icon"></span><span class="md-label">회색조 보기</span></div>
 +          <div class="md-item" data-cmd="view:hanja-pronounce"><span class="md-icon"></span><span class="md-label">한자 발음 표시</span></div>
 +          <div class="md-item" data-cmd="view:hanja-pronounce-settings"><span class="md-icon"></span><span class="md-label">한자 발음 표시 설정</span></div>
            <div class="md-item active" data-cmd="view:memo-show"><span class="md-icon"></span><span class="md-label">모든 메모 표시</span></div>
            <div class="md-item" data-cmd="view:toggle-grid"><span class="md-icon icon-grid"></span><span class="md-label" data-i18n="command.view.toggleGrid.label">격자 보기</span></div>
            <div class="md-item" data-cmd="view:grid-settings"><span class="md-icon icon-grid"></span><span class="md-label" data-i18n="command.view.gridSettings.label">격자 설정</span></div>
-@@ -387,6 +390,8 @@
+@@ -398,6 +401,8 @@
            </div>
            <div class="md-item disabled" data-cmd="page:page-number"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.pageNumber.label">쪽 번호 매기기...</span><span class="md-shortcut">Ctrl+N,P</span></div>
            <div class="md-item disabled" data-cmd="page:new-page-num"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.newPageNum.label">새 번호로 시작</span></div>
@@ -28,7 +28,7 @@ index e6179c80..5c55ecf5 100644
            <div class="md-item disabled" data-cmd="page:delete-page"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.deletePage.label">쪽 지우기</span></div>
            <div class="md-item disabled" data-cmd="page:hide"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.hide.registryLabel">감추기</span><span class="md-shortcut">Ctrl+N,S</span></div>
            <div class="md-item disabled" data-cmd="page:hide-current"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.hideCurrent.label">현재 쪽만 감추기</span></div>
-@@ -412,6 +417,13 @@
+@@ -423,6 +428,13 @@
            <div class="md-item disabled" data-cmd="page:section-settings"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.sectionSettings.label">구역 설정</span></div>
          </div>
        </div>
@@ -43,7 +43,7 @@ index e6179c80..5c55ecf5 100644
        <div class="menu-item" data-menu="table">
          <span class="menu-title" data-i18n="menu.table">표</span>
 diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
-index 55576554..9c14661b 100644
+index 956cfcc4..38850e26 100644
 --- a/rhwp-studio/src/command/commands/file.ts
 +++ b/rhwp-studio/src/command/commands/file.ts
 @@ -6,6 +6,7 @@ import {
@@ -54,7 +54,7 @@ index 55576554..9c14661b 100644
  import { AboutDialog } from '@/ui/about-dialog';
  import { DocumentInfoDialog } from '@/ui/document-info-dialog';
  import { getDetectedOSFonts, REGISTERED_FONTS } from '@/core/font-loader';
-@@ -952,6 +953,26 @@ export const fileCommands: CommandDef[] = [
+@@ -1001,6 +1002,26 @@ export const fileCommands: CommandDef[] = [
        await runPrintPreview(services);
      },
    },
@@ -82,16 +82,17 @@ index 55576554..9c14661b 100644
      id: 'file:document-info',
      opensDialog: true,
 diff --git a/rhwp-studio/src/command/commands/insert.ts b/rhwp-studio/src/command/commands/insert.ts
-index bc874482..ab991efc 100644
+index 35bbe113..bb6eef45 100644
 --- a/rhwp-studio/src/command/commands/insert.ts
 +++ b/rhwp-studio/src/command/commands/insert.ts
-@@ -1,4 +1,4 @@
+@@ -1,5 +1,5 @@
+ import { memoCommand, memoInsertCommand } from './memo';
 -import type { CommandDef } from '../types';
 +import type { CommandDef, CommandServices } from '../types';
  import { hyperlinkCommand, editHyperlinkCommand, removeHyperlinkCommand } from './hyperlink';
  import { PicturePropsDialog } from '@/ui/picture-props-dialog';
  import { ChartDataDialog } from '@/ui/chart-data-dialog';
-@@ -33,6 +33,50 @@ import { SetObjectPropsCommand, SetZOrderCommand, type RefreshPolicy } from '@/e
+@@ -35,6 +35,50 @@ import { SetObjectPropsCommand, SetZOrderCommand, type RefreshPolicy } from '@/e
  import { getObjectProps, setObjectProps, type ObjectPropsRef } from '@/engine/object-props';
  
  import { t } from '../../i18n/index.ts';
@@ -142,7 +143,7 @@ index bc874482..ab991efc 100644
  /** 스텁 커맨드 생성 헬퍼 */
  function stub(id: string, label: string, icon?: string, shortcut?: string): CommandDef {
    return {
-@@ -110,6 +154,9 @@ function insertNote(
+@@ -112,6 +156,9 @@ function insertNote(
    if (result) enterNoteEditing(services, ih, pos.sectionIndex, result.paraIdx, result.controlIdx);
  }
  
@@ -152,7 +153,7 @@ index bc874482..ab991efc 100644
    return new Date(d.getTime() + off * 60000).toISOString().slice(0, 19) + (off < 0 ? '-' : '+') + pad(off / 60) + ':' + pad(off % 60);
  }
  
-@@ -642,6 +689,15 @@ export const insertCommands: CommandDef[] = [
+@@ -631,6 +678,15 @@ export const insertCommands: CommandDef[] = [
        input.click();
      },
    },
@@ -169,10 +170,10 @@ index bc874482..ab991efc 100644
      // [docwork] 한글 2022 입력-메모-새 메모(도움말 insert/memo/memo(insert).htm): 블록(한 문단 안) 또는 커서 낱말에 붙인다.
      id: 'insert:memo',
 diff --git a/rhwp-studio/src/command/commands/page.ts b/rhwp-studio/src/command/commands/page.ts
-index 7f2cf1c2..99c09002 100644
+index c81a9ed5..6d788370 100644
 --- a/rhwp-studio/src/command/commands/page.ts
 +++ b/rhwp-studio/src/command/commands/page.ts
-@@ -579,9 +579,34 @@ export const pageCommands: CommandDef[] = [
+@@ -572,9 +572,34 @@ export const pageCommands: CommandDef[] = [
            },
            meta: { actionId: 'page:hide', domain: 'page', refresh: 'full', dirtyScope: 'document' },
          });
@@ -211,7 +212,7 @@ index 7f2cf1c2..99c09002 100644
    },
    {
 diff --git a/rhwp-studio/src/command/commands/tool.ts b/rhwp-studio/src/command/commands/tool.ts
-index 383909cd..8cb16919 100644
+index c3d102e4..391c656f 100644
 --- a/rhwp-studio/src/command/commands/tool.ts
 +++ b/rhwp-studio/src/command/commands/tool.ts
 @@ -7,6 +7,9 @@ import type { CommandServices } from '../types';
@@ -224,7 +225,7 @@ index 383909cd..8cb16919 100644
  import { quickCorrectEnabled, setQuickCorrectEnabled, setUserQuickCorrections, userQuickCorrections } from '@/engine/quick-correct';
  
  import { t } from '../../i18n/index.ts';
-@@ -162,6 +165,17 @@ export const toolCommands: CommandDef[] = [
+@@ -158,6 +161,17 @@ export const toolCommands: CommandDef[] = [
        showToast({ message: on ? '빠른 교정을 켰습니다' : '빠른 교정을 껐습니다' });
      },
    },
@@ -243,10 +244,10 @@ index 383909cd..8cb16919 100644
      id: 'tool:quick-correct-edit',
      opensDialog: true,
 diff --git a/rhwp-studio/src/command/commands/view.ts b/rhwp-studio/src/command/commands/view.ts
-index f57c0471..59eb4016 100644
+index d448ba2f..28c7af7d 100644
 --- a/rhwp-studio/src/command/commands/view.ts
 +++ b/rhwp-studio/src/command/commands/view.ts
-@@ -24,6 +24,8 @@ import {
+@@ -25,6 +25,8 @@ import {
  } from '../../view/zoom-dialog-state';
  import type { PageViewSettingsChange } from '../../view/page-view-settings-change';
  
@@ -286,10 +287,10 @@ index f57c0471..59eb4016 100644
      id: 'view:toggle-clip',
      label: t('command.view.toggleClip.label'),
 diff --git a/rhwp-studio/src/command/print-pages.ts b/rhwp-studio/src/command/print-pages.ts
-index 81ef4d8b..2335febe 100644
+index 6f27c903..2bdec9db 100644
 --- a/rhwp-studio/src/command/print-pages.ts
 +++ b/rhwp-studio/src/command/print-pages.ts
-@@ -208,3 +208,22 @@ export function appendSvgPage(doc: Document, container: HTMLElement, printPage:
+@@ -224,3 +224,22 @@ export function appendSvgPage(doc: Document, container: HTMLElement | DocumentFr
    page.appendChild(doc.importNode(parsed.documentElement, true));
    container.appendChild(page);
  }
@@ -313,10 +314,10 @@ index 81ef4d8b..2335febe 100644
 +  return [left >= 1 ? left - 1 : -1, right <= count ? right - 1 : -1];
 +}
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index f237a090..3ec8096b 100644
+index e61d9121..3ce027c0 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -4599,6 +4599,15 @@ export class WasmBridge {
+@@ -5005,6 +5005,15 @@ export class WasmBridge {
      return JSON.parse((this.doc as any).searchAllText(query, caseSensitive, includeCells));
    }
  
@@ -333,10 +334,10 @@ index f237a090..3ec8096b 100644
      if (!this.doc || typeof (this.doc as any).replaceText !== 'function') return { ok: false };
      return JSON.parse((this.doc as any).replaceText(sec, para, charOffset, length, newText));
 diff --git a/rhwp-studio/src/engine/hanja.ts b/rhwp-studio/src/engine/hanja.ts
-index cf9b1a8c..7b6c2001 100644
+index adf13399..02e04cb6 100644
 --- a/rhwp-studio/src/engine/hanja.ts
 +++ b/rhwp-studio/src/engine/hanja.ts
-@@ -18,6 +18,15 @@ function load() {
+@@ -13,6 +13,15 @@ function load() {
    return { byReading, reading };
  }
  
@@ -353,10 +354,10 @@ index cf9b1a8c..7b6c2001 100644
  export const isHanja = (c: string) => load().reading.has(c);
  
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index 3076074d..552e96af 100644
+index ecc9eade..9c65abbd 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
-@@ -2038,6 +2038,7 @@ export class InputHandler {
+@@ -2089,6 +2089,7 @@ export class InputHandler {
      }
      items.push(
        { type: 'command', commandId: 'insert:picture-props', label: '개체 속성(P)...' },
@@ -364,7 +365,7 @@ index 3076074d..552e96af 100644
        { type: 'separator' },
        { type: 'command', commandId: 'insert:picture-delete', label: '지우기(D)' },
      );
-@@ -3000,8 +3001,12 @@ export class InputHandler {
+@@ -3023,8 +3024,12 @@ export class InputHandler {
    }
  
    /**
@@ -377,7 +378,7 @@ index 3076074d..552e96af 100644
      const s = at(first);
      if (!s.ok) return s.error ?? '쪽을 지울 수 없습니다';
      let start: DocumentPosition = { sectionIndex: s.sec, paragraphIndex: s.para, charOffset: s.offset };
-@@ -3013,10 +3018,26 @@ export class InputHandler {
+@@ -3036,10 +3041,26 @@ export class InputHandler {
      } else {
        const lastPara = this.wasm.getParagraphCount(s.sec) - 1;
        end = { sectionIndex: s.sec, paragraphIndex: lastPara, charOffset: this.wasm.getParagraphLength(s.sec, lastPara) };
@@ -404,7 +405,7 @@ index 3076074d..552e96af 100644
      if (start.sectionIndex !== end.sectionIndex) return '구역을 넘는 쪽은 지울 수 없습니다';
      if (start.paragraphIndex === end.paragraphIndex && start.charOffset === end.charOffset) return '지울 내용이 없습니다';
      this.cursor.clearSelection();
-@@ -3027,6 +3048,72 @@ export class InputHandler {
+@@ -3050,6 +3071,72 @@ export class InputHandler {
      return null;
    }
  
@@ -479,7 +480,7 @@ index 3076074d..552e96af 100644
      if (this.cursor.hasSelection() || this.cursor.isInHeaderFooter() || this.cursor.isInFootnote()) return null;
 diff --git a/rhwp-studio/src/ui/hanja-pronounce-dialog.ts b/rhwp-studio/src/ui/hanja-pronounce-dialog.ts
 new file mode 100644
-index 00000000..659bf4e3
+index 00000000..16bbe6c9
 --- /dev/null
 +++ b/rhwp-studio/src/ui/hanja-pronounce-dialog.ts
 @@ -0,0 +1,41 @@
@@ -526,7 +527,7 @@ index 00000000..659bf4e3
 +}
 diff --git a/rhwp-studio/src/ui/personal-info-dialog.ts b/rhwp-studio/src/ui/personal-info-dialog.ts
 new file mode 100644
-index 00000000..953d68b4
+index 00000000..09e78db5
 --- /dev/null
 +++ b/rhwp-studio/src/ui/personal-info-dialog.ts
 @@ -0,0 +1,183 @@
@@ -715,7 +716,7 @@ index 00000000..953d68b4
 +}
 diff --git a/rhwp-studio/src/ui/print-preview-view.ts b/rhwp-studio/src/ui/print-preview-view.ts
 new file mode 100644
-index 00000000..10915595
+index 00000000..e75257fe
 --- /dev/null
 +++ b/rhwp-studio/src/ui/print-preview-view.ts
 @@ -0,0 +1,232 @@
@@ -952,7 +953,7 @@ index 00000000..10915595
 +  }
 +}
 diff --git a/rhwp-studio/src/view/canvas-view.ts b/rhwp-studio/src/view/canvas-view.ts
-index 121bc228..80207d60 100644
+index 2eb1e696..f7e6284d 100644
 --- a/rhwp-studio/src/view/canvas-view.ts
 +++ b/rhwp-studio/src/view/canvas-view.ts
 @@ -18,6 +18,7 @@ import {
@@ -971,7 +972,7 @@ index 121bc228..80207d60 100644
        eventBus.on('cursor-rect-updated', (payload) => {
          const pageIndex = this.pageIndexFromPayload(payload);
          if (pageIndex !== null) this.setEditingPageIndex(pageIndex);
-@@ -2311,6 +2313,7 @@ export class CanvasView {
+@@ -2310,6 +2312,7 @@ export class CanvasView {
      this.removeGridOverlay(pageIdx);
      // [docwork] 메모 상자도 쪽 오버레이와 같이 그리고 지운다.
      renderMemoOverlay(this.scrollContent, pageIdx, canvas, this.viewportManager.getZoom(), this.wasm, this.eventBus);
@@ -979,7 +980,7 @@ index 121bc228..80207d60 100644
      const settings = getGridViewSettings();
      if (!settings.visible) return;
  
-@@ -2340,13 +2343,13 @@ export class CanvasView {
+@@ -2339,13 +2342,13 @@ export class CanvasView {
  
    private removeGridOverlay(pageIdx: number): void {
      this.scrollContent
@@ -997,7 +998,7 @@ index 121bc228..80207d60 100644
  
 diff --git a/rhwp-studio/src/view/hanja-pronounce-overlay.ts b/rhwp-studio/src/view/hanja-pronounce-overlay.ts
 new file mode 100644
-index 00000000..88319550
+index 00000000..561e7d01
 --- /dev/null
 +++ b/rhwp-studio/src/view/hanja-pronounce-overlay.ts
 @@ -0,0 +1,83 @@
@@ -1100,15 +1101,15 @@ index 00000000..3ffa7637
 +  assert.equal(isPolyphonic('國'), false);
 +});
 diff --git a/rhwp-studio/tests/mutation-routing-guard.test.ts b/rhwp-studio/tests/mutation-routing-guard.test.ts
-index fd486941..8255cf5e 100644
+index 4b8cb106..cc7ca880 100644
 --- a/rhwp-studio/tests/mutation-routing-guard.test.ts
 +++ b/rhwp-studio/tests/mutation-routing-guard.test.ts
-@@ -249,13 +249,14 @@ const BASELINE: Readonly<Record<string, number>> = {
+@@ -250,13 +250,14 @@ const BASELINE: Readonly<Record<string, number>> = {
    'src/command/commands/tool.ts': 6, // [docwork] +1: 변경 내용 모두 적용·취소(resolveAllTrackChanges) / 제목 차례 표시·차례 만들기·차례 새로 고침·색인 표시·색인 만들기(toggleTitleMark·insertToc·refreshToc·insertIndexMark·insertIndex) — executeOperation snapshot 내부
-   'src/command/commands/table.ts': 38, // +1 [#8262]: 칸 안 표 만들기 createTableInCellByPath — executeOperation snapshot 안 / [docwork] +1: 표마당(setCellProperties 일괄)은 executeOperation snapshot 안 / +1: 표 뒤집기(flipTable)는 executeOperation snapshot 안 / -1: 이관 진행 반영 // +1: 블록계산 이관 시 evaluateTableFormula dry-run(write=false, 검증) 추가 / +2: 표 나누기·붙이기(splitTable·mergeTableWithNext) — 둘 다 executeOperation snapshot 으로 라우팅 (undo 기록됨)
+   'src/command/commands/table.ts': 43, // +1 [#8262]: 칸 안 표 만들기 createTableInCellByPath — executeOperation snapshot 안 / [docwork] +1: 표마당(setCellProperties 일괄)은 executeOperation snapshot 안 / +1: 표 뒤집기(flipTable)는 executeOperation snapshot 안 / -1: 이관 진행 반영 // +1: 블록계산 이관 시 evaluateTableFormula dry-run(write=false, 검증) 추가 / +2: 표 나누기·붙이기(splitTable·mergeTableWithNext) — 둘 다 executeOperation snapshot 으로 라우팅 (undo 기록됨) / 원본 +2 [#9146]: 중첩 표 구조·병합·분할·삭제 ByPath 분기 추가(중복 평면 6곳 헬퍼 통합 상쇄, 모두 기존 executeOperation snapshot 내부에서 평면과 배타 실행)
    'src/ui/bookmark-dialog.ts': 3,
 -  'src/ui/cell-border-bg-dialog.ts': 5,
-+  'src/ui/cell-border-bg-dialog.ts': 2,
++  'src/ui/cell-border-bg-dialog.ts': 4, // 원본 v0.9.2 setCellPropertiesByPath·setCellZonePropertiesByPath 2 + docwork 2
    'src/ui/chart-data-dialog.ts': 3, // [#4694] dryRun 선검증 1 + snapshot 라우팅 실쓰기 1 + services 미주입 폴백 1
    'src/ui/column-settings-dialog.ts': 1,
    'src/ui/endnote-shape-dialog.ts': 1,
@@ -1119,27 +1120,27 @@ index fd486941..8255cf5e 100644
    'src/ui/formula-dialog.ts': 4, // +1: [#2367] 쉼표 포맷이 원시 결과 위에 겹치지 않도록 deleteTextInCell 추가(commit() snapshot 내부 — 라우팅 유지)
    'src/ui/new-number-dialog.ts': 1,
    'src/ui/numbering-dialog.ts': 1,
-@@ -267,13 +268,14 @@ const BASELINE: Readonly<Record<string, number>> = {
+@@ -268,13 +269,14 @@ const BASELINE: Readonly<Record<string, number>> = {
    'src/ui/style-edit-dialog.ts': 6,
-   'src/ui/table-cell-props-dialog.ts': 2,
+   'src/ui/table-cell-props-dialog.ts': 4, // +2 [#9146]: 중첩 표 setCellPropertiesByPath·setTablePropertiesByPath 분기 (기존 objectProps executeOperation snapshot 내부, 평면 호출과 배타)
    'src/ui/toolbar.ts': 4,
 +  'src/ui/autotext-dialog.ts': 1, // [docwork] 상용구 본문 넣기 pasteDocument — executeOperation snapshot 내부
    // engine/input-handler* — 드래그/nudge 등 직접-뮤테이션 최고밀도 영역.
--  'src/engine/input-handler.ts': 38, // +1: 누름틀 제거 이관 시 removeFieldAt 이 양식모드(직접 유지)/일반모드(snapshot) 두 분기로 분리 / +1: Edit 오버레이 커밋이 셀 내부는 setFormValueInCell 로 분기(CheckBox 와 동일 조건 — 기존 flat 호출은 표 컨트롤 슬롯을 가리켜 실패) / +1: 셀 블록 글자 서식이 applyCharFormatInCell 을 executeOperation snapshot 안에서 호출(여러 셀에 걸친 글자 서식 커맨드 부재) / +1: 중첩 셀 블록 글자 서식도 applyCharFormatInCellByPath 를 같은 snapshot 안에서 호출 / +2: 머리말·꼬리말(applyParaFormatInHf)과 각주(applyParaFormatInFootnote) 문단 서식 배선 — 둘 다 snapshot 라우팅 / +2: #4121 HF 범위 치환·부분 글자 서식을 SubmodeSelectionSnapshotCommand 안에서 원자 기록 / +2: #6741 셀 블록 내용 지우기가 deleteRangeInCell·deleteRangeInCellByPath 를 executeOperation snapshot 안에서 호출(선택 칸 전체를 한 엔트리로) / +3: 셀 블록 구조 삭제 deleteTableControl·deleteTableRow·deleteTableColumn 은 deleteCellBlock snapshot 안에서 원자 기록(부분 실패는 throw로 rollback)
-+  'src/engine/input-handler.ts': 59, // +1: 누름틀 제거 이관 시 removeFieldAt 이 양식모드(직접 유지)/일반모드(snapshot) 두 분기로 분리 / +1: Edit 오버레이 커밋이 셀 내부는 setFormValueInCell 로 분기(CheckBox 와 동일 조건 — 기존 flat 호출은 표 컨트롤 슬롯을 가리켜 실패) / +1: 셀 블록 글자 서식이 applyCharFormatInCell 을 executeOperation snapshot 안에서 호출(여러 셀에 걸친 글자 서식 커맨드 부재) / +1: 중첩 셀 블록 글자 서식도 applyCharFormatInCellByPath 를 같은 snapshot 안에서 호출 / +2: 머리말·꼬리말(applyParaFormatInHf)과 각주(applyParaFormatInFootnote) 문단 서식 배선 — 둘 다 snapshot 라우팅 / +2: #4121 HF 범위 치환·부분 글자 서식을 SubmodeSelectionSnapshotCommand 안에서 원자 기록 / +2: #6741 셀 블록 내용 지우기가 deleteRangeInCell·deleteRangeInCellByPath 를 executeOperation snapshot 안에서 호출(선택 칸 전체를 한 엔트리로) / [docwork] +18: 겹쳐쓰기·로마자로 바꾸기 overwriteChars 4·논리 오프셋 insertTextLogical·표 만들기/지우기·셀 블록 지우기·정렬(reorderParagraphs·reorderCellParagraphs·reorderTableRows)·조판 부호 지우기 eraseControls 실행·문단 나누기 등은 executeOperation 내부. eraseControls(range, []) 개수 세기와 언어별 글꼴 id 사전 등록(findOrCreateFontIdForLang·findOrCreateFontIds)만 밖이며 문서 내용을 바꾸지 않는다 / [docwork] +3: 쪽 붙이기(insertPageBreak 2·pasteDocument 1)는 executeOperation snapshot 내부
+-  'src/engine/input-handler.ts': 39, // +1: 누름틀 제거 이관 시 removeFieldAt 이 양식모드(직접 유지)/일반모드(snapshot) 두 분기로 분리 / +1: Edit 오버레이 커밋이 셀 내부는 setFormValueInCell 로 분기(CheckBox 와 동일 조건 — 기존 flat 호출은 표 컨트롤 슬롯을 가리켜 실패) / +1: 셀 블록 글자 서식이 applyCharFormatInCell 을 executeOperation snapshot 안에서 호출(여러 셀에 걸친 글자 서식 커맨드 부재) / +1: 중첩 셀 블록 글자 서식도 applyCharFormatInCellByPath 를 같은 snapshot 안에서 호출 / +2: 머리말·꼬리말(applyParaFormatInHf)과 각주(applyParaFormatInFootnote) 문단 서식 배선 — 둘 다 snapshot 라우팅 / +2: #4121 HF 범위 치환·부분 글자 서식을 SubmodeSelectionSnapshotCommand 안에서 원자 기록 / +2: #6741 셀 블록 내용 지우기가 deleteRangeInCell·deleteRangeInCellByPath 를 executeOperation snapshot 안에서 호출(선택 칸 전체를 한 엔트리로) / +3: 셀 블록 구조 삭제 deleteTableControl·deleteTableRow·deleteTableColumn 은 deleteCellBlock snapshot 안에서 원자 기록(부분 실패는 throw로 rollback) / +1 [#9146]: 중첩 표 삭제·셀 블록 구조 삭제 ByPath 분기 (모두 기존 executeOperation snapshot 내부, 평면 호출과 배타)
++  'src/engine/input-handler.ts': 61, // +1: 누름틀 제거 이관 시 removeFieldAt 이 양식모드(직접 유지)/일반모드(snapshot) 두 분기로 분리 / +1: Edit 오버레이 커밋이 셀 내부는 setFormValueInCell 로 분기(CheckBox 와 동일 조건 — 기존 flat 호출은 표 컨트롤 슬롯을 가리켜 실패) / +1: 셀 블록 글자 서식이 applyCharFormatInCell 을 executeOperation snapshot 안에서 호출(여러 셀에 걸친 글자 서식 커맨드 부재) / +1: 중첩 셀 블록 글자 서식도 applyCharFormatInCellByPath 를 같은 snapshot 안에서 호출 / +2: 머리말·꼬리말(applyParaFormatInHf)과 각주(applyParaFormatInFootnote) 문단 서식 배선 — 둘 다 snapshot 라우팅 / +2: #4121 HF 범위 치환·부분 글자 서식을 SubmodeSelectionSnapshotCommand 안에서 원자 기록 / +2: #6741 셀 블록 내용 지우기가 deleteRangeInCell·deleteRangeInCellByPath 를 executeOperation snapshot 안에서 호출(선택 칸 전체를 한 엔트리로) / [docwork] +18: 겹쳐쓰기·로마자로 바꾸기 overwriteChars 4·논리 오프셋 insertTextLogical·표 만들기/지우기·셀 블록 지우기·정렬(reorderParagraphs·reorderCellParagraphs·reorderTableRows)·조판 부호 지우기 eraseControls 실행·문단 나누기 등은 executeOperation 내부. eraseControls(range, []) 개수 세기와 언어별 글꼴 id 사전 등록(findOrCreateFontIdForLang·findOrCreateFontIds)만 밖이며 문서 내용을 바꾸지 않는다 / [docwork] +3: 쪽 붙이기(insertPageBreak 2·pasteDocument 1)는 executeOperation snapshot 내부 / +1 [#9146]: 중첩 표 삭제·셀 블록 구조 삭제 ByPath 분기 (모두 기존 executeOperation snapshot 내부, 평면 호출과 배타)
    // #8174: addressed form updates + text insertion, both inside one formAction SnapshotCommand.
    'src/engine/input-handler-form-action.ts': 2,
    'src/engine/input-handler-connector.ts': 1,
--  'src/engine/input-handler-keyboard.ts': 21,
+-  'src/engine/input-handler-keyboard.ts': 22, // +1 [#9146]: 중첩 표 마지막 칸 Tab 줄 추가 insertTableRowByPath (기존 insertTableRow executeOperation snapshot 내부, 평면과 배타)
 -  'src/engine/input-handler-mouse.ts': 3,
-+  'src/engine/input-handler-keyboard.ts': 25, // 원본 +1: 셀 안 도형 지우기(deleteCellShapeControlByPath, 7213ed1f 이관) / [docwork] 다음·이전 글꼴 findOrCreateFontIds(format.ts 와 같은 히스토리 밖 사전 등록), 문단 이동 moveParagraph·붙이기 pasteDocument·번호 새로 시작 setNumberingRestart(executeOperation 내부)
-+  'src/engine/input-handler-mouse.ts': 2,
++  'src/engine/input-handler-keyboard.ts': 26, // 원본 +1: 셀 안 도형 지우기(deleteCellShapeControlByPath, 7213ed1f 이관) / [docwork] 다음·이전 글꼴 findOrCreateFontIds(format.ts 와 같은 히스토리 밖 사전 등록), 문단 이동 moveParagraph·붙이기 pasteDocument·번호 새로 시작 setNumberingRestart(executeOperation 내부) / +1 [#9146]: 중첩 표 마지막 칸 Tab 줄 추가 insertTableRowByPath (기존 insertTableRow executeOperation snapshot 내부, 평면과 배타)
++  'src/engine/input-handler-mouse.ts': 3, // 원본 v0.9.2 moveConnectorMidpoint 1 + docwork 2
    'src/engine/input-handler-picture.ts': 13, // #7375 셀 도형 삭제 + #8557 그림 재배치: 각각 기존 snapshot 안의 독립 호출 1개를 유지
    'src/engine/input-handler-table.ts': 10, // +1 [#7189]: 중첩 표 확정이 resizeTableCellsByPath 로 갈라진다 (같은 executeOperation snapshot 안, 평면 호출과 배타) / -2: 한컴 3모드 셀 크기 조절의 직접 WASM 호출을 executeOperation snapshot 경로로 이관 (undo 기록됨) / +2 [#7442]: applyKeyboardResize·resizeTableProportional 도 중첩 ctx 에서 resizeTableCellsByPath 로 갈라진다 (같은 snapshot 안, 평면 호출과 배타)
    'src/engine/input-handler-hyperlink-delete.ts': 3, // #6963: removeHyperlink + 본문/셀 deleteText는 모두 deleteHyperlink snapshot 안에서 실행. 실제 WASM runner가 원자 복구·undo/redo를 검증한다.
 diff --git a/rhwp-studio/tests/personal-info-dialog.test.ts b/rhwp-studio/tests/personal-info-dialog.test.ts
 new file mode 100644
-index 00000000..1f501f49
+index 00000000..e58d8f05
 --- /dev/null
 +++ b/rhwp-studio/tests/personal-info-dialog.test.ts
 @@ -0,0 +1,10 @@
