@@ -7,7 +7,7 @@
 git grep --no-index --exclude-standard -nE '(#|//|/[*]) ?(shortcut|ponytail):'
 ```
 
-확인 2026-12-09 · Mac: 표시 28개(같은 문구 4쌍 포함), 트리거 없는 표시 7개. 줄 번호는 그날 기준이다. 2026-12-03 장부(67개)에 있던 한/글 일치·편집 엔진 패치의 표시 대부분은 공개 저장소 시작본(334fb05)에 이미 없다(옛 장부: `git show c01b2c9:docs/shortcut-debt.md`).
+파일마다 표시 수가 이 장부와 같은지 `editor/tests/repo-rules.test.mjs`가 본다. 줄 번호는 적지 않고, 한 파일에 둘 이상이면 파일 이름 뒤에 `N곳`을 적는다. 2026-12-03 장부(67개)에 있던 한/글 일치·편집 엔진 패치의 표시 대부분은 공개 저장소 시작본(334fb05)에 이미 없다(옛 장부: `git show c01b2c9:docs/shortcut-debt.md`).
 
 ## 우선순위 기준
 
@@ -18,31 +18,32 @@ git grep --no-index --exclude-standard -nE '(#|//|/[*]) ?(shortcut|ponytail):'
 ## P2 — 트리거가 보이면 고침
 
 측정 도구(지표에 닿음):
-- `tools/hancom_pdf_glyphs.py:366`, Form XObject 안은 따라가지 않음. 확인 2026-12-03: pdf-v3 2,400건 중 skipped 합 3. 트리거: skipped가 늘면 원인을 나눠 Form이면 따라간다.
-- `tools/hancom_compare.py:227`, 여러 글자 글리프 run(`len`) 건너뜀. 확인 2026-12-03: pdf-v3 2,400건 0건. 트리거: 0이 아니게 되면.
-- `tools/hancom_compare.py:173`, 글꼴 쌍은 상위 50개 확인분만. 트리거: 새 묶음 fonts.tsv 상위에 같은 쌍이 보이면(미집계).
-- `tools/hancom_layout_probe.rs:166`, 경로 클립 건너뜀. 트리거: 그림이 경로 클립에 자주 들면(미집계: 렌더 트리를 출력에 남기지 않음).
-- `tools/hancom_layout_probe.rs:198`, 둥근 모서리도 네 변 전체. 트리거: 둥근 테두리가 M8 손실에 크게 들면(미집계).
-- `tools/hancom_layout_probe.rs:216`, 회전 그림은 외접 사각형. 트리거: 회전 그림이 지표에 많이 들면(미집계).
-- `tools/hancom_layout_probe.sh:37`, 오프라인 고정. 트리거: 패치가 새 크레이트를 더하면.
-- `tools/hft_build.py:62`, 한 수준 안 블록을 파일 순서로 씀. 트리거: 저장·조합 블록이 섞인 글꼴(require가 실패시킴).
+- `tools/hancom_pdf_glyphs.py`, Form XObject 안은 따라가지 않음. 확인 2026-12-03: pdf-v3 2,400건 중 skipped 합 3. 트리거: skipped가 늘면 원인을 나눠 Form이면 따라간다.
+- `tools/hancom_compare.py` 2곳. 여러 글자 글리프 run(`len`) 건너뜀. 확인 2026-12-03: pdf-v3 2,400건 0건. 트리거: 0이 아니게 되면.
+  - 글꼴 쌍은 상위 50개 확인분만. 트리거: 새 묶음 fonts.tsv 상위에 같은 쌍이 보이면(미집계).
+- `tools/hancom_layout_probe.rs` 3곳. 경로 클립 건너뜀. 트리거: 그림이 경로 클립에 자주 들면(미집계: 렌더 트리를 출력에 남기지 않음).
+  - 둥근 모서리도 네 변 전체. 트리거: 둥근 테두리가 M8 손실에 크게 들면(미집계).
+  - 회전 그림은 외접 사각형. 트리거: 회전 그림이 지표에 많이 들면(미집계).
+- `tools/hancom_layout_probe.sh`, 오프라인 고정. 트리거: 패치가 새 크레이트를 더하면.
+- `tools/hft_build.py`, 한 수준 안 블록을 파일 순서로 씀. 트리거: 저장·조합 블록이 섞인 글꼴(require가 실패시킴).
 
 한/글 일치 엔진 패치(`editor/patches/wasm/`, 트리거 = 반례·한/글 근거):
-- `rhwp-hancom-float-after-tac.patch:44`, `:45`, `:46`, 오프셋 0·마지막 TAC 표·글자 없는 호스트만. 트리거: 각 경우의 한/글 근거, 또는 composer 줄 배정 단위.
-- `rhwp-hancom-frame-line-end-tolerance.patch:29`, 실측 범위(줄 끝 토큰·상자 양 끝)로 제한. 트리거: 이를 가르는 한/글 요청.
+- `rhwp-hancom-float-after-tac.patch` 3곳, 오프셋 0·마지막 TAC 표·글자 없는 호스트만. 트리거: 각 경우의 한/글 근거, 또는 composer 줄 배정 단위.
+- `rhwp-hancom-frame-line-end-tolerance.patch`, 실측 범위(줄 끝 토큰·상자 양 끝)로 제한. 트리거: 이를 가르는 한/글 요청.
 
 앱·운영:
-- `src/docanalyzer/web/app.py:421`, 유휴 큐 고정 1분 재시도. 트리거: `idle queue tick failed` 로그가 반복되면 backoff를 더함.
-- `src/docanalyzer/web/index.py:18`, 모든 파일에 한 한도. 트리거: NAS에서 큰 정상 파일이 시간 초과되면.
-- `web/src/main.ts:18`, 탭 수 고정 상한. 트리거: 기기 메모리에 여유가 있으면.
-- `apps/ipad/HwpEditor/LoopbackServer.swift:10` = `apps/macos/server.js:126`, 포트 47823~47832. 트리거: 모두 사용 중 실패가 보이면.
-- `apps/ipad/HwpEditor/EditorViewController+Open.swift:93`, 메인 스레드 해석 30개. 트리거: 느린 파일 공급자.
-- `apps/macos/main.js:147`, `apps/macos/app-state.js:59`, Studio 열기·다른 이름 저장은 다시 열기 목록에서 빠지고 다른 폴더의 같은 이름 파일을 구별하지 못함. 트리거: Studio 열기를 호스트로 넘기는 패치.
-- `packages/native-host/host.js:49`, `modal-overlay` class에 기댐. 트리거: Studio가 열림 이벤트를 주면.
+- `src/docanalyzer/web/app.py`, 유휴 큐 고정 1분 재시도. 트리거: `idle queue tick failed` 로그가 반복되면 backoff를 더함.
+- `src/docanalyzer/web/index.py` 2곳. 모든 파일에 한 한도. 트리거: NAS에서 큰 정상 파일이 시간 초과되면.
+  - 취소·실패한 이관 갱신은 다음에 HWP를 처음부터 다시 읽음. 트리거: 주석에 적힌 조건.
+- `web/src/main.ts`, 탭 수 고정 상한. 트리거: 기기 메모리에 여유가 있으면.
+- `apps/ipad/HwpEditor/LoopbackServer.swift` = `apps/macos/server.js`, 포트 47823~47832. 트리거: 모두 사용 중 실패가 보이면.
+- `apps/ipad/HwpEditor/EditorViewController+Open.swift`, 메인 스레드 해석 30개. 트리거: 느린 파일 공급자.
+- `apps/macos/main.js`, `apps/macos/app-state.js`, Studio 열기·다른 이름 저장은 다시 열기 목록에서 빠지고 다른 폴더의 같은 이름 파일을 구별하지 못함. 트리거: Studio 열기를 호스트로 넘기는 패치.
+- `packages/native-host/host.js`, `modal-overlay` class에 기댐. 트리거: Studio가 열림 이벤트를 주면.
 
 ## P3 — 기능 범위·근거 대기(트리거 없음, `no-trigger` 7개)
 
-- `editor/patches/studio/rhwp-canvaskit-keep-fonts-studio.patch:11` = `rhwp-typing-render-studio.patch:6`, 캐럿에서 먼 쪽 새 글꼴은 다시 열 때까지 대체 글꼴.
-- `editor/patches/studio/rhwp-edit-doc-info-studio.patch:137` = `rhwp-edit-table-tools-studio.patch:160`, 크기 고정·개체 보호 표 거절, 셀 테두리 방향 뒤집기, 표 안 표 없음.
-- `editor/patches/wasm/rhwp-edit-table-tools.patch:151` = `rhwp-edit-text-convert.patch:340`, 글상자 안은 보지 않음.
-- `tools/hft_convert.py:90`, 고유 HFT 힌팅 미포함(`hft_hint`로 대체).
+- `editor/patches/studio/rhwp-canvaskit-keep-fonts-studio.patch` = `rhwp-typing-render-studio.patch`, 캐럿에서 먼 쪽 새 글꼴은 다시 열 때까지 대체 글꼴.
+- `editor/patches/studio/rhwp-edit-doc-info-studio.patch` = `rhwp-edit-table-tools-studio.patch`, 크기 고정·개체 보호 표 거절, 셀 테두리 방향 뒤집기, 표 안 표 없음.
+- `editor/patches/wasm/rhwp-edit-table-tools.patch` = `rhwp-edit-text-convert.patch`, 글상자 안은 보지 않음.
+- `tools/hft_convert.py`, 고유 HFT 힌팅 미포함(`hft_hint`로 대체).

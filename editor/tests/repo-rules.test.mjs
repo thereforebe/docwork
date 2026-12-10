@@ -156,3 +156,29 @@ test('비공개 작업노트 참조는 있는 파일·절을 가리킨다', (t) 
   const found = brokenPrivateRefs(paths.map((path) => ({ path, text: read(path) })), (p) => existsSync(join(base, p)), (p) => readFileSync(join(base, p), 'utf8'));
   assert.deepEqual(found, [], '없어진 비공개 문서를 가리키는 줄은 지우거나 지금 있는 파일·절로 바꾼다');
 });
+
+// 지름길 장부는 줄 번호를 적던 동안 코드가 움직일 때마다 낡았다(7baed44·6ea46ea로 맞춘 다음 커밋에서 다시 네 줄 어긋남).
+// 그래서 줄 번호 없이 파일별 표시 수만 대조한다.
+function ledgerCounts(md) {
+  const out = {};
+  for (const line of md.slice(md.indexOf('\n## P2')).split('\n').filter((l) => l.startsWith('- '))) {
+    for (const [, path, n] of line.matchAll(/`([\w./+@-]+\.(?:py|rs|sh|mjs|js|ts|swift|patch))`(?: (\d+)곳)?/g)) {
+      const name = path.split('/').pop();
+      out[name] = (out[name] ?? 0) + Number(n ?? 1);
+    }
+  }
+  return out;
+}
+function markerCounts(grepLines) {
+  const out = {};
+  for (const line of grepLines) { const name = line.split(':')[0].split('/').pop(); out[name] = (out[name] ?? 0) + 1; }
+  return out;
+}
+
+test('지름길 장부는 코드의 shortcut 표시와 파일별 개수가 같다', () => {
+  assert.deepEqual(ledgerCounts('`z.py`\n## P2\n- `a/b.rs` 2곳. x\n  - y\n- `c.js` = `d.js`, z'), { 'b.rs': 2, 'c.js': 1, 'd.js': 1 });
+  assert.deepEqual(markerCounts(['tools/b.rs:3:// shortcut: x', 'tools/b.rs:9:// shortcut: y']), { 'b.rs': 2 });
+  const marks = execFileSync('git', ['grep', '-nE', '(#|//|/[*]) ?(shortcut|ponytail):', '--', ':!*.md', ':!editor/tests/repo-rules.test.mjs'], { cwd: root }).toString().split('\n').filter(Boolean);
+  assert.deepEqual(ledgerCounts(read('docs/shortcut-debt.md')), markerCounts(marks),
+    'shortcut 주석을 더하거나 뺐으면 docs/shortcut-debt.md의 그 파일 항목(`파일` N곳)도 고친다');
+});
