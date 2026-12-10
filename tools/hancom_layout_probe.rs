@@ -732,7 +732,10 @@ fn hancom_layout_probe() {
     let list = std::env::var("PROBE_LIST").expect("PROBE_LIST");
     let out = std::env::var("PROBE_OUT").expect("PROBE_OUT");
     // 모르는 이름만 주면 경로가 하나도 안 돌고 머리 줄뿐인 summary.tsv로 성공해 보이므로 먼저 멈춘다.
-    for w in std::env::var("PROBE_MODES").unwrap_or_default().split(',').filter(|w| !w.is_empty()) {
+    let want = std::env::var("PROBE_MODES").unwrap_or_default();
+    let picked: Vec<&str> = want.split(',').filter(|w| !w.is_empty()).collect();
+    assert!(want.is_empty() || !picked.is_empty(), "PROBE_MODES: 고른 경로가 없음 {want:?}");
+    for w in picked {
         assert!(MODES.contains(&w), "PROBE_MODES: 알 수 없는 경로 {w:?} (open·reflow·edit1·edit 중에서)");
     }
     let jobs: usize = std::env::var("PROBE_JOBS").ok().and_then(|v| v.parse().ok()).unwrap_or(6);

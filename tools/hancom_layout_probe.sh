@@ -17,7 +17,7 @@ mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 
 # 목록: manifest 열 1=doc, 3=doc_sha256, 13=grade. 같은 문서는 처음 행만 쓴다.
-if [ -n "${PROBE_LIST_FILE:-}" ]; then cp "$PROBE_LIST_FILE" "$OUT/list.tsv"; else
+if [ -n "${PROBE_LIST_FILE:-}" ]; then [ "$PROBE_LIST_FILE" -ef "$OUT/list.tsv" ] || cp "$PROBE_LIST_FILE" "$OUT/list.tsv"; else
 awk -F'\t' -v g="$GRADE" 'NR > 1 && $13 == g && !seen[$3]++ { print substr($3, 1, 16) "\t/pairs/" $1 }' \
   "$PAIRS/manifest.tsv" > "$OUT/list.tsv"
 fi
