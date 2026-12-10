@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "rhwpCommit": "c5208776a4d6c53eb228ad240a5253f79934eb19",
+  "rhwpVersion": "0.9.2",
   "toolchain": {
     "nodeImage": "node:24.21.0-bookworm@sha256:3d27e5c11e5786e309ec3e03f93ae536eb36e6e5eb3714d5eb3300a36157add0",
     "node": "24.21.0",

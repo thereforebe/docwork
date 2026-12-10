@@ -1,6 +1,6 @@
 # 한글 문서 편집기 (macOS Intel)
 
-HWP·HWPX 문서를 열고 편집·저장하는 macOS 앱. 문서 엔진과 편집 화면은 오픈소스 rhwp 0.9.1(MIT)이고,
+HWP·HWPX 문서를 열고 편집·저장하는 macOS 앱. 문서 엔진과 편집 화면은 오픈소스 rhwp 0.9.2(MIT)이고,
 이 폴더는 그것을 macOS 앱으로 묶는 Electron 껍데기다.
 
 본 제품은 한컴의 HWP 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다. 자세한 고지는 [NOTICE.md](NOTICE.md).
