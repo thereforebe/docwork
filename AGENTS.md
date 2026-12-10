@@ -78,7 +78,8 @@ HWP·HWPX는 한컴오피스 한글 문서 형식이며 PDF 작업도 함께 다
 | 두 앱의 호스트 페이지는 `packages/native-host/`에서 고친다(생성물 `apps/macos/static/`·`apps/ipad/web/` 아님) | `.gitignore`(커밋 불가), `npm run prepare:native`가 덮어씀 |
 | 앱·문서의 rhwp 버전 표기는 lock의 `rhwpVersion`을 따른다(원본 갱신 때 `rhwpCommit`과 함께 고친다) | `editor/pipeline.mjs`가 원본 `Cargo.toml` 버전과 대조, `repo-rules.test.mjs`가 앱 표기와 대조 |
 | 공개 문서가 가리키는 비공개 작업노트(`agent-memory projects/docwork/...`)의 파일·절은 실제로 있어야 한다. 옮기거나 지우면 가리키는 줄도 고친다 | `repo-rules.test.mjs`(agent-memory checkout이 있는 기기에서만, `.githooks/pre-commit`이 돌림. 공개 CI는 건너뜀) |
-| 엔진 탐침은 `tools/hancom_layout_probe.sh` 하나로 돌린다(목록 파일·경로·RHWP_ 진단 변수는 환경 변수로). 측정 트리마다 cargo target 볼륨을 따로 쓴다 | 도구가 빌드 전에 `tools/probe_tree.py`를 불러 트리 경로로 볼륨을 정하고, 빠진 mydocs/ include 대상을 경로와 함께 알리며 멈춤(`tests/test_probe_tree.py`, CI `test`) |
+| rhwp 엔진 트리의 cargo 시험은 `tools/engine_test.py`로만 돌린다. `docker run`을 손으로 쓰지 않는다 | 도구가 트리별 target 볼륨, 바뀐 소스의 수정 시각, 빠진 include 대상을 맡고 시험이 0개면 실패함(`tests/test_engine_test.py`, CI `test`) |
+| 지름길 주석을 더하거나 빼면 `docs/shortcut-debt.md`의 그 파일 항목도 고친다. 줄 번호는 적지 않는다 | `repo-rules.test.mjs`가 파일별 표시 수를 대조 |
 | Studio 시험 glob이 빈 목록이면 실패한다 | `editor/pipeline.mjs`의 `globSync` 검사 |
 | 파일은 영구 삭제(`rm` 등)하지 않고 휴지통으로 옮긴다(`trash`) | 사용자 설정 PreToolUse 훅(Bash, 대안을 알리며 거부, Git 제외라 기기마다 넣음, 확인 2026-12-09 Mac) |
 | output/ rhwp 사본의 지침 파일(약 3만 토큰)을 문맥에 싣지 않는다 | 로컬 `.claude/settings.json` `claudeMdExcludes`(`**/docwork/output/**/CLAUDE.md`·`AGENTS.md`, Git 제외라 기기마다 넣음, 확인 2026-12-09 Mac) |
