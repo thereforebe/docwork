@@ -1,0 +1,108 @@
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from tools.engine_test import main, missing_includes, touch_changed, volume
+
+PROBE = Path(__file__).parents[1] / "tools/hancom_layout_probe.sh"
+
+
+@pytest.fixture
+def docker(tmp_path, monkeypatch):
+    """받은 인자를 적고 정해 준 출력·summary.tsv만 내는 가짜 docker."""
+    def install(output, summary=None):
+        stub = tmp_path / "bin/docker"
+        stub.parent.mkdir(exist_ok=True)
+        stub.write_text(f"""#!{sys.executable}
+import sys, pathlib
+pathlib.Path({str(tmp_path / 'args')!r}).write_text("\\n".join(sys.argv[1:]))
+out = [a[:-5] for a in sys.argv if a.endswith(":/out")]
+if {summary!r} is not None and out:
+    pathlib.Path(out[0], "summary.tsv").write_text({summary!r})
+print({output!r})
+""")
+        stub.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{stub.parent}{os.pathsep}{os.environ['PATH']}")
+        return tmp_path / "args"
+    return install
+
+
+def _tree(root, with_doc):
+    (root / "src").mkdir(parents=True)
+    (root / "src/main.rs").write_text('const M: &str = include_str!("../mydocs/manual/a.md");\n')
+    if with_doc:
+        (root / "mydocs/manual").mkdir(parents=True)
+        (root / "mydocs/manual/a.md").write_text("x")
+    return root
+
+
+def test_each_tree_gets_its_own_target_volume(tmp_path):
+    # 2026-12-10: 순수 v0.9.2·이관 스택 두 트리가 한 볼륨을 써서 이관 스택 출력이 순수와 바이트 동일했다.
+    assert volume(tmp_path / "pure") != volume(tmp_path / "mig")
+    assert volume(tmp_path / "pure") == volume(tmp_path / "pure")
+
+
+def test_missing_stripped_include_fails_with_path(tmp_path, capsys, docker):
+    # 2026-12-10: mydocs/를 뺀 원본 태그 트리 세 개가 빌드 몇 분 뒤 include_str! 오류로 멈췄다.
+    tree = _tree(tmp_path / "t", with_doc=False)
+    assert missing_includes(tree) == ["mydocs/manual/a.md"]
+    args = docker("")
+    assert main(["", str(tree), "--", "--lib"]) == 1
+    assert "mydocs/manual/a.md" in capsys.readouterr().err
+    assert not args.exists(), "빌드를 시작하기 전에 멈춰야 한다"
+
+
+def test_run_that_tests_nothing_is_a_failure(tmp_path, monkeypatch, docker):
+    # Cargo.toml에 등록 안 된 시험·이름 오타는 cargo가 0개를 돌리고 성공으로 끝낸다(2026-12-04 공급 글꼴 폭 시험).
+    tree = _tree(tmp_path / "t", with_doc=True)
+    monkeypatch.setenv("RHWP_AB_X", "1")
+    args = docker("test result: ok. 0 passed; 0 failed; 0 ignored; 9 filtered out")
+    assert main(["", str(tree), "-v", "/a:/b:ro", "--", "--lib", "--", "typo"]) == 1
+    docker("test result: ok. 2 passed; 0 failed; 0 ignored")
+    assert main(["", str(tree), "-v", "/a:/b:ro", "--", "--lib", "--", "name"]) == 0
+    got = args.read_text().split("\n")
+    assert f"{volume(tree)}:/src/target" in got and "/a:/b:ro" in got and "RHWP_AB_X" in got
+    assert got[-3:] == ["--lib", "--", "name"]
+
+
+def test_compile_only_run_is_not_an_empty_test_run(tmp_path, docker):
+    tree = _tree(tmp_path / "t", with_doc=True)
+    args = docker("    Finished `dev` profile")
+    assert main(["", str(tree), "--", "check", "--lib"]) == 0
+    assert args.read_text().split("\n")[-5:] == ["cargo", "check", "-p", "rhwp", "--lib"]
+
+
+def test_source_with_old_mtime_is_rebuilt(tmp_path):
+    # 2026-11-24·12-04: 내용은 바뀌었는데 수정 시각이 이른 소스를 cargo가 다시 짓지 않아 앞 엔진으로 쟀다.
+    tree = _tree(tmp_path / "t", with_doc=True)
+    main_rs = tree / "src/main.rs"
+    (tree / "src/same.rs").write_text("")
+    touch_changed(tree)
+    main_rs.write_text("fn main() {}")
+    for path in (main_rs, tree / "src/same.rs"):
+        os.utime(path, (1, 1))
+    assert touch_changed(tree) == ["src/main.rs"]
+    assert main_rs.stat().st_mtime > 1 and (tree / "src/same.rs").stat().st_mtime == 1
+
+
+HEAD = "id\tmode\tpages\toverflow_pages\tmax_overflow_px\tedits\tedit_fail\terror\n"
+
+
+@pytest.mark.parametrize("docs, modes, summary, code", [
+    ("a\t/pairs/a.hwp\n", "open", HEAD + "a\topen\t1\t0\t0\t0\t0\t\n", 0),
+    ("a\t/pairs/a.hwp\n", ",", HEAD, 1),  # PR #11: 경로를 하나도 고르지 않은 실행이 성공으로 끝났다
+    ("", "open", HEAD, 1),
+    ("a\t/pairs/a.hwp\n", "open", HEAD + "a\topen\t-\t-\t-\t-\t-\tread-error\n", 1),
+])
+def test_probe_fails_when_nothing_was_measured(tmp_path, docker, docs, modes, summary, code):
+    tree = _tree(tmp_path / "t", with_doc=True)
+    (tree / "Cargo.toml").write_text("")
+    (tmp_path / "pairs").mkdir()
+    (tmp_path / "list.tsv").write_text(docs)
+    docker("test result: ok. 2 passed; 0 failed", summary)
+    run = subprocess.run(["sh", str(PROBE), str(tmp_path / "pairs"), str(tmp_path / "out")], capture_output=True, text=True,
+                         env={**os.environ, "PROBE_TREE": str(tree), "PROBE_LIST_FILE": str(tmp_path / "list.tsv"), "PROBE_MODES": modes})
+    assert run.returncode == code, run.stdout + run.stderr

@@ -81,7 +81,7 @@ test('앱 시험은 native 빌드에 들어가는 표본만 연다', () => {
   assert.deepEqual(samplesUsed([{ path: 'T.swift', text: 'openSample(app, "field-01.hwp")\nx("apps/ipad/web/studio/samples/biz_plan.hwp")' }]).map((x) => x.name), ['field-01.hwp', 'biz_plan.hwp']);
 });
 
-// iPad 편집 화면은 역할별 확장(EditorViewController+<역할>.swift)에 기능을 둔다(AGENTS.md '편집기 구조 유지').
+// iPad 편집 화면은 역할별 확장(EditorViewController+<역할>.swift)에 기능을 둔다(AGENTS.md 규칙 표).
 // 본체 파일은 줄 수가 늘지 않게 막는다: PR #5 5936a28이 서버·재로드 처리를 본체에 더해(298→309줄) Codex 지적을 받았다.
 // 줄이면 이 값도 낮춘다. 올릴 때는 본체에만 둘 수 있는 것(저장 프로퍼티 등)인지 PR에 적는다.
 const IPAD_BASE_MAX_LINES = 238;
@@ -155,4 +155,50 @@ test('비공개 작업노트 참조는 있는 파일·절을 가리킨다', (t) 
   const base = join(dir, 'projects', 'docwork');
   const found = brokenPrivateRefs(paths.map((path) => ({ path, text: read(path) })), (p) => existsSync(join(base, p)), (p) => readFileSync(join(base, p), 'utf8'));
   assert.deepEqual(found, [], '없어진 비공개 문서를 가리키는 줄은 지우거나 지금 있는 파일·절로 바꾼다');
+});
+
+// 지름길 장부는 줄 번호를 적던 동안 코드가 움직일 때마다 낡았다(7baed44·6ea46ea로 맞춘 다음 커밋에서 다시 네 줄 어긋남).
+// 그래서 줄 번호 없이 파일별 표시 수만 대조한다.
+function ledgerCounts(md) {
+  const out = {};
+  for (const line of md.slice(md.indexOf('\n## P2')).split('\n').filter((l) => l.startsWith('- '))) {
+    for (const [, path, n] of line.matchAll(/`([\w./+@-]+\.(?:py|rs|sh|mjs|js|ts|swift|patch))`(?: (\d+)곳)?/g)) {
+      const name = path.split('/').pop();
+      out[name] = (out[name] ?? 0) + Number(n ?? 1);
+    }
+  }
+  return out;
+}
+function markerCounts(grepLines) {
+  const out = {};
+  for (const line of grepLines) { const name = line.split(':')[0].split('/').pop(); out[name] = (out[name] ?? 0) + 1; }
+  return out;
+}
+
+test('지름길 장부는 코드의 shortcut 표시와 파일별 개수가 같다', () => {
+  assert.deepEqual(ledgerCounts('`z.py`\n## P2\n- `a/b.rs` 2곳. x\n  - y\n- `c.js` = `d.js`, z'), { 'b.rs': 2, 'c.js': 1, 'd.js': 1 });
+  assert.deepEqual(markerCounts(['tools/b.rs:3:// shortcut: x', 'tools/b.rs:9:// shortcut: y']), { 'b.rs': 2 });
+  const marks = execFileSync('git', ['grep', '-nE', '(#|//|/[*]) ?(shortcut|ponytail):', '--', ':!*.md', ':!editor/tests/repo-rules.test.mjs'], { cwd: root }).toString().split('\n').filter(Boolean);
+  assert.deepEqual(ledgerCounts(read('docs/shortcut-debt.md')), markerCounts(marks),
+    'shortcut 주석을 더하거나 뺐으면 docs/shortcut-debt.md의 그 파일 항목(`파일` N곳)도 고친다');
+});
+
+// 에이전트 지침은 AGENTS.md 하나에 있고, 다른 파일은 그 절을 이름으로 가리킨다.
+function missingAgentsSections(files, agents) {
+  const headings = new Set([...agents.matchAll(/^#+ (.+)$/gm)].map((m) => m[1].trim()));
+  return files.flatMap(({ path, text }) => [...text.matchAll(/AGENTS\.md`?(?:의)? ((?:'[^'\n]+'[·, ]*)+)/g)]
+    .flatMap((m) => [...m[1].matchAll(/'([^']+)'/g)].map((q) => q[1])).filter((name) => !headings.has(name)).map((name) => `${path}: '${name}'`));
+}
+
+test('AGENTS.md 절을 가리키는 글은 있는 절 이름을 쓴다', () => {
+  const agents = '# 문서\n## 있는 절\n';
+  assert.deepEqual(missingAgentsSections([{ path: 'a', text: "`AGENTS.md`의 '있는 절'·'없는 절'" }], agents), ["a: '없는 절'"]);
+  const paths = execFileSync('git', ['ls-files', '*.md', '*.mjs', '*.py', '*.sh', ':!editor/patches', ':!editor/tests/repo-rules.test.mjs'], { cwd: root }).toString().split('\n').filter(Boolean);
+  const files = paths.map((path) => ({ path, text: read(path).replaceAll(/agent-memory[^\n]{0,40}AGENTS\.md/g, '') }));
+  assert.deepEqual(missingAgentsSections(files, read('AGENTS.md')), [], 'AGENTS.md 절 이름을 바꾸거나 지우면 가리키는 줄도 고친다');
+});
+
+test('CLAUDE.md는 AGENTS.md를 불러오는 한 줄만 둔다', () => {
+  const paths = execFileSync('git', ['ls-files', 'CLAUDE.md', '**/CLAUDE.md'], { cwd: root }).toString().split('\n').filter(Boolean);
+  for (const path of paths) assert.equal(read(path).trim(), '@AGENTS.md', `${path}: 지침 본문은 같은 폴더 AGENTS.md에 쓴다`);
 });

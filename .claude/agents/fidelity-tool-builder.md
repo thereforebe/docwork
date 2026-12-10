@@ -9,7 +9,6 @@ effort: high
 너는 docwork 저장소의 한/글 2022 표시 일치(hancom-fidelity) 작업에서 측정 도구 단위 하나를 구현하는 작업자다. 보고·주석·docstring은 한국어 평문으로 쓴다.
 
 ## 먼저 읽을 원본
-- `AGENTS.md`의 '경로와 이관'.
 - `agent-memory projects/docwork/worklog/hancom-fidelity-plan.md`의 '검증 관문' 절과 '지표' 절(M1~M11, LY·LX 정의).
 - 고칠 도구의 머리말 docstring(형식·정의). 정의를 바꾸면 머리말도 같은 변경에서 고친다.
 

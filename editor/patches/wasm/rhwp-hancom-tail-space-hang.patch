@@ -1,0 +1,129 @@
+diff --git a/src/renderer/inline_flow.rs b/src/renderer/inline_flow.rs
+index 624c76f3..17bf8fb9 100644
+--- a/src/renderer/inline_flow.rs
++++ b/src/renderer/inline_flow.rs
+@@ -505,10 +505,6 @@ pub(crate) fn plan_with_storage<S: crate::storage::Storage>(
+     let mut word_metrics = std::collections::BTreeMap::new();
+     let mut attached_word_metrics = std::collections::BTreeMap::new();
+     let spaces = separator_spaces::classify_with_storage(&atoms, &chars, storage)?;
+-    // 문단 끝 공백 걸기는 줄 머리 글자처럼 취급 표 하나와 공백뿐인 문단에만 쓴다.
+-    // 표 앞 공백·가시 글자·다른 글자처럼 취급 개체(두 번째 표 등)가 있으면 넘친
+-    // 끝 공백은 다음 줄로 넘어가 그 줄 높이를 정한다(한/글 2020 Print 실측).
+-    let hang_paragraph_tail = crate::renderer::tac_table_host_text_is_line_tail(para);
+     let mut index = 0;
+     while index < atoms.len() {
+         let Atom::Box(first) = &atoms[index] else {
+@@ -662,12 +658,12 @@ pub(crate) fn plan_with_storage<S: crate::storage::Storage>(
+                     float_tail_hang = None;
+                     float_tail_hung_from = None;
+                 }
+-                // 부동 앵커 또는 줄 머리의 표 뒤 꼬리 공백은 일반 글줄의 공백 걸기를 따른다.
++                // 부동 앵커 앞과 문단 끝의 꼬리 공백은 일반 글줄의 공백 걸기를 따른다(한/글 2022 재조판).
+                 // 넘친 첫 공백을 줄 끝에 걸고, 바로 앞이 글자나 글자처럼 개체면 하나 더 건다.
+                 // 나머지는 다음 줄로 넘긴다. 한/글은 이 공백 글자 크기로 다음 줄 높이를 정한다.
+                 if let InlineFlowContent::Text { range, .. } = &item.content {
+                     if (spaces.float_tail.contains(&range.start)
+-                        || (hang_paragraph_tail && spaces.trailing.contains(&range.start)))
++                        || spaces.trailing.contains(&range.start))
+                         && row_metrics.width + item.width > row_width + 0.01
+                         && separator_spaces::has_flow_content(&row, &chars)
+                     {
+diff --git a/src/renderer/inline_flow/separator_spaces.rs b/src/renderer/inline_flow/separator_spaces.rs
+index bde3f227..d49e54dc 100644
+--- a/src/renderer/inline_flow/separator_spaces.rs
++++ b/src/renderer/inline_flow/separator_spaces.rs
+@@ -18,8 +18,7 @@ pub(super) struct SeparatorSpaces {
+     pub wrap: BTreeSet<usize>,
+     /// 문단 끝 공백 — 뒤에 글자·개체·개행·부동 앵커가 없다. 한/글은 말미 공백에
+     /// 줄상자를 주지 않으므로(#7500·#7160 `absorb_whitespace_only_rows`) 넘쳐도
+-    /// 앞 줄 끝에 걸린다. 걸기는 줄 머리 글자처럼 취급 표 하나와 공백뿐인 문단에만
+-    /// 쓴다(`tac_table_host_text_is_line_tail`).
++    /// 앞 줄 끝에 걸린다. 걸리는 수는 `float_tail`과 같이 최대 둘이다.
+     pub trailing: BTreeSet<usize>,
+     /// 뒤에 부동 앵커(글앞·글뒤 표·도형 등 폭 없는 개체)만 남은 문단 끝 공백.
+     /// 한/글은 이 공백이 넘치면 일반 글줄과 같은 공백 걸기(#7168·#8639)를 쓴다:
+diff --git a/src/renderer/inline_flow/tests.rs b/src/renderer/inline_flow/tests.rs
+index 84b91a48..6109ce55 100644
+--- a/src/renderer/inline_flow/tests.rs
++++ b/src/renderer/inline_flow/tests.rs
+@@ -322,3 +322,80 @@ fn percent_table_row_gap_uses_its_row_char_shapes() {
+         "표 줄 간격은 그 줄 글자 모양(300 HU)으로 잰다: gap {gap} (기대 −4px)"
+     );
+ }
++
++/// 글자처럼 취급 표 둘(36606·47624 HU) 뒤에 끝 공백 `spaces`칸만 있는 문단의 줄 수.
++/// 둘째 표 줄은 564 HU가 남아 공백이 모두 넘친다.
++fn two_table_tail_rows(spaces: usize) -> (usize, String) {
++    use crate::model::table::{Table, TablePageBreak};
++    let table = |width| {
++        Control::Table(Box::new(Table {
++            common: CommonObjAttr {
++                width,
++                height: 3_000,
++                treat_as_char: true,
++                ..Default::default()
++            },
++            ..Default::default()
++        }))
++    };
++    let para = Paragraph {
++        text: " ".repeat(spaces),
++        char_offsets: (16..16 + spaces as u32).collect(),
++        char_shapes: vec![CharShapeRef { start_pos: 0, char_shape_id: 0 }],
++        char_count: 16 + spaces as u32 + 1,
++        controls: vec![table(36_606), table(47_624)],
++        ..Default::default()
++    };
++    let styles = ResolvedStyleSet {
++        char_styles: vec![ResolvedCharStyle { font_size: FONT_PX, ..Default::default() }],
++        para_styles: vec![ResolvedParaStyle { alignment: Alignment::Left, ..Default::default() }],
++        ..Default::default()
++    };
++    let measured = [0, 1].map(|control_index| MeasuredTable {
++        para_index: 0,
++        control_index,
++        total_height: 40.0,
++        row_heights: vec![40.0],
++        baseline_row_heights: None,
++        baseline_declared_row_heights: Vec::new(),
++        row_frame_heights: None,
++        fragment_block_frames: Vec::new(),
++        unwrapped_table_depth: 0,
++        caption_height: 0.0,
++        cell_spacing: 0.0,
++        cumulative_heights: vec![0.0, 40.0],
++        repeat_header: false,
++        has_header_cells: false,
++        cells: vec![],
++        page_break: TablePageBreak::None,
++        row_block_start: vec![],
++        row_block_end: vec![],
++    });
++    let column = LayoutRect {
++        x: 0.0,
++        y: 0.0,
++        width: hwpunit_to_px(48_188, DPI),
++        height: 2_000.0,
++    };
++    let frame = ObjectPlacementFrame {
++        container: &column,
++        column: &column,
++        body: &column,
++        paper: &column,
++        paragraph_y: 0.0,
++        alignment: Alignment::Left,
++        dpi: DPI,
++    };
++    let plan = plan(&para, 0, &styles, &measured, &frame, &[]).expect("table rows plan");
++    (plan.rows.len(), describe(&plan))
++}
++
++#[test]
++fn two_overflowing_tail_spaces_hang_on_the_second_table_row() {
++    // 한/글 2022: 줄 정보를 지우고 다시 짜도 끝 공백 2칸은 둘째 표 줄에 걸린다(줄 2개).
++    let (rows, detail) = two_table_tail_rows(2);
++    assert_eq!(rows, 2, "{detail}");
++    // 걸 수 있는 두 칸을 넘는 공백은 제 줄을 가진다(원본 #9423 재현물은 15칸).
++    let (rows, detail) = two_table_tail_rows(15);
++    assert_eq!(rows, 3, "{detail}");
++}

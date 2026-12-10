@@ -1,12 +1,13 @@
 diff --git a/src/document_core/commands/doc_summary.rs b/src/document_core/commands/doc_summary.rs
 new file mode 100644
-index 00000000..2f3a163a
+index 00000000..9a08dbe4
 --- /dev/null
 +++ b/src/document_core/commands/doc_summary.rs
-@@ -0,0 +1,203 @@
+@@ -0,0 +1,226 @@
 +//! [docwork] 한글 2022 [파일-문서 정보-문서 요약] 고치기: 제목·주제·지은이·날짜·키워드·설명.
 +//! HWP는 `\x05HwpSummaryInformation` 속성 집합을 다시 쓰고(다른 속성은 바이트 그대로), HWPX는
-+//! `Contents/content.hpf`의 `<opf:metadata>` 값만 바꾼다. 날짜·마지막 저장 정보는 고치지 않는다.
++//! 원본 쓰기(`set_document_summary_json`)로 `Contents/content.hpf`와 HWP 저장용 요약 스트림을 함께
++//! 바꾼다. 작성·마지막 저장 정보는 문서에 있던 값을 그대로 쓴다.
 +
 +use crate::document_core::queries::document_stats::{hwp_summary, u32_at, SUMMARY_KEYS};
 +use crate::document_core::DocumentCore;
@@ -127,18 +128,25 @@ index 00000000..2f3a163a
 +        if fields.is_empty() {
 +            return serde_json::json!({ "ok": true, "changed": 0 }).to_string();
 +        }
-+        let doc = &mut self.document;
-+        if let Some((_, hpf)) = doc.hwpx_aux_entries.iter_mut().find(|(p, _)| p == "Contents/content.hpf") {
-+            let Ok(text) = std::str::from_utf8(hpf) else { return serde_json::json!({ "ok": false }).to_string() };
-+            let updates: Vec<(&str, &str)> = fields.iter().map(|&(_, _, name, value)| (name, value)).collect();
-+            *hpf = rewrite_hwpx_metadata(text, &updates).into_bytes();
++        if self.document.hwpx_aux_entry("Contents/content.hpf").is_some() {
++            // 원본이 HWPX 문서에 붙이는 HWP 저장용 기본 요약은 이름에 `\x05`가 없고 값도 문서와 무관하다.
++            // 빼 두면 원본 쓰기가 한/글과 같은 이름(`\x05HwpSummaryInformation`)으로 문서 값을 새로 쓴다.
++            self.document.extra_streams.retain(|(n, _)| n != "/HwpSummaryInformation");
++            let patch: serde_json::Map<String, serde_json::Value> =
++                fields.iter().map(|&(_, key, _, value)| (key.to_string(), value.into())).collect();
++            if self.set_document_summary_json(&serde_json::Value::Object(patch).to_string()).is_err() {
++                return serde_json::json!({ "ok": false }).to_string();
++            }
 +        } else {
++            // 원본 쓰기는 작성·저장 시각을 초 단위로 잘라 쓴다. HWP 문서는 고친 칸 밖을 바이트 그대로 둔다.
++            let doc = &mut self.document;
 +            let updates: Vec<(u32, &str)> = fields.iter().map(|&(id, _, _, value)| (id, value)).collect();
 +            let slot = doc.extra_streams.iter().position(|(n, _)| n.ends_with("HwpSummaryInformation"));
 +            let rewritten = rewrite_hwp_summary(slot.map(|i| doc.extra_streams[i].1.as_slice()), &updates);
++            let entry = ("/\u{0005}HwpSummaryInformation".to_string(), rewritten);
 +            match slot {
-+                Some(i) => doc.extra_streams[i].1 = rewritten,
-+                None => doc.extra_streams.push(("/\u{0005}HwpSummaryInformation".to_string(), rewritten)),
++                Some(i) => doc.extra_streams[i] = entry,
++                None => doc.extra_streams.push(entry),
 +            }
 +        }
 +        serde_json::json!({ "ok": true, "changed": fields.len() }).to_string()
@@ -182,6 +190,21 @@ index 00000000..2f3a163a
 +        assert_eq!(s["title"], "A & B");
 +        assert_eq!(s["subject"], "주제");
 +        assert_eq!(s["author"], author);
++    }
++
++    #[test]
++    fn hwpx_summary_edit_survives_hwp_save() {
++        // 한/글 2022: HWPX 문서의 요약을 고치면 HWPX·HWP 저장본 모두에 남는다.
++        let mut core = DocumentCore::from_bytes(include_bytes!("../../../samples/2025 행정업무운영 편람(최종).hwpx")).unwrap();
++        let author = summary(&core)["author"].clone();
++        core.set_document_summary_native(r#"{"title":"새 제목 ","subject":"주제"}"#);
++        assert_eq!(summary(&core)["title"], "새 제목", "끝 공백이 있는 제목도 다시 읽힌다");
++        let hwp = DocumentCore::from_bytes(&core.export_hwp_native().unwrap()).unwrap();
++        let s = summary(&hwp);
++        assert_eq!((s["title"].as_str().unwrap().trim(), &s["subject"]), ("새 제목", &"주제".into()));
++        assert_eq!(s["author"], author, "고치지 않은 칸도 HWPX 값이 따라간다");
++        let names: Vec<_> = hwp.document.extra_streams.iter().map(|(n, _)| n.as_str()).filter(|n| n.ends_with("HwpSummaryInformation")).collect();
++        assert_eq!(names, ["/\u{5}HwpSummaryInformation"], "한/글이 쓰는 스트림 이름 하나만 남는다");
 +    }
 +
 +    #[test]
@@ -411,10 +434,10 @@ index 083ffe0b..f7f44518 100644
  mod formatting;
 diff --git a/src/document_core/queries/document_stats.rs b/src/document_core/queries/document_stats.rs
 new file mode 100644
-index 00000000..38df8057
+index 00000000..fab5b6a0
 --- /dev/null
 +++ b/src/document_core/queries/document_stats.rs
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,301 @@
 +//! [docwork] 한글 2022 [파일-문서 정보]의 [문서 통계] 탭 — 읽기 전용 집계.
 +//!
 +//! 도움말 `file/document_properties/document_statistics.htm` 규칙:
@@ -630,9 +653,10 @@ index 00000000..38df8057
 +    let Some(start) = hpf.find("<opf:metadata") else { return out };
 +    let end = hpf[start..].find("</opf:metadata>").map_or(hpf.len(), |e| start + e);
 +    let meta = &hpf[start..end];
-+    if let Some(t) = meta.find("<opf:title>") {
-+        if let Some(e) = meta[t..].find("</opf:title>") {
-+            out.push(("title".to_string(), xml_text(&meta[t + 11..t + e])));
++    if let Some(title) = meta.find("<opf:title").map(|t| &meta[t..]) {
++        // 앞뒤 공백이 있는 제목은 `xml:space` 속성이 붙는다.
++        if let (Some(open), Some(e)) = (title.find('>'), title.find("</opf:title>")) {
++            out.push(("title".to_string(), xml_text(&title[open + 1..e])));
 +        }
 +    }
 +    let mut rest = meta;
