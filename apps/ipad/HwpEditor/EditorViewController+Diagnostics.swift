@@ -159,9 +159,15 @@ extension EditorViewController {
             "shortcutHits": shortcutHits,
             "webErrors": webErrors,
             "serverOrigin": server.origin,
-            "document": currentName,
+            "documentHash": Self.documentHash(currentName), // 문서 이름은 알림에만 보이고 파일에는 해시로 남긴다
             "time": ISO8601DateFormatter().string(from: Date()),
         ]
+    }
+
+    /// 진단 파일에 적는 문서 식별: 이름(NFC)의 SHA-256 앞 16자리. 파일을 보내도 문서 이름은 드러나지 않고,
+    /// 두 진단이 같은 문서인지만 가린다. 해시는 저장 계약과 같은 SaveRules.fingerprint를 쓴다.
+    nonisolated static func documentHash(_ name: String) -> String {
+        String(SaveRules.fingerprint(of: Data(name.precomposedStringWithCanonicalMapping.utf8)).sha256.prefix(16))
     }
 
     static func physFootprint() -> UInt64? {
