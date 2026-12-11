@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync, readdirSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {readLock, sha256} from '../artifacts.mjs';
+import {commitStack, exportStack} from '../../tools/patch-stack.mjs';
 
 const AREAS = {wasmPatches: 'wasm', sdkPatches: 'sdk', studioPatches: 'studio'};
 
@@ -55,4 +59,49 @@ test('lock의 모든 패치가 docs/patch-stack.md에 적혀 있다', () => {
   const doc = readFileSync(new URL('../../docs/patch-stack.md', import.meta.url), 'utf8');
   const missing = [...lock.wasmPatches, ...lock.sdkPatches, ...lock.studioPatches].filter(name => !doc.includes(name.split('/').pop()));
   assert.deepEqual(missing, [], '문서에 없는 패치: docs/patch-stack.md 표에 lock의 패치마다 한 줄을 적는다');
+});
+
+// git apply는 이진 패치의 index 줄에 전체 해시가 없으면 적용하지 못한다(2026-12-11 한자 패치를 손으로 내보내다 생김).
+function shortBinaryIndex(patch) {
+  return patch.split(/^diff --git /m).filter(part => part.includes('\nGIT binary patch\n') && !/^index [0-9a-f]{40}\.\.[0-9a-f]{40}/m.test(part)).map(part => part.split('\n')[0]);
+}
+
+test('이진 파일이 든 패치는 전체 해시를 가진다', () => {
+  const lock = readLock();
+  const bad = Object.keys(AREAS).flatMap(key => lock[key]).flatMap(name => shortBinaryIndex(readFileSync(new URL('../patches/' + name, import.meta.url), 'latin1')));
+  assert.deepEqual(bad, [], '패치 파일은 node tools/patch-stack.mjs export로 다시 쓴다');
+  assert.deepEqual(shortBinaryIndex('diff --git a/f b/f\nindex 00000000..cd0c50b3\nGIT binary patch\nliteral 1\n'), ['a/f b/f']);
+});
+
+test('patch-stack: 펼친 커밋을 고쳐 내보내면 바뀐 패치만 다시 쓰고, 어긋나면 파일을 되돌린다', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'patch-stack-test-')), tree = join(dir, 'tree'), patches = join(dir, 'patches');
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {cwd: tree, stdio: ['ignore', 'pipe', 'pipe']}).toString().trim();
+  try {
+    for (const path of [tree, join(patches, 'wasm'), join(patches, 'studio')]) mkdirSync(path, {recursive: true});
+    const names = ['wasm/a.patch', 'studio/b-studio.patch'];
+    const file = join(tree, 'f.txt');
+    git('init', '-q'); writeFileSync(file, '1\n2\n3\n4\n5\n6\n7\n8\n9\n'); git('add', '.'); git('commit', '-qm', 'base');
+    const base = git('rev-parse', 'HEAD');
+    const commitAll = name => { git('add', '.'); git('commit', '-qm', name); };
+    writeFileSync(file, 'A\n1\n2\n3\n4\n5\n6\n7\n8\n9\n'); commitAll(names[0]);
+    writeFileSync(file, 'A\n1\n2\n3\n4\n5\n6\n7\n8\nB\n'); writeFileSync(join(tree, 'font.bin'), Buffer.from([0, 1, 2, 255])); commitAll(names[1]);
+    assert.deepEqual(exportStack(tree, base, patches, names), names);
+    assert.deepEqual(shortBinaryIndex(readFileSync(join(patches, names[1]), 'latin1')), []);
+    assert.deepEqual(exportStack(tree, base, patches, names), []);
+
+    // 첫 패치가 줄을 더해도 뒤 패치 파일은 그대로다
+    git('checkout', '-q', '--detach', commitStack(tree, base, patches, names.slice(0, 1)));
+    writeFileSync(file, 'A\nA2\n1\n2\n3\n4\n5\n6\n7\n8\n9\n'); git('commit', '-qa', '--amend', '-m', names[0]);
+    git('apply', '--index', join(patches, names[1])); git('commit', '-qm', names[1]);
+    assert.deepEqual(exportStack(tree, base, patches, names), [names[0]]);
+
+    const kept = readFileSync(join(patches, names[0]));
+    writeFileSync(join(tree, 'new.txt'), 'x\n');
+    assert.throws(() => exportStack(tree, base, patches, names), /새 파일/);
+    writeFileSync(file, 'x\n');
+    assert.throws(() => exportStack(tree, base, patches, names), /커밋하지 않은 변경/);
+    commitAll('이름 없는 커밋');
+    assert.throws(() => exportStack(tree, base, patches, names), /이름 없는 커밋/);
+    assert.deepEqual(readFileSync(join(patches, names[0])), kept);
+  } finally { rmSync(dir, {recursive: true}); }
 });

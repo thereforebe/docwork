@@ -5,7 +5,8 @@
 //   표 시험 문서: 첫 문단은 글, 그 아래 표(표가 첫 문단이면 연 직후 커서가 편집할 수 없는 곳에 있어 입력이 무시된다).
 //   tis: 입력 소스 조회·선택 도구(--get | <ID>). 필요: 실행하는 앱에 손쉬운 사용 권한. 실행 중에는 키보드·마우스를 쓰지 않는다.
 'use strict';
-const { app, BrowserWindow } = require('electron');
+const { checkWindow, staticDir } = require('./check-env.cjs')('apps/macos/static');
+const { app } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -17,7 +18,7 @@ const { hwpxTexts } = require('./hwpx-text.cjs');
 const [TIS, RESTORE, TABLE_DOC] = process.argv.slice(2);
 const KOREAN = 'com.apple.inputmethod.Korean.2SetKorean';
 const ABC = 'com.apple.keylayout.ABC';
-const SAMPLE = path.join(__dirname, '..', 'static', 'studio', 'samples', 'kps-ai.hwp');
+const SAMPLE = path.join(staticDir, 'studio', 'samples', 'kps-ai.hwp');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const run = promisify(execFile);
 
@@ -96,8 +97,8 @@ async function paragraphsOf(webContents, b64) {
 }
 
 app.whenReady().then(async () => {
-  const { server, origin } = await listen(path.join(__dirname, '..', 'static'), 47960);
-  const win = new BrowserWindow({ width: 1200, height: 900, webPreferences: { preload: path.join(__dirname, '..', 'preload.cjs') } });
+  const { server, origin } = await listen(staticDir, 47960);
+  const win = checkWindow({ width: 1200, height: 900, webPreferences: { preload: path.join(__dirname, '..', 'preload.cjs') } });
   win.webContents.on('will-prevent-unload', (e) => e.preventDefault());
   const results = [];
   try {

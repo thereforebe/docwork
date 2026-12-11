@@ -106,10 +106,22 @@ index 956cfcc4..0a560927 100644
    if (!ctx.hasDocument || !ctx.isDirty) return true;
  
 diff --git a/rhwp-studio/src/command/commands/insert.ts b/rhwp-studio/src/command/commands/insert.ts
-index 45c7c62e..66a967f9 100644
+index 45c7c62e..99d03a93 100644
 --- a/rhwp-studio/src/command/commands/insert.ts
 +++ b/rhwp-studio/src/command/commands/insert.ts
-@@ -111,9 +111,6 @@ function insertNote(
+@@ -29,8 +29,10 @@ import { showToast } from '@/ui/toast';
+ import type { ShapeType } from '@/ui/shape-picker';
+ import type { CellPathLike } from '@/core/types';
+ import type { WasmBridge } from '@/core/wasm-bridge';
++import { hyperlinkRange } from '@/core/hyperlink';
++import { comparePositionKeys, memoCellPath, positionKey } from '@/core/memo';
+ import type { InputHandler } from '@/engine/input-handler';
+-import { SetObjectPropsCommand, SetZOrderCommand, type RefreshPolicy } from '@/engine/command';
++import { deleteBodyRangeWithInlineObjects, SetObjectPropsCommand, SetZOrderCommand, type RefreshPolicy } from '@/engine/command';
+ import { getObjectProps, setObjectProps, type ObjectPropsRef } from '@/engine/object-props';
+ 
+ import { t } from '../../i18n/index.ts';
+@@ -111,9 +113,6 @@ function insertNote(
    if (result) enterNoteEditing(services, ih, pos.sectionIndex, result.paraIdx, result.controlIdx);
  }
  
@@ -119,7 +131,7 @@ index 45c7c62e..66a967f9 100644
  export const insertCommands: CommandDef[] = [
    {
      id: 'insert:shape',
-@@ -593,6 +590,76 @@ export const insertCommands: CommandDef[] = [
+@@ -593,6 +592,85 @@ export const insertCommands: CommandDef[] = [
        }).show();
      },
    },
@@ -135,18 +147,23 @@ index 45c7c62e..66a967f9 100644
 +          showToast({ message: '표 칸 밖 본문에서만 문서를 끼워 넣을 수 있습니다' });
 +          return;
 +        }
-+        if (ih.hasSelection()) ih.performDelete();
-+        const pos = ih.getCursorPosition();
++        const selection = ih.hasSelection() ? ih.getSelection() : null;
++        const pos = selection?.start ?? ih.getCursorPosition();
 +        try {
 +          ih.executeOperation({
 +            kind: 'snapshot',
 +            operationType: 'insertFile',
 +            operation: (wasm) => {
++              if (selection) {
++                if (selection.start.sectionIndex !== selection.end.sectionIndex) throw new Error('구역을 걸친 블록에는 끼워 넣을 수 없습니다');
++                deleteBodyRangeWithInlineObjects(wasm, selection.start, selection.end);
++              }
 +              const result = JSON.parse(wasm.pasteDocument(pos.sectionIndex, pos.paragraphIndex, pos.charOffset, bytes));
 +              if (!result.ok) throw new Error(result.error ?? '문서를 끼워 넣지 못했습니다');
 +              return { sectionIndex: pos.sectionIndex, paragraphIndex: result.paraIdx, charOffset: result.charOffset };
 +            },
 +          });
++          if (selection) ih.moveCursorTo(ih.getCursorPosition()); // 블록을 푼다
 +        } catch (err) {
 +          showToast({ message: `문서를 끼워 넣지 못했습니다: ${err instanceof Error ? err.message : String(err)}` });
 +        }
@@ -167,15 +184,19 @@ index 45c7c62e..66a967f9 100644
 +    execute(services) {
 +      const ih = services.getInputHandler();
 +      if (!ih) return;
-+      const pos = ih.getCursorPosition();
-+      const key = (s: number, p: number, o: number) => s * 1e12 + p * 1e6 + o;
-+      const here = key(pos.sectionIndex, pos.parentParaIndex ?? pos.paragraphIndex, pos.charOffset);
-+      const memos = services.wasm.memoList();
-+      const target = dir === 'next'
-+        ? memos.find((m) => key(m.sec, m.para, m.start) > here)
-+        : [...memos].reverse().find((m) => key(m.sec, m.para, m.start) < here);
++      const { target: at, start } = hyperlinkRange(ih.getCursorPosition(), null);
++      const offset = at.cellPath.length ? start : services.wasm.logicalToTextOffset(at.section, at.para, start);
++      const here = positionKey(at.section, at.para, at.cellPath, offset);
++      const memos = services.wasm.getMemos()
++        .filter((m) => m.parentId === null && m.paraIndex !== null && m.startCharIdx !== null)
++        .map((memo) => ({ memo, key: positionKey(memo.sectionIndex, memo.paraIndex!, memoCellPath(memo), memo.startCharIdx!) }))
++        .sort((a, b) => comparePositionKeys(a.key, b.key));
++      const found = dir === 'next'
++        ? memos.find((m) => comparePositionKeys(m.key, here) > 0)
++        : memos.reverse().find((m) => comparePositionKeys(m.key, here) < 0);
++      const target = found && services.wasm.getMemoTarget(found.memo);
 +      if (!target) { showToast({ message: dir === 'next' ? '다음 메모가 없습니다' : '이전 메모가 없습니다' }); return; }
-+      ih.moveCursorTo({ sectionIndex: target.sec, paragraphIndex: target.para, charOffset: target.start });
++      ih.focusMemoRange(target.start, target.start, target.rect);
 +    },
 +  })),
 +  {
@@ -391,8 +412,32 @@ index 971ed37c..b64ff82c 100644
  export function requireMemoSuccess(value: string): { id?: number } {
    const result = JSON.parse(value);
    if (result?.ok !== true) {
+diff --git a/rhwp-studio/src/core/memo.ts b/rhwp-studio/src/core/memo.ts
+index 26c3fb67..0c9e3553 100644
+--- a/rhwp-studio/src/core/memo.ts
++++ b/rhwp-studio/src/core/memo.ts
+@@ -44,3 +44,19 @@ function sameCellPath(path: readonly MemoPathEntry[], cellPath: readonly [number
+       && entry.paraIndex === paraIndex;
+   });
+ }
++
++export function memoCellPath(memo: MemoAnchor): [number, number, number][] {
++  return (memo.path ?? []).map(entry => [entry.controlIndex, entry.type === 'cell' ? entry.cellIndex : 0, entry.paraIndex]);
++}
++
++/** 문서에서 앞뒤를 견줄 열쇠. 한 문단에서는 본문 글자가 그 문단에 든 표·글상자보다 앞이다. */
++export function positionKey(
++  section: number, para: number, cellPath: readonly (readonly [number, number, number])[], offset: number,
++): number[] {
++  return [section, para, ...cellPath.flatMap(step => [1, ...step]), 0, offset];
++}
++
++export function comparePositionKeys(a: readonly number[], b: readonly number[]): number {
++  const i = a.findIndex((value, index) => value !== b[index]);
++  return i < 0 ? 0 : a[i] - b[i];
++}
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 39048871..84444656 100644
+index 39048871..3ed6ca34 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
 @@ -18,7 +18,7 @@ import { requireCharShapeRunsDocument, parseCharShapeRuns, validateCharShapeRuns
@@ -423,26 +468,7 @@ index 39048871..84444656 100644
  export class WasmBridge {
    private doc: HwpDocument | null = null;
    private canvasMetrics = new CanvasMetricSession();
-@@ -3508,6 +3520,18 @@ export class WasmBridge {
-     return (this.doc as any).insertMulticolumnBreak(sec, para, charOffset);
-   }
- 
-+  memoList(): { sec: number; para: number; start: number; end: number; fieldId: number; number: number; author: string; text: string }[] {
-+    if (!this.doc) return [];
-+    const list = JSON.parse(this.doc.getMemoList()) as { id: number; index: number; author: string; text: string;
-+      sectionIndex: number; paraIndex: number | null; startCharIdx: number | null; endCharIdx: number | null; path: unknown[] | null }[];
-+    return list.filter((m) => m.path === null && m.paraIndex !== null && m.startCharIdx !== null && m.endCharIdx !== null)
-+      .map((m) => ({
-+        sec: m.sectionIndex, para: m.paraIndex!, fieldId: m.id, number: m.index, author: m.author, text: m.text,
-+        start: this.textToLogicalOffset(m.sectionIndex, m.paraIndex!, m.startCharIdx!),
-+        end: this.textToLogicalOffset(m.sectionIndex, m.paraIndex!, m.endCharIdx!),
-+      }));
-+  }
-+
-   /** [docwork] 문단이 속한 다단 구간의 단 정의. */
-   getColumnDefAt(sec: number, para: number): { columnCount: number; columnType: number; sameWidth: boolean; spacing: number; direction: number } {
-     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
-@@ -4688,6 +4712,11 @@ export class WasmBridge {
+@@ -4688,6 +4700,11 @@ export class WasmBridge {
      return JSON.parse(this.doc.getMemoList());
    }
  
@@ -454,7 +480,7 @@ index 39048871..84444656 100644
    getMemos(): MemoInfo[] {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
      return JSON.parse(this.doc.getMemoList());
-@@ -4735,7 +4764,8 @@ export class WasmBridge {
+@@ -4735,7 +4752,8 @@ export class WasmBridge {
  
    insertMemoReply(parentId: number, author: string, text: string): void {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
@@ -464,7 +490,7 @@ index 39048871..84444656 100644
    }
  
    getMemoDisplayPage(memo: MemoInfo): number | null {
-@@ -4746,9 +4776,10 @@ export class WasmBridge {
+@@ -4746,9 +4764,10 @@ export class WasmBridge {
    insertMemo(target: HyperlinkTarget, start: number, end: number, author: string, text: string): void {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
      const payload = JSON.stringify({ author, text });
@@ -478,7 +504,7 @@ index 39048871..84444656 100644
      // 범용 경로 API는 묶음 안 글상자처럼 메모 목록에서 관리할 수 없는 개체도 편집할 수 있다.
      // 목록에서 같은 위치를 확인할 수 없으면 snapshot의 실패 경로로 삽입을 되돌린다.
      const inserted = this.getMemos().find(memo => memo.id === id);
-@@ -4760,12 +4791,14 @@ export class WasmBridge {
+@@ -4760,12 +4779,14 @@ export class WasmBridge {
  
    updateMemo(id: number, text: string): void {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
@@ -908,7 +934,7 @@ index 00000000..fd1e86f4
 +  return { start: [...before].length - [...word].length, length, replacement };
 +}
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index 2ed096d2..11c97d0c 100644
+index 7f92c3d3..ca026ebf 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
 @@ -1,4 +1,5 @@
@@ -917,7 +943,7 @@ index 2ed096d2..11c97d0c 100644
  import { DocumentOpenSession } from './core/document-open-session';
  import { setLinkHostHandler } from './core/link-navigation';
  import { RecoveryCipher, sameRecoveryDraft } from './recovery/recovery-crypto';
-@@ -2260,6 +2261,7 @@ eventBus.on('equation-edit-request', () => {
+@@ -2261,6 +2262,7 @@ eventBus.on('equation-edit-request', () => {
    dispatcher.dispatch('insert:equation-edit');
  });
  
@@ -925,7 +951,7 @@ index 2ed096d2..11c97d0c 100644
  // [#4694] 차트 더블클릭 → 차트 데이터 편집 대화상자
  eventBus.on('chart-data-edit-request', () => {
    dispatcher.dispatch('insert:chart-data-edit');
-@@ -2596,14 +2598,17 @@ installEmbedRuntime({
+@@ -2611,14 +2613,17 @@ installEmbedRuntime({
      },
      async exportHwp() {
        await initPromise;
@@ -943,7 +969,7 @@ index 2ed096d2..11c97d0c 100644
        return wasm.exportHml();
      },
      async getHmlSaveState() {
-@@ -2625,6 +2630,7 @@ installEmbedRuntime({
+@@ -2640,6 +2645,7 @@ installEmbedRuntime({
        },
        async export(request) {
          await initPromise;
@@ -1862,13 +1888,14 @@ index 00000000..e0f7aac2
 +}
 diff --git a/rhwp-studio/tests/memo-word.test.ts b/rhwp-studio/tests/memo-word.test.ts
 new file mode 100644
-index 00000000..89564c7b
+index 00000000..33eb0479
 --- /dev/null
 +++ b/rhwp-studio/tests/memo-word.test.ts
-@@ -0,0 +1,13 @@
+@@ -0,0 +1,27 @@
 +import { test } from 'node:test';
 +import assert from 'node:assert/strict';
 +import { memoWordRange } from '../src/engine/memo-word.ts';
++import { comparePositionKeys, positionKey } from '../src/core/memo.ts';
 +
 +test('블록 없는 새 메모는 한/글 2022 실측처럼 캐럿 낱말을 감싼다', () => {
 +  assert.deepEqual(memoWordRange('abc def ghi', 0), [0, 3]);
@@ -1878,6 +1905,19 @@ index 00000000..89564c7b
 +  assert.deepEqual(memoWordRange('abc def ghi', 8), [8, 11]);
 +  assert.deepEqual(memoWordRange('메모 앞 ', 5), [3, 4]); // 2026-12-05 실측
 +  assert.deepEqual(memoWordRange('  ', 2), [2, 2]);
++});
++
++test('메모 앞뒤는 본문과 표 칸을 문서 순서로 견준다', () => {
++  const keys = [
++    positionKey(0, 1, [], 3),
++    positionKey(0, 1, [[0, 0, 0]], 9),
++    positionKey(0, 1, [[0, 1, 0]], 0),
++    positionKey(0, 1, [[0, 1, 0], [0, 0, 0]], 0),
++    positionKey(0, 2, [], 0),
++    positionKey(1, 0, [], 0),
++  ];
++  assert.deepEqual([...keys].reverse().sort(comparePositionKeys), keys);
++  assert.equal(comparePositionKeys(keys[2], [...keys[2]]), 0);
 +});
 diff --git a/rhwp-studio/tests/quick-correct.test.ts b/rhwp-studio/tests/quick-correct.test.ts
 new file mode 100644

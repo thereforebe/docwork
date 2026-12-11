@@ -1,6 +1,6 @@
 __pycache__/
 *.py[cod]
-.venv/
+.venv
 venv/
 *.egg-info/
 dist/
@@ -25,7 +25,7 @@ Thumbs.db
 /mdphd/
 *.log
 *.pml
-web/node_modules/
+web/node_modules
 web/vendor/
 web/dist/
 *.hwp
@@ -46,7 +46,7 @@ web/dist/
 # 편집기 생성물과 로컬 전용 글꼴
 .generated/
 local/
-apps/macos/node_modules/
+apps/macos/node_modules
 apps/macos/static/
 apps/macos/dist/
 apps/ipad/web/

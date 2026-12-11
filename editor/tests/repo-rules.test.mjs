@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { APP_CHECKS, MANUAL_CHECKS, checkFailure } from '../app-checks.mjs';
+
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // .githooks/pre-commit은 DOCWORK_RULES_STAGED=1로 부른다. 그때는 작업 트리가 아니라 커밋될 내용(색인)을 읽는다:
 // 작업 트리를 읽으면 홈 경로를 스테이징한 뒤 작업 트리만 고친 커밋이 검사를 통과했다(2026-12-11 재현).
@@ -63,18 +65,40 @@ test('임시 저장소 시험은 훅이 넘긴 GIT_DIR·GIT_INDEX_FILE의 저장
   assert.equal(outerGit(['config', '--bool', 'core.bare']), 'false');
 });
 
-function electronCheckLists(cli, ci) {
-  const fromCli = [...cli.matchAll(/for\(const file of \[([^\]]*)\]\)run\(/g)].map((m) => [...m[1].matchAll(/'([\w-]+)\.cjs'/g)].map((f) => f[1]));
-  // CI는 점검을 matrix 묶음(`checks:` 줄)으로 나눠 동시에 돈다. 앱별(macOS·iPad) 점검 집합으로 비교한다(순서는 묶음 배치를 따른다).
-  const paths = [...ci.matchAll(/^\s*checks: (.+)$/gm)].flatMap((m) => m[1].trim().split(/\s+/));
-  const fromCi = ['apps/macos/', 'apps/ipad/'].map((app) => paths.filter((p) => p.startsWith(app)).map((p) => p.replace(/^.*\/([\w-]+)\.cjs$/, '$1')).sort());
-  return { fromCli: fromCli.map((list) => [...list].sort()), fromCi };
+test('앱 화면 점검은 모두 실행 목록이나 수동 목록에 있고 CI는 모든 묶음을 돈다', () => {
+  const files = execFileSync('git', ['ls-files', ...(STAGED ? [] : ['-co', '--exclude-standard']), 'apps/macos/scripts/*.cjs', 'apps/ipad/Checks/*.cjs'], { cwd: root })
+    .toString().split('\n').filter((path) => path && /app\.whenReady\(/.test(read(path)));
+  assert.deepEqual([...Object.values(APP_CHECKS).flat(), ...Object.keys(MANUAL_CHECKS)].sort(), files.sort(),
+    '점검을 더하거나 빼면 editor/app-checks.mjs의 APP_CHECKS(자동)나 MANUAL_CHECKS(까닭과 함께)를 고친다');
+  const groups = read('.github/workflows/ci.yml').match(/^ +group: \[([^\]]+)\]/m)?.[1].split(/,\s*/);
+  assert.deepEqual(groups, Object.keys(APP_CHECKS), 'ci.yml macos 작업의 group을 editor/app-checks.mjs APP_CHECKS의 묶음과 맞춘다');
+  assert.ok(groups.length <= 2, 'macOS 작업이 셋이면 실행기를 배정받지 못해 취소된다(CI 48076346096). 새 점검은 있는 묶음에 넣는다');
+});
+
+// 점검이 환경을 직접 만든 자리. 화면이 작은 CI에서만 깨지거나(2026-12-11 memo-check·hancom2022-check의 창 크기),
+// 앞 실행이 남긴 자료로 로컬에서만 통과했다(같은 날 window-check의 자동 저장 복구).
+function ownEnvironment(text) {
+  return text.replace(/check-env\.cjs'\).*$/m, '').match(/new BrowserWindow\(|setPath\('userData'|['"/]\.venv\b|HWP_STATIC\b(?!=)|['"/]static'(?=\)| ?,)/g) ?? [];
 }
 
-test('verify-local과 CI macos 작업은 같은 Electron 점검을 돌린다', () => {
-  const { fromCli, fromCi } = electronCheckLists(read('editor/cli.mjs'), read('.github/workflows/ci.yml'));
-  assert.equal(fromCli.length, 2, 'editor/cli.mjs verify-local에서 macOS·iPad Electron 점검 목록 두 줄을 찾지 못함');
-  assert.deepEqual(fromCi, fromCli, '앱 화면 점검을 더하거나 빼면 editor/cli.mjs verify-local 목록과 .github/workflows/ci.yml macos 작업 목록을 함께 고친다');
+test('점검의 창·앱 데이터·Python·빌드 확인은 check-env.cjs 하나가 만든다', () => {
+  for (const path of [...Object.values(APP_CHECKS).flat(), ...Object.keys(MANUAL_CHECKS), '.claude/skills/verify-hwp-editor/drive.cjs']) {
+    const text = read(path);
+    assert.deepEqual(ownEnvironment(text), [], `${path}: apps/macos/scripts/check-env.cjs가 돌려주는 checkWindow·staticDir·python을 쓴다(앱 데이터는 불러오기만 하면 빈 폴더다)`);
+    const env = text.match(/check-env\.cjs'\)\)?\(('apps\/macos\/static')?[,)]/);
+    assert.ok(env, `${path}: const { checkWindow } = require('./check-env.cjs')('apps/macos/static');를 둔다`);
+    if (/(server|main)\.js'\)/.test(text)) assert.ok(env[1], `${path}: 앱 화면을 여는 점검은 check-env.cjs에 'apps/macos/static'을 넘겨 옛 빌드를 막는다`);
+  }
+  assert.deepEqual(ownEnvironment("new BrowserWindow({ width: 1400 }); app.setPath('userData', dir); join(root, '.venv/bin/python'); listen(path.join(__dirname, '..', 'static'), 1); process.env.HWP_STATIC").length, 5);
+});
+
+test('앱 점검 실행기는 결과 없는 종료와 답하지 않은 IPC를 실패로 본다', () => {
+  const passed = { status: 0, stdout: '{"ok":true}\n', stderr: "Error: No handler registered for 'start-screen'" };
+  assert.equal(checkFailure(passed), null);
+  assert.equal(checkFailure({ ...passed, stdout: '{\n "ok": true\n}' }), null);
+  assert.match(checkFailure({ ...passed, stdout: '' }), /결과 없이/); // 2026-12-11 memo-check: 창이 먼저 닫혀 판정 없이 0으로 끝남
+  assert.match(checkFailure({ ...passed, stderr: "Error: No handler registered for 'pick-save-file'" }), /pick-save-file/); // 2026-12-11 hancom2022-check
+  assert.match(checkFailure({ ...passed, status: 1 }), /종료 코드 1/);
 });
 
 function hardcodedHomePaths(files) {
@@ -89,11 +113,6 @@ test('추적하는 코드에 설치 위치(사용자 홈 절대 경로)를 적�
 });
 
 test('규칙 판정기는 실제 위반을 잡는다', () => {
-  const cli = "for(const file of ['a-check.cjs','b-check.cjs'])run(x);\nfor(const file of ['c.cjs'])run(y);";
-  const ci = '          checks: apps/macos/scripts/a-check.cjs\n          checks: apps/ipad/Checks/c.cjs';
-  const { fromCli, fromCi } = electronCheckLists(cli, ci);
-  assert.deepEqual(fromCli, [['a-check', 'b-check'], ['c']]);
-  assert.notDeepEqual(fromCi, fromCli);
   assert.deepEqual(hardcodedHomePaths([{ path: 'a.py', text: "p = '/Users/kim/docwork'" }, { path: 'b.ps1', text: 'C:\\Users\\kim' },
     { path: 'c.mjs', text: "join(root, 'Users')" }]), ['a.py', 'b.ps1']);
 });

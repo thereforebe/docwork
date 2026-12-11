@@ -10,7 +10,7 @@ const { listen, isOriginUrl } = require('./server');
 const { guardNavigation, reloadOnCrash } = require('./window-guard');
 const { runCommandInWindow, attachDownloadSave, writeOpenedFile, exportPdf } = require('./host-save');
 const { droppedDocument, saveOpenDocuments, loadOpenDocuments } = require('./open-state');
-const { readJson, writeJson, cleanSettings, cleanRecent, addRecent, fileIdFor, recentByName, windowForOpen } = require('./app-state');
+const { DOC_EXTENSIONS, DOC_EXT, readJson, writeJson, cleanSettings, cleanRecent, addRecent, fileIdFor, recentByName, windowForOpen } = require('./app-state');
 
 // macOS 번들·실행 파일 이름(productName)은 영문 HwpEditor다. 한글이면 Electron이 시작 단계에서 SIGTRAP으로 죽는다.
 // 화면 이름과 기존 사용자 데이터(자동 저장·설정) 폴더는 한글 이름을 그대로 쓴다.
@@ -25,8 +25,6 @@ const SETTINGS_FILE = path.join(app.getPath('userData'), 'settings.json');
 const RECENT_FILE = path.join(app.getPath('userData'), 'recent-documents.json');
 const settings = () => cleanSettings(readJson(SETTINGS_FILE));
 const recentDocuments = () => cleanRecent(readJson(RECENT_FILE), settings().recentLimit);
-const DOC_EXT = /\.(hwp|hwpx)$/i;
-const SAVE_EXT = ['.hwp', '.hwpx', '.hml'];
 // 글꼴(설치된 한컴 글꼴 사용)·클립보드·파일 열기/저장 대화상자에 필요한 권한만 허용한다.
 const ALLOWED_PERMISSIONS = new Set(['local-fonts', 'clipboard-read', 'clipboard-sanitized-write', 'fileSystem']);
 
@@ -156,7 +154,7 @@ async function pickAndOpen() {
   const parent = BrowserWindow.getFocusedWindow();
   const options = {
     properties: ['openFile', 'multiSelections'],
-    filters: [{ name: 'HWP·HWPX·HML 문서', extensions: ['hwp', 'hwpx', 'hml'] }],
+    filters: [{ name: 'HWP·HWPX·HML 문서', extensions: DOC_EXTENSIONS }],
   };
   const { canceled, filePaths } = windows.has(parent)
     ? await dialog.showOpenDialog(parent, options)
@@ -305,7 +303,7 @@ ipcMain.handle('save-file', async (e, id, bytes) => {
 ipcMain.handle('pick-save-file', async (e, suggestedName) => {
   const win = appWindowOf(e);
   const ext = typeof suggestedName === 'string' && path.extname(suggestedName).toLowerCase();
-  if (!win || !SAVE_EXT.includes(ext)) return null;
+  if (!win || !DOC_EXT.test(ext)) return null;
   const name = path.basename(suggestedName);
   const { canceled, filePath } = await dialog.showSaveDialog(win, {
     defaultPath: win.__file ? path.join(path.dirname(win.__file), name) : name,

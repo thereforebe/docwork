@@ -8,7 +8,8 @@
 // 표 세로쓰기 기호 대체, 스타일마당, 문서마당(⌘⌥N), 줄 번호(표시·현재 문단 건너뜀·설정), 쪽 윤곽(⌘G,L), 문서 암호 설정·해제, 바탕쪽.
 // 실행: npx electron scripts/hancom2022-check.cjs
 'use strict';
-const { app, BrowserWindow, clipboard, ipcMain } = require('electron');
+const { checkWindow, staticDir, python } = require('./check-env.cjs')('apps/macos/static');
+const { app, clipboard, ipcMain } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -20,10 +21,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const MOD = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
 const VK = { F9: 120, ArrowLeft: 37, ArrowRight: 39, F4: 115, F5: 116, Tab: 9, Enter: 13, Escape: 27, Home: 36, End: 35, ArrowUp: 38, ArrowDown: 40 };
 
-app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'hancom2022-check-')));
 app.whenReady().then(async () => {
-  const { server, origin } = await listen(path.join(__dirname, '..', 'static'), 47963);
-  const win = new BrowserWindow({ show: false, width: 1400, height: 1000,
+  const { server, origin } = await listen(staticDir, 47963);
+  const win = checkWindow({ show: false, width: 1400, height: 968, enableLargerThanScreen: true,
     webPreferences: { preload: path.join(__dirname, '..', 'preload.cjs') } });
   win.webContents.on('will-prevent-unload', (e) => e.preventDefault());
   // 내려받기(그림 파일로 저장)는 임시 폴더에 받아 파일 이름·PNG 서명을 확인한다.
@@ -201,6 +201,10 @@ app.whenReady().then(async () => {
     r.insertFile = (await paragraphs()).filter(Boolean).join('|');
     await key('Meta+z'); await wait(400);
     r.insertFileUndo = (await paragraphs()).filter(Boolean).join('|');
+    await key('Meta+a'); await host(`window.__hwpStudio.commands.execute('insert:insert-file', { bytes: new Uint8Array([1, 2, 3]) })`); await wait(800); await focus();
+    r.insertFileBroken = (await paragraphs()).filter(Boolean).join('|');
+    await key('Meta+a'); await host(`window.__hwpStudio.commands.execute('insert:insert-file', { bytes: window.__insertBytes })`); await wait(800); await focus(); await type('Z');
+    r.insertFileOver = (await paragraphs()).filter(Boolean).join('|');
 
     // 빠른 교정: '휴계실' 뒤 공백 → '휴게실', ⌘Z면 되돌림(교정만), '됬다' 뒤 Enter → '됐다'.
     await newDoc(); await type('오늘 휴계실'); await type(' ');
@@ -307,7 +311,7 @@ app.whenReady().then(async () => {
       let s = ''; for (const x of b) s += String.fromCharCode(x); return btoa(s); })()`);
     const hwpFile = path.join(os.tmpdir(), `hancom2022-check-${process.pid}.hwp`);
     fs.writeFileSync(hwpFile, Buffer.from(hwpB64, 'base64'));
-    r.summaryOle = execFileSync(path.join(__dirname, '../../../.venv/bin/python'), ['-I', '-c',
+    r.summaryOle = execFileSync(python, ['-I', '-c',
       "import olefile,sys; o=olefile.OleFileIO(sys.argv[1]); s=o.openstream('\\x05HwpSummaryInformation').read(); print('점검 제목'.encode('utf-16-le') in s)",
       hwpFile]).toString().trim();
     await key('Meta+z'); await wait(600);
@@ -1165,7 +1169,7 @@ app.whenReady().then(async () => {
       && r.dropCap2 === 'DoubleLine:가:나다라' && r.dropCap3 === 'TripleLine:가:나다라' && r.dropCapNone === '-::가나다' && r.dropCapUndo === 'TripleLine'
       && r.columnDirection === 'RIGHT' && r.columnDirectionKept === 'RIGHT' && r.columnDirectionUndo === 'LEFT' && r.grayscale === 'grayscale(1)|none'
       && r.memo === 'true:첫 메모|첫 메모|가나 다라' && r.memoEdit === 'true:고친 메모|고친 메모|가나 다라' && r.memoDelete === 'none||가나 다라' && r.memoUndo === 'true:고친 메모|고친 메모|가나 다라' && r.memoNext === '가나 Z다라'
-      && /^ab\|?XY$/.test(r.insertFile) && r.insertFileUndo === 'XY'
+      && /^ab\|?XY$/.test(r.insertFile) && r.insertFileUndo === 'XY' && r.insertFileBroken === 'XY' && r.insertFileOver === 'abZ'
       && r.quickCorrect === '오늘 휴게실 ' && r.quickCorrectUndo === '오늘 휴계실 ' && r.quickCorrectEnter === '오늘 휴계실 됐다|'
       && r.columnBlockCopy === 'b|e|h' && r.columnBlockDelete === 'a>>c|d>>f|g>>i' && r.columnBlockUndo === 'a>b>c|d>e>f|g>h>i'
       && r.caseWord === 'Hello World' && r.caseRuns && r.caseUpper === 'HELLO WORLD' && r.widthFull === 'ＨＥＬＬＯ\u3000ＷＯＲＬＤ'

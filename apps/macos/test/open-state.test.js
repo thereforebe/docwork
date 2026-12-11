@@ -6,10 +6,10 @@ const os = require('node:os');
 const path = require('node:path');
 const { cleanPaths, droppedDocument, saveOpenDocuments, loadOpenDocuments, MAX_DOCUMENTS } = require('../open-state');
 
-test('절대 경로의 HWP·HWPX만 중복 없이 최대 개수까지 남긴다', () => {
+test('절대 경로의 HWP·HWPX·HML만 중복 없이 최대 개수까지 남긴다', () => {
   const many = Array.from({ length: MAX_DOCUMENTS + 5 }, (_, i) => `/doc/${i}.hwp`);
-  assert.deepStrictEqual(cleanPaths(['/a/x.hwpx', '/a/x.hwpx', 'rel/y.hwp', '/a/z.pdf', 3, null, '/a/W.HWP']),
-    ['/a/x.hwpx', '/a/W.HWP']);
+  assert.deepStrictEqual(cleanPaths(['/a/x.hwpx', '/a/x.hwpx', 'rel/y.hwp', '/a/z.pdf', 3, null, '/a/W.HWP', '/a/v.hml']),
+    ['/a/x.hwpx', '/a/W.HWP', '/a/v.hml']);
   assert.strictEqual(cleanPaths(many).length, MAX_DOCUMENTS);
   assert.deepStrictEqual(cleanPaths('not a list'), []);
 });

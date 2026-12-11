@@ -214,17 +214,13 @@ jobs:
             apps/ipad/web
 
   # macOS 앱 규칙과 화면 점검(Electron)은 호스팅 macOS 실행기에서 `native` 작업의 자원으로 돈다.
-  # Electron 점검은 한 작업에서 차례로 돌면 400초다(48058993323, ios-input 약 200초). 시간이 비슷한 두 묶음으로 나눠 동시에 돈다.
-  # 넷으로 나누면 호스팅 macOS 실행기 부족 때 배정을 못 받아 취소된다(48076346096: 셋이 15분 대기 뒤 취소). 둘이면 시간은 같다.
+  # Electron 점검은 두 묶음으로 나눠 동시에 돈다(app 약 5분, long 약 12분. 필수 검사 test가 16분이라 전체 시간은 늘지 않는다).
+  # 넷으로 나누면 호스팅 macOS 실행기 부족 때 배정을 못 받아 취소된다(48076346096: 셋이 15분 대기 뒤 취소). 셋 이상으로 늘리지 않는다(repo-rules.test.mjs).
   macos:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - group: app
-            checks: apps/macos/scripts/window-check.cjs apps/macos/scripts/menu-save-check.cjs apps/macos/scripts/file-dialog-check.cjs apps/macos/scripts/memo-check.cjs apps/macos/scripts/error-panel-check.cjs apps/macos/scripts/edit-check.cjs apps/ipad/Checks/harness-electron.cjs apps/ipad/Checks/save-contract-electron.cjs
-          - group: ipad-input
-            checks: apps/ipad/Checks/ios-input-electron.cjs
+        group: [app, long]  # editor/app-checks.mjs의 묶음
     name: macos (${{ matrix.group }})
     needs: native
     runs-on: macos-latest
@@ -243,17 +239,12 @@ jobs:
       - name: Native Node rules
         if: matrix.group == 'app'
         run: npm test --prefix apps/macos
-      # 화면 점검(Electron)은 verify:local에만 있어 2026-11-05~10 동안 저장 계약 점검이 깨진 채 지나갔다. 목록은 editor/cli.mjs의
-      # verify-local과 같게 유지한다. 저장 계약 점검은 저장본을 docanalyzer 파서로 다시 읽으므로 Python이 필요하다.
+      # 저장 계약 점검과 한/글 대조 점검은 저장본을 Python으로 다시 읽는다.
       - name: Install app check tools
         run: |
           npm ci --prefix apps/macos
           python -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet .
           echo "DOCWORK_PYTHON=$RUNNER_TEMP/venv/bin/python" >> "$GITHUB_ENV"
-      # 각 점검은 자기 앱 폴더(apps/macos·apps/ipad)에서 실행한다.
       - name: App screen checks (Electron)
-        env:
-          CHECKS: ${{ matrix.checks }}
-        run: |
-          for f in $CHECKS; do (cd "$(dirname "$(dirname "$f")")" && "$GITHUB_WORKSPACE/apps/macos/node_modules/.bin/electron" "${f#*/*/}"); done
+        run: node editor/cli.mjs app-checks ${{ matrix.group }}

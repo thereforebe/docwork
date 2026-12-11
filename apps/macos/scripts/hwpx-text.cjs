@@ -34,10 +34,11 @@ module.exports = { hwpxTexts, pageTexts };
 
 // Electron이 진입 스크립트를 불러올 때는 require.main이 이 모듈이 아니라서 실행 인자로 가린다.
 if (require('node:path').basename(process.argv[1] ?? '') === 'hwpx-text.cjs') {
-  const { app, BrowserWindow } = require('electron');
+  const { app } = require('electron');
+  const { checkWindow } = require('./check-env.cjs')();
   const assert = require('node:assert');
   app.whenReady().then(async () => {
-    const win = new BrowserWindow({ show: false });
+    const win = checkWindow({ show: false });
     let code = 0;
     try {
       await win.loadURL('data:text/html,<p>');
@@ -53,7 +54,7 @@ if (require('node:path').basename(process.argv[1] ?? '') === 'hwpx-text.cjs') {
       assert.deepStrictEqual(await hwpxTexts(win.webContents, xml, { unit: 'hp:t' }), ['a&b\tc', '', '칸<1>', '뒤', 'x\ny', '덧']);
       assert.deepStrictEqual(await hwpxTexts(win.webContents, xml, { skip: ['hp:tbl'] }), ['a&b\tc뒤', 'x\ny덧']);
       await assert.rejects(hwpxTexts(win.webContents, '<hp:p>')); // 페이지 예외는 Electron이 일반 문구로 바꿔 전한다
-      console.log('hwpx-text 자체 점검 통과');
+      console.log(JSON.stringify({ ok: true }));
     } catch (e) {
       console.error(e); code = 1;
     } finally {

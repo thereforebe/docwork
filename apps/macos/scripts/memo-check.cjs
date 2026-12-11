@@ -1,5 +1,6 @@
 'use strict';
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { checkWindow, staticDir } = require('./check-env.cjs')('apps/macos/static');
+const { app, ipcMain } = require('electron');
 const assert = require('node:assert');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
@@ -9,14 +10,12 @@ const { listen } = require('../server.js');
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'memo-check-'));
-app.setPath('userData', dir);
 app.on('window-all-closed', () => app.exit(1));
 
 app.whenReady().then(async () => {
-  const { server, origin } = await listen(path.join(__dirname, '..', 'static'), 47978);
-  const win = new BrowserWindow({ enableLargerThanScreen: true,
+  const { server, origin } = await listen(staticDir, 47978);
+  const win = checkWindow({ width: 1500, height: 900,enableLargerThanScreen: true,
     webPreferences: { preload: path.join(__dirname, '..', 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegrationInSubFrames: true } });
-  win.setContentSize(1500, 900);
   win.webContents.on('will-prevent-unload', (e) => e.preventDefault());
   let saved = null;
   ipcMain.handle('pick-save-file', (_e, name) => ({ id: 1, name }));
@@ -162,6 +161,10 @@ app.whenReady().then(async () => {
     assert.deepStrictEqual(await memos(), [['칸 메모']]);
     assert.deepStrictEqual((await exported()).filter(Boolean), ['칸 메모', '칸글자']);
     await shot('cell');
+    const inTable = () => host('window.__hwpStudio.commands.context().then((c) => c.inTable)');
+    assert.strictEqual(await inTable(), false);
+    await command('insert:memo-prev');
+    assert.strictEqual(await inTable(), true, '표 칸의 메모로 간다');
     const cellPage = await page();
     await click(cellPage.left + 150, cellPage.top + 145);
     await key('Escape');

@@ -2,7 +2,8 @@
 // 실행: npx electron scripts/edit-check.cjs [표 시험 문서.hwpx]
 // 한계: 조합 이벤트는 CDP가 만든 것이다. macOS 한글 IME의 실제 순서·속도는 사람이 확인한다.
 'use strict';
-const { app, BrowserWindow } = require('electron');
+const { checkWindow, staticDir } = require('./check-env.cjs')('apps/macos/static');
+const { app } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -12,7 +13,7 @@ const { hwpxTexts } = require('./hwpx-text.cjs');
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const TABLE_DOC = process.argv[2];
-const SAMPLE = path.join(__dirname, '..', 'static', 'studio', 'samples', 'kps-ai.hwp');
+const SAMPLE = path.join(staticDir, 'studio', 'samples', 'kps-ai.hwp');
 const KEYS = { Enter: 13, Backspace: 8, Tab: 9, ArrowLeft: 37, ArrowDown: 40, Home: 36, End: 35 };
 const MODIFIERS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
 // 'ime:하,한' = 조합 단계 뒤 마지막 값으로 확정, 'key:Enter'·'key:Shift+ArrowLeft' = 키, 'text:ab' = 조합 없는 입력
@@ -36,8 +37,8 @@ const SCENARIOS = [
 ];
 
 app.whenReady().then(async () => {
-  const { server, origin } = await listen(path.join(__dirname, '..', 'static'), 47950);
-  const win = new BrowserWindow({ show: false, width: 1400, height: 1000,
+  const { server, origin } = await listen(staticDir, 47950);
+  const win = checkWindow({ show: false, width: 1400, height: 1000,
     webPreferences: { preload: path.join(__dirname, '..', 'preload.cjs') } });
   win.webContents.on('will-prevent-unload', (e) => e.preventDefault()); // 시험 문서는 저장하지 않는다
   const dbg = win.webContents.debugger;

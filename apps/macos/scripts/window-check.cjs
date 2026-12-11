@@ -1,6 +1,7 @@
 // 새 창·탐색·브리지 경계 점검(Electron, 실제 앱 페이지·main.js와 같은 창 정책). 실행: npx electron scripts/window-check.cjs
 // 외부 주소는 실제 브라우저로 열지 않고 기록만 한다. CSP 위반 콘솔 메시지도 모은다.
 'use strict';
+const { checkWindow, staticDir } = require('./check-env.cjs')('apps/macos/static');
 const { app, BrowserWindow } = require('electron');
 const path = require('node:path');
 const { listen } = require('../server.js');
@@ -9,10 +10,10 @@ const { guardNavigation, reloadOnCrash } = require('../window-guard.js');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 app.whenReady().then(async () => {
-  const { server, origin } = await listen(path.join(__dirname, '..', 'static'), 47960);
+  const { server, origin } = await listen(staticDir, 47960);
   const isAppUrl = (url) => url === origin || url.startsWith(origin + '/');
   const external = [];
-  const win = new BrowserWindow({ show: false, width: 1200, height: 900,
+  const win = checkWindow({ show: false, width: 1200, height: 900,
     webPreferences: { preload: path.join(__dirname, '..', 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, nodeIntegrationInSubFrames: true } });
   guardNavigation(win.webContents, { isAppUrl, openExternal: (url) => external.push(url) });
   const crashes = [];
@@ -59,10 +60,13 @@ app.whenReady().then(async () => {
     // 렌더러가 죽으면 다시 불러오고, 편집 뒤 자동 저장본이 있으면 Studio 복구 창이 뜬다.
     const dbg = win.webContents.debugger;
     dbg.attach('1.3');
+    let saved = false;
+    win.webContents.on('console-message', (e) => { if (e.message.includes('[autosave] draft saved')) saved = true; });
     await studio.executeJavaScript(`document.querySelector('textarea').focus()`);
     await dbg.sendCommand('Input.insertText', { text: 'R04mac' });
     dbg.detach();
-    await wait(12000); // Studio 자동 저장: 마지막 변경 10초 뒤
+    for (let i = 0; i < 600 && !saved; i++) await wait(100); // Studio 자동 저장은 마지막 변경 10초 뒤에 시작한다
+    r.autosaved = saved;
     win.webContents.forcefullyCrashRenderer();
     await wait(1000);
     r.recovery = await win.webContents.executeJavaScript(`(async () => { const w = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -75,12 +79,12 @@ app.whenReady().then(async () => {
     r.external = external;
     r.windows = BrowserWindow.getAllWindows().length;
     r.consoleErrors = consoleErrors;
-    console.log(JSON.stringify(r));
     const pass = r.studioBridge === 'undefined' && r.print.opened && r.print.writable && r.print.bridge === 'undefined'
       && r.linkOpened && r.linkClosed && r.directExternal && r.fileDenied && r.otherAppPath && r.topStayed && r.windows === 1
       && JSON.stringify(external) === JSON.stringify(['https://example.invalid/link', 'https://example.invalid/direct', 'https://example.invalid/top'])
       && r.crashes.length === 1 && r.recovery.dialog
       && consoleErrors.length === 0;
+    console.log(JSON.stringify({ ok: pass, ...r }));
     server.close();
     app.exit(pass ? 0 : 1);
   } catch (e) {

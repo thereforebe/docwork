@@ -6,14 +6,14 @@
 // 실행: npx --prefix ../macos electron Checks/save-contract-electron.cjs   (apps/ipad 폴더에서, HWP_STATIC=<정적 폴더>로 바꿀 수 있음)
 // 한계: WebKit·WKWebView·UIDocumentPicker가 아니다. 다운로드 가로채기와 이 스크립트의 통지 호출이 네이티브를 대신한다.
 'use strict';
-const { app, BrowserWindow } = require('electron');
+const { checkWindow, staticDir, python } = require('../../macos/scripts/check-env.cjs')('apps/macos/static');
+const { app } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
 const { execFileSync } = require('node:child_process');
 const { resolveRequest } = require('../../macos/server.js');
 
-const STATIC = path.resolve(process.env.HWP_STATIC || path.join(__dirname, '../../macos/static'));
 const EXTRA = {
   '/harness.html': path.join(__dirname, 'harness.html'),
   '/host-adapter.js': path.join(__dirname, '../HwpEditor/host-adapter.js'),
@@ -23,7 +23,7 @@ const IPAD_UA = 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const server = http.createServer((req, res) => {
-  const file = EXTRA[req.url.split('?')[0]] || resolveRequest(STATIC, req.url);
+  const file = EXTRA[req.url.split('?')[0]] || resolveRequest(staticDir, req.url);
   if (!file || !fs.existsSync(file) || !fs.statSync(file).isFile()) return res.writeHead(404).end();
   res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
   fs.createReadStream(file).pipe(res);
@@ -31,7 +31,7 @@ const server = http.createServer((req, res) => {
 
 app.whenReady().then(() => server.listen(0, '127.0.0.1', async () => {
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const win = new BrowserWindow({ show: false, width: 1376, height: 1032 });
+  const win = checkWindow({ show: false, width: 1376, height: 1032 });
   win.webContents.setUserAgent(IPAD_UA);
   win.webContents.on('will-prevent-unload', (e) => e.preventDefault());
   const out = { };
@@ -136,7 +136,6 @@ app.whenReady().then(() => server.listen(0, '127.0.0.1', async () => {
     const root = path.resolve(__dirname, '../../..');
     fs.mkdirSync(path.join(root, 'output/ipad-roundtrip'), { recursive: true });
     const evidenceDir = fs.mkdtempSync(path.join(root, 'output/ipad-roundtrip/run-'));
-    const python = process.env.DOCWORK_PYTHON || path.join(root, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
     const parsedText = (name, bytes) => {
       const file = path.join(evidenceDir, name);
       fs.writeFileSync(file, Buffer.from(bytes));
@@ -167,10 +166,20 @@ app.whenReady().then(() => server.listen(0, '127.0.0.1', async () => {
     await host(`window.__hwpStudio.newDocument({ skipUnsavedGuard: true })`);
     await openBytes('변환.hwpx', await host(`window.__hwpStudio.exportHwpx().then((b) => Array.from(b))`));
     await host(`window.__t.type('변환')`);
-    let c = await host(`window.__t.count()`);
-    await host(`window.hwpHost.__command('file:save-as-hwp')`);
-    await host(`window.__t.confirmName()`);
+    const head = async (n) => Buffer.from(await host(`window.__t.bytes(window.__hwpStudio.element.contentWindow.__downloads[${n}])`)).subarray(0, 4).toString('hex');
+    const saveAsHwp = async () => {
+      const n = await host(`window.__t.count()`);
+      await host(`window.hwpHost.__command('file:save-as-hwp')`);
+      await host(`window.__t.confirmName()`);
+      await host(`window.__t.download(${n}).then((d) => !!d)`);
+      return n;
+    };
+    // 저장 창에서 취소하면(알림 없음) 다음 저장은 그대로 HWPX다.
+    let c = await saveAsHwp() + 1;
+    await host(`window.hwpHost.__command('file:save')`);
     await host(`window.__t.download(${c}).then((d) => !!d)`);
+    out.cancelledConversion = await head(c);
+    c = await saveAsHwp();
     await host(`window.__t.notify(window.__hwpStudio.element.contentWindow.__downloads[${c}], '변환.hwp')`);
     await host(`window.__t.type('다시')`);
     c = await host(`window.__t.count()`);
@@ -178,7 +187,7 @@ app.whenReady().then(() => server.listen(0, '127.0.0.1', async () => {
     await host(`window.__t.download(${c}).then((d) => !!d)`);
     out.converted = {
       name: await host(`window.__hwpStudio.element.contentWindow.__downloads[${c}]?.name`),
-      head: Buffer.from(await host(`window.__t.bytes(window.__hwpStudio.element.contentWindow.__downloads[${c}])`)).subarray(0, 4).toString('hex'),
+      head: await head(c),
     };
     out.protected = {};
     for (const format of ['hwpx', 'hwp']) {
@@ -231,6 +240,7 @@ app.whenReady().then(() => server.listen(0, '127.0.0.1', async () => {
     }
 
     out.ok = out.firstDownload === true
+      && out.cancelledConversion === '504b0304'
       && out.converted.name === '변환.hwp' && out.converted.head === 'd0cf11e0'
       && out.staleNotify.matched === true && out.staleNotify.clean === false && out.dirtyAfterStale === true
       && out.unknownNotify.matched === false && out.dirtyAfterUnknown === true

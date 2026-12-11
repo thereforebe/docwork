@@ -4,7 +4,8 @@
 // 3) 같은 창에서 새 문서로 바꾸면 앞 파일의 창이 아니다.
 // macOS 대화상자만 대역으로 바꾼다(실제 대화상자 조작은 사용자 확인). 실행: npx electron scripts/file-dialog-check.cjs
 'use strict';
-const { app, BrowserWindow, dialog, session } = require('electron');
+require('./check-env.cjs')('apps/macos/static', { override: null }); // main.js가 자기 자원을 띄운다
+const { app, BrowserWindow, dialog, session, ipcMain } = require('electron');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -61,6 +62,11 @@ app.whenReady().then(async () => {
     fs.writeFileSync(A, blank);
     fs.writeFileSync(B, blank);
 
+    // 저장한 파일을 1초마다 보는 확인을 기다리지 않고 알려야, 저장하고 바로 종료해도 새 파일을 기억한다.
+    let reportedAt = 0;
+    ipcMain.on('set-file', () => { reportedAt = Date.now(); });
+    const reported = (file) => { const ms = reportedAt - fs.statSync(file).mtimeMs; assert.ok(ms > -1 && ms < 300, `저장 ${Math.round(ms)}ms 뒤에 알림(음수면 이 저장을 알리지 않음)`); };
+
     // 1. 같은 이름의 두 파일
     toOpen = A;
     command(first, 'file:open');
@@ -82,9 +88,10 @@ app.whenReady().then(async () => {
     await wait(2000);
     assert.strictEqual(BrowserWindow.getAllWindows().length, 2, '이미 연 파일은 새 창에 열지 않는다');
 
-    // 2. 다른 이름으로 저장
+    // 2. 다른 이름으로 저장.
     await saveAs(first, 'file:save-as', C);
     await until('새 파일의 창', () => shown(first) === C, 10000);
+    reported(C);
     assert.strictEqual(saveDialogs[0], A, '지금 문서의 폴더에서 시작한다');
     await type(first, '셋째');
     await save(first);
@@ -105,6 +112,7 @@ app.whenReady().then(async () => {
     assert.ok(kept.equals(fs.readFileSync(C)), '앞 파일은 그대로');
     assert.ok((await text(first, E)).includes('덧붙임'), '새로 고른 파일에 저장');
     await until('새 파일의 창', () => shown(first) === E, 5000);
+    reported(E);
     await type(first, '넷째');
     const other = fs.readFileSync(B);
     await saveAs(first, 'file:save-as', B);
@@ -113,6 +121,7 @@ app.whenReady().then(async () => {
     assert.ok(other.equals(fs.readFileSync(B)), '다른 창의 파일은 그대로');
     await saveAs(first, 'file:save-as-hwp', D);
     await until('HWP 저장', () => shown(first) === D, 10000);
+    reported(D);
     assert.strictEqual(fs.readFileSync(D).subarray(0, 4).toString('hex'), 'd0cf11e0');
     assert.strictEqual(await dirty(first), false);
     const hwp = fs.readFileSync(D);

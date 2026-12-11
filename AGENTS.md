@@ -34,9 +34,11 @@
 | 규칙 | 강제 수단 |
 |---|---|
 | `main`에 직접 push하지 않는다 | GitHub ruleset(필수 검사 `test`) |
+| PR을 병합해도 된다고 알리기 전에 `node tools/pr-review.mjs <번호>`로 CI와 남은 리뷰 지적을 함께 본다. 지적은 고치거나 까닭을 답한다(본문에만 적힌 지적은 제목을 적은 댓글로) | 도구가 남은 것이 있으면 실패함. 줄에 단 지적은 GitHub ruleset이 병합을 막음(대화 해결 필수) |
 | 금지 경로·문서 형식을 추적하지 않는다 | `tools/audit_git_documents.py`(`.githooks/pre-commit`, CI `test`). 새 PC 복제 뒤 README대로 `core.hooksPath` 설치 |
 | 개인 정보·비공개 경로·설치 위치 절대 경로를 적지 않는다 | `editor/tests/repo-rules.test.mjs`(CI `test`, 문서만 바뀐 PR 포함) |
 | 두 앱의 호스트 페이지는 `packages/native-host/`에서 고친다(생성물 `apps/macos/static/`·`apps/ipad/web/` 아님) | `.gitignore`(커밋 불가), `npm run prepare:native`가 덮어씀 |
+| 패치는 `tools/patch-stack.mjs`로 펼쳐 고치고 내보낸다(손으로 고치거나 일회용 스크립트로 내보내지 않음) | 내보내기가 전체 재적용 결과를 대조하고 다르면 되돌림, `editor/tests/patch-stack.test.mjs`(이진 패치의 전체 해시) |
 | rhwp 엔진 트리의 cargo 시험은 `tools/engine_test.py`로만 돌린다. `docker run`을 손으로 쓰지 않는다 | 도구가 트리별 target 볼륨, 바뀐 소스의 수정 시각, 빠진 include 대상을 맡고 시험이 0개면 실패함(`tests/test_engine_test.py`, CI `test`) |
 | 탐침은 `tools/hancom_layout_probe.sh` 하나로 돌린다(목록 파일·경로·RHWP_ 진단 변수는 환경 변수로) | 문서 × 경로만큼 줄이 없거나 읽힌 문서가 없으면 도구가 실패로 끝남(같은 시험) |
 | 파일은 영구 삭제(`rm` 등)하지 않고 휴지통으로 옮긴다(`trash`) | 사용자 설정 PreToolUse 훅(Bash, 대안을 알리며 거부, Git 제외라 기기마다 넣음, 확인 2026-12-09 Mac) |

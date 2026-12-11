@@ -2,7 +2,8 @@
 // 실행: npx electron scripts/autotext-check.cjs <상용구.json>   (import-hwp-autotext.mjs로 만든 파일)
 // 한계: Alt+I는 CDP 키 이벤트다. macOS 실제 입력기의 Option+I는 ime-check.cjs로 본다.
 'use strict';
-const { app, BrowserWindow } = require('electron');
+const { checkWindow, staticDir } = require('./check-env.cjs')('apps/macos/static');
+const { app } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -14,8 +15,8 @@ const [FILE] = process.argv.slice(2);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 app.whenReady().then(async () => {
-  const { server, origin } = await listen(path.join(__dirname, '..', 'static'), 47957);
-  const win = new BrowserWindow({ show: false, width: 1400, height: 1000, webPreferences: { preload: path.join(__dirname, '..', 'preload.cjs') } });
+  const { server, origin } = await listen(staticDir, 47957);
+  const win = checkWindow({ show: false, width: 1400, height: 1000, webPreferences: { preload: path.join(__dirname, '..', 'preload.cjs') } });
   win.webContents.on('will-prevent-unload', (e) => e.preventDefault());
   const dbg = win.webContents.debugger;
   dbg.attach('1.3');
