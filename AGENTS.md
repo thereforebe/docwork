@@ -34,6 +34,7 @@
 | 규칙 | 강제 수단 |
 |---|---|
 | `main`에 직접 push하지 않는다 | GitHub ruleset(필수 검사 `test`) |
+| PR의 리뷰 지적은 병합 전에 모두 고치거나 까닭을 답하고 해결로 표시한다. CI 결과를 보고할 때 남은 지적도 함께 본다 | GitHub ruleset(대화가 모두 해결되어야 병합 가능) |
 | 금지 경로·문서 형식을 추적하지 않는다 | `tools/audit_git_documents.py`(`.githooks/pre-commit`, CI `test`). 새 PC 복제 뒤 README대로 `core.hooksPath` 설치 |
 | 개인 정보·비공개 경로·설치 위치 절대 경로를 적지 않는다 | `editor/tests/repo-rules.test.mjs`(CI `test`, 문서만 바뀐 PR 포함) |
 | 두 앱의 호스트 페이지는 `packages/native-host/`에서 고친다(생성물 `apps/macos/static/`·`apps/ipad/web/` 아님) | `.gitignore`(커밋 불가), `npm run prepare:native`가 덮어씀 |
