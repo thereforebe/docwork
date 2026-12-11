@@ -1,6 +1,7 @@
 // 앱 설정과 최근 문서 목록(사용자 자료 폴더의 settings.json·recent-documents.json, main.js).
 // 파일은 앱만 쓰지만 손상·수동 편집에 대비해 읽을 때마다 허용 값으로 다시 거른다.
 'use strict';
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -17,11 +18,15 @@ function readJson(file) {
   }
 }
 
+// 같은 폴더의 임시 파일에 다 쓴 뒤 바꿔 넣는다. 제자리에 쓰다 끊기면 깨진 파일이 남아 설정·최근 문서가 기본값으로 돌아갔다.
 function writeJson(file, value) {
+  const temp = `${file}.${crypto.randomUUID()}.tmp`;
   try {
-    fs.writeFileSync(file, JSON.stringify(value));
+    fs.writeFileSync(temp, JSON.stringify(value));
+    fs.renameSync(temp, file);
     return true;
   } catch (e) {
+    try { fs.rmSync(temp, { force: true }); } catch {}
     console.error('설정을 저장하지 못했습니다:', file, e.message);
     return false;
   }

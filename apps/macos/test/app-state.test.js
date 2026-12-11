@@ -58,3 +58,16 @@ test('이름으로 최근 문서를 찾을 때 같은 이름이 둘이면 고르
   assert.strictEqual(recentByName(list, 'x.hwp'), null);
   assert.strictEqual(recentByName(list, 'z.hwp'), null);
 });
+
+test('설정 쓰기가 도중에 실패해도 이전 파일을 그대로 두고 임시 파일을 남기지 않는다', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-state-'));
+  const file = path.join(dir, 'settings.json');
+  assert.strictEqual(writeJson(file, { startup: 'new' }), true);
+  const real = fs.writeFileSync;
+  fs.writeFileSync = (target, data) => { real(target, String(data).slice(0, 3)); throw new Error('디스크 가득 참'); };
+  try {
+    assert.strictEqual(writeJson(file, { startup: 'start', recentLimit: 20 }), false);
+  } finally { fs.writeFileSync = real; }
+  assert.deepStrictEqual(readJson(file), { startup: 'new' });
+  assert.deepStrictEqual(fs.readdirSync(dir), ['settings.json']);
+});
