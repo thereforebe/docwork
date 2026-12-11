@@ -6,7 +6,7 @@ const { contextBridge, ipcRenderer, webUtils, webFrame } = require('electron');
 if (window.top === window && location.protocol === 'http:' && location.hostname === '127.0.0.1' && location.pathname === '/index.html') {
   let command = null;
   contextBridge.exposeInMainWorld('hwpHost', {
-    onLoadFile: (fn) => ipcRenderer.on('load-file', (_e, file) => fn(file.name, file.bytes)),
+    onLoadFile: (fn) => ipcRenderer.on('load-file', (_e, file) => fn(file.name, file.bytes, file.id)),
     onCommand: (fn) => { command = fn; },
     // 메인 프로세스가 메뉴 명령을 사용자 활성화와 함께 실행하는 입구(host-save.js runCommandInWindow). iPad 어댑터의 __command와 같다.
     __command: (id) => {
@@ -27,8 +27,14 @@ if (window.top === window && location.protocol === 'http:' && location.hostname 
     runDiagnostics: () => ipcRenderer.send('run-diagnostics'),
     // 문서 닫기(⌘W·Studio 메뉴)가 빈 문서로 바꾼 뒤 그 창을 닫는다(packages/native-host/host.js finishClose).
     closeWindow: () => ipcRenderer.send('close-window'),
-    // Finder로 연 파일에 저장 바이트를 쓴다(그 창이 연 파일에만). 성공하면 true.
-    saveOpenedFile: (bytes) => ipcRenderer.invoke('save-opened-file', bytes),
+    // 저장할 파일을 macOS 저장 대화상자로 고른다: { id, name }, 취소면 null. id는 앱이 창마다 파일에 매긴 번호다(경로는 넘기지 않음).
+    pickSaveFile: (suggestedName) => ipcRenderer.invoke('pick-save-file', suggestedName),
+    // 그 창에서 열었거나 저장 대화상자로 고른 파일에 쓴다. 성공하면 true.
+    saveFile: (id, bytes) => ipcRenderer.invoke('save-file', id, bytes),
+    // 이 창의 지금 문서가 어느 파일인지(파일이 아니면 null).
+    setFile: (id) => ipcRenderer.send('set-file', id),
+    // Studio 최근 문서: 앱이 기억한 파일 가운데 그 이름이 하나뿐이면 열고 true. 아니면 Studio가 열기 대화상자를 부른다.
+    reopenRecent: (name) => ipcRenderer.invoke('recent:reopen', name),
     // 화면에 끌어다 놓은 문서를 Finder 열기처럼 새 창에 연다. 파일 경로를 모르면 false(호스트가 이 화면에 연다).
     openDroppedFile: (file) => {
       const filePath = webUtils.getPathForFile(file);

@@ -218,7 +218,7 @@ jobs:
       matrix:
         include:
           - group: app
-            checks: apps/macos/scripts/window-check.cjs apps/macos/scripts/menu-save-check.cjs apps/macos/scripts/error-panel-check.cjs apps/macos/scripts/edit-check.cjs apps/ipad/Checks/harness-electron.cjs apps/ipad/Checks/save-contract-electron.cjs
+            checks: apps/macos/scripts/window-check.cjs apps/macos/scripts/menu-save-check.cjs apps/macos/scripts/file-dialog-check.cjs apps/macos/scripts/error-panel-check.cjs apps/macos/scripts/edit-check.cjs apps/ipad/Checks/harness-electron.cjs apps/ipad/Checks/save-contract-electron.cjs
           - group: ipad-input
             checks: apps/ipad/Checks/ios-input-electron.cjs
     name: macos (${{ matrix.group }})

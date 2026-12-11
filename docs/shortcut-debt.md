@@ -39,7 +39,6 @@ git grep --no-index --exclude-standard -nE '(#|//|/[*]) ?(shortcut|ponytail):'
 - `web/src/main.ts`, 탭 수 고정 상한. 트리거: 기기 메모리에 여유가 있으면.
 - `apps/ipad/HwpEditor/LoopbackServer.swift` = `apps/macos/server.js`, 포트 47823~47832. 트리거: 모두 사용 중 실패가 보이면.
 - `apps/ipad/HwpEditor/EditorViewController+Open.swift`, 메인 스레드 해석 30개. 트리거: 느린 파일 공급자.
-- `apps/macos/main.js`, `apps/macos/app-state.js`, Studio 열기·다른 이름 저장은 다시 열기 목록에서 빠지고 다른 폴더의 같은 이름 파일을 구별하지 못함. 트리거: Studio 열기를 호스트로 넘기는 패치.
 - `packages/native-host/host.js`, `modal-overlay` class에 기댐. 트리거: Studio가 열림 이벤트를 주면.
 
 ## P3 — 기능 범위·근거 대기(트리거 없음, `no-trigger` 7개)

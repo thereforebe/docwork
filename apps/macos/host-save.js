@@ -6,8 +6,8 @@ const path = require('node:path');
 const execFile = require('node:util').promisify(require('node:child_process').execFile);
 
 // 메뉴에서 고른 명령을 창 화면에서 실행한다. 메뉴 클릭은 실제 사용자 동작이므로 그 활성화를 화면에 이어 준다(userGesture=true).
-// IPC로 보내면 Studio가 받을 때 사용자 활성화가 없어, 입력 뒤 몇 초 기다린 다음 메뉴로 저장하면 파일 선택기(showSaveFilePicker)가
-// "Must be handling a user gesture"로 실패하고 다운로드로 바뀌었다. 활성화 검사를 끄거나 CSP·IPC 보호를 풀지 않는다.
+// IPC로 보내면 Studio가 받을 때 사용자 활성화가 없어, 입력 뒤 몇 초 기다린 다음 고른 메뉴 명령 가운데 활성화가 필요한 브라우저 기능
+// (인쇄 미리보기 창 등)이 "Must be handling a user gesture"로 실패한다. 활성화 검사를 끄거나 CSP·IPC 보호를 풀지 않는다.
 // id는 앱 메뉴의 고정 문자열이다. 앱 호스트 페이지가 아니면(인쇄 창 등) 실행하지 않는다. Studio가 아직 명령을 받을 준비 전이면
 // (`__command`가 false) 준비될 때까지 잠깐 다시 시도하고, 끝내 안 되면 오류로 알린다(명령이 조용히 사라지지 않게).
 async function runCommandInWindow(win, id, { isAppUrl = null, waitMs = 15000 } = {}) {
@@ -55,7 +55,7 @@ function attachDownloadSave(ses, { isAppContents, savePathFor, beforeNotify } = 
   });
 }
 
-// Finder로 연 파일에 저장한다. 같은 폴더의 임시 파일에 다 쓴 뒤 바꿔 넣어, 쓰다 실패해도 원본이 반쯤 덮이지 않는다.
+// 앱이 경로를 아는 파일(열기·저장 대화상자, Finder)에 저장한다. 같은 폴더의 임시 파일에 다 쓴 뒤 바꿔 넣어, 쓰다 실패해도 원본이 반쯤 덮이지 않는다.
 // 링크로 열었으면 링크가 가리키는 실제 파일을 바꾸고, 원본의 권한(예: 나만 읽기 600)을 그대로 둔다.
 async function writeOpenedFile(target, bytes) {
   if (!target || !(bytes instanceof Uint8Array) || bytes.length === 0) return false;

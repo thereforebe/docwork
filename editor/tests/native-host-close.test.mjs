@@ -5,33 +5,35 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-async function loadHost(newDocument, {closeWindow, saveOpenedFile, openDroppedFile} = {}) {
+async function loadHost(newDocument, {closeWindow, pickSaveFile, saveFile, openDroppedFile} = {}) {
   const source = readFileSync(new URL('../../packages/native-host/host.js', import.meta.url), 'utf8')
     .replace("import { createStudio } from './sdk/index.js';", 'const createStudio = globalThis.__createStudio;');
   const file = join(mkdtempSync(join(tmpdir(), 'native-host-')), 'host.mjs');
   writeFileSync(file, source);
-  const calls = {closed: 0, windowClosed: 0, loaded: [], errors: []};
-  let studioCloseHandler, studioWriter, studioDrop, loadFile;
+  const calls = {closed: 0, windowClosed: 0, loaded: [], errors: [], files: []};
+  let studioCloseHandler, studioPicker, studioDrop, loadFile, handle = null, next = null;
   let command;
+  const timers = [];
   const element = () => ({style: {}, textContent: '', addEventListener() {}});
   const nodes = {error: element(), 'error-text': element(), 'error-close': element(),
     empty: element(), 'empty-new': {...element(), focus() {}}, 'empty-open': element()};
   const studio = {
     element: {contentDocument: {title: 'rhwp-studio', head: {}},
-      contentWindow: {rhwpStudio: {close: {setHandler: (fn) => { studioCloseHandler = fn; }}, files: {setWriter: (fn) => { studioWriter = fn; }, setDropHandler: (fn) => { studioDrop = fn; }}}}},
-    loadFile: async (bytes, name) => { calls.loaded.push(name); },
+      contentWindow: {DOMException, rhwpStudio: {close: {setHandler: (fn) => { studioCloseHandler = fn; }}, files: {setPicker: (picker) => { studioPicker = picker; }, getHandle: () => handle, setNextHandle: (h) => { next = h; }, setDropHandler: (fn) => { studioDrop = fn; }}}}},
+    loadFile: async (bytes, name) => { const opened = next; next = null; if (name === 'bad.hwp') throw new Error('손상'); handle = opened; calls.loaded.push(name); if (name === 'slow.hwp') throw new Error('시간 초과'); },
     newDocument,
     commands: {execute: async () => ({ok: true})},
   };
   Object.assign(globalThis, {
     window: {hwpHost: {onLoadFile: (fn) => { loadFile = fn; }, onCommand: (fn) => { command = fn; }, setTitle() {}, documentClosed: () => calls.closed++,
       ...(closeWindow ? {closeWindow: () => calls.windowClosed++} : {}),
-      ...(saveOpenedFile ? {saveOpenedFile} : {}),
+      ...(pickSaveFile ? {pickSaveFile, saveFile, setFile: (id) => calls.files.push(id)} : {}),
       ...(openDroppedFile ? {openDroppedFile} : {})}},
     document: {getElementById: (id) => nodes[id]},
     location: {href: 'http://localhost/'},
     MutationObserver: class { observe() {} },
     fetch: async () => ({ok: false}),
+    setInterval: (fn) => { timers.push(fn); },
     __createStudio: async () => studio,
   });
   const origError = console.error;
@@ -44,7 +46,7 @@ async function loadHost(newDocument, {closeWindow, saveOpenedFile, openDroppedFi
     console.error = (e) => calls.errors.push(e);
     try { await command('file:close').catch(() => {}); } finally { console.error = origError; }
   };
-  return {calls, run, nodes, studioClose: () => studioCloseHandler(), writer: () => studioWriter, load: (name) => loadFile(name, new Uint8Array()), drop: (file) => studioDrop(file)};
+  return {calls, run, nodes, studioClose: () => studioCloseHandler(), picker: () => studioPicker, handle: () => handle, newDocument: () => { handle = null; timers.forEach((fn) => fn()); }, load: (name, id) => loadFile(name, new Uint8Array(), id), drop: (file) => studioDrop(file)};
 }
 
 test('닫기는 새 문서 교체가 끝나기 전에는 복구 기준을 지우지 않고, 끝나면 한 번 지운다', async () => {
@@ -97,16 +99,44 @@ test('Studio 메뉴의 문서 닫기도 앱 닫기와 같이 마무리한다', a
   assert.equal(h.calls.windowClosed, 1);
 });
 
-test('macOS 저장은 앱이 연 파일 이름일 때만 앱이 그 파일에 쓴다', async () => {
+const save = async (handle, bytes) => { const w = await handle.createWritable(); await w.write(new Blob([new Uint8Array(bytes)])); await w.close(); };
+const tick = () => new Promise((r) => setTimeout(r, 10));
+
+test('macOS: 앱이 연 파일의 핸들을 문서에 붙이고, 저장은 이름이 아니라 그 파일 번호에 쓴다', async () => {
   const written = [];
-  const h = await loadHost(async () => ({pageCount: 1}), {saveOpenedFile: async (bytes) => { written.push(bytes.length); return true; }});
-  await new Promise((r) => setTimeout(r, 10));
-  const blob = new Blob([new Uint8Array([1, 2])]);
-  assert.equal(await h.writer()(blob, 'a.hwpx'), false, '연 파일 없음');
-  await h.load('a.hwpx');
-  assert.equal(await h.writer()(blob, 'b.hwpx'), false, '다른 이름');
-  assert.equal(await h.writer()(blob, 'a.hwpx'), true);
-  assert.deepEqual(written, [2]);
+  const h = await loadHost(async () => ({pageCount: 1}), {pickSaveFile: async () => null, saveFile: async (id, bytes) => { written.push([id, bytes.length]); return id !== 9; }});
+  await tick();
+  await h.load('a.hwpx', 1);
+  const first = h.handle();
+  await h.load('a.hwpx', 2);
+  await save(h.handle(), [1, 2]);
+  await save(first, [1]);
+  assert.deepEqual(written, [[2, 2], [1, 1]], '같은 이름이어도 각자의 파일');
+  assert.deepEqual([await first.isSameEntry(h.handle()), await first.isSameEntry(first)], [false, true]);
+  assert.deepEqual(h.calls.files, [1, 2]);
+  await h.load('b.hwpx', 9);
+  await assert.rejects(save(h.handle(), [1]), /저장하지 못했습니다/);
+  // 열지 못했으면 앱에 지금 문서의 파일(없음)을 알려, 같은 파일을 다시 열 수 있게 한다.
+  h.calls.files.length = 0;
+  await h.load('bad.hwp', 3).catch(() => {});
+  assert.deepEqual(h.calls.files, [9]);
+  // 기다리는 시간이 지난 뒤 열린 문서도 자기 파일에 붙는다.
+  h.calls.files.length = 0;
+  await h.load('slow.hwp', 5).catch(() => {});
+  assert.deepEqual([h.handle().id, h.calls.files], [5, [5]]);
+  // 새 문서로 바뀌면 파일이 없다고 한 번만 알린다.
+  h.newDocument();
+  h.newDocument();
+  assert.deepEqual(h.calls.files, [5, null]);
+});
+
+test('macOS 저장 대화상자: 고른 파일의 핸들을 주고, 취소하면 Studio가 아는 AbortError를 낸다', async () => {
+  let picked = {id: 4, name: '고른 이름.hwp'};
+  const h = await loadHost(async () => ({pageCount: 1}), {pickSaveFile: async () => picked, saveFile: async () => true});
+  await tick();
+  assert.equal((await h.picker().showSaveFilePicker({suggestedName: 'a.hwp'})).name, '고른 이름.hwp');
+  picked = null;
+  await assert.rejects(h.picker().showSaveFilePicker({suggestedName: 'a.hwp'}), (e) => e instanceof DOMException && e.name === 'AbortError');
 });
 
 test('끌어다 놓은 문서: macOS는 경로로 새 창에 열고, 경로가 없으면 이 화면에 열며 바로 저장 대상에서 뺀다', async () => {
@@ -116,13 +146,11 @@ test('끌어다 놓은 문서: macOS는 경로로 새 창에 열고, 경로가 �
   await mac.drop(file);
   assert.deepEqual(mac.calls.loaded, [], '새 창에서 연다');
 
-  const written = [];
-  const h = await loadHost(async () => ({pageCount: 1}), {openDroppedFile: () => false, saveOpenedFile: async () => { written.push(1); return true; }});
-  await new Promise((r) => setTimeout(r, 10));
-  await h.load('a.hwpx');
+  const h = await loadHost(async () => ({pageCount: 1}), {openDroppedFile: () => false, pickSaveFile: async () => null, saveFile: async () => true});
+  await tick();
+  await h.load('a.hwpx', 1);
   await h.drop(file);
   assert.deepEqual(h.calls.loaded, ['a.hwpx', 'a.hwpx'], 'Finder로 연 것과 끌어다 놓아 연 것');
   assert.equal(h.calls.closed, 1, '재시작 복구 기준을 지운다');
-  assert.equal(await h.writer()(new Blob([new Uint8Array([1])]), 'a.hwpx'), false, '같은 이름이어도 Finder 파일에 쓰지 않는다');
-  assert.deepEqual(written, []);
+  assert.equal(h.handle(), null, '같은 이름이어도 Finder 파일에 쓰지 않는다');
 });

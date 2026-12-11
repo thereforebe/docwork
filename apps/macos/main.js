@@ -10,7 +10,7 @@ const { listen, isOriginUrl } = require('./server');
 const { guardNavigation, reloadOnCrash } = require('./window-guard');
 const { runCommandInWindow, attachDownloadSave, writeOpenedFile, exportPdf } = require('./host-save');
 const { saveOpenDocuments, loadOpenDocuments } = require('./open-state');
-const { readJson, writeJson, cleanSettings, cleanRecent, addRecent, windowForOpen, DOC_NAME_MAX } = require('./app-state');
+const { readJson, writeJson, cleanSettings, cleanRecent, addRecent, fileIdFor, recentByName, windowForOpen } = require('./app-state');
 
 // macOS 번들·실행 파일 이름(productName)은 영문 HwpEditor다. 한글이면 Electron이 시작 단계에서 SIGTRAP으로 죽는다.
 // 화면 이름과 기존 사용자 데이터(자동 저장·설정) 폴더는 한글 이름을 그대로 쓴다.
@@ -26,6 +26,7 @@ const RECENT_FILE = path.join(app.getPath('userData'), 'recent-documents.json');
 const settings = () => cleanSettings(readJson(SETTINGS_FILE));
 const recentDocuments = () => cleanRecent(readJson(RECENT_FILE), settings().recentLimit);
 const DOC_EXT = /\.(hwp|hwpx)$/i;
+const SAVE_EXT = ['.hwp', '.hwpx', '.hml'];
 // 글꼴(설치된 한컴 글꼴 사용)·클립보드·파일 열기/저장 대화상자에 필요한 권한만 허용한다.
 const ALLOWED_PERMISSIONS = new Set(['local-fonts', 'clipboard-read', 'clipboard-sanitized-write', 'fileSystem']);
 
@@ -57,7 +58,8 @@ function createWindow(filePath, { start = false } = {}) {
     title: '한글 문서 편집기',
     webPreferences: WEB_PREFERENCES,
   });
-  win.__file = filePath;
+  win.__file = filePath; // 지금 문서의 파일. 여는 동안은 열 파일이고, 그 뒤에는 화면이 알려 준다(set-file)
+  win.__files = new Map(); // 이 창이 쓸 수 있는 파일: 번호 → 경로(app-state.js fileIdFor)
   // 빈 창: 파일 없이 만든 창이고 제목이 처음 값(Studio가 미리 연 새 문서)에서 바뀐 적이 없다. 열기는 이 창을 다시 쓴다(openPath).
   win.__blank = !filePath;
   win.__firstTitle = null;
@@ -95,6 +97,8 @@ function createWindow(filePath, { start = false } = {}) {
   win.webContents.once('did-finish-load', () => {
     win.__loaded = true;
     if (filePath) openInWindow(win, filePath);
+    // 화면을 다시 불러오면(새로 고침·reloadOnCrash) 문서가 파일에서 떨어진다(복구본은 파일이 아니다).
+    win.webContents.on('did-finish-load', () => { win.__file = null; win.setRepresentedFilename(''); });
   });
   win.loadURL(`${origin}/index.html`);
   return win;
@@ -103,11 +107,8 @@ function createWindow(filePath, { start = false } = {}) {
 async function openInWindow(win, filePath) {
   try {
     const bytes = await fs.readFile(filePath);
-    win.webContents.send('load-file', { name: path.basename(filePath), bytes });
+    win.webContents.send('load-file', { name: path.basename(filePath), bytes, id: fileIdFor(win.__files, filePath) });
     win.__blank = false;
-    win.setRepresentedFilename(filePath); // 제목 막대의 파일 아이콘(누르면 폴더 경로)
-    app.addRecentDocument(filePath);
-    writeJson(RECENT_FILE, addRecent(recentDocuments(), filePath, Date.now(), settings().recentLimit));
   } catch (e) {
     // 열지 못한 창은 빈 창으로 되돌린다: 남겨 두면 같은 파일을 다시 열 때 다시 읽지 않고 빈 창만 앞으로 가져온다.
     win.__file = null;
@@ -116,13 +117,18 @@ async function openInWindow(win, filePath) {
   }
 }
 
+// 파일 하나에 경로 하나: 링크를 풀고 디스크에 적힌 이름으로 맞춘다. 한글 이름은 온 곳에 따라 자모가 풀려(NFD) 올 수 있다.
+// 저장(writeOpenedFile)은 실제 경로에 쓰므로, 같은 파일을 다른 경로로 보면 두 창이 서로 덮어쓴다.
+function realPath(filePath) {
+  try { return fsSync.realpathSync.native(filePath); } catch { return filePath; }
+}
+
 function openPath(filePath) {
   if (!origin) {
     pendingFiles.push(filePath);
     return;
   }
-  // 심볼릭 링크와 대상 파일을 한 창으로 본다: 저장(writeOpenedFile)은 실제 경로에 쓰므로 두 창이면 서로 덮어쓴다.
-  try { filePath = fsSync.realpathSync(filePath); } catch {}
+  filePath = realPath(filePath);
   // 문서가 있는 창은 덮어쓰지 않도록 새 창에 연다. 앱을 켜면 생기는 빈 창만 다시 쓴다(빈 창이 남지 않게).
   // 빈 새 문서를 고친 채 남겨 두었으면 Studio가 열기 전에 저장 여부를 묻는다.
   const focused = BrowserWindow.getFocusedWindow();
@@ -138,13 +144,11 @@ function openPath(filePath) {
   // 읽기가 비동기라 여기서 바로 표시한다: 여러 파일을 한꺼번에 열면 다음 파일이 같은 빈 창을 다시 써서 저장 대상이 엇갈린다.
   blank.__blank = false;
   blank.__file = filePath;
-  blank.__docName = null; // Studio가 새 문서 이름을 알릴 때까지 여는 중(windowForOpen)
   openInWindow(blank, filePath);
   blank.focus();
 }
 
-// 앱 메뉴의 열기는 macOS 열기 대화상자를 쓴다: 앱이 파일 경로를 알아야 '저장'이 그 파일에 쓰고, 다음 실행에 다시 열 수 있다.
-// shortcut: Studio 화면 안의 열기 단추·다른 이름으로 저장은 경로를 앱에 알리지 않아 다시 열기 대상에서 빠진다. Studio 열기를 호스트로 넘기는 패치가 생기면 그쪽으로 바꾼다.
+// 열기는 앱 메뉴든 Studio 화면의 단추든 macOS 열기 대화상자를 쓴다: 앱이 파일 경로를 알아야 '저장'이 그 파일에 쓰고, 다음 실행에 다시 열 수 있다.
 function openWithDialog() {
   pickAndOpen().catch((e) => dialog.showErrorBox('파일을 열 수 없습니다', e.message));
 }
@@ -152,7 +156,7 @@ async function pickAndOpen() {
   const parent = BrowserWindow.getFocusedWindow();
   const options = {
     properties: ['openFile', 'multiSelections'],
-    filters: [{ name: 'HWP·HWPX 문서', extensions: ['hwp', 'hwpx'] }],
+    filters: [{ name: 'HWP·HWPX·HML 문서', extensions: ['hwp', 'hwpx', 'hml'] }],
   };
   const { canceled, filePaths } = windows.has(parent)
     ? await dialog.showOpenDialog(parent, options)
@@ -287,10 +291,49 @@ function appWindowOf(e) {
   return windows.has(win) ? win : null;
 }
 
-// Finder로 연 파일의 '저장'(Studio rhwp-host-file-save-studio.patch). 보낸 창이 연 파일(win.__file)에만 쓴다.
-ipcMain.handle('save-opened-file', async (e, bytes) => {
+// Studio의 '저장'(rhwp-host-file-save-studio.patch). 보낸 창에서 열었거나 저장 대화상자로 고른 파일에만 쓴다.
+ipcMain.handle('save-file', async (e, id, bytes) => {
   const win = appWindowOf(e);
-  return win ? writeOpenedFile(win.__file, bytes) : false;
+  const target = win?.__files.get(id);
+  const saved = await writeOpenedFile(target, bytes).catch((err) => { console.error('저장 실패:', err); return false; });
+  if (!saved && target && target === win.__newFile) await fs.rm(target, { force: true }); // 저장 대화상자가 만든 빈 파일
+  if (win) win.__newFile = null;
+  return saved;
+});
+
+// 저장할 파일 고르기(Studio의 다른 이름으로 저장·새 문서 저장). 경로는 이 대화상자만 정하고 화면에는 번호와 이름만 준다.
+ipcMain.handle('pick-save-file', async (e, suggestedName) => {
+  const win = appWindowOf(e);
+  const ext = typeof suggestedName === 'string' && path.extname(suggestedName).toLowerCase();
+  if (!win || !SAVE_EXT.includes(ext)) return null;
+  const name = path.basename(suggestedName);
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    defaultPath: win.__file ? path.join(path.dirname(win.__file), name) : name,
+    filters: [{ name: `${ext.slice(1).toUpperCase()} 문서`, extensions: [ext.slice(1)] }],
+  });
+  if (canceled || !filePath) return null;
+  if (path.extname(filePath).toLowerCase() !== ext) throw new Error(`${ext} 확장자로 저장해야 합니다.`);
+  const isNew = !fsSync.existsSync(filePath);
+  await (await fs.open(filePath, 'a')).close(); // 브라우저 선택기처럼 새 파일을 먼저 만든다: 쓰기(writeOpenedFile)는 있는 파일을 바꿔 넣는다
+  const target = realPath(filePath);
+  if ([...windows].some((w) => w !== win && w.__file === target)) {
+    dialog.showErrorBox('다른 창에서 열려 있는 문서입니다', `${path.basename(target)} 창을 닫거나 다른 이름으로 저장하세요.`);
+    return null;
+  }
+  win.__newFile = isNew ? target : null;
+  return { id: fileIdFor(win.__files, target), name: path.basename(target) };
+});
+
+// 화면의 지금 문서가 어느 파일인지(host.js reportFile). 새 문서·복구본처럼 파일이 아니면 null이다.
+ipcMain.on('set-file', (e, id) => {
+  const win = appWindowOf(e);
+  if (!win) return;
+  win.__file = win.__files.get(id) ?? null;
+  win.setRepresentedFilename(win.__file ?? ''); // 제목 막대의 파일 아이콘(누르면 폴더 경로)
+  if (!win.__file) return;
+  win.__blank = false;
+  app.addRecentDocument(win.__file);
+  writeJson(RECENT_FILE, addRecent(recentDocuments(), win.__file, Date.now(), settings().recentLimit));
 });
 
 ipcMain.on('close-window', (e) => appWindowOf(e)?.close());
@@ -309,9 +352,7 @@ function updateTitle(win) {
 ipcMain.on('set-title', (e, title, name) => {
   const win = appWindowOf(e);
   if (!win || typeof title !== 'string') return;
-  win.__docName = (typeof name === 'string' && name ? name : title).slice(0, DOC_NAME_MAX);
-  // Studio 안에서 다른 문서를 열었으면 제목 막대의 파일 아이콘은 이전 파일을 가리키지 않게 지운다.
-  if (win.__file && win.__docName !== path.basename(win.__file).slice(0, DOC_NAME_MAX)) win.setRepresentedFilename('');
+  win.__docName = (typeof name === 'string' && name ? name : title).slice(0, 200);
   updateTitle(win);
   if (win.__firstTitle === null) win.__firstTitle = title;
   else if (title !== win.__firstTitle) win.__blank = false;
@@ -348,6 +389,12 @@ ipcMain.handle('recent:list', (e) => {
 // 최근 문서 열기: 목록에 있는 경로만 연다(웹이 임의 경로를 열게 하지 않는다).
 ipcMain.on('recent:open', (e, filePath) => {
   if (appWindowOf(e) && recentDocuments().some((r) => r.path === filePath)) openPath(filePath);
+});
+
+ipcMain.handle('recent:reopen', (e, name) => {
+  const filePath = appWindowOf(e) && recentByName(recentDocuments().filter((r) => fsSync.existsSync(r.path)), name);
+  if (filePath) openPath(filePath);
+  return Boolean(filePath);
 });
 
 ipcMain.on('open-dialog', (e) => {
@@ -464,7 +511,7 @@ app.whenReady().then(async () => {
   const argFile = process.argv.slice(1).find((a) => DOC_EXT.test(a));
   if (argFile) pendingFiles.push(argFile);
   const restored = restoresWindows() ? loadOpenDocuments(OPEN_STATE_FILE) : [];
-  const files = [...new Set([...restored, ...pendingFiles.splice(0)])];
+  const files = [...new Set([...restored, ...pendingFiles.splice(0)].map(realPath))];
   const first = files.length ? files.map((f) => createWindow(f))[0] : createWindow(undefined, { start: true });
   if (process.env.HWP_MAC_SMOKE) smoke(first, process.env.HWP_MAC_SMOKE);
 

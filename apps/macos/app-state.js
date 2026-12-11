@@ -53,18 +53,26 @@ function addRecent(list, filePath, at, limit) {
   return cleanRecent([{ path: filePath, at }, ...list.filter((x) => x.path !== filePath)], limit);
 }
 
-// 파일을 열 창 고르기: 이미 그 파일을 보여 주는 창이 있으면 그 창(두 창에서 고치면 나중 저장이 앞 수정을 지운다),
-// 없으면 다시 쓸 빈 창(앞 순서가 우선), 둘 다 없으면 새 창. Studio 안에서 다른 문서로 바꾼 창은 __file이 남아도
-// 문서 이름(__docName)이 달라 고르지 않는다. 아직 이름을 받지 못한(여는 중인) 창은 그 파일의 창으로 본다.
-// shortcut: 다른 폴더의 같은 이름 파일을 Studio 안에서 열면 구별하지 못한다(Studio가 경로를 알리지 않음, main.js 열기 지름길과 같은 한계), Studio 열기를 호스트로 넘기는 패치가 생기면 경로로 비교한다.
-const DOC_NAME_MAX = 200; // main.js가 Studio의 문서 이름을 이 길이로 잘라 __docName에 둔다
+// 창이 다루는 파일의 번호(Map 번호 → 경로). 웹에는 경로 대신 번호만 준다. 같은 경로는 같은 번호다(Studio isSameEntry).
+function fileIdFor(files, filePath) {
+  for (const [id, p] of files) if (p === filePath) return id;
+  files.set(files.size + 1, filePath);
+  return files.size;
+}
 
+// Studio 최근 문서는 이름만 안다. 그 이름의 파일이 하나뿐일 때만 고른다(둘이면 사용자가 열기 대화상자에서 고른다).
+function recentByName(list, name) {
+  const found = list.filter((r) => path.basename(r.path) === name);
+  return found.length === 1 ? found[0].path : null;
+}
+
+// 파일을 열 창 고르기: 이미 그 파일을 보여 주는 창이 있으면 그 창(두 창에서 고치면 나중 저장이 앞 수정을 지운다),
+// 없으면 다시 쓸 빈 창(앞 순서가 우선), 둘 다 없으면 새 창. __file은 그 창의 지금 문서(또는 여는 중인) 파일이다(main.js set-file).
 function windowForOpen(filePath, windows) {
-  const name = path.basename(filePath).slice(0, DOC_NAME_MAX);
-  const open = windows.find((w) => w.__file === filePath && (w.__docName == null || w.__docName === name));
+  const open = windows.find((w) => w.__file === filePath);
   if (open) return { open };
   const blank = windows.find((w) => w.__blank && w.__loaded);
   return blank ? { blank } : {};
 }
 
-module.exports = { DEFAULT_SETTINGS, readJson, writeJson, cleanSettings, cleanRecent, addRecent, windowForOpen, DOC_NAME_MAX };
+module.exports = { DEFAULT_SETTINGS, readJson, writeJson, cleanSettings, cleanRecent, addRecent, fileIdFor, recentByName, windowForOpen };

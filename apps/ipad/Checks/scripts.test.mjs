@@ -223,6 +223,6 @@ test('host.js가 부르는 docwork 전용 Studio API는 Studio 패치가 추가�
   const added = lock.studioPatches.map((name) => repoFile(`editor/patches/${name}`)).join('\n').split('\n').filter((line) => line.startsWith('+')).join('\n');
   const calls = [...hostJs.matchAll(/rhwpStudio\??\.(?:\w+\??\.)?(\w+)\(|\bapi\.(\w+)\(/g)].map((m) => m[1] || m[2]);
   // setProvider(글꼴 공급자)는 rhwp 원본 API라 패치에 없다.
-  assert.deepStrictEqual([...new Set(calls)].sort(), ['notifySaved', 'setDiagnostics', 'setDropHandler', 'setHandler', 'setProvider', 'setReopener', 'setWriter']);
+  assert.deepStrictEqual([...new Set(calls)].sort(), ['getHandle', 'notifySaved', 'setDiagnostics', 'setDropHandler', 'setHandler', 'setNextHandle', 'setPicker', 'setProvider', 'setReopener']);
   for (const name of calls) if (name !== 'setProvider') assert.match(added, new RegExp(`\\b${name}\\b`), name);
 });

@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { DEFAULT_SETTINGS, readJson, writeJson, cleanSettings, cleanRecent, addRecent, windowForOpen, DOC_NAME_MAX } = require('../app-state');
+const { DEFAULT_SETTINGS, readJson, writeJson, cleanSettings, cleanRecent, addRecent, fileIdFor, recentByName, windowForOpen } = require('../app-state');
 
 test('설정은 허용 값만 남기고 나머지는 기본값이다', () => {
   assert.deepStrictEqual(cleanSettings(null), DEFAULT_SETTINGS);
@@ -39,11 +39,22 @@ test('열기는 그 파일을 연 창, 다시 쓸 빈 창, 새 창 순서로 고
   assert.deepStrictEqual(windowForOpen('/a/x.hwp', [blank, doc]), { open: doc });
   assert.deepStrictEqual(windowForOpen('/a/y.hwp', [loading, doc, blank]), { blank });
   assert.deepStrictEqual(windowForOpen('/a/y.hwp', [doc]), {});
-  // Studio 안에서 다른 문서로 바꾼 창은 원래 파일의 창이 아니다. 이름을 받은 창·여는 중인 창은 그 파일의 창이다.
-  assert.deepStrictEqual(windowForOpen('/a/x.hwp', [{ ...doc, __docName: 'other.hwp' }]), {});
-  const named = { ...doc, __docName: 'x.hwp' };
-  assert.deepStrictEqual(windowForOpen('/a/x.hwp', [named]), { open: named });
-  // 긴 이름은 main.js가 잘라 둔 이름과 비교한다.
-  const long = '/a/' + '가'.repeat(DOC_NAME_MAX) + '.hwp', longWin = { __file: long, __docName: '가'.repeat(DOC_NAME_MAX) };
-  assert.deepStrictEqual(windowForOpen(long, [longWin]), { open: longWin });
+  // 다른 폴더의 같은 이름 파일은 다른 파일이다. 새 문서로 바꾼 창(__file 없음)은 원래 파일의 창이 아니다.
+  assert.deepStrictEqual(windowForOpen('/b/x.hwp', [doc]), {});
+  assert.deepStrictEqual(windowForOpen('/a/x.hwp', [{ ...doc, __file: null }]), {});
+});
+
+test('파일 번호는 경로마다 하나이고, 같은 이름의 다른 파일은 번호가 다르다', () => {
+  const files = new Map();
+  assert.strictEqual(fileIdFor(files, '/a/x.hwp'), 1);
+  assert.strictEqual(fileIdFor(files, '/b/x.hwp'), 2);
+  assert.strictEqual(fileIdFor(files, '/a/x.hwp'), 1);
+  assert.strictEqual(files.get(2), '/b/x.hwp');
+});
+
+test('이름으로 최근 문서를 찾을 때 같은 이름이 둘이면 고르지 않는다', () => {
+  const list = [{ path: '/a/x.hwp' }, { path: '/a/y.hwp' }, { path: '/b/x.hwp' }];
+  assert.strictEqual(recentByName(list, 'y.hwp'), '/a/y.hwp');
+  assert.strictEqual(recentByName(list, 'x.hwp'), null);
+  assert.strictEqual(recentByName(list, 'z.hwp'), null);
 });
