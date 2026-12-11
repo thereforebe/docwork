@@ -5,6 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {verifyArtifacts} from './artifacts.mjs';
+import {runAppChecks} from './app-checks.mjs';
 import {prepareNative,checkNativeDirectory,pruneBackups} from './native.mjs';
 
 const root=fileURLToPath(new URL('..',import.meta.url));
@@ -61,9 +62,10 @@ try{
     for(const [name,sources] of [['paths',['WebPathRules.swift','../Checks/main.swift']],['save',['SaveRules.swift','../Checks/saverules/main.swift']],['loopback',['WebPathRules.swift','LoopbackServer.swift','../Checks/loopback/main.swift']]]){
       const exe=join(output,name);run('swiftc',[...sources.map(n=>join(root,'apps/ipad/HwpEditor',n)),'-o',exe]);run(exe,[]);
     }
-    for(const file of ['window-check.cjs','menu-save-check.cjs','file-dialog-check.cjs','memo-check.cjs','error-panel-check.cjs','edit-check.cjs'])run('npx',['electron','scripts/'+file],{cwd:join(root,'apps/macos')});
-    for(const file of ['harness-electron.cjs','ios-input-electron.cjs','save-contract-electron.cjs'])run(join(root,'apps/macos/node_modules/.bin/electron'),['Checks/'+file],{cwd:join(root,'apps/ipad')});
+    await runAppChecks(root);
     run('xcodebuild',['-project','apps/ipad/HwpEditor.xcodeproj','-scheme','HwpEditor','-configuration','Debug','-destination','generic/platform=iOS Simulator','-derivedDataPath',join(output,'DerivedData'),'build']);
     console.log('로컬 자동 검사 완료. 실제 IME·WebKit·실기기·설치본 검사는 운영 문서를 따르세요.');
-  }else throw new Error('사용법: build nas|native, prepare, check-native [ipad|macos], verify-local, verify-native');
+  }else if(command==='app-checks'){
+    await runAppChecks(root,arg);
+  }else throw new Error('사용법: build nas|native, prepare, check-native [ipad|macos], verify-local, verify-native, app-checks [묶음]');
 }catch(error){console.error(error.message);process.exitCode=1;}

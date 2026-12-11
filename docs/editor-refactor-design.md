@@ -114,11 +114,10 @@
 
 - `apps/macos/scripts/`에 제품용 도구(글꼴 수집·압축, 상용구 가져오기)와 Electron 검사 12개 이상(`hancom2022-check.cjs` 1,215줄 포함)이 섞여 있다. 검사 15개가 서버 띄우기·창 만들기 부트스트랩을 각자 반복한다.
 - iPad 검사는 `apps/macos/node_modules/.bin/electron`과 `apps/macos/server.js`를 직접 참조한다. iPad 검사를 돌리려면 macOS 앱의 의존성 설치가 먼저 필요하다.
-- 어떤 검사를 돌려야 하는지가 `editor/cli.mjs`의 `verify-local`(파일 이름 하드코딩), `REGRESSION.md`, `TESTS.md` 세 곳에 따로 적혀 있다.
+- 어떤 검사를 돌려야 하는지가 `editor/cli.mjs`의 `verify-local`(파일 이름 하드코딩), `REGRESSION.md`, `TESTS.md` 세 곳에 따로 적혀 있다(2026-12-11부터 Electron 점검 목록은 `editor/app-checks.mjs` 하나다).
 
 개선이 필요한 이유:
 
-- 검사를 새로 만들어도 `verify-local` 목록에 넣지 않으면 실행되지 않는다. `hancom2022-check.cjs` 같은 큰 검사는 현재 `verify-local`에 없다.
 - 검사가 앱 폴더에 있어 "이 검사는 엔진을 보는가, 앱 껍데기를 보는가"가 위치로 드러나지 않는다. 엔진 패치를 바꿨을 때 돌릴 검사를 찾기 어렵다.
 
 ### 3.7 iPad 화면 제어기 하나에 책임이 모여 있다

@@ -75,12 +75,12 @@ app.whenReady().then(async () => {
     r.external = external;
     r.windows = BrowserWindow.getAllWindows().length;
     r.consoleErrors = consoleErrors;
-    console.log(JSON.stringify(r));
     const pass = r.studioBridge === 'undefined' && r.print.opened && r.print.writable && r.print.bridge === 'undefined'
       && r.linkOpened && r.linkClosed && r.directExternal && r.fileDenied && r.otherAppPath && r.topStayed && r.windows === 1
       && JSON.stringify(external) === JSON.stringify(['https://example.invalid/link', 'https://example.invalid/direct', 'https://example.invalid/top'])
       && r.crashes.length === 1 && r.recovery.dialog
       && consoleErrors.length === 0;
+    console.log(JSON.stringify({ ok: pass, ...r }));
     server.close();
     app.exit(pass ? 0 : 1);
   } catch (e) {

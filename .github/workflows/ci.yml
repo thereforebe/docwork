@@ -220,11 +220,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - group: app
-            checks: apps/macos/scripts/window-check.cjs apps/macos/scripts/menu-save-check.cjs apps/macos/scripts/file-dialog-check.cjs apps/macos/scripts/memo-check.cjs apps/macos/scripts/error-panel-check.cjs apps/macos/scripts/edit-check.cjs apps/ipad/Checks/harness-electron.cjs apps/ipad/Checks/save-contract-electron.cjs
-          - group: ipad-input
-            checks: apps/ipad/Checks/ios-input-electron.cjs
+        group: [app, ipad-input, hancom2022]  # editor/app-checks.mjs의 묶음
     name: macos (${{ matrix.group }})
     needs: native
     runs-on: macos-latest
@@ -251,9 +247,5 @@ jobs:
           python -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet .
           echo "DOCWORK_PYTHON=$RUNNER_TEMP/venv/bin/python" >> "$GITHUB_ENV"
-      # 각 점검은 자기 앱 폴더(apps/macos·apps/ipad)에서 실행한다.
       - name: App screen checks (Electron)
-        env:
-          CHECKS: ${{ matrix.checks }}
-        run: |
-          for f in $CHECKS; do (cd "$(dirname "$(dirname "$f")")" && "$GITHUB_WORKSPACE/apps/macos/node_modules/.bin/electron" "${f#*/*/}"); done
+        run: node editor/cli.mjs app-checks ${{ matrix.group }}

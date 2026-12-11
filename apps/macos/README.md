@@ -69,6 +69,12 @@ HWP_MAC_SMOKE=/tmp/hwp-smoke npx electron . static/studio/samples/biz_plan.hwp
 
 `/tmp/hwp-smoke/smoke.json`(쪽 수·저장 크기·콘솔 기록), `screen.png`, `roundtrip.hwpx`가 생긴다. 패키징한 앱은 `HWP_MAC_SMOKE=... dist/mac/HwpEditor.app/Contents/MacOS/HwpEditor <문서>`로 같은 점검을 한다.
 
+아래 점검 가운데 자동으로 도는 것은 저장소 폴더에서 묶음으로 돌린다(목록은 `editor/app-checks.mjs`, CI도 같은 명령). 결과를 내지 않고 끝나거나 앱이 부르는 IPC에 답하지 않으면 실패다:
+
+```bash
+node editor/cli.mjs app-checks hancom2022   # 묶음을 빼면 전부
+```
+
 편집 점검(CDP로 한글 조합을 흉내 냄):
 
 ```bash
