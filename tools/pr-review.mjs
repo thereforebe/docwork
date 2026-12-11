@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// PR을 병합해도 되는지 CI와 남은 리뷰 지적을 함께 본다. 남은 것이 있으면 1로 끝난다.
+// PR을 병합해도 되는지 CI와 남은 리뷰 지적을 함께 본다. 남은 것이 있으면 1로 끝난다. Codex가 검토하지 못한 커밋이면 그것도 적는다.
 //   node tools/pr-review.mjs <PR 번호>
 // GitHub ruleset은 줄에 단 지적(대화)만 막는다. Codex는 줄을 찾지 못한 지적을 리뷰 본문에 적으므로 그것도 센다.
 // 본문 지적은 대화가 없으니, 그 제목을 적은 댓글로 답한다.
@@ -22,11 +22,21 @@ export function openItems({checks, threads, reviews, comments, truncated}) {
   return items;
 }
 
+/** Codex가 최신 커밋을 검토하지 못했으면 그 사실. '지적 없음'과 '검토하지 못함'(한도 소진 등)은 다르다. */
+export function codexNote({head, comments}) {
+  const state = comments.filter(comment => comment.author?.login === 'chatgpt-codex-connector')
+    .map(comment => comment.body.match(/<!-- codex-review-state:v1 (.+?) -->/)).filter(Boolean).at(-1);
+  const review = state && JSON.parse(state[1]).code_review;
+  if (!review?.commit_sha) return 'Codex: 이 PR을 검토한 기록 없음';
+  if (review.commit_sha === head && review.status === 'completed') return '';
+  return `Codex: 최신 커밋 ${head.slice(0, 7)} 검토가 끝나지 않음(마지막 기록: ${review.commit_sha.slice(0, 7)} ${review.status})`;
+}
+
 const QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){
-  commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{... on CheckRun{name conclusion} ... on StatusContext{name:context conclusion:state}}}}}}}
+  commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{... on CheckRun{name conclusion} ... on StatusContext{name:context conclusion:state}}}}}}}
   reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved path comments(first:1){nodes{body}}}}
   reviews(first:100){pageInfo{hasNextPage} nodes{body submittedAt}}
-  comments(first:100){pageInfo{hasNextPage} nodes{body createdAt}}}}}`;
+  comments(first:100){pageInfo{hasNextPage} nodes{author{login} body createdAt}}}}}`;
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const result = spawnSync('gh', ['api', 'graphql', '-f', 'query=' + QUERY, '-F', 'owner={owner}', '-F', 'name={repo}', '-F', 'number=' + process.argv[2]], {encoding: 'utf8'});
@@ -40,6 +50,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     reviews: pr.reviews.nodes,
     comments: pr.comments.nodes,
   });
-  console.log(items.length ? items.join('\n') : 'CI 통과, 남은 지적 없음');
+  // 한도 소진은 여기서 풀 수 없어 실패로 세지 않고, 병합할 사람이 알도록 함께 적는다.
+  const note = codexNote({head: pr.commits.nodes[0].commit.oid, comments: pr.comments.nodes});
+  console.log([...(items.length ? items : ['CI 통과, 남은 지적 없음']), note].filter(Boolean).join('\n'));
   process.exitCode = items.length ? 1 : 0;
 }
