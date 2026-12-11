@@ -2,14 +2,17 @@
 # Kept under src/ because the deploy policy (nas-deployer nas/policy.mjs inputs) watches src/ but not new root files.
 # Refresh: install '.[web]' in python:3.13-slim-bookworm without this file, then `pip freeze --exclude docanalyzer`.
 # pdfminer.six and charset-normalizer are the dev extra's test dependency (tests/test_hancom_pdf_crosscheck.py); the NAS image does not install them.
+# fonttools and brotli are the dev extra's test dependency for the HFT font tools (tests/test_hft_*.py; brotli writes WOFF2); the NAS image does not install them.
 annotated-doc==0.0.6
 annotated-types==0.8.0
 anyio==4.16.0
+brotli==1.2.1
 cffi==2.1.1
 charset-normalizer==3.5.2
 click==8.5.1
 cryptography==50.0.2
 fastapi==0.162.4
+fonttools==4.69.1
 h11==0.16.0
 idna==3.20
 olefile==0.47
