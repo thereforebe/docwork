@@ -26,7 +26,8 @@ export function openItems({checks, threads, reviews, comments, truncated}) {
 export function codexNote({head, comments}) {
   const state = comments.filter(comment => comment.author?.login === 'chatgpt-codex-connector')
     .map(comment => comment.body.match(/<!-- codex-review-state:v1 (.+?) -->/)).filter(Boolean).at(-1);
-  const review = state && JSON.parse(state[1]).code_review;
+  let review;
+  try { review = state && JSON.parse(state[1]).code_review; } catch { review = null; } // 형식이 바뀌어도 CI·지적 보고는 낸다
   if (!review?.commit_sha) return 'Codex: 이 PR을 검토한 기록 없음';
   if (review.commit_sha === head && review.status === 'completed') return '';
   return `Codex: 최신 커밋 ${head.slice(0, 7)} 검토가 끝나지 않음(마지막 기록: ${review.commit_sha.slice(0, 7)} ${review.status})`;
