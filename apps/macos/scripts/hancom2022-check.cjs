@@ -24,8 +24,9 @@ const VK = { F9: 120, ArrowLeft: 37, ArrowRight: 39, F4: 115, F5: 116, Tab: 9, E
 app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'hancom2022-check-')));
 app.whenReady().then(async () => {
   const { server, origin } = await listen(path.join(__dirname, '..', 'static'), 47963);
-  const win = new BrowserWindow({ show: false, width: 1400, height: 1000,
+  const win = new BrowserWindow({ show: false, enableLargerThanScreen: true,
     webPreferences: { preload: path.join(__dirname, '..', 'preload.cjs') } });
+  win.setContentSize(1400, 968); // 화면이 작은 CI 기계에서도 같은 크기로 본다
   win.webContents.on('will-prevent-unload', (e) => e.preventDefault());
   // 내려받기(그림 파일로 저장)는 임시 폴더에 받아 파일 이름·PNG 서명을 확인한다.
   win.webContents.session.on('will-download', (_e, item) => {
@@ -312,7 +313,7 @@ app.whenReady().then(async () => {
       let s = ''; for (const x of b) s += String.fromCharCode(x); return btoa(s); })()`);
     const hwpFile = path.join(os.tmpdir(), `hancom2022-check-${process.pid}.hwp`);
     fs.writeFileSync(hwpFile, Buffer.from(hwpB64, 'base64'));
-    r.summaryOle = execFileSync(path.join(__dirname, '../../../.venv/bin/python'), ['-I', '-c',
+    r.summaryOle = execFileSync(process.env.DOCWORK_PYTHON || path.join(__dirname, '../../../.venv/bin/python'), ['-I', '-c',
       "import olefile,sys; o=olefile.OleFileIO(sys.argv[1]); s=o.openstream('\\x05HwpSummaryInformation').read(); print('점검 제목'.encode('utf-16-le') in s)",
       hwpFile]).toString().trim();
     await key('Meta+z'); await wait(600);

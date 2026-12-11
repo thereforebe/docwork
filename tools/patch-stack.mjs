@@ -40,7 +40,7 @@ const content = patch => patch.toString('latin1').split('\n').filter(line => !/^
 
 /** 폴더의 커밋을 패치 파일로 내보내고 바뀐 이름을 돌려준다. 다시 적용한 트리가 다르면 파일을 되돌리고 던진다. */
 export function exportStack(tree, base, patches, names) {
-  if (text(tree, ['status', '--porcelain', '--untracked-files=no'])) throw new Error('커밋하지 않은 변경이 있다: 고친 패치의 커밋에 합친 뒤 내보낸다');
+  if (text(tree, ['status', '--porcelain'])) throw new Error('커밋하지 않은 변경이나 새 파일이 있다: 고친 패치의 커밋에 합친 뒤 내보낸다');
   const commits = text(tree, ['log', '--reverse', '--format=%H %s', `${base}..HEAD`]).split('\n').map(line => [line.slice(0, 40), line.slice(41)]);
   const subjects = commits.map(([, subject]) => subject);
   if (subjects.join('\n') !== names.join('\n')) {

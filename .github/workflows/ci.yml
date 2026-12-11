@@ -239,8 +239,7 @@ jobs:
       - name: Native Node rules
         if: matrix.group == 'app'
         run: npm test --prefix apps/macos
-      # 화면 점검(Electron)은 verify:local에만 있어 2026-11-05~10 동안 저장 계약 점검이 깨진 채 지나갔다. 목록은 editor/cli.mjs의
-      # verify-local과 같게 유지한다. 저장 계약 점검은 저장본을 docanalyzer 파서로 다시 읽으므로 Python이 필요하다.
+      # 저장 계약 점검과 한/글 대조 점검은 저장본을 Python으로 다시 읽는다.
       - name: Install app check tools
         run: |
           npm ci --prefix apps/macos

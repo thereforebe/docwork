@@ -23,8 +23,9 @@ app.whenReady().then(async () => {
   if (fs.existsSync(outDir)) { console.error(`이미 있음: ${outDir} — 휴지통으로 옮긴 뒤 다시 실행`); app.exit(2); return; }
   fs.mkdirSync(outDir, { recursive: true });
   const { server, origin } = await listen(path.join(__dirname, '..', 'static'), 47964);
-  const win = new BrowserWindow({ show: false, width: 1400, height: 1000,
+  const win = new BrowserWindow({ show: false, enableLargerThanScreen: true,
     webPreferences: { preload: path.join(__dirname, '..', 'preload.cjs') } });
+  win.setContentSize(1400, 968); // 화면이 작은 CI 기계에서도 같은 크기로 본다
   win.webContents.on('will-prevent-unload', (e) => e.preventDefault());
   const dbg = win.webContents.debugger;
   dbg.attach('1.3');

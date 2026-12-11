@@ -96,6 +96,8 @@ test('patch-stack: 펼친 커밋을 고쳐 내보내면 바뀐 패치만 다시 
     assert.deepEqual(exportStack(tree, base, patches, names), [names[0]]);
 
     const kept = readFileSync(join(patches, names[0]));
+    writeFileSync(join(tree, 'new.txt'), 'x\n');
+    assert.throws(() => exportStack(tree, base, patches, names), /새 파일/);
     writeFileSync(file, 'x\n');
     assert.throws(() => exportStack(tree, base, patches, names), /커밋하지 않은 변경/);
     commitAll('이름 없는 커밋');

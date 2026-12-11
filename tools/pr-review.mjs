@@ -21,10 +21,10 @@ export function openItems({checks, threads, reviews, comments}) {
 }
 
 const QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){
-  commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{... on CheckRun{name conclusion} ... on StatusContext{name:context conclusion:state}}}}}}}
-  reviewThreads(first:100){nodes{isResolved path comments(first:1){nodes{body}}}}
-  reviews(first:100){nodes{body submittedAt}}
-  comments(first:100){nodes{body createdAt}}}}}`;
+  commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{... on CheckRun{name conclusion} ... on StatusContext{name:context conclusion:state}}}}}}}
+  reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved path comments(first:1){nodes{body}}}}
+  reviews(first:100){pageInfo{hasNextPage} nodes{body submittedAt}}
+  comments(first:100){pageInfo{hasNextPage} nodes{body createdAt}}}}}`;
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const result = spawnSync('gh', ['api', 'graphql', '-f', 'query=' + QUERY, '-F', 'owner={owner}', '-F', 'name={repo}', '-F', 'number=' + process.argv[2]], {encoding: 'utf8'});
@@ -36,6 +36,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     reviews: pr.reviews.nodes,
     comments: pr.comments.nodes,
   });
+  // shortcut: 목록마다 100개까지만 본다, 넘는 PR이 생기면 cursor로 이어 읽는다(그때까지는 통과로 알리지 않는다)
+  if (result.stdout.includes('"hasNextPage":true')) items.push('목록이 100개를 넘어 다 보지 못함: GitHub에서 직접 본다');
   console.log(items.length ? items.join('\n') : 'CI 통과, 남은 지적 없음');
   process.exitCode = items.length ? 1 : 0;
 }

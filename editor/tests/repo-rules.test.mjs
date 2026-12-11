@@ -66,7 +66,7 @@ test('임시 저장소 시험은 훅이 넘긴 GIT_DIR·GIT_INDEX_FILE의 저장
 });
 
 test('앱 화면 점검은 모두 실행 목록이나 수동 목록에 있고 CI는 모든 묶음을 돈다', () => {
-  const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', 'apps/macos/scripts/*.cjs', 'apps/ipad/Checks/*.cjs'], { cwd: root })
+  const files = execFileSync('git', ['ls-files', ...(STAGED ? [] : ['-co', '--exclude-standard']), 'apps/macos/scripts/*.cjs', 'apps/ipad/Checks/*.cjs'], { cwd: root })
     .toString().split('\n').filter((path) => path && /require\('electron'\)/.test(read(path)));
   assert.deepEqual([...Object.values(APP_CHECKS).flat(), ...Object.keys(MANUAL_CHECKS)].sort(), files.sort(),
     '점검을 더하거나 빼면 editor/app-checks.mjs의 APP_CHECKS(자동)나 MANUAL_CHECKS(까닭과 함께)를 고친다');

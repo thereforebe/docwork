@@ -24,6 +24,7 @@ git grep --no-index --exclude-standard -nE '(#|//|/[*]) ?(shortcut|ponytail):'
 - `tools/hancom_layout_probe.rs` 3곳. 경로 클립 건너뜀. 트리거: 그림이 경로 클립에 자주 들면(미집계: 렌더 트리를 출력에 남기지 않음).
   - 둥근 모서리도 네 변 전체. 트리거: 둥근 테두리가 M8 손실에 크게 들면(미집계).
   - 회전 그림은 외접 사각형. 트리거: 회전 그림이 지표에 많이 들면(미집계).
+- `tools/pr-review.mjs`, 목록마다 100개까지만 봄. 트리거: 넘는 PR이 생기면(도구가 실패로 알림).
 - `tools/engine_test.py` 2곳. 오프라인 고정. 트리거: 패치가 새 크레이트를 더하면.
   - `samples/`·`mydocs/` include 자료가 바뀐 것은 보지 않음. 트리거: 그 자료를 고쳐 다시 짓는 일이 생기면.
 - `tools/hft_build.py`, 한 수준 안 블록을 파일 순서로 씀. 트리거: 저장·조합 블록이 섞인 글꼴(require가 실패시킴).
