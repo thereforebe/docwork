@@ -62,7 +62,8 @@ async function writeOpenedFile(target, bytes) {
   const real = await fs.realpath(target);
   const { mode } = await fs.stat(real);
   // 임시 이름에 원래 이름을 넣지 않는다: 한도(APFS 255자)에 가까운 이름은 덧붙인 만큼 한도를 넘어 저장이 실패했다.
-  const temp = path.join(path.dirname(real), `.hwp-save-${process.pid}-${Date.now()}.tmp`);
+  // pid·시각만 쓰면 같은 폴더의 두 창이 같은 ms에 저장할 때 임시 이름이 겹쳐 한쪽이 실패했다. 임의 값을 붙인다.
+  const temp = path.join(path.dirname(real), `.hwp-save-${process.pid}-${Date.now()}-${crypto.randomUUID()}.tmp`);
   try {
     // 원본을 먼저 복사해 Finder 태그 같은 확장 속성을 임시 파일로 옮긴다. Node의 copyFile은 속성을 옮기지 않아 cp -p를 쓴다. 실패해도 저장은 계속한다.
     await execFile('/bin/cp', ['-p', real, temp]).then(() => fs.chmod(temp, 0o600)).catch(() => {});
