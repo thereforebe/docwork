@@ -13,7 +13,7 @@ function run(command,args,options={}){
   if(r.error)throw r.error;if(r.status!==0)throw new Error(`${command} 실행 실패 (${r.status})`);
 }
 const cacheArgs=scope=>process.env.DOCWORK_DOCKER_CACHE==='gha'
-  ?[...['nas','native','rust','runtime'].flatMap(s=>['--cache-from','type=gha,scope='+s]),'--cache-to','type=gha,mode=max,scope='+scope]:[];
+  ?[...['nas','native','rust','runtime'].flatMap(s=>['--cache-from','type=gha,scope='+s]),'--cache-to','type=gha,mode=max,ignore-error=true,scope='+scope]:[];
 const fast=process.argv.includes('--fast');
 const [command,arg]=process.argv.slice(2).filter(a=>a!=='--fast');
 if(fast)process.env.DOCWORK_ALLOW_FAST_WASM='1';

@@ -183,6 +183,13 @@ test('지름길 장부는 코드의 shortcut 표시와 파일별 개수가 같�
     'shortcut 주석을 더하거나 뺐으면 docs/shortcut-debt.md의 그 파일 항목(`파일` N곳)도 고친다');
 });
 
+// 빌드 캐시를 올리다 난 GitHub 오류가 통과한 검사를 실패로 만들지 않게 한다.
+test('GitHub 빌드 캐시 올리기는 실패해도 빌드를 멈추지 않는다', () => {
+  const exports = ['.github/workflows/ci.yml', 'editor/cli.mjs'].flatMap((path) => [...read(path).matchAll(/--cache-to(?:'?,'| )(type=gha[^\s']*)/g)].map((m) => m[1]));
+  assert.ok(exports.length > 0, '--cache-to 표기를 찾지 못함: 이 시험의 정규식을 맞춘다');
+  for (const value of exports) assert.match(value, /,ignore-error=true(,|$)/, `--cache-to에 ignore-error=true를 넣는다: ${value}`);
+});
+
 // 에이전트 지침은 AGENTS.md 하나에 있고, 다른 파일은 그 절을 이름으로 가리킨다.
 function missingAgentsSections(files, agents) {
   const headings = new Set([...agents.matchAll(/^#+ (.+)$/gm)].map((m) => m[1].trim()));
