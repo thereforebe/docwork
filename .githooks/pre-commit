@@ -4,8 +4,9 @@ case "$(git var GIT_AUTHOR_IDENT)" in
   *) echo "커밋 작성자 이메일은 GitHub noreply 주소(<id>+<login>@users.noreply.github.com)를 쓴다: git config user.email <noreply 주소>" >&2; exit 1 ;;
 esac
 # 비공개 작업노트 참조 검사는 agent-memory가 있는 기기에서만 돌므로 커밋 때 돌린다(CI에서는 건너뜀).
+# DOCWORK_RULES_STAGED=1: 작업 트리가 아니라 커밋될 내용(색인)을 검사한다.
 if command -v node >/dev/null 2>&1; then
-  node --test editor/tests/repo-rules.test.mjs >/dev/null 2>&1 || { echo "저장소 규칙 시험 실패: node --test editor/tests/repo-rules.test.mjs 로 원인을 본다" >&2; exit 1; }
+  DOCWORK_RULES_STAGED=1 node --test editor/tests/repo-rules.test.mjs >/dev/null 2>&1 || { echo "저장소 규칙 시험 실패: node --test editor/tests/repo-rules.test.mjs 로 원인을 본다" >&2; exit 1; }
 fi
 if python3 --version >/dev/null 2>&1; then
   exec python3 tools/audit_git_documents.py

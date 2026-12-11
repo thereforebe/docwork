@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import {existsSync,mkdirSync,renameSync,readdirSync,readFileSync} from 'node:fs';
+import {existsSync,mkdirSync,renameSync,readdirSync,readFileSync,rmSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
@@ -18,12 +18,17 @@ const fast=process.argv.includes('--fast');
 const [command,arg]=process.argv.slice(2).filter(a=>a!=='--fast');
 if(fast)process.env.DOCWORK_ALLOW_FAST_WASM='1';
 try{
+  // --fast는 빠른 WASM을 만들고 앱에 넣는 두 명령에만 쓴다. 검사 명령에 붙이면 빠른 빌드 거부 검사를 건너뛰었다.
+  if(fast&&!['build','prepare'].includes(command))throw new Error('--fast는 build·prepare에만 쓴다. 검사는 release 자원으로 한다(npm run editor:native 뒤 npm run prepare:native)');
   if(command==='build'){
     if(!['nas','native'].includes(arg))throw new Error('프로필은 nas 또는 native');
     const candidate=join(root,'.generated/editor',`.${arg}-${randomUUID()}`);
-    run('docker',['build','--target',arg+'-assets',...cacheArgs(arg),...(fast?['--build-arg','DOCWORK_WASM_BUILD=fast']:[]),'--output','type=local,dest='+candidate,'.']);
-    spawnSync('docker',['image','prune','-f'],{cwd:root,stdio:'inherit'});
-    const manifest=verifyArtifacts(candidate,{profile:arg});
+    // --output type=local은 이미지를 만들지 않는다(정리할 이미지 없음). 실패하면 받던 임시 폴더만 지운다.
+    let manifest;
+    try{
+      run('docker',['build','--target',arg+'-assets',...cacheArgs(arg),...(fast?['--build-arg','DOCWORK_WASM_BUILD=fast']:[]),'--output','type=local,dest='+candidate,'.']);
+      manifest=verifyArtifacts(candidate,{profile:arg});
+    }catch(error){rmSync(candidate,{recursive:true,force:true});throw error;}
     const destination=join(root,'.generated/editor',arg);
     let backup;
     if(existsSync(destination)){

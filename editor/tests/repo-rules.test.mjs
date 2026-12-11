@@ -1,12 +1,67 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const read = (path) => readFileSync(join(root, path), 'utf8');
+// .githooks/pre-commit은 DOCWORK_RULES_STAGED=1로 부른다. 그때는 작업 트리가 아니라 커밋될 내용(색인)을 읽는다:
+// 작업 트리를 읽으면 홈 경로를 스테이징한 뒤 작업 트리만 고친 커밋이 검사를 통과했다(2026-12-11 재현).
+const STAGED = process.env.DOCWORK_RULES_STAGED === '1';
+function stagedBlobs(cwd, env = process.env) {
+  const entries = execFileSync('git', ['ls-files', '-s', '-z'], { cwd, env }).toString().split('\0').filter(Boolean)
+    .map((line) => ({ sha: line.slice(0, line.indexOf('\t')).split(' ')[1], path: line.slice(line.indexOf('\t') + 1) }));
+  const out = execFileSync('git', ['cat-file', '--batch'], { cwd, env, input: entries.map((e) => e.sha).join('\n') + '\n', maxBuffer: 1 << 30 });
+  const blobs = new Map();
+  let pos = 0;
+  for (const { path } of entries) {
+    const end = out.indexOf(10, pos);
+    const size = Number(out.subarray(pos, end).toString().split(' ')[2]);
+    blobs.set(path, out.subarray(end + 1, end + 1 + size));
+    pos = end + 2 + size;
+  }
+  return blobs;
+}
+let staged;
+function readBuffer(path) {
+  if (!STAGED) return readFileSync(join(root, path));
+  const blob = (staged ??= stagedBlobs(root)).get(path);
+  if (!blob) throw new Error(`${path}: 색인에 없음`);
+  return blob;
+}
+const read = (path) => readBuffer(path).toString('utf8');
+const cached = STAGED ? ['--cached'] : [];
+
+// 훅은 git이 내보낸 GIT_DIR·GIT_INDEX_FILE을 가진 채 이 시험을 부른다. 임시 저장소에 쓰는 git은 그 변수를 빼야
+// 커밋 중인 저장소의 색인·설정을 건드리지 않는다(commit -a·경로 지정 커밋·worktree 커밋이 막혔음, 2026-12-11 재현).
+const isolatedGit = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
+test('커밋 전 훅은 색인(커밋될 내용)을 검사한다', () => {
+  assert.match(readFileSync(join(root, '.githooks/pre-commit'), 'utf8'), /DOCWORK_RULES_STAGED=1 node --test editor\/tests\/repo-rules\.test\.mjs/);
+  const repo = mkdtempSync(join(tmpdir(), 'repo-rules-'));
+  execFileSync('git', ['init', '-q'], { cwd: repo, env: isolatedGit });
+  writeFileSync(join(repo, 'a.md'), 'kim@icloud.com\n');
+  writeFileSync(join(repo, 'b.md'), 'x');
+  execFileSync('git', ['add', 'a.md', 'b.md'], { cwd: repo, env: isolatedGit });
+  writeFileSync(join(repo, 'a.md'), 'clean\n');
+  const blobs = stagedBlobs(repo, isolatedGit);
+  assert.deepEqual(personalLines([...blobs].map(([path, buf]) => ({ path, text: buf.toString('utf8') }))), ['a.md:1']);
+  assert.equal(blobs.get('b.md').toString(), 'x');
+});
+
+test('임시 저장소 시험은 훅이 넘긴 GIT_DIR·GIT_INDEX_FILE의 저장소를 바꾸지 않는다', { skip: process.env.DOCWORK_RULES_CHILD === '1' }, () => {
+  const outer = mkdtempSync(join(tmpdir(), 'repo-rules-outer-'));
+  execFileSync('git', ['init', '-q'], { cwd: outer, env: isolatedGit });
+  const gitDir = join(outer, '.git');
+  const env = { ...process.env, GIT_DIR: gitDir, GIT_INDEX_FILE: join(gitDir, 'index'), DOCWORK_RULES_CHILD: '1' };
+  delete env.DOCWORK_RULES_STAGED;
+  delete env.NODE_TEST_CONTEXT; // 바깥 node --test 안에서 부르면 이 값 때문에 자식이 시험을 돌리지 않는다
+  execFileSync(process.execPath, ['--test', '--test-name-pattern=^커밋 전 훅은 색인', fileURLToPath(import.meta.url)], { cwd: root, env, stdio: 'pipe' });
+  const outerGit = (args) => execFileSync('git', args, { cwd: outer, env: isolatedGit }).toString().trim();
+  assert.equal(outerGit(['ls-files']), '');
+  assert.equal(outerGit(['config', '--bool', 'core.bare']), 'false');
+});
 
 function electronCheckLists(cli, ci) {
   const fromCli = [...cli.matchAll(/for\(const file of \[([^\]]*)\]\)run\(/g)].map((m) => [...m[1].matchAll(/'([\w-]+)\.cjs'/g)].map((f) => f[1]));
@@ -56,7 +111,7 @@ test('Git 제외 목록의 비공개 경로는 추적하지 않는다', () => {
 
 test('추적하는 텍스트에 개인 이메일·홈 경로·기기 이름을 적지 않는다', () => {
   const paths = execFileSync('git', ['ls-files', '-z', '--', ':!editor/tests/repo-rules.test.mjs'], { cwd: root }).toString().split('\0').filter(Boolean);
-  const files = paths.flatMap((path) => { const buf = readFileSync(join(root, path)); return buf.includes(0) ? [] : [{ path, text: buf.toString('utf8') }]; });
+  const files = paths.flatMap((path) => { const buf = readBuffer(path); return buf.includes(0) ? [] : [{ path, text: buf.toString('utf8') }]; });
   assert.deepEqual(personalLines(files), [], '개인 정보는 agent-memory projects/docwork/에 둔다');
   assert.deepEqual(personalLines([{ path: 'a.md', text: 'x\nkim@icloud.com' }, { path: 'b.md', text: '/Users/kim/x' }, { path: 'c.yml', text: '/Users/runner/x' }, { path: 'd.md', text: 'ssh windows-f' }]), ['a.md:2', 'b.md:1', 'd.md:1']);
 });
@@ -151,7 +206,7 @@ test('비공개 작업노트 참조는 있는 파일·절을 가리킨다', (t) 
     ['x.md: worklog/gone.md 없음', "x.md: worklog/a.md의 '이관 작업 인계' 절 없음"], '판정기가 없는 파일·절을 잡아야 한다');
   const dir = agentMemoryDir();
   if (!existsSync(join(dir, 'projects', 'docwork'))) { t.skip('agent-memory checkout 없음(공개 CI)'); return; }
-  const paths = execFileSync('git', ['grep', '-l', 'projects/docwork/', '--', ':!editor/patches', ':!editor/tests/repo-rules.test.mjs'], { cwd: root }).toString().split('\n').filter(Boolean);
+  const paths = execFileSync('git', ['grep', ...cached, '-l', 'projects/docwork/', '--', ':!editor/patches', ':!editor/tests/repo-rules.test.mjs'], { cwd: root }).toString().split('\n').filter(Boolean);
   const base = join(dir, 'projects', 'docwork');
   const found = brokenPrivateRefs(paths.map((path) => ({ path, text: read(path) })), (p) => existsSync(join(base, p)), (p) => readFileSync(join(base, p), 'utf8'));
   assert.deepEqual(found, [], '없어진 비공개 문서를 가리키는 줄은 지우거나 지금 있는 파일·절로 바꾼다');
@@ -178,7 +233,7 @@ function markerCounts(grepLines) {
 test('지름길 장부는 코드의 shortcut 표시와 파일별 개수가 같다', () => {
   assert.deepEqual(ledgerCounts('`z.py`\n## P2\n- `a/b.rs` 2곳. x\n  - y\n- `c.js` = `d.js`, z'), { 'b.rs': 2, 'c.js': 1, 'd.js': 1 });
   assert.deepEqual(markerCounts(['tools/b.rs:3:// shortcut: x', 'tools/b.rs:9:// shortcut: y']), { 'b.rs': 2 });
-  const marks = execFileSync('git', ['grep', '-nE', '(#|//|/[*]) ?(shortcut|ponytail):', '--', ':!*.md', ':!editor/tests/repo-rules.test.mjs'], { cwd: root }).toString().split('\n').filter(Boolean);
+  const marks = execFileSync('git', ['grep', ...cached, '-nE', '(#|//|/[*]) ?(shortcut|ponytail):', '--', ':!*.md', ':!editor/tests/repo-rules.test.mjs'], { cwd: root }).toString().split('\n').filter(Boolean);
   assert.deepEqual(ledgerCounts(read('docs/shortcut-debt.md')), markerCounts(marks),
     'shortcut 주석을 더하거나 뺐으면 docs/shortcut-debt.md의 그 파일 항목(`파일` N곳)도 고친다');
 });
