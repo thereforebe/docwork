@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const cli = join(root, 'editor/cli.mjs');
@@ -39,4 +39,46 @@ process.exit(1);
   const lines = readFileSync(calls, 'utf8').trim().split('\n');
   assert.equal(lines.length, 1, `docker는 build 한 번만 불려야 한다: ${lines.join(' | ')}`);
   assert.match(lines[0], /^build --target native-assets /);
+});
+
+test('prepare는 마지막 빌드 뒤 Dockerfile이 바뀌었거나 빌드 기록이 없으면 옛 산출물을 앱에 넣지 않는다', () => {
+  // 엔진 식별자는 Dockerfile을 해시하지 않는다(Studio 사슬 캐시 보호). 빌드 명령만 바뀐 뒤의 옛 산출물은 이 기록으로 막는다.
+  const temp = mkdtempSync(join(tmpdir(), 'cli-recipe-'));
+  cpSync(join(root, 'editor'), join(temp, 'editor'), { recursive: true, filter: (p) => !p.includes(`${join('editor', 'tests')}`) });
+  for (const [name, text] of Object.entries({ 'index.html': 'host', 'host.js': 'bridge' })) {
+    mkdirSync(join(temp, 'packages/native-host'), { recursive: true });
+    writeFileSync(join(temp, 'packages/native-host', name), text);
+  }
+  writeFileSync(join(temp, 'Dockerfile'), 'FROM scratch\n');
+  const bin = mkdtempSync(join(tmpdir(), 'fake-docker-'));
+  // --output 대상에 최소 산출물과 manifest를 만들고 성공하는 가짜 docker.
+  writeFileSync(join(bin, 'docker'), `#!${process.execPath}
+const fs=require('fs'),path=require('path');
+const out=process.argv.find(a=>a.startsWith('type=local,dest='));
+const dest=out.slice('type=local,dest='.length);
+for(const [name,text] of Object.entries({'studio/index.html':'studio','studio/a.wasm':'WASM','sdk/index.js':'SDK','pkg/rhwp.js':'JS','pkg/rhwp_bg.wasm':'WASM'})){
+  const file=path.join(dest,name);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,text);
+}
+import(${JSON.stringify(pathToFileURL(join(temp, 'editor/artifacts.mjs')).href)}).then(m=>m.writeManifest(dest,{profile:'native',editorDir:${JSON.stringify(join(temp, 'editor'))}}));
+`);
+  chmodSync(join(bin, 'docker'), 0o755);
+  const tempCli = (args) => spawnSync(process.execPath, [join(temp, 'editor/cli.mjs'), ...args], {
+    cwd: temp, encoding: 'utf8', env: { ...process.env, PATH: bin + delimiter + process.env.PATH, DOCWORK_DOCKER_CACHE: '' },
+  });
+  const built = tempCli(['build', 'native']);
+  assert.equal(built.status, 0, built.stderr);
+  const prepared = tempCli(['prepare']);
+  assert.equal(prepared.status, 0, prepared.stderr);
+
+  writeFileSync(join(temp, 'Dockerfile'), 'FROM scratch\nRUN true\n');
+  const changed = tempCli(['prepare']);
+  assert.equal(changed.status, 1, 'Dockerfile이 바뀐 뒤 옛 산출물을 넣음');
+  assert.match(changed.stderr, /Dockerfile이 바뀌었다.*npm run editor:native/);
+
+  assert.equal(tempCli(['build', 'native']).status, 0);
+  assert.equal(tempCli(['prepare']).status, 0, '다시 빌드하면 넣는다');
+  rmSync(join(temp, '.generated/editor/native.build.json'));
+  const missing = tempCli(['prepare']);
+  assert.equal(missing.status, 1, '빌드 기록 없이 넣음');
+  assert.match(missing.stderr, /Dockerfile 기록\(native\.build\.json\)이 없다/);
 });
