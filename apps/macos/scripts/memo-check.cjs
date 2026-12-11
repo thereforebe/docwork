@@ -18,8 +18,9 @@ app.on('window-all-closed', () => app.exit(1)); // 결과를 내기 전에 창�
 
 app.whenReady().then(async () => {
   const { server, origin } = await listen(path.join(__dirname, '..', 'static'), 47978);
-  const win = new BrowserWindow({ width: 1500, height: 900,
+  const win = new BrowserWindow({ enableLargerThanScreen: true,
     webPreferences: { preload: path.join(__dirname, '..', 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegrationInSubFrames: true } });
+  win.setContentSize(1500, 900); // CI 기계처럼 화면이 작아도 쪽 옆에 상자가 들어갈 폭을 얻는다(생성 크기는 화면에 맞춰 줄어듦)
   win.webContents.on('will-prevent-unload', (e) => e.preventDefault());
   let saved = null;
   ipcMain.handle('pick-save-file', (_e, name) => ({ id: 1, name }));
@@ -68,6 +69,7 @@ app.whenReady().then(async () => {
     assert.strictEqual(await studio(`document.activeElement.matches('.memo-card textarea') && !document.querySelector('.modal-overlay')`), true, '대화상자 없이 상자에 캐럿');
     await type('첫 메모');
     await shot('typing');
+    assert.strictEqual(await host('innerWidth'), 1500, '창 폭');
     const [p, box] = [await page(), await rect('.memo-card')];
     assert.ok(box.left >= p.right && box.left - p.right < 8, `쪽 바로 오른쪽: ${box.left - p.right}px`);
     assert.ok(Math.abs(box.right - box.left - 55 / 25.4 * 96) < 1, `폭 55mm: ${box.right - box.left}px`);
