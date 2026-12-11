@@ -55,6 +55,17 @@ def test_missing_stripped_include_fails_with_path(tmp_path, capsys, docker):
     assert not args.exists(), "빌드를 시작하기 전에 멈춰야 한다"
 
 
+def test_missing_image_fails_with_build_command(tmp_path, monkeypatch, capsys):
+    stub = tmp_path / "bin/docker"
+    stub.parent.mkdir()
+    stub.write_text(f"#!{sys.executable}\nimport sys\nsys.exit(1 if sys.argv[1:3] == ['image', 'inspect'] else 0)\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{stub.parent}{os.pathsep}{os.environ['PATH']}")
+    tree = _tree(tmp_path / "tree", with_doc=True)
+    assert main(["engine_test.py", str(tree), "--", "--lib"]) == 1
+    assert "docker build --target editor-toolchain -t docwork-editor-toolchain:latest ." in capsys.readouterr().err
+
+
 def test_run_that_tests_nothing_is_a_failure(tmp_path, monkeypatch, docker):
     # Cargo.toml에 등록 안 된 시험·이름 오타는 cargo가 0개를 돌리고 성공으로 끝낸다(2026-12-04 공급 글꼴 폭 시험).
     tree = _tree(tmp_path / "t", with_doc=True)

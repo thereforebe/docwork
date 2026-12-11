@@ -366,6 +366,51 @@ def test_delete_backs_up_then_removes(storage, client):
     assert backup.read_bytes() == hwpx("지울 본문")
 
 
+def test_new_file_created_outside_during_save_is_a_conflict(storage, monkeypatch):
+    real_link = os.link
+    def external_creator(source, target):
+        Path(target).write_bytes(b"external")  # an SMB client wins the name after the exists() check
+        return real_link(source, target)
+    monkeypatch.setattr(os, "link", external_creator)
+    with pytest.raises(StorageError) as conflict:
+        storage.save("race.hwpx", hwpx(), upload=True)
+    assert conflict.value.status == 409
+    assert (storage.root / "race.hwpx").read_bytes() == b"external"
+    assert not list(storage.root.glob(".docwork-*"))
+
+
+def test_deleted_document_backups_stay_listable_and_restorable(storage, client):
+    headers = login(client)
+    saved = storage.save("gone.hwpx", hwpx("지운 본문"), report=REPORT)
+    client.delete(f"/api/documents/{saved['id']}", headers={**headers, "If-Match": '"' + saved["hash"] + '"'})
+    versions = client.get(f"/api/documents/{saved['id']}/versions").json()
+    assert [v["path"] for v in versions] == ["gone.hwpx"]
+    base = f"/api/documents/{saved['id']}/versions/{versions[0]['id']}"
+    assert client.get(base + "/content").content == hwpx("지운 본문")
+    assert client.post(base + "/restore", headers=headers).status_code == 428
+    restored = client.post(base + "/restore", headers={**headers, "If-None-Match": "*"}).json()
+    assert restored["saved"] and (storage.root / "gone.hwpx").read_bytes() == hwpx("지운 본문")
+    assert storage.index.search("지운")["total"] == 1
+    # Create-only: a second restore without the current hash never overwrites the file now there.
+    assert client.post(base + "/restore", headers={**headers, "If-None-Match": "*"}).status_code == 409
+    assert client.get(f"/api/documents/{'0' * 64}/versions").status_code == 404
+    assert client.get("/api/documents/abc/versions").status_code == 404
+
+
+def test_deleted_document_restores_under_its_own_nfd_name(storage, client):
+    import unicodedata
+    headers = login(client)
+    name = unicodedata.normalize("NFD", "한글 문서.hwpx")
+    (storage.root / name).write_bytes(hwpx("자모 이름"))  # copied in over SMB, not through the normalizing upload
+    refresh(str(storage.root), str(storage.data_dir), "nfd")
+    id = document_id(name)
+    current = storage.index.get(id)
+    client.delete(f"/api/documents/{id}", headers={**headers, "If-Match": '"' + current["hash"] + '"'})
+    version = client.get(f"/api/documents/{id}/versions").json()[0]
+    restored = client.post(f"/api/documents/{id}/versions/{version['id']}/restore", headers={**headers, "If-None-Match": "*"}).json()
+    assert restored["id"] == id and restored["path"] == name and (storage.root / name).is_file()
+
+
 def test_request_size_limit(client, monkeypatch):
     import docanalyzer.web.app as web_app
     real_body = web_app.bounded_body

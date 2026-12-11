@@ -494,7 +494,8 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
 
     @app.post("/api/documents/{id}/versions/{version}/restore")
     def restore(id: str, version: str, request: Request):
-        expected = expected_hash(request)
+        # A deleted document has no current hash: If-None-Match: * restores it only where no file exists (409 otherwise).
+        expected = None if request.headers.get("if-none-match") == "*" else expected_hash(request)
         data, record = storage.version(id, version)
         return storage.save(record["path"], data, expected, restoring=True)
 

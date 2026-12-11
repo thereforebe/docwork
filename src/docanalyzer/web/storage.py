@@ -260,8 +260,9 @@ class Storage:
              report: dict | None = None, upload: bool = False, restoring: bool = False) -> dict:
         if len(data) > MAX_BYTES:
             raise StorageError("파일당 100MiB까지 지원합니다", 413)
-        if expected is None:
+        if expected is None and not restoring:
             # macOS browsers send decomposed (NFD) Hangul names: 3 bytes per jamo overflows the NAS 255-byte limit.
+            # A restore keeps the backup's own spelling: the deleted file may have been an NFD name copied in over SMB.
             relative = unicodedata.normalize("NFC", relative)
         path = self.resolve(relative)
         # One spelling per file ("./a.hwpx" is "a.hwpx"): the index id and the backup folder derive from it.
@@ -295,7 +296,10 @@ class Storage:
                 if expected is None:
                     if path.exists():
                         raise StorageError("같은 이름의 문서가 있습니다", 409)
-                    os.link(staged, path)  # exclusive, atomic publication; never overwrite an external creator
+                    try:
+                        os.link(staged, path)  # exclusive, atomic publication; never overwrite an external creator
+                    except FileExistsError:  # created outside the app (SMB) after the check above
+                        raise StorageError("같은 이름의 문서가 있습니다", 409) from None
                     saved = True
                 else:
                     old, current = self.read_path(relative)
@@ -351,7 +355,8 @@ class Storage:
                 pass  # Cleanup failure must not report an already committed original as unsaved.
 
     def delete(self, id: str, expected: str) -> dict:
-        """Removes a document after backing it up as a version (recoverable from versions/<id>/ in the data folder)."""
+        """Removes a document after backing it up as a version. The backups stay reachable by the same id:
+        versions(), version() and a restore with If-None-Match: * that recreates the file."""
         path, record = self.path_for_id(id)
         relative = record["path"]
         with self.index.connection() as db:
@@ -369,8 +374,12 @@ class Storage:
         return {"deleted": True, "id": id, "path": relative, "backup": version}
 
     def versions(self, id: str) -> list[dict]:
-        self.path_for_id(id)
+        # delete() drops the index row but keeps versions/<id>/, so a deleted document's backups stay listable by id.
+        if len(id) != 64 or any(c not in "0123456789abcdef" for c in id):
+            raise StorageError("문서를 찾을 수 없습니다", 404)
         directory = self.data_dir / "versions" / id
+        if not self.index.get(id) and not directory.is_dir():
+            raise StorageError("문서를 찾을 수 없습니다", 404)
         results = []
         for metadata in directory.glob("*/metadata.json"):
             record = json.loads(metadata.read_text(encoding="utf-8"))

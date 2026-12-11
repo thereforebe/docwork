@@ -72,3 +72,16 @@ def test_history_finds_deleted_private_document(tmp_path):
     code, result = audit(root, "--history")
     assert code == 0 and result["forbidden_tracked"] == 0
     assert result["historical_candidates"] == 1
+
+
+def test_history_works_without_a_local_main_branch(tmp_path):
+    root = repo(tmp_path)
+    git(root, "checkout", "-b", "feature")  # main stays unborn: no local main ref
+    (root / "private").mkdir()
+    (root / "private/sample.docx").write_text("fictional")
+    git(root, "add", ".")
+    git(root, "commit", "-m", "fictional document")
+    git(root, "rm", "private/sample.docx")
+    git(root, "commit", "-m", "remove fictional document")
+    code, result = audit(root, "--history")
+    assert code == 0 and result["historical_candidates"] == 1
