@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { isolatedGit } from '../git-env.mjs';
 import { APP_CHECKS, MANUAL_CHECKS, checkFailure } from '../app-checks.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -36,9 +37,6 @@ function readBuffer(path) {
 const read = (path) => readBuffer(path).toString('utf8');
 const cached = STAGED ? ['--cached'] : [];
 
-// 훅은 git이 내보낸 GIT_DIR·GIT_INDEX_FILE을 가진 채 이 시험을 부른다. 임시 저장소에 쓰는 git은 그 변수를 빼야
-// 커밋 중인 저장소의 색인·설정을 건드리지 않는다(commit -a·경로 지정 커밋·worktree 커밋이 막혔음, 2026-12-11 재현).
-const isolatedGit = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
 test('커밋 전 훅은 색인(커밋될 내용)을 검사한다', () => {
   assert.match(readFileSync(join(root, '.githooks/pre-commit'), 'utf8'), /DOCWORK_RULES_STAGED=1 node --test editor\/tests\/repo-rules\.test\.mjs/);
   const repo = mkdtempSync(join(tmpdir(), 'repo-rules-'));
@@ -59,10 +57,17 @@ test('임시 저장소 시험은 훅이 넘긴 GIT_DIR·GIT_INDEX_FILE의 저장
   const env = { ...process.env, GIT_DIR: gitDir, GIT_INDEX_FILE: join(gitDir, 'index'), DOCWORK_RULES_CHILD: '1' };
   delete env.DOCWORK_RULES_STAGED;
   delete env.NODE_TEST_CONTEXT; // 바깥 node --test 안에서 부르면 이 값 때문에 자식이 시험을 돌리지 않는다
-  execFileSync(process.execPath, ['--test', '--test-name-pattern=^커밋 전 훅은 색인', fileURLToPath(import.meta.url)], { cwd: root, env, stdio: 'pipe' });
   const outerGit = (args) => execFileSync('git', args, { cwd: outer, env: isolatedGit }).toString().trim();
-  assert.equal(outerGit(['ls-files']), '');
-  assert.equal(outerGit(['config', '--bool', 'core.bare']), 'false');
+  const self = 'editor/tests/repo-rules.test.mjs';
+  // 이 파일은 바깥 저장소를 읽는 시험도 있어 임시 저장소 시험만 고른다. 훅에서는 이 파일만 본다(나머지는 훅이 부르지 않는다).
+  const runs = [['--test-name-pattern=^커밋 전 훅은 색인', self], ...(STAGED ? [] : execFileSync('git', ['ls-files', '-co', '--exclude-standard', 'editor/tests/*.test.mjs'], { cwd: root })
+    .toString().split('\n').filter((path) => path && path !== self && /git\('init'|'git', \['init'/.test(read(path))).map((path) => [path]))];
+  if (!STAGED) assert.ok(runs.length > 1, '임시 저장소를 만드는 시험을 찾지 못함');
+  for (const args of runs) {
+    execFileSync(process.execPath, ['--test', ...args], { cwd: root, env, stdio: 'pipe' });
+    assert.deepEqual([outerGit(['ls-files']), outerGit(['for-each-ref']), outerGit(['config', '--bool', 'core.bare'])], ['', '', 'false'],
+      `${args.at(-1)}: 임시 저장소에 쓰는 git에 editor/git-env.mjs의 isolatedGit을 env로 넘긴다`);
+  }
 });
 
 test('앱 화면 점검은 모두 실행 목록이나 수동 목록에 있고 CI는 모든 묶음을 돈다', () => {

@@ -8,12 +8,13 @@ import {join, resolve} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
+import {isolatedGit} from '../editor/git-env.mjs';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 
 function git(cwd, args, {env, input} = {}) {
   const result = spawnSync('git', ['-c', 'core.autocrlf=false', '-c', 'core.fileMode=true', '-c', 'core.abbrev=8', ...args],
-    {cwd, input, env: {...process.env, ...env}, maxBuffer: 1 << 30});
+    {cwd, input, env: {...isolatedGit, ...env}, maxBuffer: 1 << 30});
   if (result.status !== 0) throw new Error(`git ${args.join(' ')} 실패: ${result.stderr || result.error}`);
   return result.stdout;
 }

@@ -35,6 +35,7 @@
 |---|---|
 | `main`에 직접 push하지 않는다 | GitHub ruleset(필수 검사 `test`) |
 | PR을 병합해도 된다고 알리기 전에 `node tools/pr-review.mjs <번호>`로 CI와 남은 리뷰 지적을 함께 본다. 지적은 고치거나 까닭을 답한다(본문에만 적힌 지적은 제목을 적은 댓글로) | 도구가 남은 것이 있으면 실패함. 줄에 단 지적은 GitHub ruleset이 병합을 막음(대화 해결 필수) |
+| GitHub 조회와 `git push` 인증은 gh로 한다 | 기기 설정 `gh auth setup-git`(README 새 PC 절차, 확인 2026-12-11 Mac) |
 | 금지 경로·문서 형식을 추적하지 않는다 | `tools/audit_git_documents.py`(`.githooks/pre-commit`, CI `test`). 새 PC 복제 뒤 README대로 `core.hooksPath` 설치 |
 | 개인 정보·비공개 경로·설치 위치 절대 경로를 적지 않는다 | `editor/tests/repo-rules.test.mjs`(CI `test`, 문서만 바뀐 PR 포함) |
 | 두 앱의 호스트 페이지는 `packages/native-host/`에서 고친다(생성물 `apps/macos/static/`·`apps/ipad/web/` 아님) | `.gitignore`(커밋 불가), `npm run prepare:native`가 덮어씀 |

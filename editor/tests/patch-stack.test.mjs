@@ -5,6 +5,7 @@ import {execFileSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {readLock, sha256} from '../artifacts.mjs';
+import {isolatedGit} from '../git-env.mjs';
 import {commitStack, exportStack} from '../../tools/patch-stack.mjs';
 
 const AREAS = {wasmPatches: 'wasm', sdkPatches: 'sdk', studioPatches: 'studio'};
@@ -75,7 +76,7 @@ test('이진 파일이 든 패치는 전체 해시를 가진다', () => {
 
 test('patch-stack: 펼친 커밋을 고쳐 내보내면 바뀐 패치만 다시 쓰고, 어긋나면 파일을 되돌린다', () => {
   const dir = mkdtempSync(join(tmpdir(), 'patch-stack-test-')), tree = join(dir, 'tree'), patches = join(dir, 'patches');
-  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {cwd: tree, stdio: ['ignore', 'pipe', 'pipe']}).toString().trim();
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {cwd: tree, env: isolatedGit, stdio: ['ignore', 'pipe', 'pipe']}).toString().trim();
   try {
     for (const path of [tree, join(patches, 'wasm'), join(patches, 'studio')]) mkdirSync(path, {recursive: true});
     const names = ['wasm/a.patch', 'studio/b-studio.patch'];

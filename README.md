@@ -35,7 +35,7 @@ powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File .\hwp-convert\Conve
 
 ## 커밋 전 검사 설치
 
-새 PC에서 복제한 뒤 저장소 루트에서 `git config core.hooksPath .githooks`를 실행한다.
+새 PC에서 복제한 뒤 저장소 루트에서 `git config core.hooksPath .githooks`를 실행한다. `gh auth login` 뒤 `gh auth setup-git`도 한 번 실행해 `git push`가 gh 인증을 쓰게 한다(키체인 인증은 SSH 접속에서 잠겨 실패한다).
 문서 추적 검사는 커밋 전에 실행되며 CI에서도 검사한다. Python 3가 필요하다.
 
 ## Git 추적 확인

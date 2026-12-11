@@ -1,5 +1,6 @@
 """Exercise audit behavior against real temporary Git indexes and history."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -85,3 +86,12 @@ def test_history_works_without_a_local_main_branch(tmp_path):
     git(root, "commit", "-m", "remove fictional document")
     code, result = audit(root, "--history")
     assert code == 0 and result["historical_candidates"] == 1
+
+
+def test_outer_repository_from_a_git_hook_is_untouched(tmp_path):
+    outer = repo(tmp_path)
+    env = {**os.environ, "GIT_DIR": str(outer / ".git"), "GIT_INDEX_FILE": str(outer / ".git/index")}
+    selected = [f"{__file__}::{name}" for name in globals() if name.startswith("test_") and "outer_repository" not in name]
+    subprocess.run([sys.executable, "-m", "pytest", "-q", *selected], cwd=AUDIT.parents[1], env=env, check=True, capture_output=True)
+    for args in (["ls-files"], ["for-each-ref"]):
+        assert subprocess.check_output(["git", *args], cwd=outer) == b""
