@@ -6,6 +6,7 @@
 // 붙인 뒤 캐럿이 맞는지, 빈 줄이 든 블록에 ⌘]·⌘Z가 듣는지.
 // 실행: npx electron scripts/hancom-check.cjs <상용구.json>   (준말 '동'이 본문 상용구인 파일, import-hwp-autotext.mjs로 만듦)
 'use strict';
+require('./fresh-build.cjs')('apps/macos/static');
 const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');

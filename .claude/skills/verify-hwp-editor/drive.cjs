@@ -11,6 +11,7 @@ const { execFileSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '../../..');
 const MAC = path.join(ROOT, 'apps/macos');
+require(path.join(MAC, 'scripts/fresh-build.cjs'))('apps/macos/static');
 const { listen } = require(path.join(MAC, 'server.js'));
 const { hwpxTexts } = require(path.join(MAC, 'scripts/hwpx-text.cjs'));
 const STEP_USAGE = `단계(순서대로 실행):

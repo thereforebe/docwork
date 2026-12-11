@@ -3,6 +3,7 @@
 // 편집기가 센 쪽 수와 표식 글자를 manifest.json에 적은 뒤 zip으로 묶는다. 만들다 실패한 항목은 manifest의 errors에 남기고 넘어간다.
 // 실행: npx electron scripts/hancom2022-fixtures.cjs  → ../../output/hancom2022-verify/fixtures-<날짜>.zip
 'use strict';
+require('./fresh-build.cjs')('apps/macos/static');
 const { app, BrowserWindow, ipcMain } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');

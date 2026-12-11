@@ -2,6 +2,7 @@
 // 실행: npx electron scripts/autotext-check.cjs <상용구.json>   (import-hwp-autotext.mjs로 만든 파일)
 // 한계: Alt+I는 CDP 키 이벤트다. macOS 실제 입력기의 Option+I는 ime-check.cjs로 본다.
 'use strict';
+require('./fresh-build.cjs')('apps/macos/static');
 const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');

@@ -4,6 +4,7 @@
 // 3) 같은 창에서 새 문서로 바꾸면 앞 파일의 창이 아니다.
 // macOS 대화상자만 대역으로 바꾼다(실제 대화상자 조작은 사용자 확인). 실행: npx electron scripts/file-dialog-check.cjs
 'use strict';
+require('./fresh-build.cjs')('apps/macos/static');
 const { app, BrowserWindow, dialog, session, ipcMain } = require('electron');
 const assert = require('node:assert');
 const fs = require('node:fs');

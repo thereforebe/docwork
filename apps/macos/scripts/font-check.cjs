@@ -4,6 +4,7 @@
 // 실행: npx electron scripts/font-check.cjs <문서> <출력 폴더> [쪽별 이름 목록.json]
 //   문서는 쪽마다 맨 위에 시험 줄(1줄=한글, 2줄=영문 등)을 둔다. 다른 줄은 PNG(쪽-번호-on/off.png)로 남긴다.
 'use strict';
+require('./fresh-build.cjs')('apps/macos/static');
 const { app, BrowserWindow, session } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');

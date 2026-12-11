@@ -6,6 +6,7 @@
 // 저장 대화상자는 사람 손이 필요하므로 대역으로 대신한다(main.js의 실제 처리는 file-dialog-check.cjs, 실제 대화상자 조작은 사용자 확인).
 // 실행: npx electron scripts/menu-save-check.cjs   (hwp-mac 폴더에서)
 'use strict';
+require('./fresh-build.cjs')('apps/macos/static');
 const { app, BrowserWindow, ipcMain } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');

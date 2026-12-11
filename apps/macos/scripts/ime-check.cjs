@@ -5,6 +5,7 @@
 //   표 시험 문서: 첫 문단은 글, 그 아래 표(표가 첫 문단이면 연 직후 커서가 편집할 수 없는 곳에 있어 입력이 무시된다).
 //   tis: 입력 소스 조회·선택 도구(--get | <ID>). 필요: 실행하는 앱에 손쉬운 사용 권한. 실행 중에는 키보드·마우스를 쓰지 않는다.
 'use strict';
+require('./fresh-build.cjs')('apps/macos/static');
 const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');

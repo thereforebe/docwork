@@ -8,6 +8,7 @@
 // 표 세로쓰기 기호 대체, 스타일마당, 문서마당(⌘⌥N), 줄 번호(표시·현재 문단 건너뜀·설정), 쪽 윤곽(⌘G,L), 문서 암호 설정·해제, 바탕쪽.
 // 실행: npx electron scripts/hancom2022-check.cjs
 'use strict';
+require('./fresh-build.cjs')('apps/macos/static');
 const { app, BrowserWindow, clipboard, ipcMain } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');

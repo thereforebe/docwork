@@ -6,6 +6,7 @@
 // 실행: npx --prefix ../macos electron Checks/save-contract-electron.cjs   (apps/ipad 폴더에서, HWP_STATIC=<정적 폴더>로 바꿀 수 있음)
 // 한계: WebKit·WKWebView·UIDocumentPicker가 아니다. 다운로드 가로채기와 이 스크립트의 통지 호출이 네이티브를 대신한다.
 'use strict';
+require('../../macos/scripts/fresh-build.cjs')('apps/macos/static');
 const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');

@@ -2,6 +2,7 @@
 // 실행: npx --prefix ../macos electron Checks/harness-electron.cjs  (apps/ipad 폴더에서)
 // 한계: WebKit이 아니라 Chromium이다. WKWebView 동작은 시뮬레이터·기기에서 따로 확인한다.
 'use strict';
+require('../../macos/scripts/fresh-build.cjs')('apps/macos/static');
 const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');

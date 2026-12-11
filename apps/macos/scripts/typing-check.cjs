@@ -2,6 +2,7 @@
 // 입력 순서와 글자당 처리 시간을 잰다. 실행: npx electron scripts/typing-check.cjs [문서] [글자 수]
 // 환경변수 TYPING_GAP_MS(기본 0: 처리 완료를 기다리지 않고 연달아 보냄), TYPING_RENDERER(canvaskit|canvas2d).
 'use strict';
+require('./fresh-build.cjs')('apps/macos/static');
 const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');

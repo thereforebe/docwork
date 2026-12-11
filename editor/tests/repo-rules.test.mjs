@@ -74,6 +74,12 @@ test('앱 화면 점검은 모두 실행 목록이나 수동 목록에 있고 CI
   assert.deepEqual(groups, Object.keys(APP_CHECKS), 'ci.yml macos 작업의 group을 editor/app-checks.mjs APP_CHECKS의 묶음과 맞춘다');
 });
 
+test('앱 화면을 여는 점검은 먼저 화면 자원이 지금 소스의 것인지 본다', () => {
+  const files = [...Object.values(APP_CHECKS).flat(), ...Object.keys(MANUAL_CHECKS)];
+  const unguarded = files.filter((path) => { const text = read(path); return /require\('[./\w]*(server|main)\.js'\)/.test(text) && !/^require\('[./\w]*fresh-build\.cjs'\)\('apps\/macos\/static'\);$/m.test(text); });
+  assert.deepEqual(unguarded, [], "'use strict' 다음 줄에 require('./fresh-build.cjs')('apps/macos/static');를 둔다(apps/macos/scripts/fresh-build.cjs)");
+});
+
 test('앱 점검 실행기는 결과 없는 종료와 답하지 않은 IPC를 실패로 본다', () => {
   const passed = { status: 0, stdout: '{"ok":true}\n', stderr: "Error: No handler registered for 'start-screen'" };
   assert.equal(checkFailure(passed), null);

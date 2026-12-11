@@ -1,4 +1,5 @@
 'use strict';
+require('./fresh-build.cjs')('apps/macos/static');
 const { app, BrowserWindow, ipcMain } = require('electron');
 const assert = require('node:assert');
 const { execFileSync } = require('node:child_process');

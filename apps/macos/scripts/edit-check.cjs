@@ -2,6 +2,7 @@
 // 실행: npx electron scripts/edit-check.cjs [표 시험 문서.hwpx]
 // 한계: 조합 이벤트는 CDP가 만든 것이다. macOS 한글 IME의 실제 순서·속도는 사람이 확인한다.
 'use strict';
+require('./fresh-build.cjs')('apps/macos/static');
 const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');

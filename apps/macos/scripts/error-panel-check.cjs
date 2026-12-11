@@ -2,6 +2,7 @@
 // 레이아웃(편집 영역 크기)·입력 포커스를 바꾸지 않고, 닫기 단추·시간 경과로 사라진 뒤에도 입력이 된다. iPad 폭(세로·가로)도 본다.
 // 실행: npx electron scripts/error-panel-check.cjs   (hwp-mac 폴더에서)
 'use strict';
+require('./fresh-build.cjs')('apps/macos/static');
 const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');

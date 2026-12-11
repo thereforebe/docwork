@@ -3,6 +3,7 @@
 // 실행: npx --prefix ../macos electron Checks/ios-input-electron.cjs   (apps/ipad 폴더에서, HWP_STATIC=<정적 폴더>로 바꿀 수 있음)
 // 한계: WebKit·iOS 키보드가 아니라 Chromium 키 이벤트다. 한글 조합은 실기기에서 따로 확인한다.
 'use strict';
+require('../../macos/scripts/fresh-build.cjs')('apps/macos/static');
 const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
