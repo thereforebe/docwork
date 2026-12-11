@@ -6,6 +6,7 @@ import {spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {verifyArtifacts} from './artifacts.mjs';
 import {prepareNative,checkNativeDirectory,pruneBackups} from './native.mjs';
+import {dockerfileSha256,writeBuildRecipe,checkBuildRecipe} from './build-recipe.mjs';
 
 const root=fileURLToPath(new URL('..',import.meta.url));
 function run(command,args,options={}){
@@ -24,6 +25,8 @@ try{
     if(!['nas','native'].includes(arg))throw new Error('프로필은 nas 또는 native');
     const candidate=join(root,'.generated/editor',`.${arg}-${randomUUID()}`);
     // --output type=local은 이미지를 만들지 않는다(정리할 이미지 없음). 실패하면 받던 임시 폴더만 지운다.
+    // 빌드 시작 때의 Dockerfile을 적는다(빌드 중에 고친 Dockerfile을 이 산출물의 것으로 적지 않게).
+    const dockerfile=dockerfileSha256(root);
     let manifest;
     try{
       run('docker',['build','--target',arg+'-assets',...cacheArgs(arg),...(fast?['--build-arg','DOCWORK_WASM_BUILD=fast']:[]),'--output','type=local,dest='+candidate,'.']);
@@ -35,9 +38,11 @@ try{
       backup=join(root,'.generated/backups',randomUUID(),'editor-'+arg);mkdirSync(dirname(backup),{recursive:true});renameSync(destination,backup);
     }
     try{renameSync(candidate,destination);}catch(error){if(backup)renameSync(backup,destination);throw error;}
+    writeBuildRecipe(root,arg,dockerfile);
     pruneBackups(root);
     console.log(`${arg} 편집기 생성${fast?'(화면 확인용 빠른 WASM)':''}: ${manifest.engineId}`);
   }else if(command==='prepare'){
+    checkBuildRecipe(root,'native');
     const manifest=prepareNative({root});console.log(`두 앱 자원 준비 완료: ${manifest.engineId}`);
   }else if(command==='check-native'){
     const source=checkNativeDirectory(root,join(root,'.generated/native'));
