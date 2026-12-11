@@ -226,3 +226,13 @@ test('host.js가 부르는 docwork 전용 Studio API는 Studio 패치가 추가�
   assert.deepStrictEqual([...new Set(calls)].sort(), ['getHandle', 'notifySaved', 'setDiagnostics', 'setDropHandler', 'setHandler', 'setNextHandle', 'setPicker', 'setProvider', 'setReopener']);
   for (const name of calls) if (name !== 'setProvider') assert.match(added, new RegExp(`\\b${name}\\b`), name);
 });
+
+test('진단 파일에는 문서 이름 대신 이름의 해시를 적는다(알림에는 이름이 보임)', () => {
+  // Swift는 CI(Linux)에서 컴파일하지 않으므로 기록하는 사전의 소스를 본다. 해시 함수 자체는 SaveRules 점검의 SHA-256 벡터가 지킨다.
+  const swift = read('EditorViewController+Diagnostics.swift');
+  const info = swift.match(/func nativeInfo\(\)[\s\S]*?\n    }\n/)?.[0];
+  assert.ok(info, 'nativeInfo() 본문');
+  assert.doesNotMatch(info, /:\s*currentName\b/, '진단 파일(nativeInfo)에 문서 이름을 그대로 적음');
+  assert.match(info, /"documentHash":\s*Self\.documentHash\(currentName\)/);
+  assert.match(swift, /static func documentHash\(_ name: String\) -> String \{\s*String\(SaveRules\.fingerprint\(of: Data\(name\.precomposedStringWithCanonicalMapping\.utf8\)\)\.sha256\.prefix\(16\)\)/);
+});
