@@ -5,7 +5,8 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const DOC_EXT = /\.(hwp|hwpx)$/i;
+const DOC_EXTENSIONS = ['hwp', 'hwpx', 'hml']; // 앱이 열고 저장하는 문서. 다른 파일은 이것을 가져다 쓴다
+const DOC_EXT = new RegExp(`\\.(${DOC_EXTENSIONS.join('|')})$`, 'i');
 const STARTUP = ['start', 'new']; // 시작 화면 보이기 / 빈 새 문서 열기
 const RECENT_LIMITS = [5, 10, 20];
 const DEFAULT_SETTINGS = Object.freeze({ startup: 'start', recentLimit: 10 });
@@ -40,7 +41,7 @@ function cleanSettings(value) {
   };
 }
 
-// 최근 문서: 절대 경로의 HWP·HWPX와 연 시각(ms). 같은 경로는 최근 것 하나만, 새것부터, 최대 limit개.
+// 최근 문서: 절대 경로의 문서(DOC_EXT)와 연 시각(ms). 같은 경로는 최근 것 하나만, 새것부터, 최대 limit개.
 function cleanRecent(list, limit = DEFAULT_SETTINGS.recentLimit) {
   if (!Array.isArray(list)) return [];
   const seen = new Set();
@@ -80,4 +81,4 @@ function windowForOpen(filePath, windows) {
   return blank ? { blank } : {};
 }
 
-module.exports = { DEFAULT_SETTINGS, readJson, writeJson, cleanSettings, cleanRecent, addRecent, fileIdFor, recentByName, windowForOpen };
+module.exports = { DOC_EXTENSIONS, DOC_EXT, DEFAULT_SETTINGS, readJson, writeJson, cleanSettings, cleanRecent, addRecent, fileIdFor, recentByName, windowForOpen };

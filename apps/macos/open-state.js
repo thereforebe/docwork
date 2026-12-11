@@ -4,18 +4,18 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const { DOC_EXT } = require('./app-state');
 
-const DOC_EXT = /\.(hwp|hwpx)$/i;
 const MAX_DOCUMENTS = 20;
 
-// 저장 파일은 앱 데이터 폴더에 있지만 손상·수동 편집에 대비해 형식을 다시 거른다: 절대 경로의 HWP·HWPX만, 중복 없이, 최대 20개.
+// 저장 파일은 앱 데이터 폴더에 있지만 손상·수동 편집에 대비해 형식을 다시 거른다: 절대 경로의 문서만, 중복 없이, 최대 20개.
 function cleanPaths(list) {
   if (!Array.isArray(list)) return [];
   const paths = list.filter((p) => typeof p === 'string' && path.isAbsolute(p) && DOC_EXT.test(p));
   return [...new Set(paths)].slice(0, MAX_DOCUMENTS);
 }
 
-// 화면에 끌어다 놓은 문서(preload openDroppedFile → main.js open-dropped-file): 절대 경로의 HWP·HWPX 일반 파일만 연다.
+// 화면에 끌어다 놓은 문서(preload openDroppedFile → main.js open-dropped-file): 절대 경로의 문서(DOC_EXT) 일반 파일만 연다.
 // preload는 File 객체에서 경로를 얻지만 메인 프로세스는 받은 문자열만 보므로 여기서 다시 거른다(FIFO·장치·폴더·상대 경로 제외).
 function droppedDocument(filePath, stat = fs.statSync) {
   if (typeof filePath !== 'string' || !path.isAbsolute(filePath) || !DOC_EXT.test(filePath)) return false;
