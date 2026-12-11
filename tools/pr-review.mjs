@@ -36,7 +36,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const items = openItems({
     truncated: [checks, pr.reviewThreads, pr.reviews, pr.comments].some(list => list?.pageInfo.hasNextPage),
     checks: checks?.nodes ?? [],
-    threads: pr.reviewThreads.nodes.map(({isResolved, path, comments}) => ({isResolved, path, body: comments.nodes[0].body})),
+    threads: pr.reviewThreads.nodes.map(({isResolved, path, comments}) => ({isResolved, path, body: comments.nodes[0]?.body ?? ''})),
     reviews: pr.reviews.nodes,
     comments: pr.comments.nodes,
   });

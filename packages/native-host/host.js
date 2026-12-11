@@ -77,7 +77,7 @@ const fileHandle = ({ id, name }) => ({
       write: async (blob) => { data = blob; },
       close: async () => {
         if ((await host.saveFile?.(id, new Uint8Array(await data.arrayBuffer()))) !== true) throw new Error('파일에 저장하지 못했습니다.');
-        setTimeout(() => ready.then((studio) => reportFile(studio))); // Studio가 이 핸들을 문서에 붙인 뒤. 바로 종료해도 새 파일을 기억한다
+        setTimeout(() => ready.then((studio) => reportFile(studio)).catch((e) => console.error('저장한 파일을 알리지 못했습니다:', e))); // Studio가 이 핸들을 문서에 붙인 뒤. 바로 종료해도 새 파일을 기억한다
       },
     };
   },

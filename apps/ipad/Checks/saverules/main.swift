@@ -20,6 +20,13 @@ precondition(!SaveRules.adoptsAsRecoveryBaseline(reply: nil)) // 응답을 못 �
 precondition(!SaveRules.adoptsAsRecoveryBaseline(reply: ["matched": "true"])) // 형식이 다르면 믿지 않는다
 print("SaveRules 점검 통과")
 
+// 진단 파일의 웹 오류 문구에서 문서 이름을 가린다.
+precondition(SaveRules.hidingName("회의록.hwp", in: "열지 못함: 회의록.hwp") == "열지 못함: <문서>")
+precondition(SaveRules.hidingName("회의록.hwp", in: "CSP /%ED%9A%8C%EC%9D%98%EB%A1%9D.hwp 회의록 사본") == "CSP /<문서> <문서> 사본")
+precondition(SaveRules.hidingName("회의록.hwp", in: "회의록.hwp".decomposedStringWithCanonicalMapping) == "<문서>") // 파일 시스템의 풀어 쓴 한글
+precondition(SaveRules.hidingName("a.hwp", in: "a is not a function") == "a is not a function") // 한 글자 이름이 문구를 망가뜨리지 않는다
+precondition(SaveRules.hidingName("", in: "x") == "x")
+
 // 인쇄·PDF 공유 파일 이름.
 precondition(SaveRules.pdfFileName(title: "보고서") == "보고서.pdf")
 precondition(SaveRules.pdfFileName(title: "a/b\\c:d\n.PDF") == "a_b_c_d_.pdf")

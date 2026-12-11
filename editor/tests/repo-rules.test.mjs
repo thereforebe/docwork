@@ -15,13 +15,17 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const STAGED = process.env.DOCWORK_RULES_STAGED === '1';
 function stagedBlobs(cwd, env = process.env) {
   const entries = execFileSync('git', ['ls-files', '-s', '-z'], { cwd, env }).toString().split('\0').filter(Boolean)
-    .map((line) => ({ sha: line.slice(0, line.indexOf('\t')).split(' ')[1], path: line.slice(line.indexOf('\t') + 1) }));
-  const out = execFileSync('git', ['cat-file', '--batch'], { cwd, env, input: entries.map((e) => e.sha).join('\n') + '\n', maxBuffer: 1 << 30 });
-  const blobs = new Map();
+    .map((line) => { const [mode, sha] = line.slice(0, line.indexOf('\t')).split(' '); return { mode, sha, path: line.slice(line.indexOf('\t') + 1) }; });
+  // 하위 모듈(160000)은 이 저장소에 없는 커밋을 가리켜 읽을 내용이 없다. 목록에는 두어야 readBuffer가 '색인에 없음'으로 막지 않는다.
+  const blobs = new Map(entries.filter(({ mode }) => mode === '160000').map(({ path }) => [path, Buffer.alloc(0)]));
+  const files = entries.filter(({ path }) => !blobs.has(path));
+  const out = execFileSync('git', ['cat-file', '--batch'], { cwd, env, input: files.map((e) => e.sha).join('\n') + '\n', maxBuffer: 1 << 30 });
   let pos = 0;
-  for (const { path } of entries) {
+  for (const { sha, path } of files) {
     const end = out.indexOf(10, pos);
-    const size = Number(out.subarray(pos, end).toString().split(' ')[2]);
+    const [got, type, length] = out.subarray(pos, end).toString().split(' ');
+    if (got !== sha || type !== 'blob') throw new Error(`${path}: 색인 항목을 읽지 못함(${got} ${type})`);
+    const size = Number(length);
     blobs.set(path, out.subarray(end + 1, end + 1 + size));
     pos = end + 2 + size;
   }
@@ -44,10 +48,18 @@ test('커밋 전 훅은 색인(커밋될 내용)을 검사한다', () => {
   writeFileSync(join(repo, 'a.md'), 'kim@icloud.com\n');
   writeFileSync(join(repo, 'b.md'), 'x');
   execFileSync('git', ['add', 'a.md', 'b.md'], { cwd: repo, env: isolatedGit });
+  execFileSync('git', ['update-index', '--add', '--cacheinfo', `160000,${'1'.repeat(40)},a.sub`], { cwd: repo, env: isolatedGit }); // 하위 모듈 뒤의 b.md도 제 내용으로 읽는다
   writeFileSync(join(repo, 'a.md'), 'clean\n');
   const blobs = stagedBlobs(repo, isolatedGit);
   assert.deepEqual(personalLines([...blobs].map(([path, buf]) => ({ path, text: buf.toString('utf8') }))), ['a.md:1']);
   assert.equal(blobs.get('b.md').toString(), 'x');
+});
+
+test('isolatedGit은 저장소에 묶인 변수만 빼고 인증·설정 전달 변수는 남긴다', () => {
+  const given = { GIT_DIR: '/x', GIT_INDEX_FILE: '/x/index', GIT_SSL_CAINFO: '/ca.pem', GIT_CONFIG_COUNT: '0' };
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e', `import { isolatedGit } from '${new URL('../git-env.mjs', import.meta.url)}'; console.log(Object.keys(isolatedGit).filter((k) => k in ${JSON.stringify(given)}).sort().join())`],
+    { env: { ...process.env, ...given } }).toString().trim();
+  assert.equal(out, 'GIT_CONFIG_COUNT,GIT_SSL_CAINFO');
 });
 
 test('임시 저장소 시험은 훅이 넘긴 GIT_DIR·GIT_INDEX_FILE의 저장소를 바꾸지 않는다', { skip: process.env.DOCWORK_RULES_CHILD === '1' }, () => {
@@ -61,7 +73,7 @@ test('임시 저장소 시험은 훅이 넘긴 GIT_DIR·GIT_INDEX_FILE의 저장
   const self = 'editor/tests/repo-rules.test.mjs';
   // 이 파일은 바깥 저장소를 읽는 시험도 있어 임시 저장소 시험만 고른다. 훅에서는 이 파일만 본다(나머지는 훅이 부르지 않는다).
   const runs = [['--test-name-pattern=^커밋 전 훅은 색인', self], ...(STAGED ? [] : execFileSync('git', ['ls-files', '-co', '--exclude-standard', 'editor/tests/*.test.mjs'], { cwd: root })
-    .toString().split('\n').filter((path) => path && path !== self && /git\('init'|'git', \['init'/.test(read(path))).map((path) => [path]))];
+    .toString().split('\n').filter((path) => path && path !== self && /['"`](init|clone)['"`]|git (init|clone)/.test(read(path))).map((path) => [path]))];
   if (!STAGED) assert.ok(runs.length > 1, '임시 저장소를 만드는 시험을 찾지 못함');
   for (const args of runs) {
     execFileSync(process.execPath, ['--test', ...args], { cwd: root, env, stdio: 'pipe' });
@@ -296,4 +308,12 @@ test('AGENTS.md 절을 가리키는 글은 있는 절 이름을 쓴다', () => {
 test('CLAUDE.md는 AGENTS.md를 불러오는 한 줄만 둔다', () => {
   const paths = execFileSync('git', ['ls-files', 'CLAUDE.md', '**/CLAUDE.md'], { cwd: root }).toString().split('\n').filter(Boolean);
   for (const path of paths) assert.equal(read(path).trim(), '@AGENTS.md', `${path}: 지침 본문은 같은 폴더 AGENTS.md에 쓴다`);
+});
+
+// shortcut: tsc의 CommonJS 출력만 알아본다, 다른 생성 파일이 패치에 섞이면 그 표시를 더한다
+test('패치에 tsc가 만든 파일이 섞이지 않는다', () => {
+  const paths = execFileSync('git', ['ls-files', 'editor/patches/**/*.patch'], { cwd: root }).toString().split('\n').filter(Boolean);
+  assert.ok(paths.length > 100, `패치 ${paths.length}개만 찾음`);
+  const bad = paths.filter((path) => /^\+Object\.defineProperty\(exports, "__esModule"/m.test(read(path)));
+  assert.deepEqual(bad, [], '.ts에서 만들어진 .js(PR #27의 action-runtime.js처럼): 펼친 트리에서 지우고 node tools/patch-stack.mjs export로 다시 쓴다');
 });
