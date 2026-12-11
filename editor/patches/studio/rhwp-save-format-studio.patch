@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
-index 3c1b0eb0..0a4224f4 100644
+index 7e697d96..e2c0053c 100644
 --- a/rhwp-studio/src/command/commands/file.ts
 +++ b/rhwp-studio/src/command/commands/file.ts
-@@ -24,9 +24,11 @@ import { showUnsavedChangesDialog } from '@/ui/unsaved-changes-dialog';
+@@ -25,9 +25,11 @@ import { showUnsavedChangesDialog } from '@/ui/unsaved-changes-dialog';
  import { showHmlSaveFormatDialog } from '@/ui/hml-save-format-dialog';
  import { showPdfSaveFormatDialog } from '@/ui/pdf-save-format-dialog';
  import {
@@ -14,7 +14,7 @@ index 3c1b0eb0..0a4224f4 100644
    requiresSaveFormatChoice,
    resolveSaveTarget,
    type SaveFormat,
-@@ -159,8 +161,12 @@ export function flushDeferredPaginationBeforeExplicitOutput(
+@@ -161,8 +163,12 @@ export function flushDeferredPaginationBeforeExplicitOutput(
    }
  }
  
@@ -28,7 +28,7 @@ index 3c1b0eb0..0a4224f4 100644
    if (sourceFormat === 'pdf') return showPdfSaveFormatDialog();
    if (sourceFormat !== 'hml') return resolveSaveTarget(sourceFormat, services.wasm.fileName).format;
    const context = getHmlSaveContext(services);
-@@ -272,6 +278,7 @@ function completeHandleSave(
+@@ -274,6 +280,7 @@ function completeHandleSave(
    if (sourceFormat === 'pdf') markConvertedPdfSaveHandle(result.handle);
    services.wasm.currentFileHandle = result.handle;
    services.wasm.fileName = result.fileName;
@@ -36,15 +36,15 @@ index 3c1b0eb0..0a4224f4 100644
    void addRecentDoc({
      fileName: result.fileName,
      sourceFormat: saveFormat,
-@@ -415,6 +422,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
+@@ -417,6 +424,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
          // download 시작이 실패하면 현재 backing copy의 보호 의도를 유지한다 (#5986).
          services.wasm.fileName = downloadName;
          services.wasm.currentFileHandle = null; // 다음 저장이 앞 파일을 덮어쓰지 않게 한다
-+        rememberSavedFormat(generation, format);
++        if (!hostConfirmsDownloadSave()) rememberSavedFormat(generation, format);
          void addRecentDoc({
            fileName: downloadName,
            sourceFormat: format,
-@@ -470,7 +478,7 @@ export async function saveCurrentDocument(
+@@ -472,7 +480,7 @@ export async function saveCurrentDocument(
        return result === 'completed' ? 'failed' : result;
      }
      flushDeferredPaginationBeforeExplicitOutput(services, 'save');
@@ -53,7 +53,7 @@ index 3c1b0eb0..0a4224f4 100644
      let target = resolveSaveTarget(
        sourceFormat,
        services.wasm.fileName,
-@@ -558,7 +566,7 @@ async function saveWithProtection(services: CommandServices, protect: boolean):
+@@ -560,7 +568,7 @@ async function saveWithProtection(services: CommandServices, protect: boolean):
  }
  
  function savesAsHwpx(services: CommandServices): boolean {
@@ -63,10 +63,10 @@ index 3c1b0eb0..0a4224f4 100644
  }
  
 diff --git a/rhwp-studio/src/command/save-target.ts b/rhwp-studio/src/command/save-target.ts
-index 787c37a4..1231abcf 100644
+index 787c37a4..9a41cdc3 100644
 --- a/rhwp-studio/src/command/save-target.ts
 +++ b/rhwp-studio/src/command/save-target.ts
-@@ -31,6 +31,19 @@ export function forgetConvertedHmlSaveHandle(handle: NamedSaveHandle | null): vo
+@@ -31,6 +31,25 @@ export function forgetConvertedHmlSaveHandle(handle: NamedSaveHandle | null): vo
    if (handle) convertedHmlSaveHandles.delete(handle);
  }
  
@@ -75,6 +75,12 @@ index 787c37a4..1231abcf 100644
 +/** 문서(세대)를 마지막으로 저장한 형식을 기억한다. 세대는 문서를 열거나 새로 만들 때마다 바뀐다. */
 +export function rememberSavedFormat(generation: number, format: SaveFormat): void {
 +  savedAs = { generation, format };
++}
++
++/** 호스트가 저장을 확인한 파일의 형식을 기억한다. 저장 창에서 취소하면 부르지 않으므로 앞 형식이 남는다. */
++export function rememberSavedFileName(generation: number, fileName: string): void {
++  const format = saveFormatForFileName(fileName);
++  if (format) rememberSavedFormat(generation, format);
 +}
 +
 +/** HWPX로 연 문서를 HWP로 저장했으면(또는 그 반대) 그 뒤로는 HWP 문서다. HML·PDF는 저장한 핸들의 표식이 맡는다. */
@@ -86,6 +92,31 @@ index 787c37a4..1231abcf 100644
  function saveFormatForFileName(fileName: string): SaveFormat | null {
    const normalized = fileName.trim().toLowerCase();
    if (normalized.endsWith('.hml')) return 'hml';
+diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
+index b5627a16..b459600e 100644
+--- a/rhwp-studio/src/main.ts
++++ b/rhwp-studio/src/main.ts
+@@ -57,7 +57,7 @@ import {
+   unsupportedDocumentMessage,
+   type FileSystemFileHandleLike,
+ } from '@/command/file-system-access';
+-import { forgetConvertedHmlSaveHandle, forgetConvertedPdfSaveHandle } from '@/command/save-target';
++import { forgetConvertedHmlSaveHandle, forgetConvertedPdfSaveHandle, rememberSavedFileName } from '@/command/save-target';
+ import { ContextMenu } from '@/ui/context-menu';
+ import { CommandPalette } from '@/ui/command-palette';
+ import { MODAL_DIALOG_CLOSED_EVENT } from '@/ui/dialog';
+@@ -227,7 +227,10 @@ async function completeHostSave(
+   if (snapshot.epoch !== documentState.snapshot().epoch) {
+     return { ok: true, wasDirty, matched: false, clean: false, reason: 'document-changed' };
+   }
+-  if (fileName) wasm.fileName = fileName;
++  if (fileName) {
++    wasm.fileName = fileName;
++    rememberSavedFileName(wasm.documentGeneration, fileName);
++  }
+   wasm.currentFileHandle = null; // 내려받은 파일은 앞 파일이 아니다. 다음 저장은 위치를 다시 묻는다
+   if (!documentState.markCleanIf(snapshot, 'host-save')) {
+     return { ok: true, wasDirty, matched: true, clean: false, reason: 'edited-after-save' };
 diff --git a/rhwp-studio/tests/save-target.test.ts b/rhwp-studio/tests/save-target.test.ts
 index ca5f3fcc..21f1757b 100644
 --- a/rhwp-studio/tests/save-target.test.ts

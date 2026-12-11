@@ -167,10 +167,20 @@ app.whenReady().then(() => server.listen(0, '127.0.0.1', async () => {
     await host(`window.__hwpStudio.newDocument({ skipUnsavedGuard: true })`);
     await openBytes('변환.hwpx', await host(`window.__hwpStudio.exportHwpx().then((b) => Array.from(b))`));
     await host(`window.__t.type('변환')`);
-    let c = await host(`window.__t.count()`);
-    await host(`window.hwpHost.__command('file:save-as-hwp')`);
-    await host(`window.__t.confirmName()`);
+    const head = async (n) => Buffer.from(await host(`window.__t.bytes(window.__hwpStudio.element.contentWindow.__downloads[${n}])`)).subarray(0, 4).toString('hex');
+    const saveAsHwp = async () => {
+      const n = await host(`window.__t.count()`);
+      await host(`window.hwpHost.__command('file:save-as-hwp')`);
+      await host(`window.__t.confirmName()`);
+      await host(`window.__t.download(${n}).then((d) => !!d)`);
+      return n;
+    };
+    // 저장 창에서 취소하면(알림 없음) 다음 저장은 그대로 HWPX다.
+    let c = await saveAsHwp() + 1;
+    await host(`window.hwpHost.__command('file:save')`);
     await host(`window.__t.download(${c}).then((d) => !!d)`);
+    out.cancelledConversion = await head(c);
+    c = await saveAsHwp();
     await host(`window.__t.notify(window.__hwpStudio.element.contentWindow.__downloads[${c}], '변환.hwp')`);
     await host(`window.__t.type('다시')`);
     c = await host(`window.__t.count()`);
@@ -178,7 +188,7 @@ app.whenReady().then(() => server.listen(0, '127.0.0.1', async () => {
     await host(`window.__t.download(${c}).then((d) => !!d)`);
     out.converted = {
       name: await host(`window.__hwpStudio.element.contentWindow.__downloads[${c}]?.name`),
-      head: Buffer.from(await host(`window.__t.bytes(window.__hwpStudio.element.contentWindow.__downloads[${c}])`)).subarray(0, 4).toString('hex'),
+      head: await head(c),
     };
     out.protected = {};
     for (const format of ['hwpx', 'hwp']) {
@@ -231,6 +241,7 @@ app.whenReady().then(() => server.listen(0, '127.0.0.1', async () => {
     }
 
     out.ok = out.firstDownload === true
+      && out.cancelledConversion === '504b0304'
       && out.converted.name === '변환.hwp' && out.converted.head === 'd0cf11e0'
       && out.staleNotify.matched === true && out.staleNotify.clean === false && out.dirtyAfterStale === true
       && out.unknownNotify.matched === false && out.dirtyAfterUnknown === true
