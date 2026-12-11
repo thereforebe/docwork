@@ -115,6 +115,13 @@ app.whenReady().then(async () => {
     await until('HWP 저장', () => shown(first) === D, 10000);
     assert.strictEqual(fs.readFileSync(D).subarray(0, 4).toString('hex'), 'd0cf11e0');
     assert.strictEqual(await dirty(first), false);
+    const hwp = fs.readFileSync(D);
+    const asked = saveDialogs.length;
+    await type(first, '여섯째');
+    await save(first);
+    assert.ok(!hwp.equals(fs.readFileSync(D)), '그 뒤의 저장은 HWP 파일에');
+    assert.strictEqual(fs.readFileSync(D).subarray(0, 4).toString('hex'), 'd0cf11e0');
+    assert.strictEqual(saveDialogs.length, asked, '위치를 다시 묻지 않는다');
     const recent = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'recent-documents.json'), 'utf8'));
     assert.deepStrictEqual(recent.map((r) => r.path), [D, E, C, B, A]);
     assert.strictEqual(await js(first, `window.hwpHost.reopenRecent('같은 이름.hwpx')`), false, '이름이 같은 파일이 둘이면 사용자가 고른다');

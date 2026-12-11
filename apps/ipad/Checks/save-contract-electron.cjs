@@ -163,6 +163,23 @@ app.whenReady().then(() => server.listen(0, '127.0.0.1', async () => {
       out.roundtrip[format] = { savedText, reopenedText, clean, reopened, notify,
         ok: savedText === '왕복 roundtrip' && reopenedText === savedText && reopened.ok === true && clean && notify.clean === true };
     }
+    // HWPX 문서를 HWP로 저장한 뒤의 저장은 HWP다(이름만 .hwp인 HWPX가 되지 않는다).
+    await host(`window.__hwpStudio.newDocument({ skipUnsavedGuard: true })`);
+    await openBytes('변환.hwpx', await host(`window.__hwpStudio.exportHwpx().then((b) => Array.from(b))`));
+    await host(`window.__t.type('변환')`);
+    let c = await host(`window.__t.count()`);
+    await host(`window.hwpHost.__command('file:save-as-hwp')`);
+    await host(`window.__t.confirmName()`);
+    await host(`window.__t.download(${c}).then((d) => !!d)`);
+    await host(`window.__t.notify(window.__hwpStudio.element.contentWindow.__downloads[${c}], '변환.hwp')`);
+    await host(`window.__t.type('다시')`);
+    c = await host(`window.__t.count()`);
+    await host(`window.hwpHost.__command('file:save')`);
+    await host(`window.__t.download(${c}).then((d) => !!d)`);
+    out.converted = {
+      name: await host(`window.__hwpStudio.element.contentWindow.__downloads[${c}]?.name`),
+      head: Buffer.from(await host(`window.__t.bytes(window.__hwpStudio.element.contentWindow.__downloads[${c}])`)).subarray(0, 4).toString('hex'),
+    };
     out.protected = {};
     for (const format of ['hwpx', 'hwp']) {
       const r = (out.protected[format] = {});
@@ -214,6 +231,7 @@ app.whenReady().then(() => server.listen(0, '127.0.0.1', async () => {
     }
 
     out.ok = out.firstDownload === true
+      && out.converted.name === '변환.hwp' && out.converted.head === 'd0cf11e0'
       && out.staleNotify.matched === true && out.staleNotify.clean === false && out.dirtyAfterStale === true
       && out.unknownNotify.matched === false && out.dirtyAfterUnknown === true
       && out.dirtyWhenPickerCancelled === true

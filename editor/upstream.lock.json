@@ -162,7 +162,8 @@
     "studio/rhwp-missing-font-notice-studio.patch",
     "studio/rhwp-canvaskit-control-label-font-studio.patch",
     "studio/rhwp-hancom-control-marks-studio.patch",
-    "studio/rhwp-edit-note-caret-studio.patch"
+    "studio/rhwp-edit-note-caret-studio.patch",
+    "studio/rhwp-save-format-studio.patch"
   ],
   "studioTests": [
     "tests/*.test.ts",
