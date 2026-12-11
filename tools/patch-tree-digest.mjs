@@ -11,6 +11,7 @@ import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {tmpdir} from 'node:os';
+import {isolatedGit} from '../editor/git-env.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -22,7 +23,7 @@ const sha256 = data => createHash('sha256').update(data).digest('hex');
 
 function git(cwd, ...gitArgs) {
   // 사용자 Git 설정(autocrlf 등)이 결과를 바꾸지 않게 한다.
-  const result = spawnSync('git', ['-c', 'core.autocrlf=false', '-c', 'core.fileMode=true', ...gitArgs], {cwd, encoding: 'utf8'});
+  const result = spawnSync('git', ['-c', 'core.autocrlf=false', '-c', 'core.fileMode=true', ...gitArgs], {cwd, encoding: 'utf8', env: isolatedGit});
   if (result.status !== 0) throw new Error(`git ${gitArgs.join(' ')} 실패: ${result.stderr || result.error}`);
   return result.stdout;
 }
