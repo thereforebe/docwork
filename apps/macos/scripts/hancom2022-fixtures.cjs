@@ -3,7 +3,7 @@
 // 편집기가 센 쪽 수와 표식 글자를 manifest.json에 적은 뒤 zip으로 묶는다. 만들다 실패한 항목은 manifest의 errors에 남기고 넘어간다.
 // 실행: npx electron scripts/hancom2022-fixtures.cjs  → ../../output/hancom2022-verify/fixtures-<날짜>.zip
 'use strict';
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, ipcMain } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -120,13 +120,10 @@ app.whenReady().then(async () => {
       const hwp = (await bytes('exportHwp')).toString('base64');
       await host(`(async () => { const s = atob(${JSON.stringify(hwp)}); const b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i);
         await window.__hwpStudio.loadFile(b, 'P1-01.hwp', { skipUnsavedGuard: true }); })()`); await wait(1500); await focus();
-      // 같은 파일에 다시 저장하면 앱이 같은 핸들의 createWritable을 다시 부르므로 쓰기마다 새로 모은다.
-      await run(`window.__pw = []; window.showSaveFilePicker = async (o) => {
-        return { kind: 'file', name: (o && o.suggestedName) || 'saved.hwp', queryPermission: async () => 'granted',
-          requestPermission: async () => 'granted', isSameEntry: async () => false,
-          createWritable: async () => { const c = []; return { write: async (d) => { c.push(d instanceof Blob ? d : new Blob([d])); },
-            close: async () => { const b = new Uint8Array(await new Blob(c).arrayBuffer()); let s = ''; for (const x of b) s += String.fromCharCode(x); window.__pw.push(btoa(s)); },
-            abort: async () => {} }; } }; }; true`);
+      await run('window.__pw = []; true');
+      ipcMain.handle('pick-save-file', (_e, name) => ({ id: 1, name }));
+      ipcMain.handle('save-file', async (_e, _id, bytes) => {
+        await run(`window.__pw.push(${JSON.stringify(Buffer.from(bytes).toString('base64'))})`); return true; });
       const passSave = (n, pw) => run(`(async () => { for (let i = 0; i < 60 && window.__pw.length < ${n}; i++) {
         const a = document.getElementById('hwp-save-password-input'), c = document.getElementById('hwp-save-password-confirmation');
         if (a && c && !a.value) { a.value = '${pw}'; c.value = '${pw}'; }
@@ -317,8 +314,10 @@ app.whenReady().then(async () => {
     // P1-11 메모.
     await fx('P1-11', async () => {
       await begin('P1-11'); await type('메모 자리');
-      await cmd('insert:memo', true);
-      await confirm(`document.querySelector('textarea[name="hidden-comment-text"]').value = '메모 FX'`);
+      await cmd('insert:memo-here', true);
+      await studio().executeJavaScript(`(() => { const a = document.querySelector('.memo-card textarea'); a.value = '메모 FX';
+        a.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); return true; })()`);
+      await wait(600);
       // 한글 GetTextFile은 메모 시작 자리에 줄바꿈을 넣는다(한글이 만든 B8도 같음, 검증 문서 5.5).
       await save('P1-11', 'memo', { text: ['메모 ', '자리'], manual: ["메모 창에 '메모 FX'", '본문 끝에 빈 문단이 없다(HWP)'] });
     });
