@@ -309,3 +309,11 @@ test('CLAUDE.md는 AGENTS.md를 불러오는 한 줄만 둔다', () => {
   const paths = execFileSync('git', ['ls-files', 'CLAUDE.md', '**/CLAUDE.md'], { cwd: root }).toString().split('\n').filter(Boolean);
   for (const path of paths) assert.equal(read(path).trim(), '@AGENTS.md', `${path}: 지침 본문은 같은 폴더 AGENTS.md에 쓴다`);
 });
+
+// shortcut: tsc의 CommonJS 출력만 알아본다, 다른 생성 파일이 패치에 섞이면 그 표시를 더한다
+test('패치에 tsc가 만든 파일이 섞이지 않는다', () => {
+  const paths = execFileSync('git', ['ls-files', 'editor/patches/**/*.patch'], { cwd: root }).toString().split('\n').filter(Boolean);
+  assert.ok(paths.length > 100, `패치 ${paths.length}개만 찾음`);
+  const bad = paths.filter((path) => /^\+Object\.defineProperty\(exports, "__esModule"/m.test(read(path)));
+  assert.deepEqual(bad, [], '.ts에서 만들어진 .js(PR #27의 action-runtime.js처럼): 펼친 트리에서 지우고 node tools/patch-stack.mjs export로 다시 쓴다');
+});
