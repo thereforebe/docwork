@@ -190,6 +190,15 @@ test('GitHub 빌드 캐시 올리기는 실패해도 빌드를 멈추지 않는�
   for (const value of exports) assert.match(value, /,ignore-error=true(,|$)/, `--cache-to에 ignore-error=true를 넣는다: ${value}`);
 });
 
+test('GitHub 빌드 캐시는 main에서만 올린다', () => {
+  const ci = read('.github/workflows/ci.yml');
+  assert.match(ci, /^  DOCWORK_CACHE_SAVE: \$\{\{ github\.ref == 'refs\/heads\/main' && '1' \|\| '' \}\}$/m);
+  const message = 'PR이 올린 캐시는 그 PR만 쓰면서 main 캐시를 밀어낸다. --cache-to는 DOCWORK_CACHE_SAVE가 있을 때만 붙인다';
+  const steps = ci.replaceAll(/\$\{\{ [^}]+ \}\}/g, 'X');
+  assert.equal(steps.match(/\$\{DOCWORK_CACHE_SAVE:\+--cache-to \S+\w\}\s/g)?.length, steps.match(/--cache-to/g).length, message);
+  assert.match(read('editor/cli.mjs'), /DOCWORK_CACHE_SAVE\?\['--cache-to',[^\]]+\]:\[\]/, message);
+});
+
 // 에이전트 지침은 AGENTS.md 하나에 있고, 다른 파일은 그 절을 이름으로 가리킨다.
 function missingAgentsSections(files, agents) {
   const headings = new Set([...agents.matchAll(/^#+ (.+)$/gm)].map((m) => m[1].trim()));
