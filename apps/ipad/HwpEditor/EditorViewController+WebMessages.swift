@@ -45,8 +45,8 @@ extension EditorViewController: WKScriptMessageHandler {
                 requestPrint()
             }
         case "log":
-            // 웹 오류 문구에는 문서 내용이 섞일 수 있어 통합 로그에는 비공개로 남긴다.
-            let text = String((body["message"] as? String ?? "").prefix(500))
+            // 웹 오류 문구에는 문서 내용이 섞일 수 있어 통합 로그에는 비공개로 남긴다. 진단 파일에는 문서 이름을 가려 적는다.
+            let text = String(SaveRules.hidingName(currentName, in: body["message"] as? String ?? "").prefix(500))
             webErrors.append(text)
             if webErrors.count > 20 { webErrors.removeFirst(webErrors.count - 20) }
             log.error("web: \(text, privacy: .private)")

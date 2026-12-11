@@ -4,7 +4,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { DOC_EXT } = require('./app-state');
+const { DOC_EXT, writeJson } = require('./app-state');
 
 const MAX_DOCUMENTS = 20;
 
@@ -26,13 +26,9 @@ function droppedDocument(filePath, stat = fs.statSync) {
   }
 }
 
-// before-quit에서 부르므로 동기로 쓴다(비동기 쓰기는 종료에 끊길 수 있다). 실패해도 종료를 막지 않는다.
+// before-quit에서 부르므로 동기로 쓴다(비동기 쓰기는 종료에 끊길 수 있다). 실패해도 종료를 막지 않는다(writeJson이 기록한다).
 function saveOpenDocuments(file, paths) {
-  try {
-    fs.writeFileSync(file, JSON.stringify(cleanPaths(paths)));
-  } catch (e) {
-    console.error('열린 문서 목록을 저장하지 못했습니다:', e.message);
-  }
+  writeJson(file, cleanPaths(paths));
 }
 
 // 없어진 파일은 건너뛴다. 저장 파일이 없거나 깨졌으면 빈 목록이다.

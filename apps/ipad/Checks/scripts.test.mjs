@@ -234,5 +234,7 @@ test('진단 파일에는 문서 이름 대신 이름의 해시를 적는다(알
   assert.ok(info, 'nativeInfo() 본문');
   assert.doesNotMatch(info, /:\s*currentName\b/, '진단 파일(nativeInfo)에 문서 이름을 그대로 적음');
   assert.match(info, /"documentHash":\s*Self\.documentHash\(currentName\)/);
+  assert.match(info, /"webErrors":\s*webErrors\.map \{ SaveRules\.hidingName\(currentName, in: \$0\) \}/, '웹 오류 문구의 문서 이름을 가리지 않음');
+  assert.match(read('EditorViewController+WebMessages.swift'), /SaveRules\.hidingName\(currentName, in: body\["message"\]/);
   assert.match(swift, /static func documentHash\(_ name: String\) -> String \{\s*String\(SaveRules\.fingerprint\(of: Data\(name\.precomposedStringWithCanonicalMapping\.utf8\)\)\.sha256\.prefix\(16\)\)/);
 });
