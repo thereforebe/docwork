@@ -10,10 +10,10 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // .githooks/pre-commit은 DOCWORK_RULES_STAGED=1로 부른다. 그때는 작업 트리가 아니라 커밋될 내용(색인)을 읽는다:
 // 작업 트리를 읽으면 홈 경로를 스테이징한 뒤 작업 트리만 고친 커밋이 검사를 통과했다(2026-12-11 재현).
 const STAGED = process.env.DOCWORK_RULES_STAGED === '1';
-function stagedBlobs(cwd) {
-  const entries = execFileSync('git', ['ls-files', '-s', '-z'], { cwd }).toString().split('\0').filter(Boolean)
+function stagedBlobs(cwd, env = process.env) {
+  const entries = execFileSync('git', ['ls-files', '-s', '-z'], { cwd, env }).toString().split('\0').filter(Boolean)
     .map((line) => ({ sha: line.slice(0, line.indexOf('\t')).split(' ')[1], path: line.slice(line.indexOf('\t') + 1) }));
-  const out = execFileSync('git', ['cat-file', '--batch'], { cwd, input: entries.map((e) => e.sha).join('\n') + '\n', maxBuffer: 1 << 30 });
+  const out = execFileSync('git', ['cat-file', '--batch'], { cwd, env, input: entries.map((e) => e.sha).join('\n') + '\n', maxBuffer: 1 << 30 });
   const blobs = new Map();
   let pos = 0;
   for (const { path } of entries) {
@@ -34,17 +34,33 @@ function readBuffer(path) {
 const read = (path) => readBuffer(path).toString('utf8');
 const cached = STAGED ? ['--cached'] : [];
 
+// 훅은 git이 내보낸 GIT_DIR·GIT_INDEX_FILE을 가진 채 이 시험을 부른다. 임시 저장소에 쓰는 git은 그 변수를 빼야
+// 커밋 중인 저장소의 색인·설정을 건드리지 않는다(commit -a·경로 지정 커밋·worktree 커밋이 막혔음, 2026-12-11 재현).
+const isolatedGit = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
 test('커밋 전 훅은 색인(커밋될 내용)을 검사한다', () => {
   assert.match(readFileSync(join(root, '.githooks/pre-commit'), 'utf8'), /DOCWORK_RULES_STAGED=1 node --test editor\/tests\/repo-rules\.test\.mjs/);
   const repo = mkdtempSync(join(tmpdir(), 'repo-rules-'));
-  execFileSync('git', ['init', '-q'], { cwd: repo });
+  execFileSync('git', ['init', '-q'], { cwd: repo, env: isolatedGit });
   writeFileSync(join(repo, 'a.md'), 'kim@icloud.com\n');
   writeFileSync(join(repo, 'b.md'), 'x');
-  execFileSync('git', ['add', 'a.md', 'b.md'], { cwd: repo });
+  execFileSync('git', ['add', 'a.md', 'b.md'], { cwd: repo, env: isolatedGit });
   writeFileSync(join(repo, 'a.md'), 'clean\n');
-  const blobs = stagedBlobs(repo);
+  const blobs = stagedBlobs(repo, isolatedGit);
   assert.deepEqual(personalLines([...blobs].map(([path, buf]) => ({ path, text: buf.toString('utf8') }))), ['a.md:1']);
   assert.equal(blobs.get('b.md').toString(), 'x');
+});
+
+test('임시 저장소 시험은 훅이 넘긴 GIT_DIR·GIT_INDEX_FILE의 저장소를 바꾸지 않는다', { skip: process.env.DOCWORK_RULES_CHILD === '1' }, () => {
+  const outer = mkdtempSync(join(tmpdir(), 'repo-rules-outer-'));
+  execFileSync('git', ['init', '-q'], { cwd: outer, env: isolatedGit });
+  const gitDir = join(outer, '.git');
+  const env = { ...process.env, GIT_DIR: gitDir, GIT_INDEX_FILE: join(gitDir, 'index'), DOCWORK_RULES_CHILD: '1' };
+  delete env.DOCWORK_RULES_STAGED;
+  delete env.NODE_TEST_CONTEXT; // 바깥 node --test 안에서 부르면 이 값 때문에 자식이 시험을 돌리지 않는다
+  execFileSync(process.execPath, ['--test', '--test-name-pattern=^커밋 전 훅은 색인', fileURLToPath(import.meta.url)], { cwd: root, env, stdio: 'pipe' });
+  const outerGit = (args) => execFileSync('git', args, { cwd: outer, env: isolatedGit }).toString().trim();
+  assert.equal(outerGit(['ls-files']), '');
+  assert.equal(outerGit(['config', '--bool', 'core.bare']), 'false');
 });
 
 function electronCheckLists(cli, ci) {
