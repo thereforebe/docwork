@@ -1,0 +1,123 @@
+diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
+index 3c1b0eb0..0a4224f4 100644
+--- a/rhwp-studio/src/command/commands/file.ts
++++ b/rhwp-studio/src/command/commands/file.ts
+@@ -24,9 +24,11 @@ import { showUnsavedChangesDialog } from '@/ui/unsaved-changes-dialog';
+ import { showHmlSaveFormatDialog } from '@/ui/hml-save-format-dialog';
+ import { showPdfSaveFormatDialog } from '@/ui/pdf-save-format-dialog';
+ import {
++  currentDocumentFormat,
+   fileNameForFormat,
+   markConvertedHmlSaveHandle,
+   markConvertedPdfSaveHandle,
++  rememberSavedFormat,
+   requiresSaveFormatChoice,
+   resolveSaveTarget,
+   type SaveFormat,
+@@ -159,8 +161,12 @@ export function flushDeferredPaginationBeforeExplicitOutput(
+   }
+ }
+ 
++function documentFormat(services: CommandServices): string {
++  return currentDocumentFormat(services.wasm.getSourceFormat(), services.wasm.documentGeneration);
++}
++
+ async function chooseSaveAsFormat(services: CommandServices): Promise<SaveFormat | null> {
+-  const sourceFormat = services.wasm.getSourceFormat();
++  const sourceFormat = documentFormat(services);
+   if (sourceFormat === 'pdf') return showPdfSaveFormatDialog();
+   if (sourceFormat !== 'hml') return resolveSaveTarget(sourceFormat, services.wasm.fileName).format;
+   const context = getHmlSaveContext(services);
+@@ -272,6 +278,7 @@ function completeHandleSave(
+   if (sourceFormat === 'pdf') markConvertedPdfSaveHandle(result.handle);
+   services.wasm.currentFileHandle = result.handle;
+   services.wasm.fileName = result.fileName;
++  rememberSavedFormat(generation, saveFormat);
+   void addRecentDoc({
+     fileName: result.fileName,
+     sourceFormat: saveFormat,
+@@ -415,6 +422,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
+         // download 시작이 실패하면 현재 backing copy의 보호 의도를 유지한다 (#5986).
+         services.wasm.fileName = downloadName;
+         services.wasm.currentFileHandle = null; // 다음 저장이 앞 파일을 덮어쓰지 않게 한다
++        rememberSavedFormat(generation, format);
+         void addRecentDoc({
+           fileName: downloadName,
+           sourceFormat: format,
+@@ -470,7 +478,7 @@ export async function saveCurrentDocument(
+       return result === 'completed' ? 'failed' : result;
+     }
+     flushDeferredPaginationBeforeExplicitOutput(services, 'save');
+-    const sourceFormat = services.wasm.getSourceFormat();
++    const sourceFormat = documentFormat(services);
+     let target = resolveSaveTarget(
+       sourceFormat,
+       services.wasm.fileName,
+@@ -558,7 +566,7 @@ async function saveWithProtection(services: CommandServices, protect: boolean):
+ }
+ 
+ function savesAsHwpx(services: CommandServices): boolean {
+-  const sourceFormat = services.wasm.getSourceFormat();
++  const sourceFormat = documentFormat(services);
+   return sourceFormat !== 'hml' && resolveSaveTarget(sourceFormat, services.wasm.fileName).format === 'hwpx';
+ }
+ 
+diff --git a/rhwp-studio/src/command/save-target.ts b/rhwp-studio/src/command/save-target.ts
+index 787c37a4..1231abcf 100644
+--- a/rhwp-studio/src/command/save-target.ts
++++ b/rhwp-studio/src/command/save-target.ts
+@@ -31,6 +31,19 @@ export function forgetConvertedHmlSaveHandle(handle: NamedSaveHandle | null): vo
+   if (handle) convertedHmlSaveHandles.delete(handle);
+ }
+ 
++let savedAs: { generation: number; format: SaveFormat } | null = null;
++
++/** 문서(세대)를 마지막으로 저장한 형식을 기억한다. 세대는 문서를 열거나 새로 만들 때마다 바뀐다. */
++export function rememberSavedFormat(generation: number, format: SaveFormat): void {
++  savedAs = { generation, format };
++}
++
++/** HWPX로 연 문서를 HWP로 저장했으면(또는 그 반대) 그 뒤로는 HWP 문서다. HML·PDF는 저장한 핸들의 표식이 맡는다. */
++export function currentDocumentFormat(sourceFormat: string, generation: number): string {
++  const followsSave = sourceFormat === 'hwp' || sourceFormat === 'hwpx';
++  return followsSave && savedAs?.generation === generation && savedAs.format !== 'hml' ? savedAs.format : sourceFormat;
++}
++
+ function saveFormatForFileName(fileName: string): SaveFormat | null {
+   const normalized = fileName.trim().toLowerCase();
+   if (normalized.endsWith('.hml')) return 'hml';
+diff --git a/rhwp-studio/tests/save-target.test.ts b/rhwp-studio/tests/save-target.test.ts
+index ca5f3fcc..21f1757b 100644
+--- a/rhwp-studio/tests/save-target.test.ts
++++ b/rhwp-studio/tests/save-target.test.ts
+@@ -2,9 +2,11 @@ import test from 'node:test';
+ import assert from 'node:assert/strict';
+ 
+ import {
++  currentDocumentFormat,
+   fileNameForFormat,
+   forgetConvertedHmlSaveHandle,
+   markConvertedHmlSaveHandle,
++  rememberSavedFormat,
+   requiresSaveFormatChoice,
+   resolveSaveTarget,
+ } from '../src/command/save-target.ts';
+@@ -92,3 +94,18 @@ test('[docwork] 빈 문서(원본 형식 hwp)는 이름이 .hwpx면 HWPX로 저
+   });
+   assert.equal(resolveSaveTarget('hwp', '보고서.hwpx', { name: '보고서.hwpx' }).format, 'hwpx');
+ });
++
++test('[docwork] 다른 형식으로 저장한 문서는 그 뒤 저장한 형식을 따른다', () => {
++  const handle = { name: '보고서.hwp' };
++  assert.equal(currentDocumentFormat('hwpx', 7), 'hwpx', '저장 전에는 연 형식');
++  rememberSavedFormat(7, 'hwp');
++  assert.deepEqual(resolveSaveTarget(currentDocumentFormat('hwpx', 7), '보고서.hwp', handle), {
++    format: 'hwp',
++    forceSaveAs: false,
++    suggestedName: '보고서.hwp',
++  });
++  // 다른 문서(세대)와, 저장 표식을 따로 쓰는 HML·PDF에는 쓰지 않는다.
++  assert.equal(currentDocumentFormat('hwpx', 8), 'hwpx');
++  assert.equal(currentDocumentFormat('hml', 7), 'hml');
++  assert.equal(currentDocumentFormat('pdf', 7), 'pdf');
++});
