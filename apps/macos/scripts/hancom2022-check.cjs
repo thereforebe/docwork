@@ -167,7 +167,6 @@ app.whenReady().then(async () => {
     await key('Meta+z'); await wait(400);
     r.columnBlockUndo = (await tabParagraphs()).join('|');
 
-    // 메모: '가나 다라'의 '다라'에 커서 → 새 메모 → 쪽 오른쪽 상자·HWPX type="MEMO"·내용, 상자 눌러 고치기, 지우기(본문 유지), ⌘Z.
     await newDoc(); await type('가나 다라');
     const memoText = async (text) => {
       await studio().executeJavaScript(`(() => { const a = document.querySelector('.memo-card textarea'); a.value = ${JSON.stringify(text)};
@@ -1021,7 +1020,7 @@ app.whenReady().then(async () => {
     r.pageOutline = `${parseFloat(outlineOff) < parseFloat(outlineBefore)}|${outlineOff.includes('clip')}|${outlineOn === outlineBefore}|${(await paragraphs()).filter(Boolean).join('|')}`;
 
     // 문서 암호(보안 메뉴): 암호 없는 문서의 변경/해제는 안내만. 설정 → 저장(이름·암호·확인) → 저장본을 다시 열면
-    // 암호를 묻고 맞으면 열림. 변경/해제에서 해제 → 저장본은 암호 없이 열림. 앱의 저장 대화상자는 대역이 바이트를 받는다.
+    // 암호를 묻고 맞으면 열림. 변경/해제에서 해제 → 저장본은 암호 없이 열림.
     await studio().executeJavaScript('window.__pw = []; true');
     ipcMain.handle('pick-save-file', (_e, name) => ({ id: 1, name }));
     ipcMain.handle('save-file', async (_e, _id, bytes) => {

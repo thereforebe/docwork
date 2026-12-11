@@ -40,14 +40,13 @@ index 905a7aa2..98c23498 100644
          </div>
        </div>
 diff --git a/rhwp-studio/src/command/commands/edit.ts b/rhwp-studio/src/command/commands/edit.ts
-index 35b2dbde..a770213c 100644
+index 35b2dbde..5770f548 100644
 --- a/rhwp-studio/src/command/commands/edit.ts
 +++ b/rhwp-studio/src/command/commands/edit.ts
-@@ -29,15 +29,19 @@ let compareDialogInstance: CompareDialog | null = null;
+@@ -29,15 +29,18 @@ let compareDialogInstance: CompareDialog | null = null;
  /** 비교/이력 공용 세션 스토어 */
  let compareSessionStore: CompareSessionStore | null = null;
  
-+// 메모 상자에서 쓰는 동안의 실행 취소는 본문이 아니라 쓰던 글에 듣는다(앱 메뉴의 ⌘Z는 포커스를 보지 않고 명령을 보낸다).
 +const isWritingMemo = () => globalThis.document?.activeElement?.matches('.memo-card textarea') ?? false;
 +
  export const editCommands: CommandDef[] = [
@@ -65,7 +64,7 @@ index 35b2dbde..a770213c 100644
      },
    },
    {
-@@ -45,9 +49,10 @@ export const editCommands: CommandDef[] = [
+@@ -45,9 +48,10 @@ export const editCommands: CommandDef[] = [
      label: t('command.edit.redo.label'),
      icon: 'icon-redo',
      shortcutLabel: 'Ctrl+Shift+Z',
@@ -79,7 +78,7 @@ index 35b2dbde..a770213c 100644
    },
    {
 diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
-index 956cfcc4..28b716b6 100644
+index 956cfcc4..0a560927 100644
 --- a/rhwp-studio/src/command/commands/file.ts
 +++ b/rhwp-studio/src/command/commands/file.ts
 @@ -10,6 +10,7 @@ import { AboutDialog } from '@/ui/about-dialog';
@@ -102,12 +101,12 @@ index 956cfcc4..28b716b6 100644
      allowLocalSave?: boolean;
    } = {},
  ): Promise<boolean> {
-+  try { commitMemoDraft(services.eventBus, false); } catch { return false; } // 이유는 메모 상자에 보인다
++  try { commitMemoDraft(services.eventBus, false); } catch { return false; }
    const ctx = services.getContext();
    if (!ctx.hasDocument || !ctx.isDirty) return true;
  
 diff --git a/rhwp-studio/src/command/commands/insert.ts b/rhwp-studio/src/command/commands/insert.ts
-index 45c7c62e..774b0f2f 100644
+index 45c7c62e..66a967f9 100644
 --- a/rhwp-studio/src/command/commands/insert.ts
 +++ b/rhwp-studio/src/command/commands/insert.ts
 @@ -111,9 +111,6 @@ function insertNote(
@@ -185,12 +184,12 @@ index 45c7c62e..774b0f2f 100644
 +    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode,
 +    execute(services) {
 +      const ih = services.getInputHandler();
-+      const ids = services.wasm.memoList().map((m) => m.fieldId);
++      const ids = services.wasm.getMemos().filter((m) => m.parentId === null && m.editable).map((m) => m.id);
 +      if (!ih || ids.length === 0) return;
 +      ih.executeOperation({
 +        kind: 'snapshot',
 +        operationType: 'deleteMemo',
-+        operation: (wasm) => { for (const id of ids) wasm.deleteMemo(id); return ih.getCursorPosition(); },
++        operation: (wasm) => { for (const id of ids) wasm.removeMemo(id); return ih.getCursorPosition(); },
 +      });
 +    },
 +  },
@@ -198,15 +197,15 @@ index 45c7c62e..774b0f2f 100644
      // [docwork] 한글 2022 입력-주석-각주↔미주: 파일 전체를 바꾼다.
      id: 'insert:note-convert',
 diff --git a/rhwp-studio/src/command/commands/memo.ts b/rhwp-studio/src/command/commands/memo.ts
-index 311be835..378b353c 100644
+index 311be835..3389276f 100644
 --- a/rhwp-studio/src/command/commands/memo.ts
 +++ b/rhwp-studio/src/command/commands/memo.ts
-@@ -3,20 +3,22 @@ import { showConfirm } from '@/ui/confirm-dialog';
+@@ -3,20 +3,21 @@ import { showConfirm } from '@/ui/confirm-dialog';
  import type { CommandDef } from '../types';
  import { hyperlinkRange } from '@/core/hyperlink';
  import { StudioCommandError } from '@/core/command-error';
 -import { countMemoReplies, MemoEditError, memoRangeAtCaret, validateMemoEdit, type MemoActionRequest, type MemoEdit, type MemoComposeRequest } from '@/core/memo-editor';
-+import { countMemoReplies, MemoEditError, requireMemoSuccess, validateMemoEdit, type MemoActionRequest, type MemoEdit, type MemoComposeRequest } from '@/core/memo-editor';
++import { countMemoReplies, MemoEditError, validateMemoEdit, type MemoActionRequest, type MemoEdit, type MemoComposeRequest } from '@/core/memo-editor';
 +import { memoAnchorMatchesTarget } from '@/core/memo';
 +import { memoWordRange } from '@/engine/memo-word';
  import { MemoDialog } from '@/ui/memo-dialog';
@@ -223,24 +222,22 @@ index 311be835..378b353c 100644
      if (!ih || document.querySelector('[data-memo-dialog]')) return;
      try {
 -      if (!ih.canEditHyperlink()) throw new Error(t('dialog.memo.invalidTarget'));
-+      // 이미 있는 메모는 ID로 다루므로 개체를 고른 채여도 고친다.
 +      if (typeof params?.memoId !== 'number' && !ih.canEditHyperlink()) throw new Error(t('dialog.memo.invalidTarget'));
        const wasm = services.wasm;
        if (params?.generation !== undefined && params.generation !== wasm.documentGeneration) return;
        const pointer = params?.position as DocumentPosition | undefined;
-@@ -31,8 +33,9 @@ export const memoCommand: CommandDef = {
+@@ -31,8 +32,8 @@ export const memoCommand: CommandDef = {
            range.start = wasm.logicalToTextOffset(section, para, range.start);
            range.end = wasm.logicalToTextOffset(section, para, range.end);
          }
 -        const anchor = selection ? range : memoRangeAtCaret(context.text, range.start);
 -        insertion = { range: { ...range, start: anchor.start, end: anchor.end }, context: JSON.stringify(context) };
-+        // [docwork] 블록이 없으면 한/글 2022 실측대로 캐럿 낱말에 붙인다(위치는 Unicode scalar).
 +        const [start, end] = selection ? [range.start, range.end] : memoWordRange(Array.from(context.text), range.start);
 +        insertion = { range: { ...range, start, end }, context: JSON.stringify(context) };
        } catch {
          // 새 메모 위치를 확인할 수 없는 경우에도 기존 메모는 ID로 관리할 수 있다.
        }
-@@ -47,7 +50,7 @@ export const memoCommand: CommandDef = {
+@@ -47,7 +48,7 @@ export const memoCommand: CommandDef = {
            let fingerprint = JSON.stringify(memos);
            const apply = (edit: MemoEdit) => {
              if (wasm.documentGeneration !== generation || services.getInputHandler() !== ih
@@ -249,26 +246,19 @@ index 311be835..378b353c 100644
                || JSON.stringify(wasm.getMemos()) !== fingerprint) {
                throw new Error(t('dialog.memo.changed'));
              }
-@@ -78,11 +81,13 @@ export const memoCommand: CommandDef = {
+@@ -78,7 +79,7 @@ export const memoCommand: CommandDef = {
                      wasm.removeMemo(edit.id);
                    }
                    applied = true;
 -                  return edit.kind === 'insert' && range ? range.pos : cursor;
-+                  return cursor; // 다른 곳을 눌러 메모를 끝내면 캐럿은 누른 자리에 남는다
++                  return cursor;
                  },
                });
              } catch (error) {
-               if (error instanceof StudioCommandError && error.cause instanceof MemoEditError) throw error.cause;
-+              // 엔진은 거절 이유를 JSON 글자로 던지기도 한다. 화면에 보일 말로 바꾼다.
-+              if (error instanceof StudioCommandError && typeof error.cause === 'string') requireMemoSuccess(error.cause);
-               throw error;
-             }
-             if (!applied) throw new Error(t('dialog.memo.failed'));
-@@ -98,6 +103,15 @@ export const memoCommand: CommandDef = {
+@@ -98,6 +99,14 @@ export const memoCommand: CommandDef = {
                .catch(error => showToast({ message: String(error) }));
              return;
            }
-+          // [docwork] 그 자리에 이미 메모가 있으면 겹쳐 달지 못하므로 그 메모를 고친다.
 +          const target = compose === 'insert' ? insertion?.range : undefined;
 +          const existing = target && memos.find(memo => memo.parentId === null && memo.editable
 +            && memoAnchorMatchesTarget(memo, target.target)
@@ -280,7 +270,7 @@ index 311be835..378b353c 100644
            if (compose === 'insert' ? insertion !== null : (compose === 'update' || compose === 'reply') && chosen?.editable) {
              if (compose === 'reply' && chosen?.parentId !== null) return;
              const kind = compose as 'insert' | 'update' | 'reply';
-@@ -118,9 +132,11 @@ export const memoCommand: CommandDef = {
+@@ -118,9 +127,11 @@ export const memoCommand: CommandDef = {
                author: kind === 'update' ? chosen!.author : '',
                text: kind === 'update' ? chosen!.text : '',
                submit(author, text) {
@@ -295,7 +285,7 @@ index 311be835..378b353c 100644
                },
              };
              services.eventBus.emit('memo-compose', request);
-@@ -154,5 +170,7 @@ export const memoCommand: CommandDef = {
+@@ -154,5 +165,7 @@ export const memoCommand: CommandDef = {
  export const memoInsertCommand: CommandDef = {
    ...memoCommand,
    id: 'insert:memo-here',
@@ -364,21 +354,19 @@ index 0d2b8c4c..d448ba2f 100644
      id: 'view:toggle-clip',
      label: t('command.view.toggleClip.label'),
 diff --git a/rhwp-studio/src/core/memo-editor.ts b/rhwp-studio/src/core/memo-editor.ts
-index 971ed37c..4efa6c71 100644
+index 971ed37c..b64ff82c 100644
 --- a/rhwp-studio/src/core/memo-editor.ts
 +++ b/rhwp-studio/src/core/memo-editor.ts
-@@ -19,11 +19,19 @@ export interface MemoComposeRequest {
+@@ -19,11 +19,17 @@ export interface MemoComposeRequest {
    restoreFocus: () => void;
    author: string;
    text: string;
 -  submit: (author: string, text: string) => void;
-+  /** 반영한 메모의 ID를 돌려준다. */
 +  submit: (author: string, text: string) => number;
  }
  
  export class MemoEditError extends Error {}
  
-+/** 쓰던 메모를 반영하게 한다. 반영하지 못하면 던지므로, 부르는 쪽은 메모 없이 저장하거나 문서를 바꾸지 않는다. */
 +export function commitMemoDraft(bus: { emit(event: string, value?: unknown): void }, keepWriting = true): void {
 +  const request = { keepWriting, failed: false };
 +  bus.emit('memo-commit', request);
@@ -388,15 +376,57 @@ index 971ed37c..4efa6c71 100644
  const memoWordBreak = /[ \t\r\n\u3000]/u;
  
  /** 웹한글의 커서 메모는 공백 사이 낱말과 양끝 경계를 사용한다.
+@@ -45,6 +51,14 @@ export function memoRangeAtCaret(text: string, caret: number): { start: number;
+ }
+ 
+ /** WASM은 실패를 JSON으로 반환하기도 하므로 snapshot을 성공 처리하지 않는다. */
++/** 구역의 메모 모양. 너비는 HWPUNIT, 색은 #RRGGBB다. */
++export interface MemoShape {
++  width: number;
++  lineColor: string;
++  fillColor: string;
++  activeColor: string;
++}
++
+ export function requireMemoSuccess(value: string): { id?: number } {
+   const result = JSON.parse(value);
+   if (result?.ok !== true) {
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 39048871..9d93ead1 100644
+index 39048871..84444656 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -3508,6 +3508,24 @@ export class WasmBridge {
+@@ -18,7 +18,7 @@ import { requireCharShapeRunsDocument, parseCharShapeRuns, validateCharShapeRuns
+ import type { CharShapeRun } from './types';
+ import type { HyperlinkTarget, HyperlinkContext } from './hyperlink';
+ import { memoAnchorMatchesTarget, type MemoAnchor } from './memo';
+-import { MemoEditError, requireMemoSuccess, memoTargetPath, type MemoInfo } from './memo-editor';
++import { MemoEditError, requireMemoSuccess, memoTargetPath, type MemoInfo, type MemoShape } from './memo-editor';
+ import * as wasmExports from '@wasm/rhwp.js';
+ import { inspectFontSymbols } from './wasm-font-symbol-coverage';
+ import { hasPdfImportCapability } from './pdf-import-capability';
+@@ -279,6 +279,18 @@ interface DocumentFontEnvironmentApi {
+   setFontEnvironment(environment?: string): boolean;
+ }
+ 
++/** 엔진은 메모 편집 실패를 반환값과 같은 JSON 글자로 던진다. */
++function memoResult(call: () => string): { id?: number } {
++  let result: string;
++  try {
++    result = call();
++  } catch (error) {
++    if (typeof error !== 'string') throw error;
++    result = error;
++  }
++  return requireMemoSuccess(result);
++}
++
+ export class WasmBridge {
+   private doc: HwpDocument | null = null;
+   private canvasMetrics = new CanvasMetricSession();
+@@ -3508,6 +3520,18 @@ export class WasmBridge {
      return (this.doc as any).insertMulticolumnBreak(sec, para, charOffset);
    }
  
-+  /** [docwork] 본문 메모와 논리 위치(이전·다음 메모, 모두 지우기). */
 +  memoList(): { sec: number; para: number; start: number; end: number; fieldId: number; number: number; author: string; text: string }[] {
 +    if (!this.doc) return [];
 +    const list = JSON.parse(this.doc.getMemoList()) as { id: number; index: number; author: string; text: string;
@@ -409,14 +439,62 @@ index 39048871..9d93ead1 100644
 +      }));
 +  }
 +
-+  deleteMemo(fieldId: number): void {
-+    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
-+    this.doc.removeMemo(fieldId);
-+  }
-+
    /** [docwork] 문단이 속한 다단 구간의 단 정의. */
    getColumnDefAt(sec: number, para: number): { columnCount: number; columnType: number; sameWidth: boolean; spacing: number; direction: number } {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+@@ -4688,6 +4712,11 @@ export class WasmBridge {
+     return JSON.parse(this.doc.getMemoList());
+   }
+ 
++  getMemoShape(sectionIndex: number): MemoShape {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse(this.doc.getMemoShape(sectionIndex));
++  }
++
+   getMemos(): MemoInfo[] {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+     return JSON.parse(this.doc.getMemoList());
+@@ -4735,7 +4764,8 @@ export class WasmBridge {
+ 
+   insertMemoReply(parentId: number, author: string, text: string): void {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    requireMemoSuccess(this.doc.insertMemoReply(parentId, JSON.stringify({ author, text })));
++    const doc = this.doc;
++    memoResult(() => doc.insertMemoReply(parentId, JSON.stringify({ author, text })));
+   }
+ 
+   getMemoDisplayPage(memo: MemoInfo): number | null {
+@@ -4746,9 +4776,10 @@ export class WasmBridge {
+   insertMemo(target: HyperlinkTarget, start: number, end: number, author: string, text: string): void {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+     const payload = JSON.stringify({ author, text });
+-    const { id } = requireMemoSuccess(target.cellPath.length
+-      ? this.doc.insertMemoByPath(target.section, target.para, memoTargetPath(target), start, end, payload)
+-      : this.doc.insertMemo(target.section, target.para, start, end, payload));
++    const doc = this.doc;
++    const { id } = memoResult(() => target.cellPath.length
++      ? doc.insertMemoByPath(target.section, target.para, memoTargetPath(target), start, end, payload)
++      : doc.insertMemo(target.section, target.para, start, end, payload));
+     // 범용 경로 API는 묶음 안 글상자처럼 메모 목록에서 관리할 수 없는 개체도 편집할 수 있다.
+     // 목록에서 같은 위치를 확인할 수 없으면 snapshot의 실패 경로로 삽입을 되돌린다.
+     const inserted = this.getMemos().find(memo => memo.id === id);
+@@ -4760,12 +4791,14 @@ export class WasmBridge {
+ 
+   updateMemo(id: number, text: string): void {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    requireMemoSuccess(this.doc.setMemoText(id, text));
++    const doc = this.doc;
++    memoResult(() => doc.setMemoText(id, text));
+   }
+ 
+   removeMemo(id: number): void {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+-    requireMemoSuccess(this.doc.removeMemo(id));
++    const doc = this.doc;
++    memoResult(() => doc.removeMemo(id));
+   }
+ 
+   insertHyperlink(target: HyperlinkTarget, start: number, end: number, uri: string): number {
 diff --git a/rhwp-studio/src/engine/command.ts b/rhwp-studio/src/engine/command.ts
 index 957faae9..082208fe 100644
 --- a/rhwp-studio/src/engine/command.ts
@@ -874,7 +952,7 @@ index 2ed096d2..11c97d0c 100644
        },
        async acknowledge(request) {
 diff --git a/rhwp-studio/src/styles/editor.css b/rhwp-studio/src/styles/editor.css
-index 2320e342..a4e2572c 100644
+index 2320e342..d95e5127 100644
 --- a/rhwp-studio/src/styles/editor.css
 +++ b/rhwp-studio/src/styles/editor.css
 @@ -87,6 +87,11 @@
@@ -889,7 +967,7 @@ index 2320e342..a4e2572c 100644
  /* Drag & Drop */
  #scroll-container.drag-over {
    background: var(--ui-selected);
-@@ -153,116 +158,45 @@
+@@ -153,116 +158,44 @@
    white-space: nowrap;
  }
  
@@ -903,7 +981,6 @@ index 2320e342..a4e2572c 100644
 -  background: var(--ui-bg-light);
 -  color: var(--ui-text);
 -}
-+/* [docwork] 메모 상자: 쪽 오른쪽에 붙는 폭 55mm 상자(한/글 2022 기본 메모 모양). 종이 위 표시라 화면 테마를 따르지 않는다. */
 +.memo-margin { position: absolute; overflow: hidden; pointer-events: none; z-index: 5; }
  .memo-margin[hidden] { display: none; }
 -/* Studio 오른쪽 패널과 같은 헤더를 사용하며 터치 버튼만큼 높이를 늘린다. */
@@ -940,10 +1017,10 @@ index 2320e342..a4e2572c 100644
 -  border-color: var(--doc-memo-guide);
 +  box-sizing: border-box;
 +  pointer-events: auto;
-+  width: calc(55mm * var(--memo-zoom));
++  width: calc(var(--memo-width) * var(--memo-zoom));
 +  padding: calc(1mm * var(--memo-zoom));
-+  border: 1px solid #000;
-+  background: #ccff99;
++  border: 1px solid var(--memo-line);
++  background: var(--memo-fill);
 +  color: #000;
 +  font-size: calc(10pt * var(--memo-zoom));
 +  line-height: 1.6;
@@ -953,7 +1030,7 @@ index 2320e342..a4e2572c 100644
 -.memo-card header > * { min-width: 0; }
 -.memo-card time { font-variant-numeric: tabular-nums; }
 -.memo-card button, .memo-inline-editor button {
-+.memo-card.is-active { background: #ffff99; }
++.memo-card.is-active { background: var(--memo-active); }
 +.memo-card header { display: flex; gap: .6em; font-size: .8em; white-space: nowrap; }
 +.memo-card header strong { overflow: hidden; text-overflow: ellipsis; font-weight: normal; }
 +.memo-card time { margin-inline-start: auto; color: #767676; }
@@ -1034,10 +1111,10 @@ index 2320e342..a4e2572c 100644
 +.memo-card .is-editing, .memo-card [role="alert"]:empty { display: none; }
 +.memo-card textarea { display: block; width: 100%; resize: none; overflow: hidden; outline: none; }
 +.memo-card [role="alert"] { margin: 0; color: #b00020; font-size: .8em; }
-+.memo-card-reply { margin: .4em 0 0 .8em; padding-top: .3em; border-top: 1px dotted #000; }
++.memo-card-reply { margin: .4em 0 0 .8em; padding-top: .3em; border-top: 1px dotted var(--memo-line); }
 +.memo-highlight-layer { position: absolute; inset: 0; pointer-events: none; overflow: clip; z-index: 2; mix-blend-mode: multiply; }
-+.memo-highlight-layer span { position: absolute; background: #ccff99; }
-+.memo-highlight-layer .is-active { background: #ffff99; }
++.memo-highlight-layer span { position: absolute; background: var(--memo-fill); }
++.memo-highlight-layer .is-active { background: var(--memo-active); }
 +.memo-margin-guides { position: absolute; inset: 0; width: 100%; height: 100%; }
 +.memo-margin-guides polyline { fill: none; stroke: #808080; stroke-dasharray: 1 2; }
 +.memo-margin-guides polyline.is-active { stroke: #000; stroke-width: 2; stroke-dasharray: none; }
@@ -1054,10 +1131,13 @@ index 8f617091..453508e5 100644
    protected createBody(): HTMLElement {
      const body = document.createElement('div');
 diff --git a/rhwp-studio/src/ui/memo-margin.ts b/rhwp-studio/src/ui/memo-margin.ts
-index 58f95d05..49b0d812 100644
+index 58f95d05..770d1842 100644
 --- a/rhwp-studio/src/ui/memo-margin.ts
 +++ b/rhwp-studio/src/ui/memo-margin.ts
-@@ -3,11 +3,12 @@ import type { MemoActionRequest, MemoComposeRequest, MemoInfo } from '@/core/mem
+@@ -1,14 +1,15 @@
+ import type { EventBus } from '@/core/event-bus';
+-import type { MemoActionRequest, MemoComposeRequest, MemoInfo } from '@/core/memo-editor';
++import type { MemoActionRequest, MemoComposeRequest, MemoInfo, MemoShape } from '@/core/memo-editor';
  import { userSettings } from '@/core/user-settings';
  import { t } from '../i18n/index.ts';
  import { LocalContextMenu } from './local-context-menu';
@@ -1066,17 +1146,31 @@ index 58f95d05..49b0d812 100644
  export interface LocatedAnchor {
    x: number;
    y: number;
-+  /** 본문 오른쪽 끝. 안내선이 여기서 상자로 꺾인다. */
 +  textRight: number;
    edge: number;
++  shape: MemoShape;
  }
  
-@@ -30,70 +31,80 @@ function action(label: string, invoke: () => void, className = ''): HTMLButtonEl
+ export interface LocatedMemo extends LocatedAnchor {
+@@ -18,6 +19,13 @@ export interface LocatedMemo extends LocatedAnchor {
+ 
+ export type MemoAction = (id: number, action?: 'update' | 'reply' | 'remove') => void;
+ 
++export function applyMemoShape(element: HTMLElement, shape: MemoShape): void {
++  element.style.setProperty('--memo-width', `${shape.width / 7200}in`);
++  element.style.setProperty('--memo-line', shape.lineColor);
++  element.style.setProperty('--memo-fill', shape.fillColor);
++  element.style.setProperty('--memo-active', shape.activeColor);
++}
++
+ const SVG_NS = 'http://www.w3.org/2000/svg';
+ 
+ function action(label: string, invoke: () => void, className = ''): HTMLButtonElement {
+@@ -30,70 +38,69 @@ function action(label: string, invoke: () => void, className = ''): HTMLButtonEl
  }
  
  interface MemoComposer {
 -  form: HTMLFormElement;
-+  /** 새 메모면 상자 전체, 편집·댓글이면 상자 안의 입력 자리. */
 +  root: HTMLElement;
 +  textarea: HTMLTextAreaElement;
 +  error: HTMLElement;
@@ -1090,10 +1184,6 @@ index 58f95d05..49b0d812 100644
 +const localNow = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString();
 +const BOX_GAP = 4;
 +
-+/**
-+ * [docwork] 한/글 2022처럼 쪽 오른쪽에 붙는 메모 상자. 상자 안에서 바로 쓰고, 다른 곳을 누르면 반영한다.
-+ * 근거: output/hancom2022-verify/reference-20261210-AR/out/memo-1.png·memo-2.png
-+ */
  export class MemoMargin {
    private panel = document.createElement('aside');
 -  private cards = document.createElement('div');
@@ -1147,7 +1237,6 @@ index 58f95d05..49b0d812 100644
 -    this.cards.addEventListener('scroll', schedule, { passive: true });
 +    this.panel.append(this.guides);
 +    container.after(this.panel);
-+    // 상자는 본문 위에 겹쳐 있어 휠이 본문에 닿지 않는다.
 +    this.panel.addEventListener('wheel', event => container.scrollBy(event.deltaX, event.deltaY), { passive: true });
      this.setupDocumentClick();
      bus.on('memo-compose', value => this.compose(value as MemoComposeRequest));
@@ -1163,33 +1252,28 @@ index 58f95d05..49b0d812 100644
        action.handled = true;
 -      void this.switchTo(action, this.composer);
 +      if (composer.request.kind === action.kind && composer.request.memoId === action.memoId) composer.textarea.focus();
-+      // 반영된 상자가 다시 그려진 뒤 다음 작업의 입력 자리를 붙인다.
 +      else if (this.finish()) requestAnimationFrame(action.run);
 +    });
-+    // 상자 안의 단추를 누를 때 쓰던 칸의 포커스를 지킨다. 먼저 반영하면 상자가 다시 그려져 누른 단추가 없어진다.
 +    this.panel.addEventListener('mousedown', event => {
 +      if (event.target instanceof Element && event.target.closest('button')) event.preventDefault();
 +    });
-+    // 캐럿을 보이려고 브라우저가 상자 층을 밀면 본문을 대신 민다.
 +    this.panel.addEventListener('scroll', () => {
 +      const { scrollLeft, scrollTop } = this.panel;
 +      this.panel.scrollTo(0, 0);
 +      container.scrollBy(scrollLeft, scrollTop);
 +    });
-+    // 저장·인쇄·문서 교체·창 닫기는 쓰던 메모까지 담는다(commitMemoDraft).
 +    bus.on('memo-commit', value => {
 +      const commit = value as { keepWriting: boolean; failed: boolean };
 +      commit.failed = !this.commit(commit.keepWriting);
 +    });
-+    // '저장 안 됨' 확인은 먼저 등록되어 이미 지나갔으므로, 쓰던 글이 있으면 여기서 막는다.
 +    window.addEventListener('beforeunload', event => {
-+      if (!this.writing) return;
++      if (!this.hasUncommittedText) return;
 +      this.commit(false);
 +      event.preventDefault();
      });
      bus.on('memo-view-toggle', option => {
        if (option === 'visibility') this.setVisible(!this.visible);
-@@ -106,28 +117,19 @@ export class MemoMargin {
+@@ -106,28 +113,19 @@ export class MemoMargin {
      this.syncVisibility();
    }
  
@@ -1222,11 +1306,10 @@ index 58f95d05..49b0d812 100644
    }
  
    private syncVisibility(): void {
-@@ -143,6 +145,15 @@ export class MemoMargin {
+@@ -143,6 +141,14 @@ export class MemoMargin {
    }
  
    private setupDocumentClick(): void {
-+    // 본문을 누르는 동안에는 캐럿·블록을 잡는 중이라, 손을 뗀 뒤에 쓰던 메모를 반영한다.
 +    this.container.addEventListener('pointerdown', () => { this.pressing = true; }, { capture: true });
 +    for (const name of ['pointerup', 'pointercancel']) {
 +      window.addEventListener(name, () => {
@@ -1238,7 +1321,7 @@ index 58f95d05..49b0d812 100644
      let press: { x: number; y: number } | null = null;
      this.container.addEventListener('pointerdown', event => {
        press = event.isPrimary && event.button === 0 ? { x: event.clientX, y: event.clientY } : null;
-@@ -160,192 +171,169 @@ export class MemoMargin {
+@@ -160,192 +166,162 @@ export class MemoMargin {
        press = null;
        if (!start || event.button !== 0 || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey
          || Math.hypot(event.clientX - start.x, event.clientY - start.y) >= 3
@@ -1268,8 +1351,7 @@ index 58f95d05..49b0d812 100644
 -      return;
 -    }
 -    await this.leaveComposer(composer, 'memo', action.run);
-+  /** 문서에 아직 담지 않은 글이 있는지. */
-+  private get writing(): boolean {
++  private get hasUncommittedText(): boolean {
 +    const { textarea, request } = this.composer ?? {};
 +    return !!textarea?.value.trim() && textarea.value !== request?.text;
    }
@@ -1282,10 +1364,9 @@ index 58f95d05..49b0d812 100644
 -      finish();
 -      return;
 -    }
-+  /** 쓰던 글을 문서에 담는다. keepWriting이면 저장한 뒤에도 그 상자에서 이어 쓴다. */
 +  private commit(keepWriting: boolean): boolean {
 +    const composer = this.composer;
-+    if (!composer || !this.writing) return true; // 담을 것이 없으면 쓰던 채로 둔다
++    if (!composer || !this.hasUncommittedText) return true;
 +    const { textarea } = composer;
 +    const focused = document.activeElement === textarea;
 +    const caret = textarea.selectionStart;
@@ -1293,7 +1374,7 @@ index 58f95d05..49b0d812 100644
 +    const id = this.savedId;
 +    if (!keepWriting || !focused || id === null) return true;
 +    requestAnimationFrame(() => {
-+      if (this.composer || document.activeElement !== document.body) return; // 저장 창 등이 포커스를 가져갔다
++      if (this.composer || document.activeElement !== document.body) return;
 +      this.open(id, 'update');
 +      const next = (this.composer as MemoComposer | null)?.textarea;
 +      next?.setSelectionRange(caret, caret);
@@ -1315,13 +1396,11 @@ index 58f95d05..49b0d812 100644
 -        // 반영된 카드가 다시 그려진 뒤 다음 작업의 입력칸을 붙인다.
 -        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
 -        if (this.switchDialog !== dialog) return;
-+  /** 쓰던 상자를 끝낸다. 바뀐 글은 반영하고 빈 글은 버린다. 반영하지 못하면 글과 이유를 남기고 false. */
 +  private finish(restoreFocus = false): boolean {
 +    const composer = this.composer;
 +    if (!composer) return true;
 +    const { textarea, error, request } = composer;
 +    this.savedId = request.memoId;
-+    // 반영하는 동안 본문이 포커스를 가져가도 다시 들어오지 않게 먼저 비운다.
 +    this.composer = null;
 +    if (textarea.value.trim() && textarea.value !== request.text) {
 +      try {
@@ -1375,7 +1454,6 @@ index 58f95d05..49b0d812 100644
 +    if (!this.visible) this.setVisible(true);
 +    const card = request.cardId === null ? null : this.entries.get(request.cardId)?.card;
 +    if (request.kind !== 'insert' && !card && retry) {
-+      // 숨겼던 상자가 다시 그려진 뒤 붙인다.
 +      requestAnimationFrame(() => requestAnimationFrame(() => this.compose(request, false)));
 +      return;
 +    }
@@ -1435,7 +1513,6 @@ index 58f95d05..49b0d812 100644
 -      if (apply()) this.closeComposer(true);
 +    textarea.addEventListener('input', fit);
 +    root.addEventListener('focusout', event => {
-+      // 앱 창이 뒤로 갔을 때는 계속 쓰던 상태로 둔다.
 +      if (!this.pressing && document.hasFocus() && !root.contains(event.relatedTarget as Node | null)) this.finish();
      });
 -    form.addEventListener('keydown', event => {
@@ -1444,7 +1521,6 @@ index 58f95d05..49b0d812 100644
 +      if (event.key !== 'Escape' || event.isComposing) return;
 +      event.preventDefault();
 +      event.stopPropagation();
-+      // 반영하지 못한 글은 Esc를 한 번 더 누르면 버린다.
 +      if (error.textContent) this.close(composer, true);
 +      else this.finish(true);
      });
@@ -1521,13 +1597,13 @@ index 58f95d05..49b0d812 100644
 -        row.append(this.renderMemoHeader(reply), body);
 -        thread.append(row);
 +        card.append(row);
-+      }
-+      const header = this.renderMemoHeader(item);
-+      if (item === memo && memo.editable) {
-+        header.append(action(t('dialog.memo.reply').replace(/^↳\s*/, ''), () => this.open(memo.id, 'reply'), 'memo-card-add-reply'));
        }
 -      thread.addEventListener('toggle', this.schedule);
 -      card.append(thread);
++      const header = this.renderMemoHeader(item);
++      if (item === memo && memo.editable) {
++        header.append(action(t('dialog.memo.reply').replace(/^↳\s*/, ''), () => this.open(memo.id, 'reply'), 'memo-card-add-reply'));
++      }
 +      const text = action(item.text, () => {
 +        this.selected = memo.id;
 +        this.schedule();
@@ -1554,7 +1630,7 @@ index 58f95d05..49b0d812 100644
      const header = document.createElement('header');
      const author = document.createElement('strong');
      author.textContent = memo.author || t('dialog.memo.noAuthor');
-@@ -353,84 +341,70 @@ export class MemoMargin {
+@@ -353,84 +329,71 @@ export class MemoMargin {
      if (memo.date) {
        const date = document.createElement('time');
        date.dateTime = memo.date;
@@ -1571,7 +1647,12 @@ index 58f95d05..49b0d812 100644
 -    if (this.panel.hidden) return;
 -    const content = this.container.querySelector('#scroll-content')!;
 -    const editorRect = this.container.parentElement!.getBoundingClientRect();
--    const contentRect = content.getBoundingClientRect();
++    const { container, panel, composer } = this;
++    const content = container.querySelector<HTMLElement>('#scroll-content')!;
++    if (!this.visible) { content.style.marginBottom = ''; return; }
++    const areaRect = container.parentElement!.getBoundingClientRect();
++    const viewRect = container.getBoundingClientRect();
+     const contentRect = content.getBoundingClientRect();
 -    const viewRect = this.container.getBoundingClientRect();
 -    const railRect = this.cards.getBoundingClientRect();
 -    const inView = ({ y }: LocatedAnchor) => contentRect.top + y >= viewRect.top
@@ -1591,11 +1672,6 @@ index 58f95d05..49b0d812 100644
 -      this.guides.append(line);
 -    };
 -    const ids = new Set(visible.map(({ memo }) => memo.id));
-+    if (!this.visible) return;
-+    const { container, panel, composer } = this;
-+    const areaRect = container.parentElement!.getBoundingClientRect();
-+    const viewRect = container.getBoundingClientRect();
-+    const contentRect = container.querySelector('#scroll-content')!.getBoundingClientRect();
 +    panel.style.left = String(viewRect.left - areaRect.left) + 'px';
 +    panel.style.top = String(viewRect.top - areaRect.top) + 'px';
 +    panel.style.width = String(container.clientWidth) + 'px';
@@ -1662,14 +1738,13 @@ index 58f95d05..49b0d812 100644
 +      boxes.push({ card: composer.root, anchor: draft, active: true });
 +    }
 +    boxes.sort((a, b) => a.anchor.y - b.anchor.y);
-+    // 상자의 첫 글줄을 기준 글자 줄에 맞추고, 같은 쪽 열에서 겹치면 아래로 민다.
 +    const next = new Map<number, number>();
 +    for (const { card, anchor, active } of boxes) {
++      applyMemoShape(card, anchor.shape);
 +      const text = card.querySelector<HTMLElement>('.memo-inline-editor textarea, .memo-card-text:not(.is-editing)')!;
 +      const line = parseFloat(getComputedStyle(text).lineHeight);
 +      const firstLine = text.getBoundingClientRect().top - card.getBoundingClientRect().top + line;
 +      const top = Math.max(next.get(anchor.edge) ?? -Infinity, dy + anchor.y - firstLine);
-+      // 쪽 오른쪽에 자리가 모자란 좁은 화면에서는 쪽 위로 당겨 온다.
 +      const left = Math.min(dx + anchor.edge + BOX_GAP, container.clientWidth - card.offsetWidth - BOX_GAP);
 +      card.style.left = String(left) + 'px';
        card.style.top = String(top) + 'px';
@@ -1683,13 +1758,23 @@ index 58f95d05..49b0d812 100644
 +        [left, top + firstLine - line / 2]].map(point => point.join(',')).join(' '));
 +      this.guides.append(guide);
      }
++    content.style.marginBottom = String(Math.max(0, ...[...next.values()].map(bottom => bottom - dy - contentRect.height))) + 'px';
    }
  }
 diff --git a/rhwp-studio/src/ui/memo-markers.ts b/rhwp-studio/src/ui/memo-markers.ts
-index 884feaac..c73b6a4f 100644
+index 884feaac..e9c267bf 100644
 --- a/rhwp-studio/src/ui/memo-markers.ts
 +++ b/rhwp-studio/src/ui/memo-markers.ts
-@@ -53,7 +53,6 @@ export function installMemoMarkers(
+@@ -3,7 +3,7 @@ import type { MemoInfo } from '@/core/memo-editor';
+ import type { CursorRect, SelectionRect } from '@/core/types';
+ import type { WasmBridge } from '@/core/wasm-bridge';
+ import type { CanvasView } from '@/view/canvas-view';
+-import { MemoMargin, type MemoAction } from './memo-margin';
++import { applyMemoShape, MemoMargin, type MemoAction } from './memo-margin';
+ 
+ export interface MemoMark {
+   memo: MemoInfo;
+@@ -53,32 +53,35 @@ export function installMemoMarkers(
          return target ? [{ memo, rect: target.rect, highlight: target.highlight, replies: families.get(memo.id) ?? [] }] : [];
        });
      }
@@ -1697,8 +1782,11 @@ index 884feaac..c73b6a4f 100644
      highlightLayer.replaceChildren();
  
      const zoom = canvas.getViewportManager().getZoom();
-@@ -63,9 +62,11 @@ export function installMemoMarkers(
-     const locate = (rect: CursorRect) => {
+     const pages = new Set(virtual.getVisiblePages(
+       container.scrollTop, container.clientHeight, container.scrollLeft, container.clientWidth,
+     ));
+-    const locate = (rect: CursorRect) => {
++    const locate = (rect: CursorRect, section: number) => {
        const page = rect.pageIndex;
        const left = virtual.getPageLeftResolved(page, scrollContent.clientWidth);
 +      const { width, marginRight } = wasm.getPageInfo(page);
@@ -1707,14 +1795,36 @@ index 884feaac..c73b6a4f 100644
          y: virtual.getPageOffset(page) + (rect.y + rect.height) * zoom,
 +        textRight: left + (width - marginRight) * zoom,
          edge: left + virtual.getPageWidth(page),
++        shape: wasm.getMemoShape(section),
        };
      };
-@@ -91,7 +92,7 @@ export function installMemoMarkers(
-       for (const { memo, rect, highlight } of marks) paint(rect, highlight, margin.active === memo.id);
-       if (draft) paint(draft.rect, draft.highlight, true, true);
+     const draftAnchor = margin.draftAnchor;
+     const draft = draftAnchor ? wasm.getMemoTarget(draftAnchor, true) : null;
+     const located = marks.filter(({ rect }) => pages.has(rect.pageIndex))
+-      .map(({ memo, rect, replies }) => ({ memo, replies, ...locate(rect) }));
++      .map(({ memo, rect, replies }) => ({ memo, replies, ...locate(rect, memo.sectionIndex) }));
+     if (margin.visible) {
+-      const paint = (rect: CursorRect, highlight: SelectionRect[], active: boolean, isDraft = false) => {
++      const paint = (rect: CursorRect, highlight: SelectionRect[], section: number, active: boolean, isDraft = false) => {
+         for (const r of highlight.length ? highlight : [{ ...rect, width: 2 }]) {
+           if (!pages.has(r.pageIndex)) continue;
+           const mark = document.createElement('span');
+           mark.classList.toggle('is-active', active);
++          applyMemoShape(mark, wasm.getMemoShape(section));
+           if (isDraft) mark.classList.add('is-draft');
+           const left = virtual.getPageLeftResolved(r.pageIndex, scrollContent.clientWidth);
+           mark.style.left = String(left + r.x * zoom) + 'px';
+@@ -88,10 +91,10 @@ export function installMemoMarkers(
+           highlightLayer.append(mark);
+         }
+       };
+-      for (const { memo, rect, highlight } of marks) paint(rect, highlight, margin.active === memo.id);
+-      if (draft) paint(draft.rect, draft.highlight, true, true);
++      for (const { memo, rect, highlight } of marks) paint(rect, highlight, memo.sectionIndex, margin.active === memo.id);
++      if (draft) paint(draft.rect, draft.highlight, draftAnchor!.sectionIndex, true, true);
      }
 -    margin.update(located, draft ? locate(draft.rect) : null);
-+    margin.update(located, draft ? locate(draft.rect) : null, zoom);
++    margin.update(located, draft ? locate(draft.rect, draftAnchor!.sectionIndex) : null, zoom);
    }
  
    function schedule() {
@@ -1750,18 +1860,6 @@ index 00000000..e0f7aac2
 +    this.onSave(parseQuickCorrections(this.area.value));
 +  }
 +}
-diff --git a/rhwp-studio/src/view/canvas-view.ts b/rhwp-studio/src/view/canvas-view.ts
-index ecd28278..54394d09 100644
---- a/rhwp-studio/src/view/canvas-view.ts
-+++ b/rhwp-studio/src/view/canvas-view.ts
-@@ -2307,6 +2307,7 @@ export class CanvasView {
- 
-   private renderGridOverlay(pageIdx: number, canvas: HTMLCanvasElement): void {
-     this.removeGridOverlay(pageIdx);
-+    // [docwork] 메모 상자도 쪽 오버레이와 같이 그리고 지운다.
-     const settings = getGridViewSettings();
-     if (!settings.visible) return;
- 
 diff --git a/rhwp-studio/tests/memo-word.test.ts b/rhwp-studio/tests/memo-word.test.ts
 new file mode 100644
 index 00000000..89564c7b

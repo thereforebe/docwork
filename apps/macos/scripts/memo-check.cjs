@@ -1,7 +1,3 @@
-// 메모 점검(Electron, 실제 앱 페이지): 쪽 오른쪽에 붙은 상자에서 대화상자 없이 쓰고, 고치고, 댓글을 단다.
-// 모양 기준은 한/글 2022 실측(memo-1.png·memo-2.png)이다: 폭 55mm, 입력 중 #ffff99, 평소 #ccff99, 블록 없으면 캐럿 낱말에 붙음.
-// 다른 곳을 누르면 반영하고 캐럿은 누른 자리에 남는다. 쓰던 메모는 저장·내보내기에 들어가고, 빈 메모는 남지 않는다.
-// 실행: npx electron scripts/memo-check.cjs (MEMO_SHOTS=<폴더>면 화면을 남긴다)
 'use strict';
 const { app, BrowserWindow, ipcMain } = require('electron');
 const assert = require('node:assert');
@@ -14,13 +10,13 @@ const { listen } = require('../server.js');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'memo-check-'));
 app.setPath('userData', dir);
-app.on('window-all-closed', () => app.exit(1)); // 결과를 내기 전에 창이 닫히면 실패다
+app.on('window-all-closed', () => app.exit(1));
 
 app.whenReady().then(async () => {
   const { server, origin } = await listen(path.join(__dirname, '..', 'static'), 47978);
   const win = new BrowserWindow({ enableLargerThanScreen: true,
     webPreferences: { preload: path.join(__dirname, '..', 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegrationInSubFrames: true } });
-  win.setContentSize(1500, 900); // CI 기계처럼 화면이 작아도 쪽 옆에 상자가 들어갈 폭을 얻는다(생성 크기는 화면에 맞춰 줄어듦)
+  win.setContentSize(1500, 900);
   win.webContents.on('will-prevent-unload', (e) => e.preventDefault());
   let saved = null;
   ipcMain.handle('pick-save-file', (_e, name) => ({ id: 1, name }));
@@ -33,7 +29,7 @@ app.whenReady().then(async () => {
   const click = async (x, y) => {
     for (const t of ['mouseMove', 'mouseDown', 'mouseUp']) {
       win.webContents.sendInputEvent({ type: t, x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1 });
-      await wait(80); // 사람이 누르는 만큼: 누른 순간 상자가 다시 그려지면 단추가 듣지 않는다
+      await wait(80);
     }
     await wait(600);
   };
@@ -41,7 +37,6 @@ app.whenReady().then(async () => {
   const clickOn = async (selector) => { const b = await rect(selector); assert.ok(b, `화면에 없음: ${selector}`); await click(b.left + 12, (b.top + b.bottom) / 2); };
   const page = () => rect('canvas.document-page-canvas');
   const blank = async () => { const b = await page(); await click(b.left + 300, b.top + 600); };
-  // 상자마다 [글, 댓글 글...]
   const memos = () => studio(`[...document.querySelectorAll('.memo-card')].map((c) => [...c.querySelectorAll('.memo-card-text')].map((t) => t.textContent))`);
   const color = (selector) => studio(`getComputedStyle(document.querySelector(${JSON.stringify(selector)})).backgroundColor`);
   const sectionTexts = (bytes) => {
@@ -63,7 +58,6 @@ app.whenReady().then(async () => {
     for (let i = 0; i < 120 && !await host('Boolean(window.__hwpStudio)').catch(() => false); i++) await wait(500);
     win.webContents.focus();
 
-    // 1. 새 메모: 쪽 옆 상자 안에서 바로 쓴다
     await fresh('가나 다라 마바 사아자차');
     await command('insert:memo-here');
     assert.strictEqual(await studio(`document.activeElement.matches('.memo-card textarea') && !document.querySelector('.modal-overlay')`), true, '대화상자 없이 상자에 캐럿');
@@ -73,17 +67,15 @@ app.whenReady().then(async () => {
     const [p, box] = [await page(), await rect('.memo-card')];
     assert.ok(box.left >= p.right && box.left - p.right < 8, `쪽 바로 오른쪽: ${box.left - p.right}px`);
     assert.ok(Math.abs(box.right - box.left - 55 / 25.4 * 96) < 1, `폭 55mm: ${box.right - box.left}px`);
-    assert.strictEqual(await color('.memo-card'), 'rgb(255, 255, 153)');
-    // 다른 곳을 누르면 반영하고, 캐럿은 누른 자리에 남으며 블록이 잡히지 않는다
+    assert.strictEqual(await color('.memo-card'), 'rgb(207, 241, 199)');
     await click(p.left + 140, p.top + 145);
     assert.deepStrictEqual(await memos(), [['첫 메모']]);
-    assert.strictEqual(await color('.memo-card'), 'rgb(204, 255, 153)');
+    assert.strictEqual(await color('.memo-card'), 'rgb(240, 255, 233)');
     await type('X');
     const body = (await exported()).join('|');
     assert.strictEqual(body.replace('X', ''), '가나 다라 마바 |첫 메모|사아자차', '본문은 그대로이고 캐럿 낱말에만 붙는다');
     assert.ok(body.startsWith('가나X'), `누른 자리에 이어 쓴다: ${body}`);
 
-    // 2. 고치기와 댓글, 되돌리기
     await clickOn('.memo-card-text');
     await type(' 고침');
     assert.ok((await exported()).includes('첫 메모 고침'), '쓰던 글도 내보내기에 들어간다');
@@ -99,10 +91,13 @@ app.whenReady().then(async () => {
     await blank();
     assert.deepStrictEqual(await memos(), [['첫 메모 고침?', '댓글!']]);
     await shot('thread');
+    await command('insert:memo-delete-all');
+    assert.deepStrictEqual(await memos(), []);
+    await command('edit:undo');
+    assert.deepStrictEqual(await memos(), [['첫 메모 고침?', '댓글!']]);
     await command('edit:undo');
     assert.deepStrictEqual(await memos(), [['첫 메모 고침?', '댓글']]);
 
-    // 3. 빈 새 메모는 남지 않는다. 저장 명령은 쓰던 메모까지 담는다
     await fresh('가나 다라');
     await command('insert:memo-here');
     await blank();
@@ -116,7 +111,6 @@ app.whenReady().then(async () => {
     assert.strictEqual(await host('window.__hwpStudio.commands.context().then((c) => c.isDirty)'), false, '저장한 뒤 이어 쓰는 상자를 다시 열어도 저장됨 그대로');
     await type(' 계속');
     assert.deepStrictEqual(await exported(), ['가나 ', '저장할 메모 계속', '다라'], '저장한 뒤에도 상자에서 이어 쓴다');
-    // 쓰는 동안의 실행 취소는 본문이 아니라 쓰던 글에 듣는다
     await type('지울 글');
     await command('edit:undo');
     await blank();
@@ -124,7 +118,6 @@ app.whenReady().then(async () => {
     assert.ok(left.startsWith('저장할 메모') && !left.includes('지울 글'), `쓰던 글만 되돌림: ${left}`);
     assert.strictEqual((await exported()).filter((t) => !t.startsWith('저장할')).join(''), '가나 다라');
 
-    // 이미 메모가 있는 낱말에서 새 메모를 고르면 그 메모를 고친다
     await fresh('가나');
     await command('insert:memo-here');
     await type('하나');
@@ -134,7 +127,6 @@ app.whenReady().then(async () => {
     await blank();
     assert.deepStrictEqual(await memos(), [['하나 더']]);
 
-    // 4. 가까운 메모끼리는 겹치지 않고, 이어서 다른 메모로 옮겨 간다
     await fresh('가나 다라 마바');
     await command('insert:memo-here');
     await type('셋째 낱말');
@@ -152,7 +144,6 @@ app.whenReady().then(async () => {
     assert.ok(boxes[1][0] >= boxes[0][1], `상자 겹침: ${JSON.stringify(boxes)}`);
     await shot('two');
 
-    // 5. 표 칸 안의 글자에도 붙는다
     await fresh('');
     for (const [keyCode, modifiers] of [['n', ['meta']], ['t', []]]) {
       for (const t of ['keyDown', 'char', 'keyUp']) if (t !== 'char' || !modifiers.length) win.webContents.sendInputEvent({ type: t, keyCode, modifiers });
@@ -171,7 +162,6 @@ app.whenReady().then(async () => {
     assert.deepStrictEqual(await memos(), [['칸 메모']]);
     assert.deepStrictEqual((await exported()).filter(Boolean), ['칸 메모', '칸글자']);
     await shot('cell');
-    // 표를 개체로 고른 채여도 메모를 고치고 반영한다
     const cellPage = await page();
     await click(cellPage.left + 150, cellPage.top + 145);
     await key('Escape');
@@ -180,14 +170,18 @@ app.whenReady().then(async () => {
     await type('+');
     await key('Escape');
     assert.deepStrictEqual(await memos(), [['칸 메모+']]);
-    // 창 아래쪽에서 길게 써도 상자 층이 밀리지 않는다
-    await fresh('아래');
+    await fresh('');
+    for (let i = 0; i < 60; i++) { for (const t of ['keyDown', 'char', 'keyUp']) win.webContents.sendInputEvent({ type: t, keyCode: 'Return' }); await wait(15); }
+    await type('끝');
     await command('insert:memo-here');
-    await type(Array.from({ length: 60 }, (_, i) => `줄${i}`).join('\n'));
+    await type(Array.from({ length: 30 }, (_, i) => `줄${i}`).join('\n'));
+    await studio(`document.querySelector('#scroll-container').scrollTop = 1e9`);
+    await wait(400);
+    const [last, margin] = [await rect('.memo-card'), await rect('.memo-margin')];
+    assert.ok(last.bottom <= margin.bottom, `문서 끝 상자가 잘림: ${JSON.stringify([last, margin])}`);
     assert.strictEqual(await studio(`document.querySelector('.memo-margin').scrollTop`), 0);
     await blank();
 
-    // 6. 숨겼다 보이기, 좁은 창에서도 상자가 화면 안에 있다
     await fresh('가나');
     await command('insert:memo-here');
     await type('짧은 메모');
@@ -203,7 +197,6 @@ app.whenReady().then(async () => {
     await clickOn('.memo-card-text');
     assert.strictEqual(await studio(`document.activeElement.matches('.memo-card textarea')`), true);
 
-    // 7. 저장한 문서에 메모만 쓰던 중이어도 창을 닫을 때 묻는다
     await blank();
     await command('file:save');
     await wait(500);
@@ -216,6 +209,24 @@ app.whenReady().then(async () => {
     win.close();
     for (let i = 0; i < 30 && !asked; i++) await wait(100);
     assert.ok(asked, '닫기 전에 묻는다');
+    win.webContents.on('will-prevent-unload', (e) => e.preventDefault());
+
+    const shaped = path.join(dir, 'shaped');
+    fs.mkdirSync(shaped);
+    fs.writeFileSync(path.join(dir, 'shaped.hwpx'), Buffer.from(await host('window.__hwpStudio.exportHwpx().then((b) => Array.from(b))')));
+    execFileSync('unzip', ['-q', path.join(dir, 'shaped.hwpx'), '-d', shaped]);
+    const edit = (name, from, to) => {
+      const file = path.join(shaped, 'Contents', name), xml = fs.readFileSync(file, 'utf8');
+      assert.ok(xml.includes(from), `${name}: ${from}`);
+      fs.writeFileSync(file, xml.replace(from, to));
+    };
+    edit('section0.xml', 'memoShapeIDRef="0"', 'memoShapeIDRef="1"');
+    edit('header.xml', '</hh:refList>', '<hh:memoProperties itemCnt="1"><hh:memoPr id="1" width="15591" lineWidth="1" lineType="SOLID" lineColor="#000000" fillColor="#CCFF99" activeColor="#FFFF99" memoType="NOMAL"/></hh:memoProperties></hh:refList>');
+    execFileSync('zip', ['-q', '-r', '-X', path.join(dir, 'again.hwpx'), 'mimetype', '.'], { cwd: shaped });
+    const bytes = JSON.stringify([...fs.readFileSync(path.join(dir, 'again.hwpx'))]);
+    await host(`window.__hwpStudio.loadFile(new Uint8Array(${bytes}), '모양.hwpx', { skipUnsavedGuard: true })`);
+    await wait(1500);
+    assert.strictEqual(await color('.memo-card'), 'rgb(204, 255, 153)', '문서가 정한 메모 색');
     result = { ok: true };
   } catch (e) {
     await shot('error').catch(() => {});

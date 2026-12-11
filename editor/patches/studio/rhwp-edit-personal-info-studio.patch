@@ -43,7 +43,7 @@ index 98c23498..e9592181 100644
        <div class="menu-item" data-menu="table">
          <span class="menu-title" data-i18n="menu.table">표</span>
 diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
-index 081d2c1c..5a139991 100644
+index 0a560927..9372ce1d 100644
 --- a/rhwp-studio/src/command/commands/file.ts
 +++ b/rhwp-studio/src/command/commands/file.ts
 @@ -6,6 +6,7 @@ import {
@@ -54,7 +54,7 @@ index 081d2c1c..5a139991 100644
  import { AboutDialog } from '@/ui/about-dialog';
  import { DocumentInfoDialog } from '@/ui/document-info-dialog';
  import { getDetectedOSFonts, REGISTERED_FONTS } from '@/core/font-loader';
-@@ -1003,6 +1004,26 @@ export const fileCommands: CommandDef[] = [
+@@ -1004,6 +1005,26 @@ export const fileCommands: CommandDef[] = [
        await runPrintPreview(services);
      },
    },
@@ -82,7 +82,7 @@ index 081d2c1c..5a139991 100644
      id: 'file:document-info',
      opensDialog: true,
 diff --git a/rhwp-studio/src/command/commands/insert.ts b/rhwp-studio/src/command/commands/insert.ts
-index 774b0f2f..015e8483 100644
+index 66a967f9..42746ecb 100644
 --- a/rhwp-studio/src/command/commands/insert.ts
 +++ b/rhwp-studio/src/command/commands/insert.ts
 @@ -1,5 +1,5 @@
@@ -304,10 +304,10 @@ index 6f27c903..2bdec9db 100644
 +  return [left >= 1 ? left - 1 : -1, right <= count ? right - 1 : -1];
 +}
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 9d93ead1..ff7a5abc 100644
+index 84444656..ba42f01b 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -4990,6 +4990,15 @@ export class WasmBridge {
+@@ -5005,6 +5005,15 @@ export class WasmBridge {
      return JSON.parse((this.doc as any).searchAllText(query, caseSensitive, includeCells));
    }
  
@@ -943,7 +943,7 @@ index 00000000..e75257fe
 +  }
 +}
 diff --git a/rhwp-studio/src/view/canvas-view.ts b/rhwp-studio/src/view/canvas-view.ts
-index 54394d09..91cd1e3f 100644
+index ecd28278..50044487 100644
 --- a/rhwp-studio/src/view/canvas-view.ts
 +++ b/rhwp-studio/src/view/canvas-view.ts
 @@ -17,6 +17,7 @@ import {
@@ -962,15 +962,15 @@ index 54394d09..91cd1e3f 100644
        eventBus.on('cursor-rect-updated', (payload) => {
          const pageIndex = this.pageIndexFromPayload(payload);
          if (pageIndex !== null) this.setEditingPageIndex(pageIndex);
-@@ -2308,6 +2310,7 @@ export class CanvasView {
+@@ -2307,6 +2309,7 @@ export class CanvasView {
+ 
    private renderGridOverlay(pageIdx: number, canvas: HTMLCanvasElement): void {
      this.removeGridOverlay(pageIdx);
-     // [docwork] 메모 상자도 쪽 오버레이와 같이 그리고 지운다.
 +    renderHanjaPronounceOverlay(this.scrollContent, pageIdx, canvas, this.viewportManager.getZoom(), this.wasm);
      const settings = getGridViewSettings();
      if (!settings.visible) return;
  
-@@ -2337,13 +2340,13 @@ export class CanvasView {
+@@ -2336,13 +2339,13 @@ export class CanvasView {
  
    private removeGridOverlay(pageIdx: number): void {
      this.scrollContent
