@@ -1,5 +1,7 @@
 // 앱 화면 점검(Electron)의 목록과 실행기. verify-local과 CI가 같은 목록을 이 실행기로 돈다.
 import {spawn} from 'node:child_process';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import {basename,dirname,join} from 'node:path';
 
 // CI는 묶음마다 작업 하나를 동시에 돈다.
@@ -37,10 +39,12 @@ export function checkFailure({status,stdout,stderr}){
 
 async function runCheck(root,file){
   console.log(`\n▶ ${file}`);
-  const child=spawn(join(root,'apps/macos/node_modules/.bin/electron'),[join(basename(dirname(file)),basename(file))],{cwd:join(root,dirname(dirname(file))),stdio:['ignore','pipe','pipe']});
+  const temp=mkdtempSync(join(tmpdir(),'c-')); // 점검의 임시 파일(앱 데이터 약 150MB)은 프로세스가 끝난 뒤에야 지울 수 있다
+  const child=spawn(join(root,'apps/macos/node_modules/.bin/electron'),[join(basename(dirname(file)),basename(file))],{cwd:join(root,dirname(dirname(file))),stdio:['ignore','pipe','pipe'],env:{...process.env,TMPDIR:temp}});
   const out={stdout:'',stderr:''};
   for(const name of ['stdout','stderr'])child[name].setEncoding('utf8').on('data',text=>{out[name]+=text;process[name].write(text);});
   const status=await new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',(code,signal)=>resolve(code??signal));});
+  rmSync(temp,{recursive:true,force:true});
   const failure=checkFailure({status,...out});
   if(failure)throw new Error(`${file}: ${failure}`);
 }

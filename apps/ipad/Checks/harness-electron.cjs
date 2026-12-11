@@ -2,19 +2,13 @@
 // 실행: npx --prefix ../macos electron Checks/harness-electron.cjs  (apps/ipad 폴더에서)
 // 한계: WebKit이 아니라 Chromium이다. WKWebView 동작은 시뮬레이터·기기에서 따로 확인한다.
 'use strict';
-require('../../macos/scripts/fresh-build.cjs')('apps/macos/static');
-const { app, BrowserWindow } = require('electron');
+const { checkWindow } = require('../../macos/scripts/check-env.cjs')('apps/macos/static');
+const { app } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
 const http = require('node:http');
 const assert = require('node:assert/strict');
 const { resolveRequest } = require('../../macos/server.js');
-
-// 실행마다 새 Chromium 사용자 폴더(약 150 MB)를 OS 임시 폴더에 만들고 끝날 때 지운다.
-const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'ipad-harness.'));
-app.setPath('userData', userData);
-const exit = (code) => { fs.rmSync(userData, { recursive: true, force: true }); app.exit(code); };
 
 const STATIC = path.resolve(__dirname, '../../macos/static');
 const EXTRA = {
@@ -32,8 +26,8 @@ const server = http.createServer((req, res) => {
 
 app.whenReady().then(() => server.listen(0, '127.0.0.1', async () => {
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const win = new BrowserWindow({ show: false, width: 1376, height: 1032 });
-  const fail = (e) => { console.log(JSON.stringify({ ok: false, error: String(e) })); exit(1); };
+  const win = checkWindow({ show: false, width: 1376, height: 1032 });
+  const fail = (e) => { console.log(JSON.stringify({ ok: false, error: String(e) })); app.exit(1); };
   try {
     await win.loadURL(`${origin}/harness.html`);
     const result = await win.webContents.executeJavaScript(`(async () => {
@@ -109,6 +103,6 @@ app.whenReady().then(() => server.listen(0, '127.0.0.1', async () => {
       && result.broken.ok === false && !result.broken.cancelled && result.pagesAfterBroken === result.pages
       && result.dirty && result.dialog && result.cancelled.ok === false && result.cancelled.cancelled === true
       && result.isDirty && result.names.at(-1) === 'biz_plan.hwp';
-    exit(pass ? 0 : 1);
+    app.exit(pass ? 0 : 1);
   } catch (e) { fail(e); }
 }));

@@ -2,20 +2,17 @@
 // 레이아웃(편집 영역 크기)·입력 포커스를 바꾸지 않고, 닫기 단추·시간 경과로 사라진 뒤에도 입력이 된다. iPad 폭(세로·가로)도 본다.
 // 실행: npx electron scripts/error-panel-check.cjs   (hwp-mac 폴더에서)
 'use strict';
-require('./fresh-build.cjs')('apps/macos/static');
-const { app, BrowserWindow } = require('electron');
-const fs = require('node:fs');
-const os = require('node:os');
+const { checkWindow } = require('./check-env.cjs')('apps/macos/static');
+const { app } = require('electron');
 const path = require('node:path');
 const { listen } = require('../server.js');
 const { runCommandInWindow } = require('../host-save.js');
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'error-panel-check-')));
 
 app.whenReady().then(async () => {
   const { server, origin } = await listen(process.env.HWP_STATIC || path.join(__dirname, '..', 'static'), 47975);
-  const win = new BrowserWindow({ show: false, useContentSize: true, width: 1280, height: 868,
+  const win = checkWindow({ show: false, width: 1280, height: 868,
     webPreferences: { preload: path.join(__dirname, '..', 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegrationInSubFrames: true } });
   win.webContents.on('will-prevent-unload', (e) => e.preventDefault());
   const host = (js) => win.webContents.executeJavaScript(js);

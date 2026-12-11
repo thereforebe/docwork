@@ -4,8 +4,8 @@
 // 판정: 열기 실패는 따로 센다(암호·옛 형식 등). 열린 문서는 저장·다시 열기 오류나 친 글자 사라짐이 있으면 실패,
 // 다시 연 쪽 수 차이·내용 손실 보고는 경고로 남긴다.
 'use strict';
-require('./fresh-build.cjs')('apps/macos/static');
-const { app, BrowserWindow } = require('electron');
+const { checkWindow } = require('./check-env.cjs')('apps/macos/static');
+const { app } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -26,7 +26,7 @@ const hwpxText = (bytes) => {
 
 app.whenReady().then(async () => {
   const { server, origin } = await listen(path.join(__dirname, '..', 'static'), 47960);
-  const win = new BrowserWindow({ show: false, width: 1400, height: 1000,
+  const win = checkWindow({ show: false, width: 1400, height: 1000,
     webPreferences: { preload: path.join(__dirname, '..', 'preload.cjs') } });
   win.webContents.on('will-prevent-unload', (e) => e.preventDefault());
   const dbg = win.webContents.debugger;

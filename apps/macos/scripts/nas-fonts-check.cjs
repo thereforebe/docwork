@@ -1,12 +1,9 @@
 // 합성 NAS 서버에서 개인 글꼴 목록→CanvasKit→실제 글꼴 바이트 공급을 확인한다.
-const {app,BrowserWindow}=require('electron');
-const fs=require('node:fs');
-const os=require('node:os');
-const path=require('node:path');
+const {app}=require('electron');
+const {checkWindow}=require('./check-env.cjs')();
 const assert=require('node:assert/strict');
-app.setPath('userData',fs.mkdtempSync(path.join(os.tmpdir(),'nas-fonts-browser-')));
 app.whenReady().then(async()=>{
-  const win=new BrowserWindow({show:false,width:1200,height:900,webPreferences:{backgroundThrottling:false}});
+  const win=checkWindow({show:false,width:1200,height:900,webPreferences:{backgroundThrottling:false}});
   try{
     await win.loadURL(process.argv[2]);
     const result=await win.webContents.executeJavaScript(`(async()=>{

@@ -4,14 +4,14 @@
 // 증거: <증거 폴더>/log.json(단계·쪽 수·콘솔 오류), shots/*.png, result.hwpx(내보낸 문서), result.txt.
 // result.txt는 section*.xml의 문단마다 한 줄이고, 탭은 \t로 적는다.
 'use strict';
-const { app, BrowserWindow } = require('electron');
+const { app } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '../../..');
 const MAC = path.join(ROOT, 'apps/macos');
-require(path.join(MAC, 'scripts/fresh-build.cjs'))('apps/macos/static');
+const { checkWindow } = require(path.join(MAC, 'scripts/check-env.cjs'))('apps/macos/static');
 const { listen } = require(path.join(MAC, 'server.js'));
 const { hwpxTexts } = require(path.join(MAC, 'scripts/hwpx-text.cjs'));
 const STEP_USAGE = `단계(순서대로 실행):
@@ -45,7 +45,7 @@ app.whenReady().then(async () => {
   const log = { doc: DOC, steps: [], console: [], startedAt: new Date().toISOString() };
   const { server, origin } = await listen(path.join(MAC, 'static'), 47990);
   log.origin = origin;
-  const win = new BrowserWindow({ show: false, width: 1400, height: 1000, webPreferences: { preload: path.join(MAC, 'preload.cjs'), backgroundThrottling: false } });
+  const win = checkWindow({ show: false, width: 1400, height: 1000, webPreferences: { preload: path.join(MAC, 'preload.cjs'), backgroundThrottling: false } });
   win.webContents.on('will-prevent-unload', (e) => e.preventDefault()); // 시험 문서는 저장 확인 창 없이 닫는다
   win.webContents.on('console-message', (e) => { if (e.level === 'warning' || e.level === 'error') log.console.push(`${e.level}: ${e.message.slice(0, 300)}`); });
   let code = 0;

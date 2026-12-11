@@ -6,8 +6,8 @@
 // 붙인 뒤 캐럿이 맞는지, 빈 줄이 든 블록에 ⌘]·⌘Z가 듣는지.
 // 실행: npx electron scripts/hancom-check.cjs <상용구.json>   (준말 '동'이 본문 상용구인 파일, import-hwp-autotext.mjs로 만듦)
 'use strict';
-require('./fresh-build.cjs')('apps/macos/static');
-const { app, BrowserWindow } = require('electron');
+const { checkWindow } = require('./check-env.cjs')('apps/macos/static');
+const { app } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -21,10 +21,9 @@ const MOD = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
 const VK = { F7: 118, Escape: 27, Backspace: 8, Delete: 46, Enter: 13, End: 35, ArrowLeft: 37, ArrowRight: 39, ArrowDown: 40, ']': 221 };
 const CODE = { ']': 'BracketRight' };
 
-app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'hancom-check-'))); // 설정(localStorage)을 깨끗이 시작
 app.whenReady().then(async () => {
   const { server, origin } = await listen(path.join(__dirname, '..', 'static'), 47962);
-  const win = new BrowserWindow({ show: false, width: 1400, height: 1000,
+  const win = checkWindow({ show: false, width: 1400, height: 1000,
     webPreferences: { preload: path.join(__dirname, '..', 'preload.cjs') } });
   win.webContents.on('will-prevent-unload', (e) => e.preventDefault());
   const dbg = win.webContents.debugger;

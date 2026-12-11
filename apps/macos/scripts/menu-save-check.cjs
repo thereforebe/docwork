@@ -6,8 +6,8 @@
 // 저장 대화상자는 사람 손이 필요하므로 대역으로 대신한다(main.js의 실제 처리는 file-dialog-check.cjs, 실제 대화상자 조작은 사용자 확인).
 // 실행: npx electron scripts/menu-save-check.cjs   (hwp-mac 폴더에서)
 'use strict';
-require('./fresh-build.cjs')('apps/macos/static');
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { checkWindow } = require('./check-env.cjs')('apps/macos/static');
+const { app, ipcMain } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -15,11 +15,10 @@ const { listen } = require('../server.js');
 const { runCommandInWindow, attachDownloadSave, exportPdf } = require('../host-save.js');
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'menu-save-check-')));
 
 app.whenReady().then(async () => {
   const { server, origin } = await listen(process.env.HWP_STATIC || path.join(__dirname, '..', 'static'), 47974);
-  const win = new BrowserWindow({ show: false, width: 1200, height: 900,
+  const win = checkWindow({ show: false, width: 1200, height: 900,
     webPreferences: { preload: path.join(__dirname, '..', 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegrationInSubFrames: true } });
   win.webContents.on('will-prevent-unload', (e) => e.preventDefault());
   const isAppUrl = (url) => url === origin || url.startsWith(origin + '/');

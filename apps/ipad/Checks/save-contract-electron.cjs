@@ -6,8 +6,8 @@
 // 실행: npx --prefix ../macos electron Checks/save-contract-electron.cjs   (apps/ipad 폴더에서, HWP_STATIC=<정적 폴더>로 바꿀 수 있음)
 // 한계: WebKit·WKWebView·UIDocumentPicker가 아니다. 다운로드 가로채기와 이 스크립트의 통지 호출이 네이티브를 대신한다.
 'use strict';
-require('../../macos/scripts/fresh-build.cjs')('apps/macos/static');
-const { app, BrowserWindow } = require('electron');
+const { checkWindow, python } = require('../../macos/scripts/check-env.cjs')('apps/macos/static');
+const { app } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
@@ -32,7 +32,7 @@ const server = http.createServer((req, res) => {
 
 app.whenReady().then(() => server.listen(0, '127.0.0.1', async () => {
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const win = new BrowserWindow({ show: false, width: 1376, height: 1032 });
+  const win = checkWindow({ show: false, width: 1376, height: 1032 });
   win.webContents.setUserAgent(IPAD_UA);
   win.webContents.on('will-prevent-unload', (e) => e.preventDefault());
   const out = { };
@@ -137,7 +137,6 @@ app.whenReady().then(() => server.listen(0, '127.0.0.1', async () => {
     const root = path.resolve(__dirname, '../../..');
     fs.mkdirSync(path.join(root, 'output/ipad-roundtrip'), { recursive: true });
     const evidenceDir = fs.mkdtempSync(path.join(root, 'output/ipad-roundtrip/run-'));
-    const python = process.env.DOCWORK_PYTHON || path.join(root, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
     const parsedText = (name, bytes) => {
       const file = path.join(evidenceDir, name);
       fs.writeFileSync(file, Buffer.from(bytes));

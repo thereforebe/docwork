@@ -3,8 +3,8 @@
 // 실행: npx --prefix ../macos electron Checks/ios-input-electron.cjs   (apps/ipad 폴더에서, HWP_STATIC=<정적 폴더>로 바꿀 수 있음)
 // 한계: WebKit·iOS 키보드가 아니라 Chromium 키 이벤트다. 한글 조합은 실기기에서 따로 확인한다.
 'use strict';
-require('../../macos/scripts/fresh-build.cjs')('apps/macos/static');
-const { app, BrowserWindow } = require('electron');
+const { checkWindow } = require('../../macos/scripts/check-env.cjs')('apps/macos/static');
+const { app } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -33,7 +33,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 app.whenReady().then(() => server.listen(0, '127.0.0.1', async () => {
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const win = new BrowserWindow({ show: false, width: 1376, height: 1032 });
+  const win = checkWindow({ show: false, width: 1376, height: 1032 });
   win.webContents.setUserAgent(IPAD_UA);
   win.webContents.on('will-prevent-unload', (e) => e.preventDefault()); // 시험 문서는 저장하지 않고 떠난다
   try {
