@@ -201,6 +201,10 @@ app.whenReady().then(async () => {
     r.insertFile = (await paragraphs()).filter(Boolean).join('|');
     await key('Meta+z'); await wait(400);
     r.insertFileUndo = (await paragraphs()).filter(Boolean).join('|');
+    await key('Meta+a'); await host(`window.__hwpStudio.commands.execute('insert:insert-file', { bytes: new Uint8Array([1, 2, 3]) })`); await wait(800); await focus();
+    r.insertFileBroken = (await paragraphs()).filter(Boolean).join('|');
+    await key('Meta+a'); await host(`window.__hwpStudio.commands.execute('insert:insert-file', { bytes: window.__insertBytes })`); await wait(800); await focus(); await type('Z');
+    r.insertFileOver = (await paragraphs()).filter(Boolean).join('|');
 
     // 빠른 교정: '휴계실' 뒤 공백 → '휴게실', ⌘Z면 되돌림(교정만), '됬다' 뒤 Enter → '됐다'.
     await newDoc(); await type('오늘 휴계실'); await type(' ');
@@ -1165,7 +1169,7 @@ app.whenReady().then(async () => {
       && r.dropCap2 === 'DoubleLine:가:나다라' && r.dropCap3 === 'TripleLine:가:나다라' && r.dropCapNone === '-::가나다' && r.dropCapUndo === 'TripleLine'
       && r.columnDirection === 'RIGHT' && r.columnDirectionKept === 'RIGHT' && r.columnDirectionUndo === 'LEFT' && r.grayscale === 'grayscale(1)|none'
       && r.memo === 'true:첫 메모|첫 메모|가나 다라' && r.memoEdit === 'true:고친 메모|고친 메모|가나 다라' && r.memoDelete === 'none||가나 다라' && r.memoUndo === 'true:고친 메모|고친 메모|가나 다라' && r.memoNext === '가나 Z다라'
-      && /^ab\|?XY$/.test(r.insertFile) && r.insertFileUndo === 'XY'
+      && /^ab\|?XY$/.test(r.insertFile) && r.insertFileUndo === 'XY' && r.insertFileBroken === 'XY' && r.insertFileOver === 'abZ'
       && r.quickCorrect === '오늘 휴게실 ' && r.quickCorrectUndo === '오늘 휴계실 ' && r.quickCorrectEnter === '오늘 휴계실 됐다|'
       && r.columnBlockCopy === 'b|e|h' && r.columnBlockDelete === 'a>>c|d>>f|g>>i' && r.columnBlockUndo === 'a>b>c|d>e>f|g>h>i'
       && r.caseWord === 'Hello World' && r.caseRuns && r.caseUpper === 'HELLO WORLD' && r.widthFull === 'ＨＥＬＬＯ\u3000ＷＯＲＬＤ'

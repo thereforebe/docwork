@@ -294,7 +294,7 @@ index ad22605e..212f23cf 100755
 +  'setWritePassword', 'setWritePasswordInfo',
  ];
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 9cfe6390..a288a38f 100644
+index 4945d32b..6a6dc0a8 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
 @@ -464,6 +464,7 @@ export class WasmBridge {
@@ -445,8 +445,8 @@ index 9cfe6390..a288a38f 100644
      this.doc.setFileName(this._fileName);
      try {
        this._documentDigest = `blake3:${bytesToHex(blake3(this.doc.exportHwp()))}`;
-@@ -3620,6 +3703,15 @@ export class WasmBridge {
-       }));
+@@ -3608,6 +3691,15 @@ export class WasmBridge {
+     return (this.doc as any).insertMulticolumnBreak(sec, para, charOffset);
    }
  
 +  hasTrackChanges(): boolean {
@@ -491,7 +491,7 @@ index 0424c2bd..1b956147 100644
      if (!fi?.editableInForm) return false;
      const start = fi.startCharIdx ?? -1;
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index 11c97d0c..989f0de3 100644
+index ca026ebf..ed4635d9 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
 @@ -66,6 +66,7 @@ import { addRecentDoc, listRecentDocs } from '@/recent/recent-store';

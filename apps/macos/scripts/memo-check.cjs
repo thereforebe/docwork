@@ -162,6 +162,10 @@ app.whenReady().then(async () => {
     assert.deepStrictEqual(await memos(), [['칸 메모']]);
     assert.deepStrictEqual((await exported()).filter(Boolean), ['칸 메모', '칸글자']);
     await shot('cell');
+    const inTable = () => host('window.__hwpStudio.commands.context().then((c) => c.inTable)');
+    assert.strictEqual(await inTable(), false);
+    await command('insert:memo-prev');
+    assert.strictEqual(await inTable(), true, '표 칸의 메모로 간다');
     const cellPage = await page();
     await click(cellPage.left + 150, cellPage.top + 145);
     await key('Escape');
