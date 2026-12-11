@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
-index 49ddde3b..9d687820 100644
+index 5dae7932..afc5f7d2 100644
 --- a/rhwp-studio/index.html
 +++ b/rhwp-studio/index.html
-@@ -520,6 +520,7 @@
+@@ -518,6 +518,7 @@
            <div class="md-item disabled" data-cmd="tool:mail-merge"><span class="md-icon"></span><span class="md-label">메일 머지 만들기</span><span class="md-shortcut">Alt+M</span></div>
            <div class="md-sep"></div>
            <div class="md-item disabled" data-cmd="tool:sort"><span class="md-icon"></span><span class="md-label" data-i18n="command.tool.sort.label">정렬</span></div>
@@ -88,10 +88,10 @@ index 41cdbc68..c5d3cd81 100644
      id: 'tool:quick-correct-edit',
      opensDialog: true,
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 45abd155..39b9201d 100644
+index b85263db..c2a7e1a5 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -5094,6 +5094,10 @@ export class WasmBridge {
+@@ -5079,6 +5079,10 @@ export class WasmBridge {
    }
  
    /** [docwork] 한글 2022 개인 정보 찾기 — 종류는 `ssn,foreigner,phone,email,account,card,ip,birth`, custom은 '기타' 글자. */
@@ -1006,20 +1006,20 @@ index 00000000..f12b6935
 +  }
 +}
 diff --git a/rhwp-studio/src/view/canvas-view.ts b/rhwp-studio/src/view/canvas-view.ts
-index 638de1a2..d282e28a 100644
+index c7000bf3..b6c19217 100644
 --- a/rhwp-studio/src/view/canvas-view.ts
 +++ b/rhwp-studio/src/view/canvas-view.ts
-@@ -19,6 +19,7 @@ import {
+@@ -18,6 +18,7 @@ import {
+   type RendererSessionSelection,
  } from './renderer-session';
  import { applyGridOverlayBox, createGridClipCornerOverlay, createGridOverlay } from './grid-overlay';
- import { renderMemoOverlay } from './memo-overlay';
 +import { renderSpellOverlay } from './spell-overlay';
  import { renderHanjaPronounceOverlay } from './hanja-pronounce-overlay';
  import { getGridViewSettings } from './grid-settings';
  import { userSettings } from '@/core/user-settings';
-@@ -2347,6 +2348,7 @@ export class CanvasView {
+@@ -2345,6 +2346,7 @@ export class CanvasView {
+     this.removeGridOverlay(pageIdx);
      // [docwork] 메모 상자도 쪽 오버레이와 같이 그리고 지운다.
-     renderMemoOverlay(this.scrollContent, pageIdx, canvas, this.viewportManager.getZoom(), this.wasm, this.eventBus);
      renderHanjaPronounceOverlay(this.scrollContent, pageIdx, canvas, this.viewportManager.getZoom(), this.wasm);
 +    renderSpellOverlay(this.scrollContent, pageIdx, canvas, this.viewportManager.getZoom(), this.wasm, this.eventBus);
      const settings = getGridViewSettings();

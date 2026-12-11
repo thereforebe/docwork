@@ -317,8 +317,10 @@ app.whenReady().then(async () => {
     // P1-11 메모.
     await fx('P1-11', async () => {
       await begin('P1-11'); await type('메모 자리');
-      await cmd('insert:memo', true);
-      await confirm(`document.querySelector('textarea[name="hidden-comment-text"]').value = '메모 FX'`);
+      await cmd('insert:memo-here', true);
+      await studio().executeJavaScript(`(() => { const a = document.querySelector('.memo-card textarea'); a.value = '메모 FX';
+        a.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); return true; })()`);
+      await wait(600);
       // 한글 GetTextFile은 메모 시작 자리에 줄바꿈을 넣는다(한글이 만든 B8도 같음, 검증 문서 5.5).
       await save('P1-11', 'memo', { text: ['메모 ', '자리'], manual: ["메모 창에 '메모 FX'", '본문 끝에 빈 문단이 없다(HWP)'] });
     });

@@ -19,6 +19,7 @@ HWP·HWPX 문서를 열고 편집·저장하는 macOS 앱. 문서 엔진과 편�
 - 저장: HWP·HWPX. 연 파일과 다른 이름으로 저장한 파일은 ⌘S로 그 파일에 덮어쓴다(이름이 아니라 경로로 구별하고, 링크는 실제 파일을 바꾸며 권한을 유지, `host-save.js` `writeOpenedFile`). 저장 위치는 macOS 저장 대화상자로 고르며, 다른 창에서 열려 있는 파일에는 저장하지 않는다
 - 문서 닫기: ⌘W(또는 Studio 메뉴). 미저장 확인 뒤 그 문서 창을 닫는다
 - 끌어다 놓기: 편집 화면에 문서를 끌어다 놓으면 Finder 열기처럼 새 창에 연다(Dock 아이콘에 놓아도 같음)
+- 메모: 입력 메뉴의 '새 메모'로 쪽 오른쪽 상자에 바로 쓴다. 상자의 글을 누르면 고치고, '댓글'로 댓글을 달며, 마우스 오른쪽 단추로 지운다. 다른 곳을 누르거나 Esc를 누르면 반영된다. 보기 메뉴의 '메모'에서 숨길 수 있다
 - PDF 내보내기(⇧⌘E), 인쇄(⌘P)
 - 상용구(한/글과 같은 쓰임): 블록을 잡고 Option+I(Windows Alt+I)로 등록, 준말을 치고 Option+I로 본말로 바꿈, 입력 메뉴의 '상용구 목록'(⌘F3)에서 넣기·지우기·파일 내보내기·가져오기. 글자 상용구는 글자만, 본문 상용구는 서식·표째 담는다. 목록은 기기마다 앱 안에 두고 기기 사이에는 내보낸 파일로 옮긴다. Windows 한/글 상용구는 `node scripts/import-hwp-autotext.mjs <...\HNC\User\Hwp\60> 상용구.json`으로 바꾼 뒤 가져온다
 - 서식 유지: 줄바꿈·쪽 나눔은 엔진 내장 글꼴 정보로 계산하고, 화면은 앱에 넣은 글꼴과 CanvasKit으로 그린다.
@@ -121,6 +122,12 @@ npx electron scripts/menu-save-check.cjs
 
 ```bash
 npx electron scripts/file-dialog-check.cjs
+```
+
+메모 점검: 쪽 옆 상자의 모양과 입력·편집·댓글, 쓰던 메모가 저장에 들어가는지를 본다. `MEMO_SHOTS=<폴더>`면 화면을 남긴다:
+
+```bash
+npx electron scripts/memo-check.cjs
 ```
 
 메뉴 명령은 `host-save.js`의 `runCommandInWindow`가 `executeJavaScript(…, true)`로 화면에서 실행해 메뉴 클릭의 사용자 활성화를 이어 준다(활성화 검사·CSP·IPC 보호는 그대로). 다운로드 저장은 `attachDownloadSave`가 `will-download`의 `done`이 `completed`일 때만 저장 파일의 크기·SHA-256을 Studio `notifySaved`로 알린다.

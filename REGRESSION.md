@@ -25,7 +25,7 @@
 - Dependency evidence: `editor/native.mjs`가 `packages/native-host/{index.html,host.js}`를 두 앱에 복사하며 `editor/cli.mjs`가 자원 일치 후 두 플랫폼 검사를 실행한다. 재확인: `rg -n 'HOST_FILES|const targets|check-native|electron' editor/native.mjs editor/cli.mjs`.
 - Regression acceptance command: `node editor/cli.mjs check-native`, `npm run verify:local`(Python·Node·Swift·macOS/iPad Chromium·저장 왕복·Simulator 빌드 포함).
 - Propagation rule: 공유 host 변경은 두 앱, macOS 전용 변경은 macOS 검사. 실패로 aggregate가 중단되면 뒤의 검사를 통과로 기록하지 않고 개별 실행한다.
-- Related test points: TEST-EDITOR-ASSETS, TEST-MAC-APP, TEST-MAC-PACKAGE, TEST-IPAD-OPEN, TEST-IPAD-SAVE, TEST-IPAD-ROUNDTRIP, TEST-FONT-COLLECT, TEST-NATIVE-CLOSE, TEST-NATIVE-CLOSE-FINISH, TEST-NATIVE-DROP-OPEN, TEST-MAC-FS-PERMISSION, TEST-MAC-OPENED-FILE-SAVE, TEST-MAC-PDF-ORIENT.
+- Related test points: TEST-EDITOR-ASSETS, TEST-MAC-APP, TEST-MAC-PACKAGE, TEST-IPAD-OPEN, TEST-IPAD-SAVE, TEST-IPAD-ROUNDTRIP, TEST-FONT-COLLECT, TEST-NATIVE-CLOSE, TEST-NATIVE-CLOSE-FINISH, TEST-NATIVE-DROP-OPEN, TEST-MAC-FS-PERMISSION, TEST-MAC-OPENED-FILE-SAVE, TEST-MAC-PDF-ORIENT, TEST-MEMO-BOX.
 - 글꼴 수집 스크립트를 바꾸면 `collect-fonts-check.py`를 실행하고, 실제 묶음은 현재 WOFF2를 TTF로 풀어 새 스크립트로 다시 모은 목록을 기존 `manifest.json`과 face·별칭 단위로 비교한다. 의도한 차이 외 변화가 0이어야 한다. 압축(`compress-hancom-fonts.py`)을 바꾸거나 큰 글꼴을 더하면 H 문서 대조 추적에서 `canvaskitLocalSfntUnavailable`이 0인지 본다(FreeType WOFF2 30MiB 상한, 검증 문서 5.28).
 
 ## iPad 네이티브·WebKit

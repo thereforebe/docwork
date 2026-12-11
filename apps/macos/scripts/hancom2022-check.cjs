@@ -167,28 +167,27 @@ app.whenReady().then(async () => {
     await key('Meta+z'); await wait(400);
     r.columnBlockUndo = (await tabParagraphs()).join('|');
 
-    // 메모: '가나 다라'의 '다라'에 커서 → 새 메모 → 쪽 오른쪽 상자·HWPX type="MEMO"·내용, 상자 눌러 고치기, ×로 지우기(본문 유지), ⌘Z.
+    // 메모: '가나 다라'의 '다라'에 커서 → 새 메모 → 쪽 오른쪽 상자·HWPX type="MEMO"·내용, 상자 눌러 고치기, 지우기(본문 유지), ⌘Z.
     await newDoc(); await type('가나 다라');
-    const memoDialog = async (text) => {
-      await wait(300);
-      await studio().executeJavaScript(`(() => { const a = document.querySelector('textarea[name="hidden-comment-text"]'); a.value = ${JSON.stringify(text)};
-        document.querySelector('.dialog-btn-primary').click(); return true; })()`);
+    const memoText = async (text) => {
+      await studio().executeJavaScript(`(() => { const a = document.querySelector('.memo-card textarea'); a.value = ${JSON.stringify(text)};
+        a.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); return true; })()`);
       await wait(600); await focus();
     };
-    await host(`window.__hwpStudio.commands.execute('insert:memo', undefined, { allowDialog: true })`); await memoDialog('첫 메모');
+    await host(`window.__hwpStudio.commands.execute('insert:memo-here', undefined, { allowDialog: true })`); await wait(300); await memoText('첫 메모');
     const memoState = async () => {
       const x = await xml();
-      const box = await studio().executeJavaScript(`(() => { const b = document.querySelector('.memo-box'); if (!b) return 'none';
+      const box = await studio().executeJavaScript(`(() => { const b = document.querySelector('.memo-card'); if (!b) return 'none';
         const page = document.querySelector('canvas.document-page-canvas').getBoundingClientRect();
-        return (b.getBoundingClientRect().left >= page.right) + ':' + b.querySelector('.memo-box-text').textContent; })()`);
+        return (b.getBoundingClientRect().left >= page.right) + ':' + b.querySelector('.memo-card-text').textContent; })()`);
       const sub = x.match(/<hp:fieldBegin[^>]*type="MEMO"[\s\S]*?<\/hp:fieldBegin>/)?.[0] ?? '';
       const texts = (v) => [...v.matchAll(/<hp:t>([^<]*)<\/hp:t>/g)].map((t) => t[1]).join('');
       return `${box}|${texts(sub)}|${texts(sub ? x.replace(sub, '') : x)}`;
     };
     r.memo = await memoState();
-    await studio().executeJavaScript(`document.querySelector('.memo-box').click(), true`); await memoDialog('고친 메모');
+    await studio().executeJavaScript(`document.querySelector('.memo-card-text').click(), true`); await wait(300); await memoText('고친 메모');
     r.memoEdit = await memoState();
-    await studio().executeJavaScript(`document.querySelector('.memo-box-delete').click(), true`); await wait(600); await focus();
+    await host(`window.__hwpStudio.commands.execute('insert:memo-delete-all')`); await wait(600); await focus();
     r.memoDelete = await memoState();
     await key('Meta+z'); await wait(400);
     r.memoUndo = await memoState();
