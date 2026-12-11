@@ -8,7 +8,7 @@
 // 표 세로쓰기 기호 대체, 스타일마당, 문서마당(⌘⌥N), 줄 번호(표시·현재 문단 건너뜀·설정), 쪽 윤곽(⌘G,L), 문서 암호 설정·해제, 바탕쪽.
 // 실행: npx electron scripts/hancom2022-check.cjs
 'use strict';
-const { app, BrowserWindow, clipboard } = require('electron');
+const { app, BrowserWindow, clipboard, ipcMain } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -167,28 +167,26 @@ app.whenReady().then(async () => {
     await key('Meta+z'); await wait(400);
     r.columnBlockUndo = (await tabParagraphs()).join('|');
 
-    // 메모: '가나 다라'의 '다라'에 커서 → 새 메모 → 쪽 오른쪽 상자·HWPX type="MEMO"·내용, 상자 눌러 고치기, ×로 지우기(본문 유지), ⌘Z.
     await newDoc(); await type('가나 다라');
-    const memoDialog = async (text) => {
-      await wait(300);
-      await studio().executeJavaScript(`(() => { const a = document.querySelector('textarea[name="hidden-comment-text"]'); a.value = ${JSON.stringify(text)};
-        document.querySelector('.dialog-btn-primary').click(); return true; })()`);
+    const memoText = async (text) => {
+      await studio().executeJavaScript(`(() => { const a = document.querySelector('.memo-card textarea'); a.value = ${JSON.stringify(text)};
+        a.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); return true; })()`);
       await wait(600); await focus();
     };
-    await host(`window.__hwpStudio.commands.execute('insert:memo', undefined, { allowDialog: true })`); await memoDialog('첫 메모');
+    await host(`window.__hwpStudio.commands.execute('insert:memo-here', undefined, { allowDialog: true })`); await wait(300); await memoText('첫 메모');
     const memoState = async () => {
       const x = await xml();
-      const box = await studio().executeJavaScript(`(() => { const b = document.querySelector('.memo-box'); if (!b) return 'none';
+      const box = await studio().executeJavaScript(`(() => { const b = document.querySelector('.memo-card'); if (!b) return 'none';
         const page = document.querySelector('canvas.document-page-canvas').getBoundingClientRect();
-        return (b.getBoundingClientRect().left >= page.right) + ':' + b.querySelector('.memo-box-text').textContent; })()`);
+        return (b.getBoundingClientRect().left >= page.right) + ':' + b.querySelector('.memo-card-text').textContent; })()`);
       const sub = x.match(/<hp:fieldBegin[^>]*type="MEMO"[\s\S]*?<\/hp:fieldBegin>/)?.[0] ?? '';
       const texts = (v) => [...v.matchAll(/<hp:t>([^<]*)<\/hp:t>/g)].map((t) => t[1]).join('');
       return `${box}|${texts(sub)}|${texts(sub ? x.replace(sub, '') : x)}`;
     };
     r.memo = await memoState();
-    await studio().executeJavaScript(`document.querySelector('.memo-box').click(), true`); await memoDialog('고친 메모');
+    await studio().executeJavaScript(`document.querySelector('.memo-card-text').click(), true`); await wait(300); await memoText('고친 메모');
     r.memoEdit = await memoState();
-    await studio().executeJavaScript(`document.querySelector('.memo-box-delete').click(), true`); await wait(600); await focus();
+    await host(`window.__hwpStudio.commands.execute('insert:memo-delete-all')`); await wait(600); await focus();
     r.memoDelete = await memoState();
     await key('Meta+z'); await wait(400);
     r.memoUndo = await memoState();
@@ -1022,13 +1020,11 @@ app.whenReady().then(async () => {
     r.pageOutline = `${parseFloat(outlineOff) < parseFloat(outlineBefore)}|${outlineOff.includes('clip')}|${outlineOn === outlineBefore}|${(await paragraphs()).filter(Boolean).join('|')}`;
 
     // 문서 암호(보안 메뉴): 암호 없는 문서의 변경/해제는 안내만. 설정 → 저장(이름·암호·확인) → 저장본을 다시 열면
-    // 암호를 묻고 맞으면 열림. 변경/해제에서 해제 → 저장본은 암호 없이 열림. 파일 선택기는 대역이 바이트를 받는다.
-    await studio().executeJavaScript(`window.__pw = []; window.showSaveFilePicker = async (o) => { const c = [];
-      return { kind: 'file', name: (o && o.suggestedName) || 'saved.hwp', queryPermission: async () => 'granted',
-        requestPermission: async () => 'granted', isSameEntry: async () => false,
-        createWritable: async () => ({ write: async (d) => { c.push(d instanceof Blob ? d : new Blob([d])); },
-          close: async () => { const b = new Uint8Array(await new Blob(c).arrayBuffer()); let s = ''; for (const x of b) s += String.fromCharCode(x); window.__pw.push(btoa(s)); },
-          abort: async () => {} }) }; }; true`);
+    // 암호를 묻고 맞으면 열림. 변경/해제에서 해제 → 저장본은 암호 없이 열림.
+    await studio().executeJavaScript('window.__pw = []; true');
+    ipcMain.handle('pick-save-file', (_e, name) => ({ id: 1, name }));
+    ipcMain.handle('save-file', async (_e, _id, bytes) => {
+      await studio().executeJavaScript(`window.__pw.push(${JSON.stringify(Buffer.from(bytes).toString('base64'))})`); return true; });
     // 저장 흐름의 대화상자(형식·이름·암호)를 차례로 확인하고 파일이 써질 때까지 기다린다.
     const passSave = async (n) => studio().executeJavaScript(`(async () => { for (let i = 0; i < 60 && window.__pw.length < ${n}; i++) {
       const a = document.getElementById('hwp-save-password-input'), c = document.getElementById('hwp-save-password-confirmation');
