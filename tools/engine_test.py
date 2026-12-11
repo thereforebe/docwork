@@ -4,6 +4,7 @@
   예: python3 tools/engine_test.py output/<폴더>/merge -- --lib -- inline_flow::tests
   컴파일만 볼 때: python3 tools/engine_test.py <트리> -- check
 부르는 쪽의 RHWP_* 환경 변수는 컨테이너에 그대로 넘긴다.
+이미지는 저장소 루트에서 만든다: docker build --target editor-toolchain -t docwork-editor-toolchain:latest .
 
 손으로 쓴 docker run이 되풀이해 틀린 것을 여기서 맡는다.
 - 트리마다 cargo target 볼륨을 따로 쓴다. 두 트리가 한 볼륨을 쓰면 cargo가 앞 트리의 빌드를 재사용한다.
@@ -20,6 +21,8 @@ import sys
 from pathlib import Path
 
 IMAGE = "docwork-editor-toolchain:latest"
+# Dockerfile의 같은 이름 단계(Rust 도구·패치한 원본). 이미지가 없으면 이 명령을 알리고 멈춘다.
+BUILD_IMAGE = f"docker build --target editor-toolchain -t {IMAGE} ."
 INCLUDE = re.compile(r'include_(?:str|bytes)!\(\s*"([^"]*(?:mydocs|pdf)/[^"{}*?]+)"')
 RESULT = re.compile(rb"^test result: \w+\. (\d+) passed; (\d+) failed", re.M)
 # shortcut: samples/·mydocs/ include 자료의 바뀜은 보지 않는다, 그 자료를 고쳐 다시 짓는 일이 생기면 목록에 더한다.
@@ -71,6 +74,9 @@ def main(argv: list[str]) -> int:
               f"git -C {tree} checkout <원본 커밋> -- <경로>", file=sys.stderr)
         for path in missing[:20]:
             print("  " + path, file=sys.stderr)
+        return 1
+    if subprocess.run(["docker", "image", "inspect", IMAGE], capture_output=True).returncode != 0:
+        print(f"Docker 이미지 {IMAGE}가 없다. 저장소 루트에서 만든다: {BUILD_IMAGE}", file=sys.stderr)
         return 1
     touch_changed(tree)
     check = cargo[:1] == ["check"]  # 컴파일만 본다(패치 스택 다시 얹기)

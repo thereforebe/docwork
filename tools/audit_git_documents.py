@@ -23,6 +23,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--history", action="store_true")
+    # HEAD, not "main": a clone without a local main branch (CI checkout, a fresh worktree) failed here.
+    parser.add_argument("--ref", default="HEAD", help="history to scan with --history (default: HEAD)")
     parser.add_argument("--show-paths", action="store_true")
     args = parser.parse_args()
     root = args.repo.resolve()
@@ -33,7 +35,7 @@ def main():
     result = {"tracked_documents": len(documents), "allowed_fixtures": len(set(documents) & ALLOWED),
               "forbidden_tracked": len(blocked), "ignored_but_tracked": len(ignored)}
     if args.history:
-        paths = set(p for p in git(root, "log", "main", "--pretty=format:", "--name-only", "-z").decode().split("\0") if p)
+        paths = set(p for p in git(root, "log", args.ref, "--pretty=format:", "--name-only", "-z").decode().split("\0") if p)
         historical = sorted(p for p in paths if forbidden(p))
         result["historical_candidates"] = len(historical)
         if args.show_paths:

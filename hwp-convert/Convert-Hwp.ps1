@@ -409,7 +409,8 @@ foreach ($p in $resolvedPaths) {
         foreach ($e in $enumErrors) {
             $scanEvents.Add(@{ Action = 'ERROR'; Path = $p; Detail = "디렉터리 열거 중 오류: $($e.Exception.Message)" })
         }
-        $found | Where-Object { $_.Extension -eq $spec.InputExt } | ForEach-Object { [void]$files.Add($_.FullName) }
+        # 강제 종료로 남은 이 스크립트의 임시 결과(.convert-hwp-<guid>.hwpx)는 다음 Hwpx2Pdf 실행의 입력이 아니다.
+        $found | Where-Object { $_.Extension -eq $spec.InputExt -and -not $_.Name.StartsWith('.convert-hwp-') } | ForEach-Object { [void]$files.Add($_.FullName) }
     }
 }
 $plan = @(foreach ($f in $files) {
@@ -485,17 +486,7 @@ try {
                     $mutexOwned = $true
                     Write-Warning '이전 변환이 비정상 종료되었습니다. 남아 있는 한/글 창을 확인하세요.'
                 }
-                if (-not $PromptForPassword) {
-                try {
-                    if (Test-EncryptedDocument $item.Source) {
-                        $script:Stats.SkippedEncrypted++
-                        Write-Log 'SKIP-ENCRYPTED' $item.Source '암호화 문서 건너뜀. 원본 보존; 암호 입력은 -PromptForPassword 사용'
-                        continue
-                    }
-                }
-                catch { Add-Failure $item.Source ('암호화 사전 검사 실패: ' + (Get-FriendlyIoErrorMessage $_.Exception)); continue }
-            }
-            if (-not $mutexOwned) { throw '이미 다른 Convert-Hwp.ps1 인스턴스가 실행 중입니다.' }
+                if (-not $mutexOwned) { throw '이미 다른 Convert-Hwp.ps1 인스턴스가 실행 중입니다.' }
             }
             if ([System.IO.File]::Exists($item.Target) -and $IfExists -eq 'Skip') {
                 $script:Stats.SkippedExists++

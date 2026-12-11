@@ -1,5 +1,11 @@
 # Convert-Hwp.ps1 변경 내역
 
+## 2026-12-11 — 임시 결과 입력 제외·중복 검사 정리
+
+- 폴더 탐색에서 이 스크립트의 임시 결과(`.convert-hwp-<guid>.<확장자>`)를 입력으로 받지 않는다. 강제 종료로 남은 Hwp2Hwpx 임시 `.hwpx`를 다음 Hwpx2Pdf 실행이 변환하던 문제. 파일을 직접 지정하면 종전처럼 받는다.
+- 뮤텍스를 처음 얻을 때 같은 문서의 암호화 사전 검사를 한 번 더 하던 중복 블록을 지웠다. 검사는 뮤텍스 앞에서 한 번 한다.
+- 검증: Linux 클라우드에서 수정만 함. PowerShell 문법은 CI `PowerShell syntax` 단계, COM 대역 회귀(`verification/Regression.ps1`)는 Windows에서 돌리지 않음.
+
 ## 2026-09-26 — 폴더 재정리
 
 - Convert-Hwp.ps1과 보안 모듈 등록 스크립트를 저장소 루트에서 `hwp-convert/`로, 검증 도구(구 `review-convert-hwp/`)를 `hwp-convert/verification/`으로 옮겼다. 아래 기록의 경로는 새 위치로 고쳤다.

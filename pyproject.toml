@@ -2,7 +2,7 @@
 name = "docanalyzer"
 version = "0.1.0"
 description = "NAS document server and HWP/HWPX/PDF text parsers"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "pypdf[crypto]>=6.21.2",
     "olefile>=0.47",
