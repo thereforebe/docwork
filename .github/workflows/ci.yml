@@ -16,6 +16,10 @@ permissions:
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
+# 빌드 캐시는 main만 올리고 PR은 읽기만 한다. PR이 올린 캐시는 그 PR만 쓸 수 있는데 실행 하나가 9GB라, 저장소 한도 10GB에서
+# 모든 PR이 읽는 main 캐시를 밀어냈다(48692823713·48699553961: 엔진이 그대로인데 WASM·Rust를 20분 넘게 다시 빌드).
+env:
+  DOCWORK_CACHE_SAVE: ${{ github.ref == 'refs/heads/main' && '1' || '' }}
 jobs:
   changes:
     runs-on: ubuntu-latest
@@ -102,11 +106,11 @@ jobs:
       # 실행은 마운트가 비어 rhwp를 다시 컴파일한다(41373634231: 271초). 이 단계 층도 캐시에 남긴다.
       - name: Studio Node WASM regression tests
         if: env.CODE != 'false'
-        run: docker build --target studio-node-tests $CACHE_FROM --cache-from type=gha,scope=studio --cache-to type=gha,mode=max,ignore-error=true,scope=studio .
+        run: docker build --target studio-node-tests $CACHE_FROM --cache-from type=gha,scope=studio ${DOCWORK_CACHE_SAVE:+--cache-to type=gha,mode=max,ignore-error=true,scope=studio} .
       - name: NAS runtime image and synthetic save smoke
         if: env.CODE != 'false'
         run: |
-          docker build --target runtime $CACHE_FROM --cache-to type=gha,mode=max,ignore-error=true,scope=runtime --load -t docwork-web:ci .
+          docker build --target runtime $CACHE_FROM ${DOCWORK_CACHE_SAVE:+--cache-to type=gha,mode=max,ignore-error=true,scope=runtime} --load -t docwork-web:ci .
           python checks/nas-smoke.py docwork-web:ci
       - name: PowerShell syntax
         if: env.CODE != 'false'
@@ -147,7 +151,7 @@ jobs:
       - uses: crazy-max/ghaction-github-runtime@v4
       - run: echo "BUILDX_BUILDER=${{ steps.buildx.outputs.name }}" >> "$GITHUB_ENV"
       - name: Rust regression tests
-        run: docker build --target rust-tests $CACHE_FROM --cache-to type=gha,mode=max,ignore-error=true,scope=rust .
+        run: docker build --target rust-tests $CACHE_FROM ${DOCWORK_CACHE_SAVE:+--cache-to type=gha,mode=max,ignore-error=true,scope=rust} .
 
   # clippy(-D warnings)는 원본 rhwp CI와 같은 세 명령이다(editor/rust-lint.mjs). target 캐시를 따로 쓰므로 `rust`와 같은 실행기 디스크에 두지 않고 나란히 돈다.
   # 세 명령은 각각 약 3분이라 한 작업에서 차례로 돌면 10분이다(48058993323: 607초). 명령마다 작업을 나눠 동시에 돈다.
@@ -173,7 +177,7 @@ jobs:
       - run: echo "BUILDX_BUILDER=${{ steps.buildx.outputs.name }}" >> "$GITHUB_ENV"
       # Clippy 층도 캐시에 남긴다: rhwp 원본·패치·검사 스크립트가 그대로인 PR(대부분)은 9~11분 걸리던 clippy를 다시 돌리지 않는다.
       - name: Clippy
-        run: docker build --target rust-lint --build-arg DOCWORK_CLIPPY_SET=${{ matrix.set }} $CACHE_FROM --cache-from type=gha,scope=lint-${{ matrix.set }} --cache-to type=gha,mode=max,ignore-error=true,scope=lint-${{ matrix.set }} .
+        run: docker build --target rust-lint --build-arg DOCWORK_CLIPPY_SET=${{ matrix.set }} $CACHE_FROM --cache-from type=gha,scope=lint-${{ matrix.set }} ${DOCWORK_CACHE_SAVE:+--cache-to type=gha,mode=max,ignore-error=true,scope=lint-${{ matrix.set }}} .
 
   # native 프로필(두 앱 자원)은 Docker가 있는 ubuntu에서 빌드한다. 호스팅 macOS 실행기에는 Docker가 없다.
   native:
