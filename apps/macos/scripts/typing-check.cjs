@@ -2,7 +2,7 @@
 // 입력 순서와 글자당 처리 시간을 잰다. 실행: npx electron scripts/typing-check.cjs [문서] [글자 수]
 // 환경변수 TYPING_GAP_MS(기본 0: 처리 완료를 기다리지 않고 연달아 보냄), TYPING_RENDERER(canvaskit|canvas2d).
 'use strict';
-const { checkWindow } = require('./check-env.cjs')('apps/macos/static');
+const { checkWindow, staticDir } = require('./check-env.cjs')('apps/macos/static');
 const { app } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -10,7 +10,6 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { listen } = require('../server.js');
 
-const STATIC = path.join(__dirname, '..', 'static');
 const doc = process.argv[2];
 const count = Number(process.argv[3] || 60);
 const gap = Number(process.env.TYPING_GAP_MS || 0);
@@ -19,7 +18,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const SYLLABLES = [['ㅎ', '하', '한'], ['ㄱ', '그', '글'], ['ㅇ', '이', '입'], ['ㄹ', '려', '력'], ['ㅅ', '시', '시'], ['ㅎ', '허', '험']];
 
 app.whenReady().then(async () => {
-  const { server, origin } = await listen(STATIC, 47900);
+  const { server, origin } = await listen(staticDir, 47900);
   const win = checkWindow({ show: false, width: 1400, height: 1000,
     webPreferences: { preload: path.join(__dirname, '..', 'preload.cjs') } });
   try {

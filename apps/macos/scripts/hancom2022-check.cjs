@@ -8,7 +8,7 @@
 // 표 세로쓰기 기호 대체, 스타일마당, 문서마당(⌘⌥N), 줄 번호(표시·현재 문단 건너뜀·설정), 쪽 윤곽(⌘G,L), 문서 암호 설정·해제, 바탕쪽.
 // 실행: npx electron scripts/hancom2022-check.cjs
 'use strict';
-const { checkWindow, python } = require('./check-env.cjs')('apps/macos/static');
+const { checkWindow, staticDir, python } = require('./check-env.cjs')('apps/macos/static');
 const { app, clipboard, ipcMain } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -22,7 +22,7 @@ const MOD = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
 const VK = { F9: 120, ArrowLeft: 37, ArrowRight: 39, F4: 115, F5: 116, Tab: 9, Enter: 13, Escape: 27, Home: 36, End: 35, ArrowUp: 38, ArrowDown: 40 };
 
 app.whenReady().then(async () => {
-  const { server, origin } = await listen(path.join(__dirname, '..', 'static'), 47963);
+  const { server, origin } = await listen(staticDir, 47963);
   const win = checkWindow({ show: false, width: 1400, height: 968, enableLargerThanScreen: true,
     webPreferences: { preload: path.join(__dirname, '..', 'preload.cjs') } });
   win.webContents.on('will-prevent-unload', (e) => e.preventDefault());

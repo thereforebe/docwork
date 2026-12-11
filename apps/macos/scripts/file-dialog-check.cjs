@@ -4,7 +4,7 @@
 // 3) 같은 창에서 새 문서로 바꾸면 앞 파일의 창이 아니다.
 // macOS 대화상자만 대역으로 바꾼다(실제 대화상자 조작은 사용자 확인). 실행: npx electron scripts/file-dialog-check.cjs
 'use strict';
-require('./check-env.cjs')('apps/macos/static');
+require('./check-env.cjs')('apps/macos/static', { override: null }); // main.js가 자기 자원을 띄운다
 const { app, BrowserWindow, dialog, session, ipcMain } = require('electron');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -65,7 +65,7 @@ app.whenReady().then(async () => {
     // 저장한 파일을 1초마다 보는 확인을 기다리지 않고 알려야, 저장하고 바로 종료해도 새 파일을 기억한다.
     let reportedAt = 0;
     ipcMain.on('set-file', () => { reportedAt = Date.now(); });
-    const reported = (file) => { const ms = reportedAt - fs.statSync(file).mtimeMs; assert.ok(ms < 300, `저장 ${Math.round(ms)}ms 뒤에 알림`); };
+    const reported = (file) => { const ms = reportedAt - fs.statSync(file).mtimeMs; assert.ok(ms > -1 && ms < 300, `저장 ${Math.round(ms)}ms 뒤에 알림(음수면 이 저장을 알리지 않음)`); };
 
     // 1. 같은 이름의 두 파일
     toOpen = A;

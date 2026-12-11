@@ -72,23 +72,24 @@ test('앱 화면 점검은 모두 실행 목록이나 수동 목록에 있고 CI
     '점검을 더하거나 빼면 editor/app-checks.mjs의 APP_CHECKS(자동)나 MANUAL_CHECKS(까닭과 함께)를 고친다');
   const groups = read('.github/workflows/ci.yml').match(/^ +group: \[([^\]]+)\]/m)?.[1].split(/,\s*/);
   assert.deepEqual(groups, Object.keys(APP_CHECKS), 'ci.yml macos 작업의 group을 editor/app-checks.mjs APP_CHECKS의 묶음과 맞춘다');
+  assert.ok(groups.length <= 2, 'macOS 작업이 셋이면 실행기를 배정받지 못해 취소된다(CI 48076346096). 새 점검은 있는 묶음에 넣는다');
 });
 
 // 점검이 환경을 직접 만든 자리. 화면이 작은 CI에서만 깨지거나(2026-12-11 memo-check·hancom2022-check의 창 크기),
 // 앞 실행이 남긴 자료로 로컬에서만 통과했다(같은 날 window-check의 자동 저장 복구).
 function ownEnvironment(text) {
-  return text.match(/new BrowserWindow\(|setPath\('userData'|['"/]\.venv\b/g) ?? [];
+  return text.replace(/check-env\.cjs'\).*$/m, '').match(/new BrowserWindow\(|setPath\('userData'|['"/]\.venv\b|HWP_STATIC\b(?!=)|['"/]static'(?=\)| ?,)/g) ?? [];
 }
 
 test('점검의 창·앱 데이터·Python·빌드 확인은 check-env.cjs 하나가 만든다', () => {
   for (const path of [...Object.values(APP_CHECKS).flat(), ...Object.keys(MANUAL_CHECKS), '.claude/skills/verify-hwp-editor/drive.cjs']) {
     const text = read(path);
-    assert.deepEqual(ownEnvironment(text), [], `${path}: apps/macos/scripts/check-env.cjs가 돌려주는 checkWindow·python을 쓴다(앱 데이터는 불러오기만 하면 빈 폴더다)`);
-    const env = text.match(/check-env\.cjs'\)\)?\(('apps\/macos\/static')?\)/);
+    assert.deepEqual(ownEnvironment(text), [], `${path}: apps/macos/scripts/check-env.cjs가 돌려주는 checkWindow·staticDir·python을 쓴다(앱 데이터는 불러오기만 하면 빈 폴더다)`);
+    const env = text.match(/check-env\.cjs'\)\)?\(('apps\/macos\/static')?[,)]/);
     assert.ok(env, `${path}: const { checkWindow } = require('./check-env.cjs')('apps/macos/static');를 둔다`);
     if (/(server|main)\.js'\)/.test(text)) assert.ok(env[1], `${path}: 앱 화면을 여는 점검은 check-env.cjs에 'apps/macos/static'을 넘겨 옛 빌드를 막는다`);
   }
-  assert.deepEqual(ownEnvironment("new BrowserWindow({ width: 1400 }); app.setPath('userData', dir); join(root, '.venv/bin/python')").length, 3);
+  assert.deepEqual(ownEnvironment("new BrowserWindow({ width: 1400 }); app.setPath('userData', dir); join(root, '.venv/bin/python'); listen(path.join(__dirname, '..', 'static'), 1); process.env.HWP_STATIC").length, 5);
 });
 
 test('앱 점검 실행기는 결과 없는 종료와 답하지 않은 IPC를 실패로 본다', () => {

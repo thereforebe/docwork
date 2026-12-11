@@ -11,7 +11,7 @@ const { execFileSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '../../..');
 const MAC = path.join(ROOT, 'apps/macos');
-const { checkWindow } = require(path.join(MAC, 'scripts/check-env.cjs'))('apps/macos/static');
+const { checkWindow, staticDir } = require(path.join(MAC, 'scripts/check-env.cjs'))('apps/macos/static');
 const { listen } = require(path.join(MAC, 'server.js'));
 const { hwpxTexts } = require(path.join(MAC, 'scripts/hwpx-text.cjs'));
 const STEP_USAGE = `단계(순서대로 실행):
@@ -43,7 +43,7 @@ async function shot(win, name) {
 app.whenReady().then(async () => {
   fs.mkdirSync(path.join(OUT, 'shots'), { recursive: true });
   const log = { doc: DOC, steps: [], console: [], startedAt: new Date().toISOString() };
-  const { server, origin } = await listen(path.join(MAC, 'static'), 47990);
+  const { server, origin } = await listen(staticDir, 47990);
   log.origin = origin;
   const win = checkWindow({ show: false, width: 1400, height: 1000, webPreferences: { preload: path.join(MAC, 'preload.cjs'), backgroundThrottling: false } });
   win.webContents.on('will-prevent-unload', (e) => e.preventDefault()); // 시험 문서는 저장 확인 창 없이 닫는다

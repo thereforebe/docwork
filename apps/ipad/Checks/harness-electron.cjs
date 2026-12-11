@@ -2,7 +2,7 @@
 // 실행: npx --prefix ../macos electron Checks/harness-electron.cjs  (apps/ipad 폴더에서)
 // 한계: WebKit이 아니라 Chromium이다. WKWebView 동작은 시뮬레이터·기기에서 따로 확인한다.
 'use strict';
-const { checkWindow } = require('../../macos/scripts/check-env.cjs')('apps/macos/static');
+const { checkWindow, staticDir } = require('../../macos/scripts/check-env.cjs')('apps/macos/static');
 const { app } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -10,7 +10,6 @@ const http = require('node:http');
 const assert = require('node:assert/strict');
 const { resolveRequest } = require('../../macos/server.js');
 
-const STATIC = path.resolve(__dirname, '../../macos/static');
 const EXTRA = {
   '/harness.html': path.join(__dirname, 'harness.html'),
   '/host-adapter.js': path.join(__dirname, '../HwpEditor/host-adapter.js'),
@@ -18,7 +17,7 @@ const EXTRA = {
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.wasm': 'application/wasm', '.json': 'application/json', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.TTF': 'font/ttf', '.css': 'text/css' };
 
 const server = http.createServer((req, res) => {
-  const file = EXTRA[req.url.split('?')[0]] || resolveRequest(STATIC, req.url);
+  const file = EXTRA[req.url.split('?')[0]] || resolveRequest(staticDir, req.url);
   if (!file || !fs.existsSync(file) || !fs.statSync(file).isFile()) return res.writeHead(404).end();
   res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
   fs.createReadStream(file).pipe(res);

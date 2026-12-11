@@ -16,10 +16,11 @@ function checkWindow({ width, height, ...options } = {}) {
 /**
  * 앱 데이터를 빈 임시 폴더로 시작한다. 앞 실행의 복구본·설정이 남으면 고장 난 자동 저장도 통과한다.
  * @param {string} [directory] 점검이 띄울 앱 자원(저장소 기준 경로). 지금 소스로 만든 것이 아니면 창을 띄우기 전에 끝낸다.
+ * @param {{ override?: string }} [options] 일부러 골라 볼 다른 빌드의 폴더. 돌려주는 staticDir를 띄우지 않는 점검은 null을 넘긴다.
  */
-module.exports = (directory) => {
+module.exports = (directory, { override = process.env.HWP_STATIC } = {}) => {
   app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'app-check-')));
-  if (directory && !process.env.HWP_STATIC) { // HWP_STATIC: 다른 빌드를 일부러 골라 본다
+  if (directory && !override) {
     process.env.DOCWORK_ALLOW_FAST_WASM = '1'; // 되풀이 확인은 빠른 빌드로 한다. release인지는 check-native가 본다
     try {
       require('../../../editor/native.mjs').checkNativeDirectory(root, path.join(root, directory));
@@ -28,5 +29,5 @@ module.exports = (directory) => {
       process.exit(1);
     }
   }
-  return { checkWindow, python: process.env.DOCWORK_PYTHON || path.join(root, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python') };
+  return { checkWindow, staticDir: directory && path.resolve(override || path.join(root, directory)), python: process.env.DOCWORK_PYTHON || path.join(root, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python') };
 };

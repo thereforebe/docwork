@@ -6,7 +6,7 @@
 // 붙인 뒤 캐럿이 맞는지, 빈 줄이 든 블록에 ⌘]·⌘Z가 듣는지.
 // 실행: npx electron scripts/hancom-check.cjs <상용구.json>   (준말 '동'이 본문 상용구인 파일, import-hwp-autotext.mjs로 만듦)
 'use strict';
-const { checkWindow } = require('./check-env.cjs')('apps/macos/static');
+const { checkWindow, staticDir } = require('./check-env.cjs')('apps/macos/static');
 const { app } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -22,7 +22,7 @@ const VK = { F7: 118, Escape: 27, Backspace: 8, Delete: 46, Enter: 13, End: 35, 
 const CODE = { ']': 'BracketRight' };
 
 app.whenReady().then(async () => {
-  const { server, origin } = await listen(path.join(__dirname, '..', 'static'), 47962);
+  const { server, origin } = await listen(staticDir, 47962);
   const win = checkWindow({ show: false, width: 1400, height: 1000,
     webPreferences: { preload: path.join(__dirname, '..', 'preload.cjs') } });
   win.webContents.on('will-prevent-unload', (e) => e.preventDefault());

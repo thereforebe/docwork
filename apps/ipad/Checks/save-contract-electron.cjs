@@ -6,7 +6,7 @@
 // 실행: npx --prefix ../macos electron Checks/save-contract-electron.cjs   (apps/ipad 폴더에서, HWP_STATIC=<정적 폴더>로 바꿀 수 있음)
 // 한계: WebKit·WKWebView·UIDocumentPicker가 아니다. 다운로드 가로채기와 이 스크립트의 통지 호출이 네이티브를 대신한다.
 'use strict';
-const { checkWindow, python } = require('../../macos/scripts/check-env.cjs')('apps/macos/static');
+const { checkWindow, staticDir, python } = require('../../macos/scripts/check-env.cjs')('apps/macos/static');
 const { app } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -14,7 +14,6 @@ const http = require('node:http');
 const { execFileSync } = require('node:child_process');
 const { resolveRequest } = require('../../macos/server.js');
 
-const STATIC = path.resolve(process.env.HWP_STATIC || path.join(__dirname, '../../macos/static'));
 const EXTRA = {
   '/harness.html': path.join(__dirname, 'harness.html'),
   '/host-adapter.js': path.join(__dirname, '../HwpEditor/host-adapter.js'),
@@ -24,7 +23,7 @@ const IPAD_UA = 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const server = http.createServer((req, res) => {
-  const file = EXTRA[req.url.split('?')[0]] || resolveRequest(STATIC, req.url);
+  const file = EXTRA[req.url.split('?')[0]] || resolveRequest(staticDir, req.url);
   if (!file || !fs.existsSync(file) || !fs.statSync(file).isFile()) return res.writeHead(404).end();
   res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
   fs.createReadStream(file).pipe(res);

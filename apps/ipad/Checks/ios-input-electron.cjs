@@ -3,7 +3,7 @@
 // 실행: npx --prefix ../macos electron Checks/ios-input-electron.cjs   (apps/ipad 폴더에서, HWP_STATIC=<정적 폴더>로 바꿀 수 있음)
 // 한계: WebKit·iOS 키보드가 아니라 Chromium 키 이벤트다. 한글 조합은 실기기에서 따로 확인한다.
 'use strict';
-const { checkWindow } = require('../../macos/scripts/check-env.cjs')('apps/macos/static');
+const { checkWindow, staticDir } = require('../../macos/scripts/check-env.cjs')('apps/macos/static');
 const { app } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -14,7 +14,6 @@ const { execFileSync } = require('node:child_process');
 const { resolveRequest } = require('../../macos/server.js');
 const { hwpxTexts } = require('../../macos/scripts/hwpx-text.cjs');
 
-const STATIC = path.resolve(process.env.HWP_STATIC || path.join(__dirname, '../../macos/static'));
 const EXTRA = {
   '/harness.html': path.join(__dirname, 'harness.html'),
   '/host-adapter.js': path.join(__dirname, '../HwpEditor/host-adapter.js'),
@@ -23,7 +22,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 const IPAD_UA = 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
 
 const server = http.createServer((req, res) => {
-  const file = EXTRA[req.url.split('?')[0]] || resolveRequest(STATIC, req.url);
+  const file = EXTRA[req.url.split('?')[0]] || resolveRequest(staticDir, req.url);
   if (!file || !fs.existsSync(file) || !fs.statSync(file).isFile()) return res.writeHead(404).end();
   res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
   fs.createReadStream(file).pipe(res);

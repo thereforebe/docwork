@@ -214,13 +214,13 @@ jobs:
             apps/ipad/web
 
   # macOS 앱 규칙과 화면 점검(Electron)은 호스팅 macOS 실행기에서 `native` 작업의 자원으로 돈다.
-  # Electron 점검은 한 작업에서 차례로 돌면 400초다(48058993323, ios-input 약 200초). 시간이 비슷한 두 묶음으로 나눠 동시에 돈다.
-  # 넷으로 나누면 호스팅 macOS 실행기 부족 때 배정을 못 받아 취소된다(48076346096: 셋이 15분 대기 뒤 취소). 둘이면 시간은 같다.
+  # Electron 점검은 두 묶음으로 나눠 동시에 돈다(app 약 5분, long 약 12분. 필수 검사 test가 16분이라 전체 시간은 늘지 않는다).
+  # 넷으로 나누면 호스팅 macOS 실행기 부족 때 배정을 못 받아 취소된다(48076346096: 셋이 15분 대기 뒤 취소). 셋 이상으로 늘리지 않는다(repo-rules.test.mjs).
   macos:
     strategy:
       fail-fast: false
       matrix:
-        group: [app, ipad-input, hancom2022]  # editor/app-checks.mjs의 묶음
+        group: [app, long]  # editor/app-checks.mjs의 묶음
     name: macos (${{ matrix.group }})
     needs: native
     runs-on: macos-latest

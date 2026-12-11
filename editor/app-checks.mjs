@@ -11,8 +11,7 @@ export const APP_CHECKS={
     'apps/macos/scripts/memo-check.cjs','apps/macos/scripts/error-panel-check.cjs','apps/macos/scripts/edit-check.cjs',
     'apps/ipad/Checks/harness-electron.cjs','apps/ipad/Checks/save-contract-electron.cjs',
   ],
-  'ipad-input':['apps/ipad/Checks/ios-input-electron.cjs'],
-  hancom2022:['apps/macos/scripts/hwpx-text.cjs','apps/macos/scripts/hancom2022-check.cjs'],
+  long:['apps/ipad/Checks/ios-input-electron.cjs','apps/macos/scripts/hwpx-text.cjs','apps/macos/scripts/hancom2022-check.cjs'],
 };
 
 // 사람이 입력을 주어야 해서 자동으로 돌지 않는 점검과 그 까닭.

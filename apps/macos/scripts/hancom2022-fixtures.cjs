@@ -3,7 +3,7 @@
 // 편집기가 센 쪽 수와 표식 글자를 manifest.json에 적은 뒤 zip으로 묶는다. 만들다 실패한 항목은 manifest의 errors에 남기고 넘어간다.
 // 실행: npx electron scripts/hancom2022-fixtures.cjs  → ../../output/hancom2022-verify/fixtures-<날짜>.zip
 'use strict';
-const { checkWindow } = require('./check-env.cjs')('apps/macos/static');
+const { checkWindow, staticDir } = require('./check-env.cjs')('apps/macos/static');
 const { app, ipcMain } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -21,7 +21,7 @@ const outDir = path.join(root, `fixtures-${stamp}`);
 app.whenReady().then(async () => {
   if (fs.existsSync(outDir)) { console.error(`이미 있음: ${outDir} — 휴지통으로 옮긴 뒤 다시 실행`); app.exit(2); return; }
   fs.mkdirSync(outDir, { recursive: true });
-  const { server, origin } = await listen(path.join(__dirname, '..', 'static'), 47964);
+  const { server, origin } = await listen(staticDir, 47964);
   const win = checkWindow({ show: false, width: 1400, height: 968, enableLargerThanScreen: true,
     webPreferences: { preload: path.join(__dirname, '..', 'preload.cjs') } });
   win.webContents.on('will-prevent-unload', (e) => e.preventDefault());

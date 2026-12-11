@@ -4,7 +4,7 @@
 // 실행: npx electron scripts/font-check.cjs <문서> <출력 폴더> [쪽별 이름 목록.json]
 //   문서는 쪽마다 맨 위에 시험 줄(1줄=한글, 2줄=영문 등)을 둔다. 다른 줄은 PNG(쪽-번호-on/off.png)로 남긴다.
 'use strict';
-const { checkWindow } = require('./check-env.cjs')('apps/macos/static');
+const { checkWindow, staticDir } = require('./check-env.cjs')('apps/macos/static');
 const { app, session } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -69,7 +69,7 @@ function compare(on, off) {
 }
 
 app.whenReady().then(async () => {
-  const { server, origin } = await listen(path.join(__dirname, '..', 'static'), 47961);
+  const { server, origin } = await listen(staticDir, 47961);
   session.fromPartition('font-check-off').webRequest.onBeforeRequest({ urls: ['*://*/hancom-fonts/manifest.json'] },
     (_d, cb) => cb({ redirectURL: `${origin}/hancom-fonts/no-such-manifest.json` }));
   const [on, off] = await Promise.all([open(origin, 'font-check-on'), open(origin, 'font-check-off')]);

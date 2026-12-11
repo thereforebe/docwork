@@ -1,7 +1,7 @@
 // 새 창·탐색·브리지 경계 점검(Electron, 실제 앱 페이지·main.js와 같은 창 정책). 실행: npx electron scripts/window-check.cjs
 // 외부 주소는 실제 브라우저로 열지 않고 기록만 한다. CSP 위반 콘솔 메시지도 모은다.
 'use strict';
-const { checkWindow } = require('./check-env.cjs')('apps/macos/static');
+const { checkWindow, staticDir } = require('./check-env.cjs')('apps/macos/static');
 const { app, BrowserWindow } = require('electron');
 const path = require('node:path');
 const { listen } = require('../server.js');
@@ -10,7 +10,7 @@ const { guardNavigation, reloadOnCrash } = require('../window-guard.js');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 app.whenReady().then(async () => {
-  const { server, origin } = await listen(path.join(__dirname, '..', 'static'), 47960);
+  const { server, origin } = await listen(staticDir, 47960);
   const isAppUrl = (url) => url === origin || url.startsWith(origin + '/');
   const external = [];
   const win = checkWindow({ show: false, width: 1200, height: 900,

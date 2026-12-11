@@ -1,5 +1,5 @@
 'use strict';
-const { checkWindow } = require('./check-env.cjs')('apps/macos/static');
+const { checkWindow, staticDir } = require('./check-env.cjs')('apps/macos/static');
 const { app, ipcMain } = require('electron');
 const assert = require('node:assert');
 const { execFileSync } = require('node:child_process');
@@ -13,7 +13,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'memo-check-'));
 app.on('window-all-closed', () => app.exit(1));
 
 app.whenReady().then(async () => {
-  const { server, origin } = await listen(path.join(__dirname, '..', 'static'), 47978);
+  const { server, origin } = await listen(staticDir, 47978);
   const win = checkWindow({ width: 1500, height: 900,enableLargerThanScreen: true,
     webPreferences: { preload: path.join(__dirname, '..', 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegrationInSubFrames: true } });
   win.webContents.on('will-prevent-unload', (e) => e.preventDefault());
