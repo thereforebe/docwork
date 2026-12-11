@@ -83,7 +83,7 @@
 ### 4.5 앱(`packages/native-host/`, `apps/`)
 
 - **공유 다리.** `window.hwpHost`가 열기·저장·닫기·최근 문서·글꼴 공급·진단을 앱에 넘긴다. 앱 틀(2026-11-23): 호스트 페이지가 문서 없을 때 시작 화면(새 문서·열기·최근 문서)과 오류 안내를 그리고, macOS는 `startScreen`·`setEdited`(미저장 표시)·`getRecentDocuments`로 시작 화면 여부·창 제목 '— 편집됨'·최근 문서를 앱과 주고받는다. 앱 설정·화면 모드는 시스템 설정과 겹치는 것을 두지 않는다(HIG, `apps/macos/README.md`). Studio 쪽은 S12(S17 통합)·S19·S26~S30 패치가 호스트 저장 확인·저장 세대·닫기·드롭 열기를 연결한다.
-- **macOS.** Electron이 `127.0.0.1` 루프백 서버(47823부터 빈 포트 10개 시도)로 Studio를 띄우고, Finder로 연 파일은 그 경로에 바로 저장한다(핸들 없는 저장, S28). 번들 ID `local.nightagain.hwp-mac`, 사용자 자료 `~/Library/Application Support/한글 문서 편집기` 유지. 서명하지 않는다.
+- **macOS.** Electron이 `127.0.0.1` 루프백 서버(47823부터 빈 포트 10개 시도)로 Studio를 띄우고, 열기·저장 대화상자를 앱이 띄워 문서마다 파일 경로를 알고 그 파일에 저장한다(S28). 번들 ID `local.nightagain.hwp-mac`, 사용자 자료 `~/Library/Application Support/한글 문서 편집기` 유지. 서명하지 않는다.
 - **iPad.** WKWebView + 루프백 서버, `WebPathRules`·`SaveRules`로 탐색·저장 경로를 제한하고 외부 링크는 Safari로 넘긴다. 서명 없는 IPA를 만들어 Sideloadly로 설치한다. iOS 입력(조합·Return·공백·트랙패드·핀치)은 S2·S13·S16·S21이 맡는다. 인쇄·PDF(2026-11-10): iOS WKWebView에는 `window.print`가 없어 Studio 인쇄 화면(`print.html`)이 쪽 SVG가 든 HTML을 넘기고, 네이티브가 화면 밖 웹뷰(0.75배 확대 = CSS px→pt)에서 쪽마다 `createPDF`로 떠 PDFKit으로 합친 뒤 공유 시트(인쇄·파일에 저장)를 띄운다. 쪽 크기는 Studio가 정한 mm 크기 그대로이고 글꼴은 앱의 한컴 글꼴 `fonts.css`(macOS 인쇄와 같은 파일)다. Studio 미리 보기는 팝업 창이라 열지 않는다. macOS·NAS는 브라우저 인쇄 창에서 PDF로 저장한다(macOS 동작 사용자 확인 2026-11-10).
 - **보안·반응성 과제.** 입력 기록 상한, 파일 I/O 메인 스레드 분리, 서버 요청 경계 등은 `docs/apps/security-responsiveness.md` R01~R10이 목록이다.
 

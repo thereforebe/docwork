@@ -7,12 +7,11 @@ const host = window.hwpHost;
 // (rhwp-studio main.ts의 embed 처리기, 새 문서는 editor/patches/sdk/rhwp-docwork-sdk.patch).
 const OPEN_CANCELLED = '문서 열기가 취소되었습니다.';
 const NEW_CANCELLED = '문서 생성이 취소되었습니다.';
-let openedFile = null; // 앱이 연 파일의 이름(macOS Finder 열기). Studio 저장이 이 이름일 때만 앱이 그 파일에 쓴다.
 const isCancelled = (e) => [OPEN_CANCELLED, NEW_CANCELLED].includes(e && e.message);
 
 const ready = createStudio('#studio', {
   // hostSave=confirm: 다운로드 저장(WebKit)은 호스트가 실제로 저장했다고 알릴 때(notifySaved)만 미저장 표시·복구본을
-  // 정리한다(docwork rhwp-host-save-confirm-studio.patch). macOS(Chromium)는 파일 시스템 API로 저장해 해당 없음.
+  // 정리한다(docwork rhwp-host-save-confirm-studio.patch). macOS는 앱이 고른 파일에 직접 쓰므로(setPicker) 쓰지 못했을 때만 해당한다.
   studioUrl: new URL('studio/?hostSave=confirm&keyboard=hancom', location.href).href,
   // CanvasKit은 앱에 넣은 글꼴로 직접 그려 Windows·macOS 화면 차이를 줄인다. 쓸 수 없는 문서는 Studio가 canvas2d로 바꾼다.
   renderer: 'canvaskit',
@@ -21,17 +20,24 @@ const ready = createStudio('#studio', {
   window.__hwpStudio = studio; // 실행 점검(main.js의 HWP_MAC_SMOKE)용
   followStudioTitle(studio.element.contentDocument);
   await supplyHancomFonts(studio.element.contentWindow).catch(showError);
-  // 최근 문서: 파일 핸들 없이 열린 항목을 앱이 기억한 파일 위치로 다시 연다(iPad만 reopenRecent 제공, docwork Studio 패치).
+  // 최근 문서: 파일 핸들 없이 열린 항목을 앱이 기억한 파일 위치로 다시 연다(docwork Studio 패치).
   if (typeof host.reopenRecent === 'function') {
-    studio.element.contentWindow.rhwpStudio?.recent?.setReopener(async (name) => host.reopenRecent(name) === true);
+    studio.element.contentWindow.rhwpStudio?.recent?.setReopener(async (name) => (await host.reopenRecent(name)) === true);
   }
   // Studio 메뉴의 '문서 닫기'도 앱 닫기와 같이 마무리한다(docwork rhwp-host-close-studio.patch).
   studio.element.contentWindow.rhwpStudio?.close?.setHandler(finishClose);
-  // macOS: Finder로 연 파일은 '저장' 때 위치를 다시 묻지 않고 앱이 그 파일에 쓴다(docwork rhwp-host-file-save-studio.patch).
-  // Studio가 이 파일 이름으로 저장할 때만 쓴다(다른 문서·새 문서·형식 변경은 Studio 기본 저장).
-  if (typeof host.saveOpenedFile === 'function') {
-    studio.element.contentWindow.rhwpStudio?.files?.setWriter(async (blob, name) =>
-      name === openedFile && (await host.saveOpenedFile(new Uint8Array(await blob.arrayBuffer()))) === true);
+  // macOS: 열기·저장 위치는 앱의 대화상자로 고른다. 앱이 경로를 알아야 같은 이름의 다른 파일을 구별한다(docwork rhwp-host-file-save-studio.patch).
+  if (typeof host.pickSaveFile === 'function') {
+    const frame = studio.element.contentWindow;
+    frame.rhwpStudio?.files?.setPicker({
+      open: () => host.openDocument?.(),
+      showSaveFilePicker: async ({ suggestedName }) => {
+        const file = await host.pickSaveFile(suggestedName);
+        if (!file) throw new frame.DOMException('저장을 취소했습니다.', 'AbortError'); // Studio가 자기 화면의 DOMException만 취소로 본다
+        return fileHandle(file);
+      },
+    });
+    setInterval(() => reportFile(studio), 1000);
   }
   // 문서를 화면에 끌어다 놓으면 연다(docwork rhwp-host-drop-open-studio.patch).
   studio.element.contentWindow.rhwpStudio?.files?.setDropHandler(openDropped);
@@ -57,6 +63,33 @@ const ready = createStudio('#studio', {
   return studio;
 });
 ready.catch(showError);
+
+// 앱이 경로를 아는 파일의 핸들. Studio는 브라우저 파일 핸들처럼 문서에 붙여 두고 '저장' 때 쓰며, 문서가 바뀌면 뗀다.
+// 경로는 넘기지 않고 앱이 창마다 매긴 번호(id)만 쓴다.
+const fileHandle = ({ id, name }) => ({
+  kind: 'file',
+  id,
+  name,
+  isSameEntry: async (other) => other.id === id,
+  createWritable: async () => {
+    let data;
+    return {
+      write: async (blob) => { data = blob; },
+      close: async () => {
+        if ((await host.saveFile?.(id, new Uint8Array(await data.arrayBuffer()))) !== true) throw new Error('파일에 저장하지 못했습니다.');
+      },
+    };
+  },
+});
+
+// 지금 문서가 어느 파일인지 바뀔 때만 앱에 알린다. 앱은 이것으로 이미 열린 파일의 창을 찾고 다음 실행에 다시 열 문서를 정한다.
+let reportedFile = null;
+function reportFile(studio, force = false) {
+  const id = studio.element.contentWindow.rhwpStudio?.files?.getHandle()?.id ?? null;
+  if (id === reportedFile && !force) return;
+  reportedFile = id;
+  host.setFile?.(id);
+}
 
 // 문서·명령 작업은 Studio 준비 뒤 하나씩 차례로 실행한다(늦게 끝난 열기가 나중 작업과 섞이지 않게).
 // 돌려주는 Promise는 작업이 실제로 끝나야 이행되고, 실패·취소면 거부된다(iPad 네이티브가 성공한 문서만 확정하는 데 씀).
@@ -97,22 +130,26 @@ window.__hwpNotifySaved = async (name, size, sha256) => {
   return { matched: r.matched === true, clean: r.clean === true, reason: r.reason ?? null };
 };
 
-host.onLoadFile((name, bytes) =>
+// id: macOS 앱이 그 파일에 매긴 번호. iPad는 주지 않는다(네이티브가 저장 위치를 맡음).
+host.onLoadFile((name, bytes, id) =>
   run(async (s) => {
-    await s.loadFile(bytes, name);
+    if (id !== undefined) s.element.contentWindow.rhwpStudio?.files?.setNextHandle(fileHandle({ id, name }));
+    try {
+      await s.loadFile(bytes, name);
+    } finally {
+      if (id !== undefined) reportFile(s, true); // 열기를 취소했거나 실패했으면 이 창은 그 파일의 창이 아니다
+    }
     window.__hwpLoaded = name;
-    openedFile = name;
     showEmpty(false);
   }),
 );
 
 // 끌어다 놓은 문서: macOS는 그 파일 경로로 Finder 열기처럼 새 창에 연다. 경로가 없거나 iPad면 이 화면에 연다.
-// 이 화면에 연 문서는 앱이 연 파일이 아니므로 바로 저장(openedFile)과 웹 화면 재시작 복구 기준에서 뺀다.
+// 이 화면에 연 문서는 앱이 연 파일이 아니므로 웹 화면 재시작 복구 기준에서 뺀다.
 function openDropped(file) {
   if (typeof host.openDroppedFile === 'function' && host.openDroppedFile(file) === true) return;
   return run(async (s) => {
     await s.loadFile(new Uint8Array(await file.arrayBuffer()), file.name);
-    openedFile = null;
     host.documentClosed?.();
     showEmpty(false);
   });
