@@ -10,8 +10,10 @@ import {fileURLToPath} from 'node:url';
 const titles = body => [...body.replace(/<[^>]*>/g, '').matchAll(/\*\*!\[[^\]]*Badge\]\([^)]*\)\s*(.+?)\*\*/g)].map(m => m[1].trim());
 
 /** 아직 끝나지 않은 것의 목록. 비었으면 병합해도 된다. */
-export function openItems({checks, threads, reviews, comments}) {
+export function openItems({checks, threads, reviews, comments, truncated}) {
   const items = checks.length ? [] : ['CI: 아직 시작하지 않음'];
+  // shortcut: 목록마다 100개까지만 본다, 넘는 PR이 생기면 cursor로 이어 읽는다(그때까지는 통과로 알리지 않는다)
+  if (truncated) items.push('목록이 100개를 넘어 다 보지 못함: GitHub에서 직접 본다');
   for (const {name, conclusion} of checks) if (!['SUCCESS', 'SKIPPED', 'NEUTRAL'].includes(conclusion)) items.push(`CI ${name}: ${conclusion || '진행 중'}`);
   for (const {isResolved, path, body} of threads) if (!isResolved) items.push(`대화 ${path}: ${titles(body)[0] ?? body.slice(0, 80)}`);
   for (const review of reviews) for (const title of titles(review.body)) {
@@ -30,14 +32,14 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const result = spawnSync('gh', ['api', 'graphql', '-f', 'query=' + QUERY, '-F', 'owner={owner}', '-F', 'name={repo}', '-F', 'number=' + process.argv[2]], {encoding: 'utf8'});
   if (result.status !== 0) { console.error(result.stderr || String(result.error)); process.exit(2); }
   const pr = JSON.parse(result.stdout).data.repository.pullRequest;
+  const checks = pr.commits.nodes[0].commit.statusCheckRollup?.contexts;
   const items = openItems({
-    checks: pr.commits.nodes[0].commit.statusCheckRollup?.contexts.nodes ?? [],
+    truncated: [checks, pr.reviewThreads, pr.reviews, pr.comments].some(list => list?.pageInfo.hasNextPage),
+    checks: checks?.nodes ?? [],
     threads: pr.reviewThreads.nodes.map(({isResolved, path, comments}) => ({isResolved, path, body: comments.nodes[0].body})),
     reviews: pr.reviews.nodes,
     comments: pr.comments.nodes,
   });
-  // shortcut: 목록마다 100개까지만 본다, 넘는 PR이 생기면 cursor로 이어 읽는다(그때까지는 통과로 알리지 않는다)
-  if (result.stdout.includes('"hasNextPage":true')) items.push('목록이 100개를 넘어 다 보지 못함: GitHub에서 직접 본다');
   console.log(items.length ? items.join('\n') : 'CI 통과, 남은 지적 없음');
   process.exitCode = items.length ? 1 : 0;
 }

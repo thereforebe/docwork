@@ -20,6 +20,10 @@ test('리뷰 본문에만 적힌 지적은 제목을 적은 댓글로 답해야 
   assert.deepEqual(openItems({...passed, reviews, comments: [at('2026-12-11T07:50:00Z', 'First: 고침'), at('2026-12-11T07:00:00Z', 'Second')]}), ['리뷰 본문: Second']);
 });
 
+test('다 읽지 못한 목록이 있으면 끝났다고 하지 않는다', () => {
+  assert.match(openItems({...passed, truncated: true})[0], /100개를 넘어/);
+});
+
 test('CI가 없거나 끝나지 않았거나 실패하면 알린다', () => {
   assert.deepEqual(openItems({...passed, checks: []}), ['CI: 아직 시작하지 않음']);
   assert.deepEqual(openItems({...passed, checks: [{name: 'test', conclusion: null}, {name: 'app', conclusion: 'FAILURE'}]}), ['CI test: 진행 중', 'CI app: FAILURE']);
