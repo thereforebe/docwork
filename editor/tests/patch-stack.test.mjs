@@ -90,6 +90,11 @@ test('patch-stack: 펼친 커밋을 고쳐 내보내면 바뀐 패치만 다시 
     assert.deepEqual(shortBinaryIndex(readFileSync(join(patches, names[1]), 'latin1')), []);
     assert.deepEqual(exportStack(tree, base, patches, names), []);
 
+    // 사용자의 diff 설정(색·접두어·변환기)이 패치 형식을 바꾸지 않는다
+    for (const [key, value] of [['color.ui', 'always'], ['diff.noprefix', 'true'], ['diff.upper.textconv', 'tr 1-9 a-i <']]) git('config', key, value);
+    writeFileSync(join(tree, '.git/info/attributes'), 'f.txt diff=upper\n');
+    assert.deepEqual(exportStack(tree, base, patches, names), []);
+
     // 첫 패치가 줄을 더해도 뒤 패치 파일은 그대로다
     git('checkout', '-q', '--detach', commitStack(tree, base, patches, names.slice(0, 1)));
     writeFileSync(file, 'A\nA2\n1\n2\n3\n4\n5\n6\n7\n8\n9\n'); git('commit', '-qa', '--amend', '-m', names[0]);

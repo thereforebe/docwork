@@ -51,7 +51,7 @@ export function exportStack(tree, base, patches, names) {
   const before = new Map();
   for (const [commit, name] of commits) {
     const file = join(patches, name);
-    const next = git(tree, ['show', '--format=', '--binary', commit]);
+    const next = git(tree, ['show', '--format=', '--binary', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', commit]);
     const old = existsSync(file) ? readFileSync(file) : null;
     if (old && content(old) === content(next)) continue;
     before.set(file, old);

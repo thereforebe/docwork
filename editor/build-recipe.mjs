@@ -20,8 +20,9 @@ export function writeBuildRecipe(root,profile,dockerfile){
 export function checkBuildRecipe(root,profile){
   const path=recipePath(root,profile), rebuild=`npm run editor:${profile}로 다시 빌드한다`;
   if(!existsSync(path))throw new Error(`.generated/editor/${profile}: 빌드 때 Dockerfile 기록(${profile}.build.json)이 없다. ${rebuild}`);
-  let recorded={};
+  let recorded;
   try{recorded=JSON.parse(readFileSync(path,'utf8'));}catch{}
+  if(!recorded?.dockerfileSha256)throw new Error(`.generated/editor/${profile}: 빌드 기록(${profile}.build.json)이 깨졌다. ${rebuild}`);
   if(recorded.dockerfileSha256!==dockerfileSha256(root))throw new Error(`.generated/editor/${profile}: 빌드 뒤 Dockerfile이 바뀌었다. ${rebuild}`);
   if(!existsSync(join(root,'.generated/editor',profile,'manifest.json')))return; // 산출물 없음은 prepare의 검사가 알린다
   if(recorded.manifestSha256!==manifestSha256(root,profile))throw new Error(`.generated/editor/${profile}: 산출물이 빌드 기록과 다르다(백업에서 되살린 산출물 등). ${rebuild}`);

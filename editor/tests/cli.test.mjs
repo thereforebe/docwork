@@ -82,6 +82,13 @@ import(${JSON.stringify(pathToFileURL(join(temp, 'editor/artifacts.mjs')).href)}
   assert.equal(missing.status, 1, '빌드 기록 없이 넣음');
   assert.match(missing.stderr, /Dockerfile 기록\(native\.build\.json\)이 없다/);
 
+  for (const broken of ['{broken', 'null']) {
+    writeFileSync(join(temp, '.generated/editor/native.build.json'), broken);
+    const unreadable = tempCli(['prepare']);
+    assert.equal(unreadable.status, 1);
+    assert.match(unreadable.stderr, /빌드 기록\(native\.build\.json\)이 깨졌다.*npm run editor:native/);
+  }
+
   // 백업에서 옛 산출물을 되살리면(Dockerfile은 지금 것과 같아도) 기록과 맞지 않아 거부한다.
   const editorDir = join(temp, '.generated/editor');
   assert.equal(tempCli(['build', 'native']).status, 0);

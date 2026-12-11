@@ -19,6 +19,11 @@ function checkWindow({ width, height, ...options } = {}) {
  * @param {{ override?: string }} [options] 일부러 골라 볼 다른 빌드의 폴더. 돌려주는 staticDir를 띄우지 않는 점검은 null을 넘긴다.
  */
 module.exports = (directory, { override = process.env.HWP_STATIC } = {}) => {
+  // 쓰는 중인 폴더는 끝날 때 지울 수 없어, 손으로 돌린 점검이 남긴 것은 다음 실행이 지운다(app-checks는 TMPDIR째 지운다).
+  for (const name of fs.readdirSync(os.tmpdir())) {
+    const old = path.join(os.tmpdir(), name);
+    if (name.startsWith('app-check-') && Date.now() - fs.statSync(old, { throwIfNoEntry: false })?.mtimeMs > 3600_000) fs.rmSync(old, { recursive: true, force: true });
+  }
   app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'app-check-')));
   if (directory && !override) {
     process.env.DOCWORK_ALLOW_FAST_WASM = '1'; // 되풀이 확인은 빠른 빌드로 한다. release인지는 check-native가 본다
