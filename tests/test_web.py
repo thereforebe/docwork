@@ -397,6 +397,20 @@ def test_deleted_document_backups_stay_listable_and_restorable(storage, client):
     assert client.get("/api/documents/abc/versions").status_code == 404
 
 
+def test_deleted_document_restores_under_its_own_nfd_name(storage, client):
+    import unicodedata
+    headers = login(client)
+    name = unicodedata.normalize("NFD", "한글 문서.hwpx")
+    (storage.root / name).write_bytes(hwpx("자모 이름"))  # copied in over SMB, not through the normalizing upload
+    refresh(str(storage.root), str(storage.data_dir), "nfd")
+    id = document_id(name)
+    current = storage.index.get(id)
+    client.delete(f"/api/documents/{id}", headers={**headers, "If-Match": '"' + current["hash"] + '"'})
+    version = client.get(f"/api/documents/{id}/versions").json()[0]
+    restored = client.post(f"/api/documents/{id}/versions/{version['id']}/restore", headers={**headers, "If-None-Match": "*"}).json()
+    assert restored["id"] == id and restored["path"] == name and (storage.root / name).is_file()
+
+
 def test_request_size_limit(client, monkeypatch):
     import docanalyzer.web.app as web_app
     real_body = web_app.bounded_body

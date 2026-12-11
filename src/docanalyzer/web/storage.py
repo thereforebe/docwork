@@ -260,8 +260,9 @@ class Storage:
              report: dict | None = None, upload: bool = False, restoring: bool = False) -> dict:
         if len(data) > MAX_BYTES:
             raise StorageError("파일당 100MiB까지 지원합니다", 413)
-        if expected is None:
+        if expected is None and not restoring:
             # macOS browsers send decomposed (NFD) Hangul names: 3 bytes per jamo overflows the NAS 255-byte limit.
+            # A restore keeps the backup's own spelling: the deleted file may have been an NFD name copied in over SMB.
             relative = unicodedata.normalize("NFC", relative)
         path = self.resolve(relative)
         # One spelling per file ("./a.hwpx" is "a.hwpx"): the index id and the backup folder derive from it.

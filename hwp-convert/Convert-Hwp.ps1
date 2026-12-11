@@ -409,8 +409,8 @@ foreach ($p in $resolvedPaths) {
         foreach ($e in $enumErrors) {
             $scanEvents.Add(@{ Action = 'ERROR'; Path = $p; Detail = "디렉터리 열거 중 오류: $($e.Exception.Message)" })
         }
-        # 강제 종료로 남은 이 스크립트의 임시 결과(.convert-hwp-<guid>.hwpx)는 다음 Hwpx2Pdf 실행의 입력이 아니다.
-        $found | Where-Object { $_.Extension -eq $spec.InputExt -and -not $_.Name.StartsWith('.convert-hwp-') } | ForEach-Object { [void]$files.Add($_.FullName) }
+        # 강제 종료로 남은 이 스크립트의 임시 결과(.convert-hwp-<GUID 32자리>.hwpx)는 다음 Hwpx2Pdf 실행의 입력이 아니다.
+        $found | Where-Object { $_.Extension -eq $spec.InputExt -and $_.Name -notmatch '^\.convert-hwp-[0-9a-f]{32}\.' } | ForEach-Object { [void]$files.Add($_.FullName) }
     }
 }
 $plan = @(foreach ($f in $files) {
