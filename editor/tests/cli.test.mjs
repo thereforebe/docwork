@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -41,7 +41,7 @@ process.exit(1);
   assert.match(lines[0], /^build --target native-assets /);
 });
 
-test('prepare는 마지막 빌드 뒤 Dockerfile이 바뀌었거나 빌드 기록이 없으면 옛 산출물을 앱에 넣지 않는다', () => {
+test('prepare는 마지막 빌드 뒤 Dockerfile이 바뀌었거나, 빌드 기록이 없거나 산출물과 맞지 않으면 옛 산출물을 앱에 넣지 않는다', () => {
   // 엔진 식별자는 Dockerfile을 해시하지 않는다(Studio 사슬 캐시 보호). 빌드 명령만 바뀐 뒤의 옛 산출물은 이 기록으로 막는다.
   const temp = mkdtempSync(join(tmpdir(), 'cli-recipe-'));
   cpSync(join(root, 'editor'), join(temp, 'editor'), { recursive: true, filter: (p) => !p.includes(`${join('editor', 'tests')}`) });
@@ -56,7 +56,7 @@ test('prepare는 마지막 빌드 뒤 Dockerfile이 바뀌었거나 빌드 기�
 const fs=require('fs'),path=require('path');
 const out=process.argv.find(a=>a.startsWith('type=local,dest='));
 const dest=out.slice('type=local,dest='.length);
-for(const [name,text] of Object.entries({'studio/index.html':'studio','studio/a.wasm':'WASM','sdk/index.js':'SDK','pkg/rhwp.js':'JS','pkg/rhwp_bg.wasm':'WASM'})){
+for(const [name,text] of Object.entries({'studio/index.html':process.env.FAKE_STUDIO||'studio','studio/a.wasm':'WASM','sdk/index.js':'SDK','pkg/rhwp.js':'JS','pkg/rhwp_bg.wasm':'WASM'})){
   const file=path.join(dest,name);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,text);
 }
 import(${JSON.stringify(pathToFileURL(join(temp, 'editor/artifacts.mjs')).href)}).then(m=>m.writeManifest(dest,{profile:'native',editorDir:${JSON.stringify(join(temp, 'editor'))}}));
@@ -81,4 +81,20 @@ import(${JSON.stringify(pathToFileURL(join(temp, 'editor/artifacts.mjs')).href)}
   const missing = tempCli(['prepare']);
   assert.equal(missing.status, 1, '빌드 기록 없이 넣음');
   assert.match(missing.stderr, /Dockerfile 기록\(native\.build\.json\)이 없다/);
+
+  // 백업에서 옛 산출물을 되살리면(Dockerfile은 지금 것과 같아도) 기록과 맞지 않아 거부한다.
+  const editorDir = join(temp, '.generated/editor');
+  assert.equal(tempCli(['build', 'native']).status, 0);
+  const second = spawnSync(process.execPath, [join(temp, 'editor/cli.mjs'), 'build', 'native'], {
+    cwd: temp, encoding: 'utf8', env: { ...process.env, PATH: bin + delimiter + process.env.PATH, DOCWORK_DOCKER_CACHE: '', FAKE_STUDIO: 'studio v2' },
+  });
+  assert.equal(second.status, 0, second.stderr);
+  const backups = join(temp, '.generated/backups');
+  const older = readdirSync(backups).map((d) => join(backups, d, 'editor-native')).find((d) => existsSync(d) && readFileSync(join(d, 'studio/index.html'), 'utf8') === 'studio');
+  assert.ok(older, '첫 빌드의 백업');
+  renameSync(join(editorDir, 'native'), join(temp, 'newer-native'));
+  renameSync(older, join(editorDir, 'native'));
+  const restored = tempCli(['prepare']);
+  assert.equal(restored.status, 1, '백업에서 되살린 옛 산출물을 넣음');
+  assert.match(restored.stderr, /산출물이 빌드 기록과 다르다/);
 });

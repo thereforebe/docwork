@@ -25,7 +25,7 @@ Rust 패치는 `rhwp-source` 단계(`pipeline.mjs patch-wasm`)에서 적용하�
 
 `prepare:native`는 `.generated/editor/native/`를 검사하고 `packages/native-host/{index.html,host.js}`와 선택적 `local/hancom-fonts/`를 합쳐 `.generated/native/`를 만든다. 두 앱의 `static/`·`web/`은 이 자원의 복사본이다. 교체 전 사본은 `.generated/backups/`에 최근 2개(`KEEP_BACKUPS`, `build`가 바꾼 편집기 자원 포함)만 보존하며 중간 실패 시 복원한다. 성공한 준비 작업의 `.generated/staging/` 사본은 지우고 실패한 작업의 것만 남긴다. 공통 호스트나 글꼴을 바꾸었을 때도 준비를 다시 실행한다.
 
-`engineId`는 Docker 사슬 캐시를 지키려고 `Dockerfile`을 해시하지 않는다. 대신 `build`가 성공하면 빌드 시작 때의 `Dockerfile` SHA-256을 `.generated/editor/<프로필>.build.json`에 적고(`build-recipe.mjs`, Docker에 복사하지 않음), `prepare`는 이 기록이 없거나 지금 `Dockerfile`과 다르면 다시 빌드하라며 거부한다. 이 기록이 생기기 전에 만든 산출물도 한 번 다시 빌드해야 넣을 수 있다.
+`engineId`는 Docker 사슬 캐시를 지키려고 `Dockerfile`을 해시하지 않는다. 대신 `build`가 성공하면 빌드 시작 때의 `Dockerfile` SHA-256과 그 빌드의 `manifest.json` SHA-256을 `.generated/editor/<프로필>.build.json`에 적고(`build-recipe.mjs`, Docker에 복사하지 않음), `prepare`는 이 기록이 없거나 지금 `Dockerfile`·산출물과 다르면(백업에서 되살린 산출물 포함) 다시 빌드하라며 거부한다. 이 기록이 생기기 전에 만든 산출물도 한 번 다시 빌드해야 넣을 수 있다.
 
 ## 수정할 위치
 
