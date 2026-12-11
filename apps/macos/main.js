@@ -9,7 +9,7 @@ const path = require('node:path');
 const { listen, isOriginUrl } = require('./server');
 const { guardNavigation, reloadOnCrash } = require('./window-guard');
 const { runCommandInWindow, attachDownloadSave, writeOpenedFile, exportPdf } = require('./host-save');
-const { saveOpenDocuments, loadOpenDocuments } = require('./open-state');
+const { droppedDocument, saveOpenDocuments, loadOpenDocuments } = require('./open-state');
 const { readJson, writeJson, cleanSettings, cleanRecent, addRecent, fileIdFor, recentByName, windowForOpen } = require('./app-state');
 
 // macOS 번들·실행 파일 이름(productName)은 영문 HwpEditor다. 한글이면 Electron이 시작 단계에서 SIGTRAP으로 죽는다.
@@ -340,7 +340,7 @@ ipcMain.on('close-window', (e) => appWindowOf(e)?.close());
 
 // 화면에 끌어다 놓은 문서는 Finder 열기와 같이 새 창에 연다(Studio rhwp-host-drop-open-studio.patch).
 ipcMain.on('open-dropped-file', (e, filePath) => {
-  if (appWindowOf(e) && typeof filePath === 'string' && DOC_EXT.test(filePath)) openPath(filePath);
+  if (appWindowOf(e) && droppedDocument(filePath)) openPath(filePath);
 });
 
 // 창 제목은 macOS 문서 앱처럼 파일 이름만 두고, 저장하지 않은 변경이 있으면 '— 편집됨'을 붙인다(닫기 단추 점은 setDocumentEdited).

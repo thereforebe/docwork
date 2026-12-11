@@ -72,3 +72,17 @@ test('Finder 태그 같은 확장 속성과 읽기 전용 권한을 저장 뒤�
   assert.strictEqual(fs.statSync(target).mode & 0o777, 0o400);
   assert.deepStrictEqual(fs.readdirSync(dir), ['a.hwpx']);
 });
+
+test('같은 폴더의 두 파일을 같은 ms에 저장해도 둘 다 성공한다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opened-file-'));
+  const [a, b] = ['a.hwpx', 'b.hwpx'].map((name) => path.join(dir, name));
+  fs.writeFileSync(a, 'old');
+  fs.writeFileSync(b, 'old');
+  const now = Date.now;
+  Date.now = () => 1700000000000;
+  try {
+    assert.deepStrictEqual(await Promise.all([writeOpenedFile(a, new Uint8Array([1])), writeOpenedFile(b, new Uint8Array([2]))]), [true, true]);
+  } finally { Date.now = now; }
+  assert.deepStrictEqual([...fs.readFileSync(a), ...fs.readFileSync(b)], [1, 2]);
+  assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['a.hwpx', 'b.hwpx']);
+});
