@@ -387,6 +387,24 @@ class Storage:
                 results.append(record)
         return sorted(results, key=lambda record: record["created_at"], reverse=True)
 
+    def deleted(self, limit: int = 200) -> dict:
+        """Documents with backups and no file at their path now (deleted in the app or outside it), newest first.
+        Each item names its newest backup, which a restore with If-None-Match: * recreates."""
+        items = []
+        top = self.data_dir / "versions"
+        for directory in top.iterdir() if top.is_dir() else []:
+            try:
+                records = self.versions(directory.name)
+                if not records or self.resolve(records[0]["path"]).exists():
+                    continue
+            except (StorageError, OSError, ValueError, KeyError):
+                continue  # One unreadable backup must not hide the others.
+            record = records[0]
+            items.append({"id": directory.name, "path": record["path"], "name": PurePosixPath(record["path"]).name,
+                          "version": record["id"], "deleted_at": record["created_at"], "size": record["size"]})
+        items.sort(key=lambda item: item["deleted_at"], reverse=True)
+        return {"total": len(items), "items": items[:limit]}
+
     def version(self, id: str, version: str) -> tuple[bytes, dict]:
         if len(version) != 32 or any(c not in "0123456789abcdef" for c in version):
             raise StorageError("버전을 찾을 수 없습니다", 404)

@@ -336,6 +336,37 @@ function renderRecent() {
     }
   }
 }
+// Documents whose file is gone but whose server backup remains, shown next to the recent list.
+type Deleted = {id: string; path: string; name: string; version: string; deleted_at: number; size: number};
+async function renderDeleted() {
+  const data: {total: number; items: Deleted[]} = await json('/api/deleted-documents');
+  for (const section of Array.from(document.querySelectorAll<HTMLElement>('.deleted-sec'))) {
+    section.hidden = !data.total;
+    const box = section.querySelector('.deleted-list')!; box.replaceChildren();
+    for (const item of data.items.slice(0, 10)) {
+      const button = docRow(badgeOf(item.name), item.name, [item.path, `마지막 백업 ${shortTime(item.deleted_at * 1000)} · ${formatSize(item.size)}`]);
+      button.onclick = action(async () => restoreDeleted(item), '복원 중'); box.append(button);
+    }
+    if (data.total > 10) {const more = document.createElement('p'); more.className = 'hint'; more.textContent = `외 ${data.total - 10}건`; box.append(more);}
+  }
+}
+async function restoreDeleted(item: Deleted) {
+  const backup = `/api/documents/${item.id}/versions/${item.version}`;
+  if (!confirm(`${item.path}을(를) ${shortTime(item.deleted_at * 1000)} 백업으로 되살릴까요?`)) return;
+  let restored: Doc;
+  // If-None-Match: * only recreates a missing file: a file made at that path since is never overwritten (409).
+  try {restored = await json(`${backup}/restore`, {method: 'POST', headers: {'If-None-Match': '*'}});}
+  catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    if (confirm(`복원하지 못했습니다: ${reason}\n백업본을 내려받을까요?`)) {
+      const link = document.createElement('a'); link.href = `${backup}/content`; link.download = item.name; link.click();
+    }
+    await renderDeleted().catch(() => {/* list only */}); return;
+  }
+  await browse(); await renderDeleted().catch(() => {/* list only */});
+  await open(restored);
+  message(`${restored.path} 복원 완료`);
+}
 function rememberOpened(doc: Doc) {
   try {localStorage.setItem(RECENT_KEY, JSON.stringify(rememberRecent(readRecent(), doc, Date.now())));} catch {/* convenience only */}
   renderRecent();
@@ -427,11 +458,11 @@ element('delete').onclick=action(async () => {
   const tab = active;
   if (!tab?.doc) return;
   if (await refreshDirty(tab) && !confirm('미저장 변경이 있습니다. 버리고 진행할까요?')) return;
-  if (!confirm(`${tab.doc.path}을(를) 삭제할까요? 지운 파일은 서버 백업(이전 버전)에 보관됩니다.`)) return;
+  if (!confirm(`${tab.doc.path}을(를) 삭제할까요? 지운 파일은 서버 백업에 남아 시작 화면 '최근 삭제한 문서'에서 되살릴 수 있습니다.`)) return;
   await json(`/api/documents/${tab.doc.id}`, {method: 'DELETE', headers: {'If-Match': tab.etag}});
   await dropDraft(tab);
   const path = tab.doc.path;
-  await closeTab(tab, true); await browse();
+  await closeTab(tab, true); await browse(); await renderDeleted().catch(() => {/* list only */});
   message(`${path} 삭제 완료`);
 }, '삭제 중');
 element('reopen').onclick=action(async () => {
@@ -515,6 +546,7 @@ async function signedIn(){
   await browse();updateControls();renderRecent();
   for (const key of expiredDraftKeys(await listDrafts(), Date.now())) await deleteDraft(key);
   await renderDrafts();
+  await renderDeleted().catch(() => {/* list only */});
   await action(restoreTabs)();
 }
 void (async()=>{try{const state=await json('/api/session');csrf=state.csrf;await signedIn();

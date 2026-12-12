@@ -161,7 +161,8 @@ body.busy,body.busy button{cursor:progress}
 .m-list .mi{flex:none;width:32px;height:32px;border-radius:6px;display:grid;place-items:center;background:#3c4a57;color:#fff;font-size:13px;font-weight:700}
 .m-list .chev{color:#6b7782}
 .m-list .chev .i{width:18px;height:18px}
-.recent-list>button.doc-row{width:100%;margin:0}
+.recent-list>button.doc-row,.deleted-list>button.doc-row{width:100%;margin:0}
+.deleted-list .hint{margin:0;padding:8px 16px}
 
 /* 미저장 경고(폰): iOS 동작 시트처럼 취소를 아래 묶음으로 */
 .act-sheet-bg{position:fixed;inset:0;z-index:20;background:#0b1a2680;display:flex;align-items:flex-end;padding:8px;padding-bottom:max(8px,env(safe-area-inset-bottom))}

@@ -137,6 +137,14 @@ Studio 전체 검증: `docker build --target editor-tested -t docwork-studio-reg
 | TEST-HANCOM-LANDSCAPE-BLEED | covered | 가로 «나눔» 표의 반복 머리행 이어지는 조각에서 쪽 끝에 걸친 행을 본문 아래로 넘쳐 그리지 않는다: 셀에 저장 쪽 경계가 있는 행은 그 경계에서 나누고, 측정 높이가 셀 저장 줄 끝을 넘지 않는 행은 흡수하지 않는다(2026-11-12 요청 7·8쪽) | unit, regression protection(독립 기준: 한글 2022 PDF) | rhwp `integration_tests.rs` `docwork_rowbreak_landscape_rows_stay_inside_body`(W21, 합성 가로 표, 수정 전 2쪽 5행 715.6px > 본문 699.2px로 실패 확인). 요청 문서는 한글 2022와 같은 11쪽·쪽별 행 높이 ±20 HU·모든 쪽 표 아래 ≤694px. 표본 변화 6개: 본문 넘침 쪽 1342000 85→36, cbta 37→4, issue5828 12→0, 편람 hwp 89→78·hwpx 102→94. 통합 핀 이동 5건(편람 hwpx 부록 74→77로 정본에서 멀어짐, hwp 부록 편차 −3→0, 1342000 413→417 정본 415의 쪽 번호 고정 핀 3건), 정본 쪽 수 대조는 실패 없음. 8쪽 나뉜 행 조각 높이는 14,144 HU(한글 15,530) |
 | TEST-CANVASKIT-COVERAGE-FALLBACK | covered | CanvasKit 화면이 문서 글꼴·NotoSansKR·D2Coding 모두에 없는 글자(반각 ｢｣ U+FF62·FF63, ‧ U+2027)를 함초롬바탕으로 그리고, 그런 글자가 있는 textRun이면 호스트 글꼴로 함초롬바탕을 요청한다(2026-11-12) | unit, integration | `rhwp-studio/tests/host-font-provider.test.ts` 'text beyond Hangul and Latin also requests the HCR Batang coverage fallback'(S35, 수정 전 실패 확인). 앱 화면은 Electron 캡처로 확인. PDF 출력 경로는 수정 전에도 정상 |
 
+## NAS 웹앱 기능 검증점(2026-12-12)
+
+원 요구: 사용자 요청 NAS 웹앱 기능 ①~⑤·⑧·⑨와 구현계획(Git 제외 작업 문서 `nas-webapp-impl-plan-1-5.md`). 모든 행은 기능 추가 전 코드에서 같은 시험이 실패함을 확인했다.
+
+| TEST-ID | 상태 | 대표 입력·관찰 | 수준·목적·경계 | 시험 파일·근거 |
+|---|---|---|---|---|
+| TEST-WEB-TRASH | covered | 백업이 남았고 그 경로에 지금 파일이 없는 문서(앱에서 삭제·앱 밖에서 사라짐)만 최신순 목록, 항목은 삭제 시 만든 최신 백업. 그 백업으로 `If-None-Match: *` 복원하거나 밖에서 다시 만들면 목록에서 빠짐. 비로그인 401 | integration, regression protection. ASGI·가상 HWPX. 시작 화면·휴대폰 메뉴의 목록 표시·확인창은 수동 확인 대상 | `tests/test_web.py` `test_deleted_documents_list_only_files_now_missing`·`test_deleted_documents_leave_the_list_once_the_file_is_back` |
+
 ## 앱 통합·하위 모듈 검증점
 
 2026-10-26 실행에서 정의한 검증점이다. 실행 명령과 전파 범위는 [REGRESSION.md](REGRESSION.md), 판정 원본은 검증 기록(비공개: `agent-memory projects/docwork/worklog/editor-validation.md`)을 따른다. 아래 근거 칸은 정의 당시(2026-10-26) 실행 결과이며 현재 상태를 뜻하지 않는다. TEST-STUDIO-NODE-FORMAT은 같은 날 후속 수정 뒤 covered(6 pass·0 fail·0 skipped)가 됐다.
