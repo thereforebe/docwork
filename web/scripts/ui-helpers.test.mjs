@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {badgeOf, crumbParts, DRAFT_MAX_AGE_MS, expiredDraftKeys, indexSummaryText, lawWatchLine, periodStart, rangeLabel, rememberRecent, shortTime} from '../src/ui-helpers.mjs';
+import {badgeOf, crumbParts, DRAFT_MAX_AGE_MS, expiredDraftKeys, indexSummaryText, jumpTerms, lawWatchLine, periodStart, rangeLabel, rememberRecent, shortTime} from '../src/ui-helpers.mjs';
 
 test('crumbParts splits a folder into clickable cumulative paths', () => {
   assert.deepEqual(crumbParts('.'), [{name: '전체', path: '.'}]);
@@ -58,4 +58,14 @@ test('lawWatchLine names promulgation, enforcement and a missing law', () => {
   assert.equal(lawWatchLine({changed: 1, missing: 0, news: {...news, state: '현행'}}), '새 판 시행 2027.01.01');
   assert.match(lawWatchLine({changed: 0, missing: 1, news: {}}), /찾지 못함/);
   assert.equal(lawWatchLine({changed: 0, missing: 0, news: {}, kind: '법률', ministry: '가상부'}), '법률 · 가상부');
+});
+
+test('jumpTerms tries the longest words of a body-text search and skips regex and file-name hits', () => {
+  assert.deepEqual(jumpTerms('연구 의사과학자  연구', {regex: false, case: false}, ['…의사과학자 연구…']),
+    {terms: ['의사과학자', '연구'], caseSensitive: false});
+  assert.deepEqual(jumpTerms('ABC', {regex: false, case: true}, ['…ABC…']), {terms: ['ABC'], caseSensitive: true});
+  assert.equal(jumpTerms('a.c', {regex: true, case: false}, ['…abc…']), null);
+  assert.equal(jumpTerms('보고서', {regex: false, case: false}, []), null);
+  assert.equal(jumpTerms('   ', {regex: false, case: false}, ['…']), null);
+  assert.deepEqual(jumpTerms('\u1100\u1161', {regex: false, case: false}, ['…'])?.terms, ['\uac00']);  // NFD 가 → NFC
 });

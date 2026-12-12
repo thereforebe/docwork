@@ -165,7 +165,8 @@
     "studio/rhwp-hancom-control-marks-studio.patch",
     "studio/rhwp-edit-note-caret-studio.patch",
     "studio/rhwp-save-format-studio.patch",
-    "studio/rhwp-nested-cell-line-keys-studio.patch"
+    "studio/rhwp-nested-cell-line-keys-studio.patch",
+    "studio/rhwp-search-jump-studio.patch"
   ],
   "studioTests": [
     "tests/*.test.ts",

@@ -3,7 +3,7 @@ import {createEditor, type RhwpEditor} from '@rhwp/editor';
 import './style.css';
 import {listWatchedLaws, renderLaw, setupLaw, ymd, type LawRef} from './law';
 import {initResearch, renderView, setupResearch, type ResearchView} from './research';
-import {badgeOf, crumbParts, expiredDraftKeys, indexSummaryText, periodStart, rangeLabel, rememberRecent, shortTime} from './ui-helpers.mjs';
+import {badgeOf, crumbParts, expiredDraftKeys, indexSummaryText, jumpTerms, periodStart, rangeLabel, rememberRecent, shortTime} from './ui-helpers.mjs';
 import {clearDrafts, deleteDraft, getDraft, listDrafts, putDraft, type Draft} from './drafts';
 
 type Doc = {id: string; path: string; name: string; size?: number; mtime?: number; status?: string; error?: string; contexts?: string[]};
@@ -239,9 +239,21 @@ for (const mode of MODES) element(`mode-${mode}`).onclick = () => {
   // On touch screens focusing raises the keyboard over the law text.
   if (mode === 'law' && matchMedia('(pointer:fine)').matches) input('law-query').focus();
 };
-async function open(doc: Doc) {
-  const existing = tabs.find(tab => tab.doc?.id === doc.id);
-  await activate(existing ?? newTab(doc));
+type Jump = {terms: string[]; caseSensitive: boolean};
+async function open(doc: Doc, jump: Jump | null = null) {
+  const tab = tabs.find(tab => tab.doc?.id === doc.id) ?? newTab(doc);
+  await activate(tab);
+  if (jump && tab.loaded) await jumpTo(tab, jump);
+}
+// A document opened from a search result goes to the first match. Moving the caret is a convenience: failing leaves it open.
+async function jumpTo(tab: Tab, jump: Jump) {
+  const frame = tab.pane.querySelector('iframe');
+  if (tab.pdfUrl && frame) {frame.src = `${tab.pdfUrl}#search=${encodeURIComponent(jump.terms[0])}`; return;}  // viewers without it ignore it
+  for (const query of jump.terms) {
+    try {if ((await tab.editor!.commands.execute('edit:find-again', {query, caseSensitive: jump.caseSensitive})).ok) return;}
+    catch {break;}
+  }
+  message(`문서 안에서 '${jump.terms[0]}'을(를) 바로 찾지 못했습니다. Ctrl+F로 찾으세요`);
 }
 function sortParams() {
   return `sort=${element<HTMLSelectElement>('sort').value}&desc=${element<HTMLSelectElement>('sort-dir').value === 'desc'}`;
@@ -310,6 +322,8 @@ async function browse() {
 }
 function results(docs: Doc[], showPath: boolean, append = false) {
   if (!append) {element('results').replaceChildren(); element('more-results').hidden = true;}
+  // Jump to the words of the search on screen: "더 보기" may run after the box or the options have changed.
+  const shown = new URL(searchUrl, location.origin).searchParams;
   for (const doc of docs) {
     if (append && element('results').querySelector(`[data-id="${CSS.escape(doc.id)}"]`)) continue;  // shifted by a refresh
     const lines: string[] = [];
@@ -318,7 +332,8 @@ function results(docs: Doc[], showPath: boolean, append = false) {
     if (doc.status && doc.status !== 'ready') lines.push(doc.error || ({pending:'색인 대기',deferred:'유휴 시 색인',empty:'본문 없음',error:'읽기 오류'}[doc.status] ?? doc.status));
     lines.push(...doc.contexts ?? []);
     const button = docRow(badgeOf(doc.name), doc.name, lines); button.dataset.id = doc.id;
-    button.onclick = action(async () => open(doc), '문서 여는 중'); element('results').append(button);
+    const jump = jumpTerms(shown.get('q') ?? '', {regex: shown.get('regex') === 'true', case: shown.get('case') === 'true'}, doc.contexts ?? []);
+    button.onclick = action(async () => open(doc, jump), '문서 여는 중'); element('results').append(button);
   }
   updateControls();
 }
