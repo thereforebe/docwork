@@ -3,7 +3,7 @@ import {createEditor, type RhwpEditor} from '@rhwp/editor';
 import './style.css';
 import {renderLaw, setupLaw, ymd, type LawRef} from './law';
 import {initResearch, renderView, setupResearch, type ResearchView} from './research';
-import {badgeOf, crumbParts, expiredDraftKeys, indexSummaryText, rememberRecent, shortTime} from './ui-helpers.mjs';
+import {badgeOf, crumbParts, expiredDraftKeys, indexSummaryText, periodStart, rangeLabel, rememberRecent, shortTime} from './ui-helpers.mjs';
 import {clearDrafts, deleteDraft, getDraft, listDrafts, putDraft, type Draft} from './drafts';
 
 type Doc = {id: string; path: string; name: string; size?: number; mtime?: number; status?: string; error?: string; contexts?: string[]};
@@ -247,12 +247,15 @@ function sortParams() {
   return `sort=${element<HTMLSelectElement>('sort').value}&desc=${element<HTMLSelectElement>('sort-dir').value === 'desc'}`;
 }
 function searchParams() {
-  return OPTIONS.filter(name => input(`opt-${name}`).checked).map(name => `&${name}=true`).join('') + '&' + sortParams();
+  const ext = element<HTMLSelectElement>('filter-ext').value, since = periodStart(Number(element<HTMLSelectElement>('filter-period').value));
+  return OPTIONS.filter(name => input(`opt-${name}`).checked).map(name => `&${name}=true`).join('') + '&' + sortParams()
+    + (ext ? `&ext=${ext}` : '') + (since ? `&modified_from=${since}` : '');
 }
 function storeSearchOptions() {
   try {
     localStorage.setItem(SEARCH_KEY, JSON.stringify({sort: element<HTMLSelectElement>('sort').value,
-      dir: element<HTMLSelectElement>('sort-dir').value, ...Object.fromEntries(OPTIONS.map(name => [name, input(`opt-${name}`).checked]))}));
+      dir: element<HTMLSelectElement>('sort-dir').value, ext: element<HTMLSelectElement>('filter-ext').value,
+      period: element<HTMLSelectElement>('filter-period').value, ...Object.fromEntries(OPTIONS.map(name => [name, input(`opt-${name}`).checked]))}));
   } catch {/* options are a convenience only */}
 }
 try {
@@ -261,6 +264,8 @@ try {
     for (const name of OPTIONS) input(`opt-${name}`).checked = !!saved[name];
     if (saved.sort) element<HTMLSelectElement>('sort').value = saved.sort;
     if (saved.dir) element<HTMLSelectElement>('sort-dir').value = saved.dir;
+    if (saved.ext) element<HTMLSelectElement>('filter-ext').value = saved.ext;
+    if (saved.period) element<HTMLSelectElement>('filter-period').value = saved.period;
   }
 } catch {/* ignore */}
 // File names are searched by default; document text only with the 내용 포함 option (slow on a large library).
@@ -303,9 +308,10 @@ async function browse() {
   }
   if (!input('query').value.trim()) {results(data.documents, false); element('list-count').textContent = `폴더 ${data.folders.length} · 문서 ${data.documents.length}`;}
 }
-function results(docs: Doc[], showPath: boolean) {
-  element('results').replaceChildren();
+function results(docs: Doc[], showPath: boolean, append = false) {
+  if (!append) {element('results').replaceChildren(); element('more-results').hidden = true;}
   for (const doc of docs) {
+    if (append && element('results').querySelector(`[data-id="${CSS.escape(doc.id)}"]`)) continue;  // shifted by a refresh
     const lines: string[] = [];
     if (showPath) lines.push(doc.path);
     if (doc.mtime) lines.push(`${shortTime(doc.mtime * 1000)} · ${formatSize(doc.size ?? 0)}`);
@@ -316,12 +322,20 @@ function results(docs: Doc[], showPath: boolean) {
   }
   updateControls();
 }
-async function search() {
+// "결과 더 보기" asks for the next page of the same search and adds it below.
+let nextOffset: number | null = null, shownResults = 0;
+async function search(append = false) {
   if (!input('query').value.trim()) {await browse(); return;}
   element('list-count').textContent = '검색 중…';
-  const data = await json(`/api/search?q=${encodeURIComponent(input('query').value)}&folder=${encodeURIComponent(folder)}${searchParams()}`);
-  results(data.results, true); element('list-count').textContent = `${data.total}건${data.limited ? ' · 처음 200건 표시' : ''}`;
+  const data = await json(`/api/search?q=${encodeURIComponent(input('query').value)}&folder=${encodeURIComponent(folder)}${searchParams()}`
+    + (append && nextOffset ? `&offset=${nextOffset}` : ''));
+  results(data.results, true, append);
+  shownResults = (append ? shownResults : 0) + data.results.length;
+  nextOffset = data.next_offset ?? null;
+  element('list-count').textContent = rangeLabel(data.total, shownResults, data.limited);
+  element('more-results').hidden = nextOffset === null;
 }
+element('more-results').onclick = action(() => search(true), '검색 중');
 // Recently opened documents (this browser only), shown on the start card and the phone menu.
 function readRecent(): Doc[] {try {return JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]');} catch {return [];}}
 function renderRecent() {
@@ -431,7 +445,7 @@ async function uploadAll(files: File[]) {
 }
 
 element('search-form').onsubmit = event => {event.preventDefault(); void action(search, '검색 중')();};
-for (const id of [...OPTIONS.map(name => `opt-${name}`), 'sort', 'sort-dir'])
+for (const id of [...OPTIONS.map(name => `opt-${name}`), 'sort', 'sort-dir', 'filter-ext', 'filter-period'])
   element(id).addEventListener('change', () => {storeSearchOptions(); queryHint(); void action(search, '검색 중')();});
 element('save').onclick = action(save);
 element('save-as').onclick = showSaveDialog;

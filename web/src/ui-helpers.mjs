@@ -38,6 +38,20 @@ export function indexSummaryText(summary, autoIndex = '') {
   return `색인 ${ready} · 미색인 ${summary.total - ready} · 마지막 전체 갱신 ${when}${autoIndex ? ` · 자동 색인 ${from}~${to}시` : ''}`;
 }
 
+/** "최근 N개월" → the Korean date N months back ("YYYY-MM-DD", the day clamped to the month's end); 0 → ''. */
+export function periodStart(months, now = new Date()) {
+  if (!months) return '';
+  const korean = new Date(now.getTime() + 9 * 3600_000);  // its UTC fields read as the date in Korea
+  const year = korean.getUTCFullYear(), month = korean.getUTCMonth() - months;
+  const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(year, month, Math.min(korean.getUTCDate(), last))).toISOString().slice(0, 10);
+}
+
+/** Search count line: "N건", and the shown range while more remain. */
+export function rangeLabel(total, shown, limited) {
+  return `${total}건${limited ? ` · 1–${shown} 표시` : ''}`;
+}
+
 /** Epoch milliseconds → "11. 23. 10:42" in Korean locale, 24-hour. */
 export function shortTime(ms) {
   return new Date(ms).toLocaleString('ko-KR', {month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false});

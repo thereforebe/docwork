@@ -406,14 +406,27 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
 
     @app.get("/api/search")
     def search(q: str, folder: str = ".", regex: bool = False, word: bool = False, case: bool = False,
-               path: bool = False, sort: str = "name", desc: bool = False, content: bool = False):
+               path: bool = False, sort: str = "name", desc: bool = False, content: bool = False, offset: int = 0,
+               ext: str = "", modified_from: str = "", modified_to: str = ""):
         if len(q) > 1000:
             raise StorageError("검색어는 1000자까지 지원합니다")
+        exts = tuple(dict.fromkeys(filter(None, ext.split(","))))
+        if not set(exts) <= {"hwp", "hwpx", "pdf"} or not 0 <= offset <= 100_000:
+            raise StorageError("검색 형식·위치를 확인하세요")
+        try:  # dates are Korean days: modified_to includes its whole day
+            start = datetime.strptime(modified_from, "%Y-%m-%d").replace(tzinfo=KST).timestamp() if modified_from else None
+            end = (datetime.strptime(modified_to, "%Y-%m-%d").replace(tzinfo=KST) + timedelta(days=1)).timestamp() \
+                if modified_to else None
+        except ValueError as error:
+            raise StorageError("수정일은 YYYY-MM-DD로 입력하세요") from error
+        if start is not None and end is not None and start >= end:
+            raise StorageError("수정일 범위를 확인하세요")
         directory = storage.resolve(folder, directory=True).relative_to(storage.root).as_posix()
         try:
             # File names by default; document text only when asked (it is the slow part on a large library).
             return storage.index.search(q, directory, regex=regex, word=word, case=case, path=path, sort=sort,
-                                        desc=desc, content=content)
+                                        desc=desc, content=content, exts=exts, mtime_from=start, mtime_to=end,
+                                        offset=offset)
         except ValueError as error:
             raise StorageError(str(error)) from error
         except TimeoutError as error:

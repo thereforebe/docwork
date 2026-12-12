@@ -146,17 +146,20 @@ class Index:
 
     def search(self, query: str, folder: str = ".", *, regex: bool = False, word: bool = False,
                case: bool = False, path: bool = False, sort: str = "name", desc: bool = False,
-               content: bool = True) -> dict:
+               content: bool = True, exts: tuple = (), mtime_from: float | None = None, mtime_to: float | None = None,
+               offset: int = 0) -> dict:
+        """MAX_RESULTS results from `offset`. exts ("hwp", ...) and the indexed mtime range narrow the folder scope."""
         if sort not in SORTS:
             raise ValueError("정렬 기준을 확인하세요")
+        scope = (folder, tuple(exts), mtime_from, mtime_to)
         if not content:
-            return self._names(query, folder, regex, word, case, path, sort, desc)
+            return self._names(query, scope, regex, word, case, path, sort, desc, offset)
         if regex or word or case:
-            return self._advanced(query, folder, regex, word, case, path, sort, desc)
+            return self._advanced(query, scope, regex, word, case, path, sort, desc, offset)
         terms = list(dict.fromkeys(normalized(query).split()))
         if not terms:
-            return {"total": 0, "results": [], "limited": False}
-        where, args = self._literal_filter(terms, folder, path)
+            return self._page(0, [], offset)
+        where, args = self._literal_filter(terms, scope, path)
         order = f"{SORTS[sort]} {'DESC' if desc else 'ASC'}, d.path"
         fields = "d.id,d.path,d.name,d.size,d.status,d.indexed_at,d.mtime"
         # One pass over the FTS content only (not documents.text), counting with a window function.
@@ -167,10 +170,10 @@ class Index:
             sql = f"""SELECT *, count(*) OVER () AS total FROM (
                 SELECT {fields}, f.rowid AS body_row FROM document_fts f CROSS JOIN documents d ON d.id = f.id WHERE {where}
                 UNION ALL SELECT {fields}, NULL FROM documents d
-                WHERE d.status!='ready' AND {path_only}{self._folder_sql(folder)}) d"""
-            args = args + terms + self._folder_args(folder)
+                WHERE d.status!='ready' AND {path_only}{self._scope_sql(scope)}) d"""
+            args = args + terms + self._scope_args(scope)
         with self.connection() as db:
-            rows = db.execute(f"{sql} ORDER BY {order} LIMIT {MAX_RESULTS}", args).fetchall()
+            rows = db.execute(f"{sql} ORDER BY {order} LIMIT {MAX_RESULTS} OFFSET ?", args + [offset]).fetchall()
             ids = [row["body_row"] for row in rows if row["body_row"] is not None]
             bodies = dict(db.execute(f"SELECT rowid, body FROM document_fts WHERE rowid IN ({','.join('?' * len(ids))})",
                                      ids).fetchall()) if ids else {}
@@ -184,24 +187,30 @@ class Index:
                 if position >= 0:
                     contexts.append(text[max(0, position - 80):position + len(term) + 120])
             results.append(self._result(row, contexts))
-        return {"total": total, "results": results, "limited": total > len(results)}
+        return self._page(total, results, offset)
 
-    def _names(self, query, folder, regex, word, case, path, sort, desc) -> dict:
+    @staticmethod
+    def _page(total: int, results: list, offset: int) -> dict:
+        more = total > offset + len(results)
+        return {"total": total, "results": results, "limited": more, "offset": offset,
+                "next_offset": offset + len(results) if more else None}
+
+    def _names(self, query, scope, regex, word, case, path, sort, desc, offset) -> dict:
         """File-name search (or full path with `path`): reads no document text, so it stays fast."""
         column = "d.path" if path else "d.name"
         fields = "d.id,d.path,d.name,d.size,d.status,d.indexed_at,d.mtime"
         if not (regex or word or case):
             terms = list(dict.fromkeys(normalized(query).split()))
             if not terms:
-                return {"total": 0, "results": [], "limited": False}
+                return self._page(0, [], offset)
             where = " AND ".join(f"instr(docwork_norm({column}),?)>0" for _ in terms)
             order = f"{SORTS[sort]} {'DESC' if desc else 'ASC'}, d.path"
             with self.connection() as db:
                 rows = db.execute(f"""SELECT {fields}, count(*) OVER () AS total FROM documents d
-                    WHERE {where}{self._folder_sql(folder)} ORDER BY {order} LIMIT {MAX_RESULTS}""",
-                                  terms + self._folder_args(folder)).fetchall()
+                    WHERE {where}{self._scope_sql(scope)} ORDER BY {order} LIMIT {MAX_RESULTS} OFFSET ?""",
+                                  terms + self._scope_args(scope) + [offset]).fetchall()
             total = rows[0]["total"] if rows else 0
-            return {"total": total, "results": [self._result(row, []) for row in rows], "limited": total > len(rows)}
+            return self._page(total, [self._result(row, []) for row in rows], offset)
         flags = 0 if case else rx.IGNORECASE
         if regex:
             if not query.strip() or len(query) > 300:
@@ -210,7 +219,7 @@ class Index:
         else:
             sources = [re.escape(term) for term in dict.fromkeys(unicodedata.normalize("NFC", query).split())]
             if not sources:
-                return {"total": 0, "results": [], "limited": False}
+                return self._page(0, [], offset)
         try:
             patterns = [rx.compile(rf"\b(?:{source})\b" if word else source, flags) for source in sources]
         except rx.error as error:
@@ -218,8 +227,8 @@ class Index:
         deadline = time.monotonic() + ADVANCED_TIMEOUT
         matches = []
         with self.connection() as db:
-            for row in db.execute(f"SELECT {fields} FROM documents d WHERE 1{self._folder_sql(folder)}",
-                                  self._folder_args(folder)):
+            for row in db.execute(f"SELECT {fields} FROM documents d WHERE 1{self._scope_sql(scope)}",
+                                  self._scope_args(scope)):
                 left = deadline - time.monotonic()
                 try:
                     if left <= 0:
@@ -231,18 +240,25 @@ class Index:
                 if found:
                     matches.append(self._result(row, []))
         matches.sort(key=RESULT_KEYS[sort], reverse=desc)
-        return {"total": len(matches), "results": matches[:MAX_RESULTS], "limited": len(matches) > MAX_RESULTS}
+        return self._page(len(matches), matches[offset:offset + MAX_RESULTS], offset)
 
     @staticmethod
-    def _folder_sql(folder: str) -> str:
-        return "" if folder == "." else " AND substr(d.path,1,?)=?"
+    def _scope_sql(scope) -> str:
+        folder, exts, start, end = scope
+        sql = "" if folder == "." else " AND substr(d.path,1,?)=?"
+        if exts:  # ASCII LIKE ignores case; '%.hwp' does not match '.hwpx'
+            sql += " AND (" + " OR ".join("d.name LIKE ?" for _ in exts) + ")"
+        # A row never listed or refreshed since mtime was added has 0 and falls outside any range.
+        return sql + (" AND d.mtime>=?" if start is not None else "") + (" AND d.mtime>0 AND d.mtime<?" if end is not None else "")
 
     @staticmethod
-    def _folder_args(folder: str) -> list:
+    def _scope_args(scope) -> list:
+        folder, exts, start, end = scope
         prefix = folder.rstrip("/") + "/"
-        return [] if folder == "." else [len(prefix), prefix]
+        return (([] if folder == "." else [len(prefix), prefix]) + [f"%.{ext}" for ext in exts]
+                + [value for value in (start, end) if value is not None])
 
-    def _literal_filter(self, terms: list[str], folder: str, path: bool) -> tuple[str, list]:
+    def _literal_filter(self, terms: list[str], scope, path: bool) -> tuple[str, list]:
         where, args = [], []
         for term in terms:
             body = "instr(f.body,?)>0"
@@ -255,7 +271,7 @@ class Index:
                 term_args.append(term)
             where.append(body)
             args += term_args
-        return " AND ".join(where) + self._folder_sql(folder), args + self._folder_args(folder)
+        return " AND ".join(where) + self._scope_sql(scope), args + self._scope_args(scope)
 
     @staticmethod
     def _result(row, contexts: list[str]) -> dict:
@@ -263,7 +279,7 @@ class Index:
         result["contexts"] = contexts
         return result
 
-    def _advanced(self, query, folder, regex, word, case, path, sort, desc) -> dict:
+    def _advanced(self, query, scope, regex, word, case, path, sort, desc, offset) -> dict:
         flags = 0 if case else rx.IGNORECASE
         # Whole-word literal search without case sensitivity can check the casefolded FTS body,
         # which avoids reading every candidate's original text.
@@ -276,7 +292,7 @@ class Index:
             words = normalized(query) if light else unicodedata.normalize("NFC", query)
             sources = [re.escape(term) for term in dict.fromkeys(words.split())]
             if not sources:
-                return {"total": 0, "results": [], "limited": False}
+                return self._page(0, [], offset)
         try:
             patterns = [rx.compile(rf"\b(?:{source})\b" if word else source, flags) for source in sources]
         except rx.error as error:
@@ -284,18 +300,18 @@ class Index:
         fields = "d.id,d.path,d.name,d.size,d.status,d.indexed_at,d.mtime,d.text"
         if regex:
             status = "1" if path else "d.status='ready'"
-            sql = f"SELECT {fields} FROM documents d WHERE {status}{self._folder_sql(folder)}"
-            args = self._folder_args(folder)
+            sql = f"SELECT {fields} FROM documents d WHERE {status}{self._scope_sql(scope)}"
+            args = self._scope_args(scope)
         else:
             # Case-insensitive literal prefilter, then exact verification on the original text.
             terms = list(dict.fromkeys(normalized(query).split()))
-            where, args = self._literal_filter(terms, folder, path)
+            where, args = self._literal_filter(terms, scope, path)
             body_fields = fields.replace("d.text", "f.body AS text") if light else fields
             sql = f"SELECT {body_fields} FROM document_fts f CROSS JOIN documents d ON d.id = f.id WHERE {where}"
             if path:
                 path_fields = fields.replace("d.text", "'' AS text")  # unindexed documents match on path only
-                sql += f" UNION ALL SELECT {path_fields} FROM documents d WHERE d.status!='ready'{self._folder_sql(folder)}"
-                args = args + self._folder_args(folder)
+                sql += f" UNION ALL SELECT {path_fields} FROM documents d WHERE d.status!='ready'{self._scope_sql(scope)}"
+                args = args + self._scope_args(scope)
         deadline = time.monotonic() + ADVANCED_TIMEOUT
         matches = []
         with self.connection() as db:
@@ -317,7 +333,7 @@ class Index:
                     contexts = [" ".join(haystack[max(0, m.start() - 80):m.end() + 120].split()) for m in found]
                     matches.append(self._result(row, contexts))
         matches.sort(key=RESULT_KEYS[sort], reverse=desc)
-        return {"total": len(matches), "results": matches[:MAX_RESULTS], "limited": len(matches) > MAX_RESULTS}
+        return self._page(len(matches), matches[offset:offset + MAX_RESULTS], offset)
 
     def set_job(self, id: str, state: str, progress: dict):
         with self.connection() as db:
