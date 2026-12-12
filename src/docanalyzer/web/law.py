@@ -104,19 +104,22 @@ class LawClient:
     def refresh(self, trigger: str = "manual") -> dict:
         if not self.checking.acquire(blocking=False):
             raise LawError("관심 법령을 확인하는 중입니다. 잠시 뒤에 다시 보세요", 409)
+        # Recorded even when a check breaks off, so the daily tick does not call the API again every minute.
+        result = {"checked": 0, "changed": 0, "failed": 1, "missing": 0}
         try:
-            result = {"checked": 0, "changed": 0, "failed": 0, "missing": 0}
+            counts = {"checked": 0, "changed": 0, "failed": 0, "missing": 0}
             for law in self.watched():
                 try:
                     outcome = self._check(law)
                 except LawError:  # one law the API could not answer does not stop the others
                     outcome = "failed"
-                result["checked" if outcome != "failed" else "failed"] += 1
+                counts["checked" if outcome != "failed" else "failed"] += 1
                 if outcome in ("changed", "missing"):
-                    result[outcome] += 1
+                    counts[outcome] += 1
+            result = counts
         finally:
             self.checking.release()
-        self.index.set_state("laws.check", {"at": time.time(), "trigger": trigger, **result})
+            self.index.set_state("laws.check", {"at": time.time(), "trigger": trigger, **result})
         return result
 
     def _check(self, law: dict) -> str:
@@ -124,8 +127,11 @@ class LawClient:
         body = self._get("lawSearch.do", {"target": "eflaw", "LID": law["law_id"], "nw": "2,3", "display": "100"}, 0)
         if body.get("_stale"):  # offline: the cached answer is not a check, keep the last success time
             return "failed"
+        search = body.get("LawSearch")
+        if not isinstance(search, dict):  # an error notice (key not approved, quota used up) says nothing about repeal
+            return "failed"
         versions = {f"{row.get('법령일련번호')}:{row.get('현행연혁코드')}:{row.get('시행일자')}": row
-                    for row in as_list(body.get("LawSearch", {}).get("law"))
+                    for row in as_list(search.get("law"))
                     if row.get("법령ID") == law["law_id"] and row.get("현행연혁코드") in ("현행", "시행예정")}
         if not versions:
             with self.index.connection() as db:

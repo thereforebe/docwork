@@ -130,6 +130,8 @@ def watch_fetch(rows: dict):
         assert params["nw"] == "2,3" and "query" not in params  # current and upcoming only, by ID so renames still match
         if rows.get(params["LID"]) is None:
             raise OSError("offline")
+        if isinstance(rows[params["LID"]], dict):  # an answer without the search result, e.g. an error notice
+            return json.dumps(rows[params["LID"]], ensure_ascii=False).encode("utf-8")
         law = [{"법령ID": params["LID"], "법령일련번호": mst, "현행연혁코드": state, "시행일자": effective, "공포일자": "20260601",
                 "법령명한글": "가상기술 진흥법"} for mst, state, effective in rows[params["LID"]]]
         return json.dumps({"LawSearch": {"law": law}}, ensure_ascii=False).encode("utf-8")
@@ -173,6 +175,22 @@ def test_law_watch_tells_missing_from_failed(tmp_path):
         law.refresh()
     assert busy.value.status == 409
     law.checking.release()
+
+
+def test_law_watch_error_answer_is_a_failed_check(tmp_path):
+    # A key not yet approved or a used-up quota still answers 200, without LawSearch: that says nothing about repeal.
+    rows = {"900001": [("1001", "현행", "20260101")]}
+    law = LawClient("virtual-oc", Index(tmp_path), watch_fetch(rows))
+    law.watch({"id": "900001", "name": "가상기술 진흥법"})
+    rows["900001"] = {"result": "가상 오류 안내"}
+    assert law.refresh() == {"checked": 0, "changed": 0, "failed": 1, "missing": 0}
+    assert not law.watched()[0]["missing"]
+    rows["900001"] = {"LawSearch": "가상 오류 안내"}
+    assert law.refresh()["failed"] == 1 and law.index.get_state("laws.check")["failed"] == 1
+    law._check = lambda row: {}["unexpected"]  # a check that breaks off is still recorded, so the tick waits an hour
+    with pytest.raises(KeyError):
+        law.refresh("auto")
+    assert law.index.get_state("laws.check")["trigger"] == "auto" and law.checking.acquire(blocking=False)
 
 
 def test_law_watch_routes(tmp_path):
