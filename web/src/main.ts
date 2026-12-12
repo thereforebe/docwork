@@ -328,8 +328,9 @@ async function search(append = false) {
   if (!append && !input('query').value.trim()) {await browse(); return;}
   element('list-count').textContent = '검색 중…';
   // "더 보기" continues the search on screen, not what has been typed into the box since.
-  if (!append) searchUrl = `/api/search?q=${encodeURIComponent(input('query').value)}&folder=${encodeURIComponent(folder)}${searchParams()}`;
-  const data = await json(searchUrl + (append && nextOffset ? `&offset=${nextOffset}` : ''));
+  const url = append ? searchUrl : `/api/search?q=${encodeURIComponent(input('query').value)}&folder=${encodeURIComponent(folder)}${searchParams()}`;
+  const data = await json(url + (append && nextOffset ? `&offset=${nextOffset}` : ''));
+  searchUrl = url;  // only once its results are on screen: a failed new search leaves the shown one to continue
   results(data.results, true, append);
   shownResults = (append ? shownResults : 0) + data.results.length;
   nextOffset = data.next_offset ?? null;
