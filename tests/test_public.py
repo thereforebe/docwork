@@ -279,6 +279,24 @@ def test_bill_check_goes_on_past_a_failed_bill_and_records_the_check(tmp_path):
     public.checking.release()
 
 
+def test_bill_check_that_breaks_off_is_still_recorded(tmp_path):
+    # A reply cut off mid-body is not an OSError; without a record the daily tick would call again every minute.
+    import http.client
+
+    def fetch(url):
+        if "BILL_NO=1" in url:
+            raise http.client.IncompleteRead(b"")
+        return public_fetch(url)
+
+    public = Public(Index(tmp_path), fetch)
+    public.watch({"bill_id": "PRC_VIRTUAL_1", "bill_no": "1", "age": "22", "name": "가상"})
+    with pytest.raises(http.client.IncompleteRead):
+        public.refresh("auto")
+    check = public.index.get_state("bills.check")
+    assert check["failed"] and check["at"] > 0 and check["trigger"] == "auto"
+    assert public.checking.acquire(blocking=False)
+
+
 def test_daily_bill_check_runs_only_when_due(tmp_path):
     (tmp_path / "docs").mkdir()
     settings = Settings(tmp_path / "docs", tmp_path / "data", password_hash("virtual-password"), auto_bills=True)
