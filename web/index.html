@@ -40,7 +40,8 @@
 <p class="drop-hint">파일을 여기로 끌어 놓으면 <b id="drop-folder">전체</b> 폴더에 올라갑니다</p>
 </div>
 <div id="law-panel" hidden><form id="law-form"><div class="pair"><label for="law-query">이름</label><select id="law-kind" aria-label="검색 대상"><option value="law">법령</option><option value="admrul">행정규칙(훈령·고시·예규)</option></select></div><div class="search"><input id="law-query" type="search" placeholder="예: 보건의료기술 진흥법" required><button>검색</button></div>
-<label class="law-date">기준일 <input id="law-date" type="date"></label><p class="hint">기준일에 시행 중인 판을 표시하고, 기준일 이후 시행되는 조문은 '미시행'으로 표시합니다.</p></form><div id="law-results" aria-live="polite"></div></div>
+<label class="law-date">기준일 <input id="law-date" type="date"></label><p class="hint">기준일에 시행 중인 판을 표시하고, 기준일 이후 시행되는 조문은 '미시행'으로 표시합니다.</p></form><div id="law-results" aria-live="polite"></div>
+<h3 class="panel-title">관심 법령</h3><button type="button" id="law-refresh">개정 다시 확인</button><p id="law-checked" class="hint" aria-live="polite"></p><div id="law-watch"></div></div>
 <div id="papers-panel" hidden><form id="project-form"><label for="project-name">새 선별 프로젝트</label><div class="search"><input id="project-name" placeholder="예: 의사과학자 양성 효과" required maxlength="100"><button>만들기</button></div></form>
 <p class="hint">프로젝트를 열고 PubMed·KCI 검색식으로 논문을 가져옵니다. DOI·제목이 같은 논문은 한 번만 들어갑니다.</p><div id="project-list" aria-live="polite"></div></div>
 <div id="stats-panel" hidden><form id="stat-form" class="stat-form"><label>KOSIS 통계표 주소<input name="url" placeholder="https://kosis.kr/statHtml/statHtml.do?orgId=…&amp;tblId=…"></label>

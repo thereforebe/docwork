@@ -50,7 +50,7 @@ class Settings:
     ncbi_email: str = ""
     ncbi_key: str = ""
     auto_index_window: str = "off"  # "HH-HH" in Korean time; environment() turns the nightly pass on by default
-    auto_bills: bool = False  # daily check of watched bills; on in environment()
+    auto_watch: bool = False  # daily check of watched bills and laws; on in environment()
 
     @classmethod
     def environment(cls):
@@ -59,7 +59,7 @@ class Settings:
                    os.environ.get("DOCWORK_SECURE_COOKIE", "0") == "1",
                    *(os.environ.get(f"DOCWORK_{name}", "").strip() for name in ("LAW_OC", "KOSIS_KEY", "NTIS_KEY", "ASSEMBLY_KEY", "FISCAL_KEY",
                                                                       "OPENALEX_MAILTO", "KCI_KEY", "NCBI_EMAIL", "NCBI_KEY")),
-                   auto_index_window=os.environ.get("DOCWORK_AUTO_INDEX_WINDOW", "").strip() or "02-06", auto_bills=True)
+                   auto_index_window=os.environ.get("DOCWORK_AUTO_INDEX_WINDOW", "").strip() or "02-06", auto_watch=True)
 
 
 def auto_index_window(value: str) -> tuple[int, int] | None:
@@ -158,6 +158,31 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
     @app.get("/api/law/compare")
     def law_compare(mst: str):
         return law_client().compare(checked(mst, r"\d{1,12}", "법령일련번호"))
+
+    @app.get("/api/law/watch")
+    def law_watched():
+        return law_client().watched()
+
+    @app.post("/api/law/watch")
+    async def law_watch(request: Request):
+        return await run_in_threadpool(law_client().watch, await small_json(request))  # its first check waits on the API
+
+    @app.post("/api/law/watch/refresh")
+    def law_refresh():
+        return law_client().refresh()
+
+    @app.get("/api/law/watch/status")
+    def law_check_status():
+        law_client()
+        return storage.index.get_state("laws.check") or {}
+
+    @app.post("/api/law/watch/{law_id}/seen")
+    def law_seen(law_id: str):
+        return law_client().seen(checked(law_id, r"\d{1,12}", "법령ID"))
+
+    @app.delete("/api/law/watch/{law_id}")
+    def law_unwatch(law_id: str):
+        return law_client().unwatch(checked(law_id, r"\d{1,12}", "법령ID"))
 
     def csv_response(text: str, name: str) -> Response:
         return Response(text.encode("utf-8"), media_type="text/csv; charset=utf-8",
@@ -479,30 +504,36 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
                 return ""
         return start_job("deferred")
 
-    def bills_tick() -> dict | None:
-        """Watched bills once a day, or an hour after a check that could not reach the Assembly for some of them."""
-        if not settings.auto_bills:
+    def watch_tick(key: str, watcher) -> dict | None:
+        """Watched bills or laws once a day, or an hour after a check that could not reach the API for some of them."""
+        if not settings.auto_watch or watcher is None:
             return None
-        last = storage.index.get_state("bills.check") or {}
-        if time.time() - last.get("at", 0) < (3600 if last.get("failed") else 86400) or not public.watched():
+        last = storage.index.get_state(key) or {}
+        if time.time() - last.get("at", 0) < (3600 if last.get("failed") else 86400) or not watcher.watched():
             return None
         try:
-            return public.refresh("auto")
+            return watcher.refresh("auto")
         except RemoteError as error:
             if error.status != 409:  # 409: the user's own check is running and records its time
                 raise
             return None
 
+    def bills_tick() -> dict | None:
+        return watch_tick("bills.check", public)
+
+    def laws_tick() -> dict | None:
+        return watch_tick("laws.check", law)
+
     def idle_loop():
         # shortcut: a queue that keeps failing retries every minute while idle; add backoff if the log below repeats.
         while not idle["stop"].wait(60):
-            for tick in (idle_tick, bills_tick):
+            for tick in (idle_tick, bills_tick, laws_tick):
                 try:
                     tick()
                 except Exception:
                     logging.getLogger(__name__).exception("idle queue tick failed")
 
-    app.state.idle, app.state.idle_tick, app.state.bills_tick = idle, idle_tick, bills_tick
+    app.state.idle, app.state.idle_tick, app.state.bills_tick, app.state.laws_tick = idle, idle_tick, bills_tick, laws_tick
 
     @app.post("/api/index")
     def start_index():

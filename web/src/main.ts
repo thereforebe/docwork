@@ -1,7 +1,7 @@
 import {readPersonalFonts,supplyPersonalFonts} from './hancom-fonts.mjs';
 import {createEditor, type RhwpEditor} from '@rhwp/editor';
 import './style.css';
-import {renderLaw, setupLaw, ymd, type LawRef} from './law';
+import {listWatchedLaws, renderLaw, setupLaw, ymd, type LawRef} from './law';
 import {initResearch, renderView, setupResearch, type ResearchView} from './research';
 import {badgeOf, crumbParts, expiredDraftKeys, indexSummaryText, periodStart, rangeLabel, rememberRecent, shortTime} from './ui-helpers.mjs';
 import {clearDrafts, deleteDraft, getDraft, listDrafts, putDraft, type Draft} from './drafts';
@@ -580,6 +580,7 @@ async function signedIn(){
     element('mode-law').hidden = !state.law; element('mode-stats').hidden = !state.stats; element('mode-rnd').hidden = !state.ntis;
     for (const mode of ['law', 'stats', 'rnd']) document.querySelector<HTMLElement>(`#home-modes [data-mode=${mode}]`)!.hidden = element(`mode-${mode}`).hidden;
     await initResearch(state);
+    if (state.law) await listWatchedLaws();
   } catch {/* optional tools stay hidden */}
   await browse();updateControls();renderRecent();
   await renderIndexSummary().catch(() => {/* status line only */});
