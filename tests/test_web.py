@@ -429,6 +429,22 @@ def test_deleted_documents_leave_the_list_once_the_file_is_back(storage, client)
     assert client.get("/api/deleted-documents").json() == {"total": 0, "items": []}
 
 
+def test_deleted_pdf_restores_from_the_list(storage, client):
+    # The list offers every deleted document; a PDF (upload only, never edited) must come back too.
+    from pypdf import PdfWriter
+    stream = BytesIO()
+    writer = PdfWriter()
+    writer.add_blank_page(100, 100)
+    writer.write(stream)
+    headers = login(client)
+    saved = storage.save("scan.pdf", stream.getvalue(), upload=True)
+    client.delete(f"/api/documents/{saved['id']}", headers={**headers, "If-Match": '"' + saved["hash"] + '"'})
+    item = client.get("/api/deleted-documents").json()["items"][0]
+    restored = client.post(f"/api/documents/{item['id']}/versions/{item['version']}/restore", headers={**headers, "If-None-Match": "*"})
+    assert restored.status_code == 200, restored.text
+    assert (storage.root / "scan.pdf").read_bytes() == stream.getvalue()
+
+
 def test_deleted_document_restores_under_its_own_nfd_name(storage, client):
     import unicodedata
     headers = login(client)
