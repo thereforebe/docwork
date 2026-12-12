@@ -708,6 +708,43 @@ def test_synology_system_folders_hidden(storage):
     assert storage.index.search("삭제된")["total"] == 0
 
 
+def test_search_offset_pages_every_path(storage, monkeypatch):
+    import docanalyzer.web.index as index_module
+    monkeypatch.setattr(index_module, "MAX_RESULTS", 2)
+    for number in range(5):
+        storage.index.upsert(f"공통 문서 {number}.hwpx", "h", 1, f"가상 검색어 본문 {number}")
+    cases = [dict(query="공통", content=False), dict(query="공통", content=False, regex=True), dict(query="검색어"),
+             dict(query="검색어", path=True), dict(query="검색어", regex=True), dict(query="검색어", word=True)]
+    for case in cases:
+        pages = [storage.index.search(**case, offset=offset) for offset in (0, 2, 4)]
+        assert [len(page["results"]) for page in pages] == [2, 2, 1], case
+        assert len({item["id"] for page in pages for item in page["results"]}) == 5
+        assert [page["next_offset"] for page in pages] == [2, 4, None] and pages[0]["limited"] and not pages[2]["limited"]
+
+
+def test_search_filters_by_extension_and_modified_date(storage, client):
+    from datetime import datetime
+    from docanalyzer.web.remote import KST
+    day = lambda d, h=0, m=0: datetime(2026, 12, d, h, m, tzinfo=KST).timestamp()
+    storage.index.upsert("문서a.hwp", "h", 1, "가상 본문", mtime=day(1) - 60)  # 11월 30일 23:59
+    storage.index.upsert("문서b.hwpx", "h", 1, "가상 본문", mtime=day(1))
+    storage.index.upsert("문서c.pdf", "h", 1, "가상 본문", mtime=day(31, 23, 59))
+    storage.index.upsert("문서d.hwpx", "h", 1, "가상 본문")  # mtime never recorded
+    storage.index.upsert("가상/문서e.hwp", "", 1, "", "error", "읽기 실패", mtime=day(2))  # matches on its path only
+    login(client)
+    names = lambda **params: sorted(item["name"] for item in client.get("/api/search", params={"q": "문서", **params}).json()["results"])
+    assert names(ext="hwp") == ["문서a.hwp", "문서e.hwp"]  # .hwpx is not .hwp
+    assert names(ext="hwpx,pdf") == ["문서b.hwpx", "문서c.pdf", "문서d.hwpx"]
+    assert names(modified_from="2026-12-01") == ["문서b.hwpx", "문서c.pdf", "문서e.hwp"]
+    assert names(modified_from="2026-12-01", modified_to="2026-12-31") == ["문서b.hwpx", "문서c.pdf", "문서e.hwp"]
+    assert names(modified_to="2026-11-30") == ["문서a.hwp"]  # the unrecorded mtime is outside every range
+    body = client.get("/api/search", params={"q": "가상", "content": "true", "path": "true", "ext": "hwp"}).json()
+    assert sorted(item["name"] for item in body["results"]) == ["문서a.hwp", "문서e.hwp"]
+    for bad in ({"ext": "doc"}, {"modified_from": "2026-13-01"}, {"modified_from": "2026-12-02", "modified_to": "2026-12-01"},
+                {"offset": "-1"}):
+        assert client.get("/api/search", params={"q": "문서", **bad}).status_code == 400, bad
+
+
 def test_advanced_search_options(storage):
     (storage.root / "기획").mkdir()
     storage.index.upsert("기획/a.hwpx", "a", 30, "Plan 계획서 사업계획")

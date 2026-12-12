@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {badgeOf, crumbParts, DRAFT_MAX_AGE_MS, expiredDraftKeys, indexSummaryText, rememberRecent, shortTime} from '../src/ui-helpers.mjs';
+import {badgeOf, crumbParts, DRAFT_MAX_AGE_MS, expiredDraftKeys, indexSummaryText, periodStart, rangeLabel, rememberRecent, shortTime} from '../src/ui-helpers.mjs';
 
 test('crumbParts splits a folder into clickable cumulative paths', () => {
   assert.deepEqual(crumbParts('.'), [{name: '전체', path: '.'}]);
@@ -26,6 +26,19 @@ test('rememberRecent puts the newest first without duplicates and caps the list'
   assert.deepEqual(list.map(item => item.id), ['6', '5', '4', '3', '2']);
   list = rememberRecent(list, {id: '3', path: '3', name: '3'}, 9);
   assert.deepEqual(list.map(item => item.id), ['3', '6', '5', '4', '2']);
+});
+
+test('periodStart counts months back from the Korean date and clamps the day', () => {
+  assert.equal(periodStart(0, new Date('2026-12-12T00:00:00Z')), '');
+  assert.equal(periodStart(1, new Date('2026-03-31T03:00:00Z')), '2026-02-28');
+  assert.equal(periodStart(1, new Date('2028-03-31T03:00:00Z')), '2028-02-29');  // leap year
+  assert.equal(periodStart(12, new Date('2026-01-15T03:00:00Z')), '2025-01-15');
+  assert.equal(periodStart(3, new Date('2026-12-31T16:00:00Z')), '2026-10-01');  // already 1 January in Korea
+});
+
+test('rangeLabel shows the range only while more results remain', () => {
+  assert.equal(rangeLabel(5, 5, false), '5건');
+  assert.equal(rangeLabel(450, 400, true), '450건 · 1–400 표시');
 });
 
 test('indexSummaryText counts searchable documents and names the last full refresh', () => {
