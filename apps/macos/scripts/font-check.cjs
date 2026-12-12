@@ -16,7 +16,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function open(origin, partition) {
   const win = checkWindow({ width: 1000, height: 800,
-    webPreferences: { partition, preload: path.join(__dirname, '..', 'preload.cjs'), backgroundThrottling: false } });
+    webPreferences: { partition, preload: path.join(__dirname, '..', 'preload.cjs') } });
   await win.loadURL(`${origin}/index.html`);
   await win.webContents.executeJavaScript(`(async () => {
     const w = (ms) => new Promise((r) => setTimeout(r, ms));

@@ -4,12 +4,22 @@
 """
 from collections.abc import Callable
 from urllib.parse import urlencode
+import json
 import re
+import threading
+import time
 
 from .remote import DAY, RemoteCache, RemoteError, as_list, http_fetch
 
 BASE = "https://www.law.go.kr/DRF/"
 LawError = RemoteError  # kept for existing imports
+WATCH_SCHEMA = """
+CREATE TABLE IF NOT EXISTS law_watch (
+    law_id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT '', ministry TEXT NOT NULL DEFAULT '',
+    known TEXT NOT NULL DEFAULT '[]', news TEXT NOT NULL DEFAULT '{}', checked REAL NOT NULL DEFAULT 0,
+    missing INTEGER NOT NULL DEFAULT 0, changed INTEGER NOT NULL DEFAULT 0, added REAL NOT NULL
+);
+"""
 
 
 def flatten(value) -> str:
@@ -32,6 +42,9 @@ def article_label(number, branch="") -> str:
 class LawClient:
     def __init__(self, oc: str, index, fetch: Callable[[str], bytes] = http_fetch):
         self.oc, self.index, self.cache = oc, index, RemoteCache(index, fetch)
+        self.checking = threading.Lock()  # the daily check and the user's button do not run side by side
+        with index.connection() as db:
+            db.executescript(WATCH_SCHEMA)
 
     @property
     def fetch(self):
@@ -56,6 +69,85 @@ class LawClient:
                 for law in as_list(body.get("LawSearch", {}).get("law"))]
         laws.sort(key=lambda law: (law["name"], law["effective"]), reverse=True)
         return {"laws": laws, "stale": body.get("_stale", False)}
+
+    # ── 관심 법령: 새 판의 공포(시행예정)와 시행을 하루 한 번 확인 ─────────────
+    def watch(self, law: dict) -> dict:
+        law_id = str(law.get("id", ""))
+        if not re.fullmatch(r"\d{1,12}", law_id) or not law.get("name"):
+            raise LawError("법령 정보가 부족합니다", 400)
+        with self.index.connection() as db:
+            added = db.execute("INSERT OR IGNORE INTO law_watch(law_id, name, kind, ministry, added) VALUES(?,?,?,?,?)",
+                               (law_id, *(str(law.get(key, ""))[:500] for key in ("name", "kind", "ministry")), time.time())).rowcount
+        if added:
+            try:  # the versions out at watch time are the baseline; if the API is down, the first later check sets it
+                self._check(self.watched(law_id)[0])
+            except LawError:
+                pass
+        return {"watched": True}
+
+    def unwatch(self, law_id: str) -> dict:
+        with self.index.connection() as db:
+            if not db.execute("DELETE FROM law_watch WHERE law_id=?", (law_id,)).rowcount:
+                raise LawError("관심 법령이 없습니다", 404)
+        return {"deleted": True}
+
+    def watched(self, law_id: str = "") -> list[dict]:
+        with self.index.connection() as db:
+            rows = db.execute("SELECT * FROM law_watch WHERE ?='' OR law_id=? ORDER BY changed DESC, name", (law_id, law_id))
+            return [{**dict(row), "known": json.loads(row["known"]), "news": json.loads(row["news"])} for row in rows]
+
+    def seen(self, law_id: str) -> dict:
+        with self.index.connection() as db:
+            db.execute("UPDATE law_watch SET changed=0 WHERE law_id=?", (law_id,))
+        return {"ok": True}
+
+    def refresh(self, trigger: str = "manual") -> dict:
+        if not self.checking.acquire(blocking=False):
+            raise LawError("관심 법령을 확인하는 중입니다. 잠시 뒤에 다시 보세요", 409)
+        # Recorded even when a check breaks off, so the daily tick does not call the API again every minute.
+        result = {"checked": 0, "changed": 0, "failed": 1, "missing": 0}
+        try:
+            counts = {"checked": 0, "changed": 0, "failed": 0, "missing": 0}
+            for law in self.watched():
+                try:
+                    outcome = self._check(law)
+                except LawError:  # one law the API could not answer does not stop the others
+                    outcome = "failed"
+                counts["checked" if outcome != "failed" else "failed"] += 1
+                if outcome in ("changed", "missing"):
+                    counts[outcome] += 1
+            result = counts
+        finally:
+            self.checking.release()
+            self.index.set_state("laws.check", {"at": time.time(), "trigger": trigger, **result})
+        return result
+
+    def _check(self, law: dict) -> str:
+        # By law ID rather than name, so a renamed law still matches; nw=2,3 asks for upcoming and current versions only.
+        body = self._get("lawSearch.do", {"target": "eflaw", "LID": law["law_id"], "nw": "2,3", "display": "100"}, 0)
+        if body.get("_stale"):  # offline: the cached answer is not a check, keep the last success time
+            return "failed"
+        search = body.get("LawSearch")
+        if not isinstance(search, dict):  # an error notice (key not approved, quota used up) says nothing about repeal
+            return "failed"
+        versions = {f"{row.get('법령일련번호')}:{row.get('현행연혁코드')}:{row.get('시행일자')}": row
+                    for row in as_list(search.get("law"))
+                    if row.get("법령ID") == law["law_id"] and row.get("현행연혁코드") in ("현행", "시행예정")}
+        if not versions:
+            with self.index.connection() as db:
+                db.execute("UPDATE law_watch SET missing=1, checked=? WHERE law_id=?", (time.time(), law["law_id"]))
+            return "missing"
+        # A version promulgated (시행예정) and the same version taking effect (현행) are each news once.
+        new = [row for key, row in versions.items() if key not in law["known"]] if law["known"] else []
+        if new:
+            row = max(new, key=lambda row: row.get("시행일자", ""))
+            law["news"] = {"mst": row.get("법령일련번호", ""), "state": row.get("현행연혁코드", ""),
+                           "effective": row.get("시행일자", ""), "promulgated": row.get("공포일자", "")}
+        with self.index.connection() as db:
+            db.execute("UPDATE law_watch SET known=?, news=?, missing=0, checked=?, changed=changed OR ? WHERE law_id=?",
+                       (json.dumps(sorted(versions), ensure_ascii=False), json.dumps(law["news"], ensure_ascii=False),
+                        time.time(), int(bool(new)), law["law_id"]))
+        return "changed" if new else "checked"
 
     def text(self, mst: str, effective: str) -> dict:
         # A numbered version (MST) at a given effective date never changes, so it is kept without expiry.

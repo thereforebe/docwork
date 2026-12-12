@@ -1,6 +1,7 @@
 """국가R&D 과제(NTIS)·국회 의안(열린국회정보)·세출 예산(열린재정) 조회."""
 from urllib.parse import urlencode
 import json
+import threading
 import time
 import xml.etree.ElementTree as ET
 
@@ -78,6 +79,7 @@ class Public:
     def __init__(self, index, fetch=http_fetch, ntis_key: str = "", assembly_key: str = "", fiscal_key: str = ""):
         self.index, self.cache = index, RemoteCache(index, fetch)
         self.ntis_key, self.assembly_key, self.fiscal_key = ntis_key, assembly_key, fiscal_key
+        self.checking = threading.Lock()  # the daily check and the user's button do not run side by side
         with index.connection() as db:
             db.executescript(BILL_SCHEMA)
 
@@ -139,11 +141,27 @@ class Public:
         with self.index.connection() as db:
             return [dict(row) for row in db.execute("SELECT * FROM bill_watch ORDER BY changed DESC, propose_dt DESC")]
 
-    def refresh(self) -> dict:
+    def refresh(self, trigger: str = "manual") -> dict:
+        if not self.checking.acquire(blocking=False):
+            raise RemoteError("관심 의안을 확인하는 중입니다. 잠시 뒤에 다시 보세요", 409)
+        # An answer that breaks off or changes shape is a failed check too: unrecorded, the daily tick calls again every minute.
+        result = {"checked": 0, "changed": 0, "failed": 1}
+        try:
+            result = self._refresh()
+        finally:
+            self.checking.release()
+            self.index.set_state("bills.check", {"at": time.time(), "trigger": trigger, **result})
+        return result
+
+    def _refresh(self) -> dict:
         checked = changed = failed = 0
         for bill in self.watched():
             # Status checks always go to the API; a cached answer would hide the change being tracked.
-            body = self._bills({"pSize": "5", "AGE": bill["age"], "BILL_NO": bill["bill_no"]}, 0)
+            try:
+                body = self._bills({"pSize": "5", "AGE": bill["age"], "BILL_NO": bill["bill_no"]}, 0)
+            except RemoteError:  # one bill the Assembly could not answer does not stop the others
+                failed += 1
+                continue
             if body.get("_stale"):  # offline: the cached answer is not a check, keep the last success time
                 failed += 1
                 continue

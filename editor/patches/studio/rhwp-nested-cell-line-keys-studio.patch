@@ -1,0 +1,119 @@
+diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
+index d1e04359..435e0c93 100644
+--- a/rhwp-studio/src/core/wasm-bridge.ts
++++ b/rhwp-studio/src/core/wasm-bridge.ts
+@@ -2346,6 +2346,18 @@ export class WasmBridge {
+     return JSON.parse(this.doc.getLineInfoInCell(sec, parentPara, controlIdx, cellIdx, cellParaIdx, charOffset));
+   }
+ 
++  /** 중첩 칸의 줄 정보. 바깥 칸 번호만 받는 getLineInfoInCell 은 안쪽 칸을 가리킬 수 없다. */
++  getLineInfoByPath(sec: number, parentPara: number, pathJson: string, charOffset: number): LineInfo {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse(this.doc.getLineInfoByPath(sec, parentPara, pathJson, charOffset));
++  }
++
++  /** 중첩 칸에서 `lineIndex` 줄의 시작·끝 캐럿 좌표. */
++  getCursorRectOnLineByPath(sec: number, parentPara: number, pathJson: string, lineIndex: number, atEnd: boolean): CursorRect {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse(this.doc.getCursorRectOnLineByPath(sec, parentPara, pathJson, lineIndex, atEnd));
++  }
++
+   /**
+    * 문서에 **저장된** 캐럿 스탬프({@link setCaretPosition} 가 남긴 값,
+    * `doc_properties.caret_list_id/caret_para_id/caret_char_pos`)를 읽는다.
+diff --git a/rhwp-studio/src/engine/cursor.ts b/rhwp-studio/src/engine/cursor.ts
+index 55bf8223..075169aa 100644
+--- a/rhwp-studio/src/engine/cursor.ts
++++ b/rhwp-studio/src/engine/cursor.ts
+@@ -956,11 +956,7 @@ export class CursorState {
+       // End 키 후 Home 키 시 getLineInfo 가 다음 줄로 판정하여 charStart = 현재 위치 → 미이동.
+       // atLineEnd 플래그가 설정된 상태에서 현재 위치가 줄 시작과 동일하면 이전 줄로 판정.
+       if (this.atLineEnd && pos.charOffset === lineInfo.charStart && pos.charOffset > 0) {
+-        const prevLineInfo = this.isInCell()
+-          ? this.wasm.getLineInfoInCell(
+-              pos.sectionIndex, pos.parentParaIndex!, pos.controlIndex!,
+-              pos.cellIndex!, pos.cellParaIndex!, pos.charOffset - 1)
+-          : this.wasm.getLineInfo(pos.sectionIndex, pos.paragraphIndex, pos.charOffset - 1);
++        const prevLineInfo = this.getLineInfoForOffset(pos, pos.charOffset - 1);
+         if (prevLineInfo.charEnd === pos.charOffset) {
+           lineInfo = prevLineInfo;
+         }
+@@ -1005,6 +1001,12 @@ export class CursorState {
+   }
+ 
+   private getLineInfoForOffset(pos: DocumentPosition, charOffset: number): LineInfo {
++    // controlIndex·cellIndex·cellParaIndex 는 바깥 칸의 번호다. 중첩 칸은 경로로만 가리킬 수 있다.
++    if ((pos.cellPath?.length ?? 0) > 1) {
++      return this.wasm.getLineInfoByPath(
++        pos.sectionIndex, pos.parentParaIndex!, JSON.stringify(pos.cellPath), charOffset,
++      );
++    }
+     const inCell = (pos.cellPath?.length ?? 0) > 0 || pos.parentParaIndex !== undefined;
+     if (inCell) {
+       return this.wasm.getLineInfoInCell(
+@@ -1019,6 +1021,11 @@ export class CursorState {
+   private getCursorRectOnVisualLine(lineIndex: number, atEnd: boolean): CursorRect | null {
+     const pos = this.position;
+     try {
++      if ((pos.cellPath?.length ?? 0) > 1) {
++        return this.wasm.getCursorRectOnLineByPath(
++          pos.sectionIndex, pos.parentParaIndex!, JSON.stringify(pos.cellPath), lineIndex, atEnd,
++        );
++      }
+       return this.wasm.getCursorRectOnLine(
+         pos.sectionIndex,
+         pos.paragraphIndex,
+diff --git a/rhwp-studio/tests/nested-cell-line-keys.test.ts b/rhwp-studio/tests/nested-cell-line-keys.test.ts
+new file mode 100644
+index 00000000..791c7954
+--- /dev/null
++++ b/rhwp-studio/tests/nested-cell-line-keys.test.ts
+@@ -0,0 +1,48 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { spawnSync } from 'node:child_process';
++import path from 'node:path';
++import { fileURLToPath, pathToFileURL } from 'node:url';
++
++// [docwork] 중첩 칸의 Home·End. 위치의 controlIndex·cellIndex·cellParaIndex 는 바깥 칸 번호라,
++// 그것으로 줄을 물으면 바깥 칸 문단의 줄(여기서는 글자 하나)로 옮겨 간다.
++// CursorState 는 parameter property 를 써서 자식 프로세스로 읽는다(selection-ordering-nested-cell.test.ts 와 같다).
++const src = pathToFileURL(path.join(path.dirname(path.dirname(fileURLToPath(import.meta.url))), 'src') + path.sep).href;
++
++const driver = `
++import { registerHooks } from 'node:module';
++const src = ${JSON.stringify(src)};
++registerHooks({ resolve(specifier, context, next) {
++  if (specifier.startsWith('@/')) return next(src + specifier.slice(2) + '.ts', context);
++  return next(/^\\.{1,2}\\//.test(specifier) && !/\\.[a-z]+$/.test(specifier) ? specifier + '.ts' : specifier, context);
++} });
++const { CursorState } = await import(src + 'engine/cursor.ts');
++// 안쪽 칸은 10자씩 세 줄, 바깥 칸은 개체 하나뿐인 한 줄.
++const inner = (offset) => { const lineIndex = Math.min(2, Math.floor(offset / 10)); return { lineIndex, lineCount: 3, charStart: lineIndex * 10, charEnd: lineIndex * 10 + 10 }; };
++const rect = (tag, lineIndex, atEnd) => ({ pageIndex: 0, x: atEnd ? 100 : 0, y: lineIndex * 20, height: 10, tag });
++const wasm = {
++  getLineInfoInCell: () => ({ lineIndex: 0, lineCount: 1, charStart: 0, charEnd: 1 }),
++  getCursorRectOnLine: (sec, para, lineIndex, atEnd) => rect('outer', lineIndex, atEnd),
++  getLineInfoByPath: (sec, para, path, offset) => inner(offset),
++  getCursorRectOnLineByPath: (sec, para, path, lineIndex, atEnd) => rect('inner', lineIndex, atEnd),
++};
++const cursor = new CursorState(wasm);
++cursor.position = {
++  sectionIndex: 0, paragraphIndex: 0, charOffset: 14,
++  parentParaIndex: 3, controlIndex: 0, cellIndex: 0, cellParaIndex: 0,
++  cellPath: [{ controlIndex: 0, cellIndex: 0, cellParaIndex: 0 }, { controlIndex: 0, cellIndex: 2, cellParaIndex: 1 }],
++};
++const at = (move) => { cursor[move](); const { tag, x, y } = cursor.getRect(); return [cursor.getPosition().charOffset, tag, x, y]; };
++console.log(JSON.stringify(['moveToLineStart', 'moveToLineEnd', 'moveToLineEnd', 'moveToLineStart'].map(at)));
++`;
++
++test('중첩 칸에서 Home·End는 안쪽 칸의 그 줄 처음과 끝으로 간다', () => {
++  const run = spawnSync(process.execPath, ['--experimental-transform-types', '--no-warnings', '--input-type=module', '-e', driver], { encoding: 'utf8' });
++  assert.equal(run.status, 0, run.stderr);
++  assert.deepEqual(JSON.parse(run.stdout), [
++    [10, 'inner', 0, 20],
++    [20, 'inner', 100, 20],
++    [20, 'inner', 100, 20], // 줄이 넘어간 자리(20)에서 End를 거듭 눌러도 다음 줄로 가지 않는다
++    [10, 'inner', 0, 20],
++  ]);
++});

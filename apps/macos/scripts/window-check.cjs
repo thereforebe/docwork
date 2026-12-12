@@ -1,4 +1,6 @@
 // 새 창·탐색·브리지 경계 점검(Electron, 실제 앱 페이지·main.js와 같은 창 정책). 실행: npx electron scripts/window-check.cjs
+// 단, 숨겨 띄우는 점검 창은 타이머를 늦추지 않는다(check-env.cjs checkWindow). main.js 창은 기본값이라
+// 최소화하거나 가려진 창에서 자동 저장이 도는지는 이 점검이 보지 않는다.
 // 외부 주소는 실제 브라우저로 열지 않고 기록만 한다. CSP 위반 콘솔 메시지도 모은다.
 'use strict';
 const { checkWindow, staticDir } = require('./check-env.cjs')('apps/macos/static');

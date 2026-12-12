@@ -1,9 +1,9 @@
 import {readPersonalFonts,supplyPersonalFonts} from './hancom-fonts.mjs';
 import {createEditor, type RhwpEditor} from '@rhwp/editor';
 import './style.css';
-import {renderLaw, setupLaw, ymd, type LawRef} from './law';
+import {listWatchedLaws, renderLaw, setupLaw, ymd, type LawRef} from './law';
 import {initResearch, renderView, setupResearch, type ResearchView} from './research';
-import {badgeOf, crumbParts, expiredDraftKeys, rememberRecent, shortTime} from './ui-helpers.mjs';
+import {badgeOf, crumbParts, expiredDraftKeys, indexSummaryText, periodStart, rangeLabel, rememberRecent, shortTime} from './ui-helpers.mjs';
 import {clearDrafts, deleteDraft, getDraft, listDrafts, putDraft, type Draft} from './drafts';
 
 type Doc = {id: string; path: string; name: string; size?: number; mtime?: number; status?: string; error?: string; contexts?: string[]};
@@ -247,12 +247,15 @@ function sortParams() {
   return `sort=${element<HTMLSelectElement>('sort').value}&desc=${element<HTMLSelectElement>('sort-dir').value === 'desc'}`;
 }
 function searchParams() {
-  return OPTIONS.filter(name => input(`opt-${name}`).checked).map(name => `&${name}=true`).join('') + '&' + sortParams();
+  const ext = element<HTMLSelectElement>('filter-ext').value, since = periodStart(Number(element<HTMLSelectElement>('filter-period').value));
+  return OPTIONS.filter(name => input(`opt-${name}`).checked).map(name => `&${name}=true`).join('') + '&' + sortParams()
+    + (ext ? `&ext=${ext}` : '') + (since ? `&modified_from=${since}` : '');
 }
 function storeSearchOptions() {
   try {
     localStorage.setItem(SEARCH_KEY, JSON.stringify({sort: element<HTMLSelectElement>('sort').value,
-      dir: element<HTMLSelectElement>('sort-dir').value, ...Object.fromEntries(OPTIONS.map(name => [name, input(`opt-${name}`).checked]))}));
+      dir: element<HTMLSelectElement>('sort-dir').value, ext: element<HTMLSelectElement>('filter-ext').value,
+      period: element<HTMLSelectElement>('filter-period').value, ...Object.fromEntries(OPTIONS.map(name => [name, input(`opt-${name}`).checked]))}));
   } catch {/* options are a convenience only */}
 }
 try {
@@ -261,6 +264,8 @@ try {
     for (const name of OPTIONS) input(`opt-${name}`).checked = !!saved[name];
     if (saved.sort) element<HTMLSelectElement>('sort').value = saved.sort;
     if (saved.dir) element<HTMLSelectElement>('sort-dir').value = saved.dir;
+    if (saved.ext) element<HTMLSelectElement>('filter-ext').value = saved.ext;
+    if (saved.period) element<HTMLSelectElement>('filter-period').value = saved.period;
   }
 } catch {/* ignore */}
 // File names are searched by default; document text only with the 내용 포함 option (slow on a large library).
@@ -303,9 +308,10 @@ async function browse() {
   }
   if (!input('query').value.trim()) {results(data.documents, false); element('list-count').textContent = `폴더 ${data.folders.length} · 문서 ${data.documents.length}`;}
 }
-function results(docs: Doc[], showPath: boolean) {
-  element('results').replaceChildren();
+function results(docs: Doc[], showPath: boolean, append = false) {
+  if (!append) {element('results').replaceChildren(); element('more-results').hidden = true;}
   for (const doc of docs) {
+    if (append && element('results').querySelector(`[data-id="${CSS.escape(doc.id)}"]`)) continue;  // shifted by a refresh
     const lines: string[] = [];
     if (showPath) lines.push(doc.path);
     if (doc.mtime) lines.push(`${shortTime(doc.mtime * 1000)} · ${formatSize(doc.size ?? 0)}`);
@@ -316,12 +322,22 @@ function results(docs: Doc[], showPath: boolean) {
   }
   updateControls();
 }
-async function search() {
-  if (!input('query').value.trim()) {await browse(); return;}
+// "결과 더 보기" asks for the next page of the same search and adds it below.
+let nextOffset: number | null = null, shownResults = 0, searchUrl = '';
+async function search(append = false) {
+  if (!append && !input('query').value.trim()) {await browse(); return;}
   element('list-count').textContent = '검색 중…';
-  const data = await json(`/api/search?q=${encodeURIComponent(input('query').value)}&folder=${encodeURIComponent(folder)}${searchParams()}`);
-  results(data.results, true); element('list-count').textContent = `${data.total}건${data.limited ? ' · 처음 200건 표시' : ''}`;
+  // "더 보기" continues the search on screen, not what has been typed into the box since.
+  const url = append ? searchUrl : `/api/search?q=${encodeURIComponent(input('query').value)}&folder=${encodeURIComponent(folder)}${searchParams()}`;
+  const data = await json(url + (append && nextOffset ? `&offset=${nextOffset}` : ''));
+  searchUrl = url;  // only once its results are on screen: a failed new search leaves the shown one to continue
+  results(data.results, true, append);
+  shownResults = (append ? shownResults : 0) + data.results.length;
+  nextOffset = data.next_offset ?? null;
+  element('list-count').textContent = rangeLabel(data.total, shownResults, data.limited);
+  element('more-results').hidden = nextOffset === null;
 }
+element('more-results').onclick = action(() => search(true), '검색 중');
 // Recently opened documents (this browser only), shown on the start card and the phone menu.
 function readRecent(): Doc[] {try {return JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]');} catch {return [];}}
 function renderRecent() {
@@ -431,7 +447,7 @@ async function uploadAll(files: File[]) {
 }
 
 element('search-form').onsubmit = event => {event.preventDefault(); void action(search, '검색 중')();};
-for (const id of [...OPTIONS.map(name => `opt-${name}`), 'sort', 'sort-dir'])
+for (const id of [...OPTIONS.map(name => `opt-${name}`), 'sort', 'sort-dir', 'filter-ext', 'filter-period'])
   element(id).addEventListener('change', () => {storeSearchOptions(); queryHint(); void action(search, '검색 중')();});
 element('save').onclick = action(save);
 element('save-as').onclick = showSaveDialog;
@@ -504,9 +520,30 @@ element('versions').onclick=action(async()=>{
   }
   if(!versions.length)element('version-list').textContent='이전 버전 없음';
 });
+// Between refreshes the status line sums up the index; documents not searchable by content are one tap away.
+let indexReasons: {error: string; count: number}[] = [];
+let autoIndex = '';  // the nightly window, "2-6"; empty when it is off
+async function renderIndexSummary(statusLine = true) {
+  const summary = await json('/api/index/summary');
+  const missing = summary.total - (summary.counts.ready ?? 0);
+  indexReasons = summary.reasons;
+  if (statusLine) element('index-status').textContent = indexSummaryText(summary, autoIndex);
+  element('index-problems').hidden = !missing;
+}
+element('index-problems').onclick = action(async () => {
+  const data = await json('/api/index/problems');
+  input('query').value = '';
+  results(data.items, true);
+  if (indexReasons.length) {
+    const reasons = document.createElement('p'); reasons.className = 'hint';
+    reasons.textContent = `읽기 오류 사유: ${indexReasons.map(reason => `${reason.error} ${reason.count}`).join(' · ')}`;
+    element('results').prepend(reasons);
+  }
+  element('list-count').textContent = `미색인 ${data.total}건${data.total > data.items.length ? ` · 처음 ${data.items.length}건 표시` : ''}`;
+});
 async function watchIndex(){
   try{const state=await json(`/api/index/${job}`);const label: Record<string,string>={running:'갱신 중',completed:'완료',failed:'실패',cancelled:'중단',interrupted:'중단됨'};element('index-status').textContent=`${state.kind==='deferred'?'대용량 ':''}색인 ${label[state.state]??state.state} · 처리 ${state.processed} · 변경 ${state.updated} · 건너뜀 ${state.skipped} · 오류 ${state.errors}${state.deferred ? ` · 대기열 ${state.deferred}` : ''}${state.state==='failed'&&state.message ? ` · ${state.message}` : ''}`;
-    if(state.state==='running'){setTimeout(()=>void watchIndex(),1500);}else{element('cancel').hidden=true;job='';await browse();await search();}
+    if(state.state==='running'){setTimeout(()=>void watchIndex(),1500);}else{element('cancel').hidden=true;job='';await browse();await search();await renderIndexSummary(false).catch(() => {/* the job result stays on the status line */});}
   }catch(error){message(String(error));element('cancel').hidden=true;}
 }
 element('refresh').onclick=action(async()=>{job=(await json('/api/index',{method:'POST'})).id;element('cancel').hidden=false;void watchIndex();});
@@ -539,11 +576,14 @@ async function signedIn(){
   element('login').hidden=true;element('app').hidden=false;
   try {
     const state = await json('/api/session');
+    autoIndex = state.auto_index ?? '';
     element('mode-law').hidden = !state.law; element('mode-stats').hidden = !state.stats; element('mode-rnd').hidden = !state.ntis;
     for (const mode of ['law', 'stats', 'rnd']) document.querySelector<HTMLElement>(`#home-modes [data-mode=${mode}]`)!.hidden = element(`mode-${mode}`).hidden;
     await initResearch(state);
+    if (state.law) await listWatchedLaws();
   } catch {/* optional tools stay hidden */}
   await browse();updateControls();renderRecent();
+  await renderIndexSummary().catch(() => {/* status line only */});
   for (const key of expiredDraftKeys(await listDrafts(), Date.now())) await deleteDraft(key);
   await renderDrafts();
   await renderDeleted().catch(() => {/* list only */});

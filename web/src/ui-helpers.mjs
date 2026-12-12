@@ -28,7 +28,40 @@ export function rememberRecent(list, doc, now, limit = 5) {
   return [entry, ...list.filter(item => item && item.id !== doc.id)].slice(0, limit);
 }
 
+/** Index summary → "색인 N · 미색인 M · 마지막 전체 갱신 <time>[ state]", the status line between refreshes. */
+export function indexSummaryText(summary, autoIndex = '') {
+  const ready = summary.counts.ready ?? 0;
+  const last = summary.last_full;
+  const state = {completed: '', running: ' 진행 중', cancelled: ' 중단', interrupted: ' 중단', failed: ' 실패'};
+  const when = last ? `${shortTime((last.finished_at ?? last.started_at) * 1000)}${last.trigger === 'scheduled' ? '(자동)' : ''}${state[last.state] ?? ` ${last.state}`}` : '기록 없음';
+  const [from, to] = autoIndex.split('-');
+  return `색인 ${ready} · 미색인 ${summary.total - ready} · 마지막 전체 갱신 ${when}${autoIndex ? ` · 자동 색인 ${from}~${to}시` : ''}`;
+}
+
+/** "최근 N개월" → the Korean date N months back ("YYYY-MM-DD", the day clamped to the month's end); 0 → ''. */
+export function periodStart(months, now = new Date()) {
+  if (!months) return '';
+  const korean = new Date(now.getTime() + 9 * 3600_000);  // its UTC fields read as the date in Korea
+  const year = korean.getUTCFullYear(), month = korean.getUTCMonth() - months;
+  const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(year, month, Math.min(korean.getUTCDate(), last))).toISOString().slice(0, 10);
+}
+
+/** Search count line: "N건", and the shown range while more remain. */
+export function rangeLabel(total, shown, limited) {
+  return `${total}건${limited ? ` · 1–${shown} 표시` : ''}`;
+}
+
 /** Epoch milliseconds → "11. 23. 10:42" in Korean locale, 24-hour. */
 export function shortTime(ms) {
   return new Date(ms).toLocaleString('ko-KR', {month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false});
+}
+
+/** One status line for a watched law: the unseen new version, a law the API no longer answers for, or its kind. */
+export function lawWatchLine(row) {
+  const ymd = value => value.length === 8 ? `${value.slice(0, 4)}.${value.slice(4, 6)}.${value.slice(6)}` : value;
+  if (row.missing) return '현행·시행예정 판을 찾지 못함 · 폐지되었는지 확인하세요';
+  if (row.changed && row.news.state === '시행예정') return `개정 공포 ${ymd(row.news.promulgated)} · ${ymd(row.news.effective)} 시행 예정`;
+  if (row.changed) return `새 판 시행 ${ymd(row.news.effective)}`;
+  return [row.kind, row.ministry].filter(Boolean).join(' · ');
 }

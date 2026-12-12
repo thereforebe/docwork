@@ -32,15 +32,16 @@
 <form id="search-form"><label for="query" class="sr">문서 검색</label>
 <div class="search"><input id="query" placeholder="파일 이름 검색 (검색어 모두 포함)" type="search" enterkeyhint="search"><button type="button" id="opt-toggle" class="opt" aria-expanded="false" aria-controls="search-options">조건 <svg class="i" aria-hidden="true"><use href="#i-down"/></svg></button></div>
 <fieldset class="search-options" id="search-options"><legend>검색 조건</legend><label class="opt-chip" title="파일 이름뿐 아니라 문서 내용에서도 찾습니다(느림)"><input type="checkbox" id="opt-content"><span>내용 포함</span></label><label class="opt-chip"><input type="checkbox" id="opt-regex"><span>정규식</span></label><label class="opt-chip"><input type="checkbox" id="opt-word"><span>단어 단위</span></label><label class="opt-chip"><input type="checkbox" id="opt-case"><span>대소문자 구분</span></label><label class="opt-chip" title="폴더·파일 이름을 포함한 전체 경로에서도 찾습니다"><input type="checkbox" id="opt-path"><span>경로 포함</span></label></fieldset>
-<div class="idxline"><span class="dot" aria-hidden="true"></span><span id="index-status" aria-live="polite">문서 색인</span><button type="button" id="cancel" class="link" hidden>갱신 중단</button><button type="button" id="refresh" class="link"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg>새로고침</button></div>
+<div class="idxline"><span class="dot" aria-hidden="true"></span><span id="index-status" aria-live="polite">문서 색인</span><button type="button" id="index-problems" class="link" hidden>미색인 목록</button><button type="button" id="cancel" class="link" hidden>갱신 중단</button><button type="button" id="refresh" class="link"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg>새로고침</button></div>
 <nav class="crumbs" id="crumbs" aria-label="폴더 경로"></nav>
-<div class="listhead"><span id="list-count"></span><span class="sort"><select id="sort" aria-label="정렬 기준"><option value="name">이름</option><option value="path">경로</option><option value="mtime">수정일</option><option value="size">크기</option></select><select id="sort-dir" aria-label="정렬 방향"><option value="asc">오름차순</option><option value="desc">내림차순</option></select></span></div>
+<div class="listhead"><span id="list-count"></span><span class="sort"><select id="sort" aria-label="정렬 기준"><option value="name">이름</option><option value="path">경로</option><option value="mtime">수정일</option><option value="size">크기</option></select><select id="sort-dir" aria-label="정렬 방향"><option value="asc">오름차순</option><option value="desc">내림차순</option></select><select id="filter-ext" aria-label="형식"><option value="">모든 형식</option><option value="hwp">HWP</option><option value="hwpx">HWPX</option><option value="pdf">PDF</option></select><select id="filter-period" aria-label="수정일(마지막 색인 기준)" title="마지막 색인 기준 수정일"><option value="">모든 기간</option><option value="1">최근 1개월</option><option value="3">최근 3개월</option><option value="6">최근 6개월</option><option value="12">최근 12개월</option></select></span></div>
 </form>
-<div id="folders"></div><div id="results" aria-live="polite"></div>
+<div id="folders"></div><div id="results" aria-live="polite"></div><button type="button" id="more-results" hidden>결과 더 보기</button>
 <p class="drop-hint">파일을 여기로 끌어 놓으면 <b id="drop-folder">전체</b> 폴더에 올라갑니다</p>
 </div>
 <div id="law-panel" hidden><form id="law-form"><div class="pair"><label for="law-query">이름</label><select id="law-kind" aria-label="검색 대상"><option value="law">법령</option><option value="admrul">행정규칙(훈령·고시·예규)</option></select></div><div class="search"><input id="law-query" type="search" placeholder="예: 보건의료기술 진흥법" required><button>검색</button></div>
-<label class="law-date">기준일 <input id="law-date" type="date"></label><p class="hint">기준일에 시행 중인 판을 표시하고, 기준일 이후 시행되는 조문은 '미시행'으로 표시합니다.</p></form><div id="law-results" aria-live="polite"></div></div>
+<label class="law-date">기준일 <input id="law-date" type="date"></label><p class="hint">기준일에 시행 중인 판을 표시하고, 기준일 이후 시행되는 조문은 '미시행'으로 표시합니다.</p></form><div id="law-results" aria-live="polite"></div>
+<h3 class="panel-title">관심 법령</h3><button type="button" id="law-refresh">개정 다시 확인</button><p id="law-checked" class="hint" aria-live="polite"></p><div id="law-watch"></div></div>
 <div id="papers-panel" hidden><form id="project-form"><label for="project-name">새 선별 프로젝트</label><div class="search"><input id="project-name" placeholder="예: 의사과학자 양성 효과" required maxlength="100"><button>만들기</button></div></form>
 <p class="hint">프로젝트를 열고 PubMed·KCI 검색식으로 논문을 가져옵니다. DOI·제목이 같은 논문은 한 번만 들어갑니다.</p><div id="project-list" aria-live="polite"></div></div>
 <div id="stats-panel" hidden><form id="stat-form" class="stat-form"><label>KOSIS 통계표 주소<input name="url" placeholder="https://kosis.kr/statHtml/statHtml.do?orgId=…&amp;tblId=…"></label>
@@ -55,7 +56,7 @@
 <button>국가R&amp;D 과제 검색</button></form><p class="hint">NTIS 국가R&amp;D 과제검색 결과를 최근 연도순으로 최대 50건 표시합니다.</p></div>
 <div id="bills-panel" hidden><form id="bill-form" class="stat-form"><label>법률안명<input id="bill-query" required maxlength="100" placeholder="예: 보건의료기술"></label>
 <label>국회 대수<select id="bill-age"><option value="22">제22대</option><option value="21">제21대</option></select></label><button>발의법률안 검색</button></form>
-<h3 class="panel-title">관심 의안</h3><button type="button" id="bill-refresh">상태 다시 확인</button><div id="bill-watch"></div></div>
+<h3 class="panel-title">관심 의안</h3><button type="button" id="bill-refresh">상태 다시 확인</button><p id="bill-checked" class="hint" aria-live="polite"></p><div id="bill-watch"></div></div>
 <div id="budget-panel" hidden><form id="budget-form" class="stat-form"><div class="pair"><label>회계연도<input id="budget-year" required pattern="\d{4}" maxlength="4"></label><label>소관<input id="budget-office" required value="보건복지부" maxlength="50"></label></div>
 <label>사업명 검색어(선택)<input id="budget-query" maxlength="100" placeholder="예: 연구개발"></label><button>세출 예산 조회</button></form>
 <p class="hint">열린재정의 세부사업 단위 예산 편성현황(정부안·확정)을 조회합니다. 검색어는 프로그램·단위사업·세부사업명에서 찾습니다.</p></div>
