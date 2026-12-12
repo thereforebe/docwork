@@ -55,6 +55,7 @@ extension EditorViewController {
     /// (웹 화면이 죽었을 때 다시 여는 원본)으로 삼는다. 다른 문서를 연 뒤였거나 알 수 없는 저장이면 복구 기준을 바꾸지 않는다.
     func markSaved(name: String, file: SavedFile, source: URL) {
         let request = openRequest
+        rememberName(name)
         saveCount += 1
         let seq = saveCount
         Task { @MainActor in

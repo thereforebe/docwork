@@ -45,7 +45,7 @@ app.whenReady().then(async () => {
   const log = { doc: DOC, steps: [], console: [], startedAt: new Date().toISOString() };
   const { server, origin } = await listen(staticDir, 47990);
   log.origin = origin;
-  const win = checkWindow({ show: false, width: 1400, height: 1000, webPreferences: { preload: path.join(MAC, 'preload.cjs'), backgroundThrottling: false } });
+  const win = checkWindow({ show: false, width: 1400, height: 1000, webPreferences: { preload: path.join(MAC, 'preload.cjs') } });
   win.webContents.on('will-prevent-unload', (e) => e.preventDefault()); // 시험 문서는 저장 확인 창 없이 닫는다
   win.webContents.on('console-message', (e) => { if (e.level === 'warning' || e.level === 'error') log.console.push(`${e.level}: ${e.message.slice(0, 300)}`); });
   let code = 0;

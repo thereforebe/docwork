@@ -336,12 +336,14 @@ function results(docs: Doc[], showPath: boolean, append = false) {
   updateControls();
 }
 // "결과 더 보기" asks for the next page of the same search and adds it below.
-let nextOffset: number | null = null, shownResults = 0;
+let nextOffset: number | null = null, shownResults = 0, searchUrl = '';
 async function search(append = false) {
-  if (!input('query').value.trim()) {await browse(); return;}
+  if (!append && !input('query').value.trim()) {await browse(); return;}
   element('list-count').textContent = '검색 중…';
-  const data = await json(`/api/search?q=${encodeURIComponent(input('query').value)}&folder=${encodeURIComponent(folder)}${searchParams()}`
-    + (append && nextOffset ? `&offset=${nextOffset}` : ''));
+  // "더 보기" continues the search on screen, not what has been typed into the box since.
+  const url = append ? searchUrl : `/api/search?q=${encodeURIComponent(input('query').value)}&folder=${encodeURIComponent(folder)}${searchParams()}`;
+  const data = await json(url + (append && nextOffset ? `&offset=${nextOffset}` : ''));
+  searchUrl = url;  // only once its results are on screen: a failed new search leaves the shown one to continue
   results(data.results, true, append);
   shownResults = (append ? shownResults : 0) + data.results.length;
   nextOffset = data.next_offset ?? null;

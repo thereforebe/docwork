@@ -144,11 +144,13 @@ class Public:
     def refresh(self, trigger: str = "manual") -> dict:
         if not self.checking.acquire(blocking=False):
             raise RemoteError("관심 의안을 확인하는 중입니다. 잠시 뒤에 다시 보세요", 409)
+        # An answer that breaks off or changes shape is a failed check too: unrecorded, the daily tick calls again every minute.
+        result = {"checked": 0, "changed": 0, "failed": 1}
         try:
             result = self._refresh()
         finally:
             self.checking.release()
-        self.index.set_state("bills.check", {"at": time.time(), "trigger": trigger, **result})
+            self.index.set_state("bills.check", {"at": time.time(), "trigger": trigger, **result})
         return result
 
     def _refresh(self) -> dict:
