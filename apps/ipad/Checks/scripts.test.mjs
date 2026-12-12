@@ -227,6 +227,22 @@ test('host.js가 부르는 docwork 전용 Studio API는 Studio 패치가 추가�
   for (const name of calls) if (name !== 'setProvider') assert.match(added, new RegExp(`\\b${name}\\b`), name);
 });
 
+test('진단 파일의 웹 오류 문구는 지금 문서뿐 아니라 열다 실패한 문서·앞서 연 문서의 이름도 가린다', () => {
+  // currentName은 웹의 제목 메시지로만 바뀌어, 열다 실패한 문서는 들어가지 않는다. 웹에 넘기기 전에 이름을 적어야 한다.
+  assert.match(read('EditorViewController+WebMessages.swift'), /var namesToHide: \[String\] \{ shownNames \+ \[currentName\] \}/);
+  const deliver = read('EditorViewController+Open.swift').match(/func deliverPending\(\)[\s\S]*?\n    }\n/)?.[0];
+  assert.ok(deliver, 'deliverPending() 본문');
+  const remembered = deliver.indexOf('rememberName(doc.name)');
+  assert.ok(remembered >= 0, '웹에 넘기는 문서 이름을 적지 않음(열기 실패 문서의 이름이 진단 파일에 남음)');
+  assert.ok(remembered < deliver.indexOf('__deliver'), '이름을 웹에 넘긴 뒤에 적음(그사이 온 오류 문구가 가려지지 않음)');
+  assert.match(read('EditorViewController+WebMessages.swift'), /case "title" where isMain:[\s\S]*?rememberName\(name\)[\s\S]*?case "shortcut"/);
+  assert.match(read('EditorViewController+Save.swift'), /func markSaved\(name: String[\s\S]*?rememberName\(name\)/);
+  // 앞서 연 문서의 오류는 다른 문서를 연 뒤에도 남으므로 currentName 하나로 가리는 곳이 없어야 한다.
+  for (const file of ['EditorViewController+WebMessages.swift', 'EditorViewController+Diagnostics.swift']) {
+    assert.doesNotMatch(read(file), /hidingName\(currentName/, file);
+  }
+});
+
 test('진단 파일에는 문서 이름 대신 이름의 해시를 적는다(알림에는 이름이 보임)', () => {
   // Swift는 CI(Linux)에서 컴파일하지 않으므로 기록하는 사전의 소스를 본다. 해시 함수 자체는 SaveRules 점검의 SHA-256 벡터가 지킨다.
   const swift = read('EditorViewController+Diagnostics.swift');
@@ -234,7 +250,7 @@ test('진단 파일에는 문서 이름 대신 이름의 해시를 적는다(알
   assert.ok(info, 'nativeInfo() 본문');
   assert.doesNotMatch(info, /:\s*currentName\b/, '진단 파일(nativeInfo)에 문서 이름을 그대로 적음');
   assert.match(info, /"documentHash":\s*Self\.documentHash\(currentName\)/);
-  assert.match(info, /"webErrors":\s*webErrors\.map \{ SaveRules\.hidingName\(currentName, in: \$0\) \}/, '웹 오류 문구의 문서 이름을 가리지 않음');
-  assert.match(read('EditorViewController+WebMessages.swift'), /SaveRules\.hidingName\(currentName, in: body\["message"\]/);
+  assert.match(info, /"webErrors":\s*webErrors\.map \{ SaveRules\.hidingNames\(namesToHide, in: \$0\) \}/, '웹 오류 문구의 문서 이름을 가리지 않음');
+  assert.match(read('EditorViewController+WebMessages.swift'), /SaveRules\.hidingNames\(namesToHide, in: body\["message"\]/);
   assert.match(swift, /static func documentHash\(_ name: String\) -> String \{\s*String\(SaveRules\.fingerprint\(of: Data\(name\.precomposedStringWithCanonicalMapping\.utf8\)\)\.sha256\.prefix\(16\)\)/);
 });

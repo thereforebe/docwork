@@ -24,10 +24,17 @@ enum SaveRules {
 
     /// 진단 파일에 적을 웹 오류 문구에서 문서 이름을 가린다(확장자를 뺀 이름, URL로 적힌 이름 포함).
     static func hidingName(_ name: String, in text: String) -> String {
+        hidingNames([name], in: text)
+    }
+
+    /// 여러 문서 이름을 한꺼번에 가린다(열다 실패한 문서·앞서 연 문서의 이름이 오류 문구에 남지 않게).
+    /// 긴 표기부터 바꿔, 한 이름이 다른 이름의 일부(`회의록` ⊂ `회의록 사본.hwp`)를 먼저 바꿔 나머지가 드러나는 일을 막는다.
+    static func hidingNames(_ names: [String], in text: String) -> String {
         let plain = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()") // encodeURIComponent와 같다
-        return [name, (name as NSString).deletingPathExtension].filter { $0.count > 1 }.reduce(text) { text, name in
-            [name, name.addingPercentEncoding(withAllowedCharacters: plain) ?? name].reduce(text) { $0.replacingOccurrences(of: $1, with: "<문서>") }
-        }
+        let forms = Set(names.flatMap { [$0, ($0 as NSString).deletingPathExtension] }.filter { $0.count > 1 }
+            .flatMap { [$0, $0.addingPercentEncoding(withAllowedCharacters: plain) ?? $0] })
+        return forms.sorted { $0.count != $1.count ? $0.count > $1.count : $0 < $1 }
+            .reduce(text) { $0.replacingOccurrences(of: $1, with: "<문서>") }
     }
 
     /// 인쇄·PDF 공유 파일 이름(Studio 인쇄 화면 제목). 경로 구분·제어 문자는 '_'로 바꾸고, 비거나 점으로 시작하면 '문서'를 앞에 붙인다.

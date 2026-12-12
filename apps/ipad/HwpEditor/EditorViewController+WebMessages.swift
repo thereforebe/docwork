@@ -25,7 +25,10 @@ extension EditorViewController: WKScriptMessageHandler {
             }
         case "title" where isMain:
             navigationItem.title = body["title"] as? String
-            if let name = body["name"] as? String { currentName = name }
+            if let name = body["name"] as? String {
+                currentName = name
+                rememberName(name)
+            }
         case "shortcut":
             shortcut(body["action"] as? String ?? "", source: "webHook")
         case "document-closed" where isMain:
@@ -45,14 +48,27 @@ extension EditorViewController: WKScriptMessageHandler {
                 requestPrint()
             }
         case "log":
-            // 웹 오류 문구에는 문서 내용이 섞일 수 있어 통합 로그에는 비공개로 남긴다. 진단 파일에는 문서 이름을 가려 적는다.
-            let text = String(SaveRules.hidingName(currentName, in: body["message"] as? String ?? "").prefix(500))
+            // 웹 오류 문구에는 문서 내용이 섞일 수 있어 통합 로그에는 비공개로 남긴다. 진단 파일에는 웹에 넘긴 문서 이름을 모두 가려 적는다.
+            let text = String(SaveRules.hidingNames(namesToHide, in: body["message"] as? String ?? "").prefix(500))
             webErrors.append(text)
             if webErrors.count > 20 { webErrors.removeFirst(webErrors.count - 20) }
             log.error("web: \(text, privacy: .private)")
         default:
             break
         }
+    }
+}
+
+// MARK: - 진단 파일에서 가릴 문서 이름
+
+extension EditorViewController {
+    /// 진단 파일의 웹 오류 문구에서 가릴 이름. 열다 실패한 문서는 제목 메시지가 오지 않아 currentName이 되지 않고,
+    /// 앞서 연 문서의 오류는 다른 문서를 연 뒤에도 webErrors에 남으므로 웹에 넘기거나 웹이 알린 이름을 모두 쓴다.
+    var namesToHide: [String] { shownNames + [currentName] }
+
+    func rememberName(_ name: String) {
+        shownNames = shownNames.filter { $0 != name } + [name]
+        if shownNames.count > 20 { shownNames.removeFirst(shownNames.count - 20) }
     }
 }
 
