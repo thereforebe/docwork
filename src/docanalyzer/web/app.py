@@ -483,6 +483,10 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
     def delete(id: str, request: Request):
         return storage.delete(id, expected_hash(request))
 
+    @app.get("/api/deleted-documents")
+    def deleted():
+        return storage.deleted()
+
     @app.get("/api/documents/{id}/versions")
     def versions(id: str):
         return storage.versions(id)

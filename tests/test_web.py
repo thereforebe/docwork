@@ -397,6 +397,38 @@ def test_deleted_document_backups_stay_listable_and_restorable(storage, client):
     assert client.get("/api/documents/abc/versions").status_code == 404
 
 
+def test_deleted_documents_list_only_files_now_missing(storage, client):
+    assert client.get("/api/deleted-documents").status_code == 401
+    headers = login(client)
+    (storage.root / "sub").mkdir()
+    first = storage.save("sub/gone.hwpx", hwpx("첫 본문"), report=REPORT)
+    saved = storage.save("sub/gone.hwpx", hwpx("둘째 본문"), first["hash"], REPORT)
+    storage.save("kept.hwpx", hwpx("남은 본문"), report=REPORT)
+    deleted = client.delete(f"/api/documents/{saved['id']}", headers={**headers, "If-Match": '"' + saved["hash"] + '"'}).json()
+    (storage.root / "outside.hwpx").write_bytes(hwpx("앱 밖"))  # removed over SMB later: still has a backup
+    outside = storage.save("outside.hwpx", hwpx("앱 밖 수정"), storage.read_path("outside.hwpx")[1], REPORT)
+    (storage.root / "outside.hwpx").unlink()  # synthetic fixture only
+    listed = client.get("/api/deleted-documents").json()
+    assert listed["total"] == 2 and [item["path"] for item in listed["items"]] == ["outside.hwpx", "sub/gone.hwpx"]
+    gone = listed["items"][1]
+    # The newest backup is the one the delete made: it holds the content at deletion time.
+    assert gone["id"] == saved["id"] and gone["version"] == deleted["backup"] and gone["name"] == "gone.hwpx"
+    assert gone["size"] == len(hwpx("둘째 본문")) and gone["deleted_at"] > 0
+    assert listed["items"][0]["id"] == outside["id"]
+
+
+def test_deleted_documents_leave_the_list_once_the_file_is_back(storage, client):
+    headers = login(client)
+    for name in ["a.hwpx", "b.hwpx"]:
+        saved = storage.save(name, hwpx(name), report=REPORT)
+        client.delete(f"/api/documents/{saved['id']}", headers={**headers, "If-Match": '"' + saved["hash"] + '"'})
+    item = next(i for i in client.get("/api/deleted-documents").json()["items"] if i["path"] == "a.hwpx")
+    restored = client.post(f"/api/documents/{item['id']}/versions/{item['version']}/restore", headers={**headers, "If-None-Match": "*"})
+    assert restored.status_code == 200
+    (storage.root / "b.hwpx").write_bytes(hwpx("밖에서 다시 만듦"))  # recreated outside the app, not indexed yet
+    assert client.get("/api/deleted-documents").json() == {"total": 0, "items": []}
+
+
 def test_deleted_document_restores_under_its_own_nfd_name(storage, client):
     import unicodedata
     headers = login(client)
