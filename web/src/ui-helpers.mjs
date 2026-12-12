@@ -65,3 +65,15 @@ export function lawWatchLine(row) {
   if (row.changed) return `새 판 시행 ${ymd(row.news.effective)}`;
   return [row.kind, row.ministry].filter(Boolean).join(' · ');
 }
+
+/**
+ * Words to look for inside a document opened from a body-text search, longest first (a short word or particle alone could land
+ * somewhere unrelated). The index matches word by word on normalised text, so the editor tries one word at a time.
+ * Regex searches and file-name-only hits (no context lines) jump nowhere.
+ */
+export function jumpTerms(query, options, contexts) {
+  if (options.regex || !contexts?.length) return null;
+  const terms = [...new Set(query.normalize('NFC').split(/\s+/).filter(Boolean).map(term => term.slice(0, 200)))]
+    .sort((a, b) => b.length - a.length);
+  return terms.length ? {terms, caseSensitive: !!options.case} : null;
+}

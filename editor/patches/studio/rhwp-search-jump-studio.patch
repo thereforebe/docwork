@@ -1,0 +1,27 @@
+diff --git a/rhwp-studio/src/command/commands/edit.ts b/rhwp-studio/src/command/commands/edit.ts
+index 5770f548..178404fa 100644
+--- a/rhwp-studio/src/command/commands/edit.ts
++++ b/rhwp-studio/src/command/commands/edit.ts
+@@ -172,6 +172,22 @@ export const editCommands: CommandDef[] = [
+     shortcutLabel: 'Ctrl+L',
+     canExecute: (ctx) => ctx.hasDocument,
+     execute(services, params) {
++      // docwork: 검색 결과에서 연 문서는 그 검색어의 첫 위치로 간다. 찾지 못하면 던져서 호출한 쪽이 ok:false 를 받는다.
++      // 검색어는 다시 찾기(Ctrl+L)에도 남아 다음 일치로 이어 간다.
++      if (typeof params?.query === 'string') {
++        const query = params.query;
++        if (!query || query.length > 200) throw new Error('검색어는 1~200자여야 합니다');
++        const ih = services.getInputHandler();
++        if (!ih) throw new Error('문서가 아직 열리지 않았습니다');
++        FindDialog.lastQuery = query;
++        FindDialog.lastCaseSensitive = params.caseSensitive === true;
++        // 앞으로 찾기는 시작 위치의 일치를 건너뛰므로(문서 첫 글자) 마지막 일치에서 앞으로 찾아 첫 일치로 돌아온다.
++        const last = services.wasm.searchText(query, 0, 0, 0, false, FindDialog.lastCaseSensitive, true);
++        if (!last.found) throw new Error('찾지 못했습니다');
++        const hit = services.wasm.searchText(query, last.sec!, last.para!, last.charOffset!, true, FindDialog.lastCaseSensitive, true);
++        navigateToSearchHit(ih, hit);
++        return;
++      }
+       const backward = params?.backward === true;
+       if (findDialogInstance && findDialogInstance.isOpen()) {
+         if (backward) findDialogInstance.findPrev(); else findDialogInstance.findNext();
