@@ -3,7 +3,7 @@ import {createEditor, type RhwpEditor} from '@rhwp/editor';
 import './style.css';
 import {renderLaw, setupLaw, ymd, type LawRef} from './law';
 import {initResearch, renderView, setupResearch, type ResearchView} from './research';
-import {badgeOf, crumbParts, expiredDraftKeys, rememberRecent, shortTime} from './ui-helpers.mjs';
+import {badgeOf, crumbParts, expiredDraftKeys, indexSummaryText, rememberRecent, shortTime} from './ui-helpers.mjs';
 import {clearDrafts, deleteDraft, getDraft, listDrafts, putDraft, type Draft} from './drafts';
 
 type Doc = {id: string; path: string; name: string; size?: number; mtime?: number; status?: string; error?: string; contexts?: string[]};
@@ -504,9 +504,29 @@ element('versions').onclick=action(async()=>{
   }
   if(!versions.length)element('version-list').textContent='이전 버전 없음';
 });
+// Between refreshes the status line sums up the index; documents not searchable by content are one tap away.
+let indexReasons: {error: string; count: number}[] = [];
+async function renderIndexSummary(statusLine = true) {
+  const summary = await json('/api/index/summary');
+  const missing = summary.total - (summary.counts.ready ?? 0);
+  indexReasons = summary.reasons;
+  if (statusLine) element('index-status').textContent = indexSummaryText(summary);
+  element('index-problems').hidden = !missing;
+}
+element('index-problems').onclick = action(async () => {
+  const data = await json('/api/index/problems');
+  input('query').value = '';
+  results(data.items, true);
+  if (indexReasons.length) {
+    const reasons = document.createElement('p'); reasons.className = 'hint';
+    reasons.textContent = `읽기 오류 사유: ${indexReasons.map(reason => `${reason.error} ${reason.count}`).join(' · ')}`;
+    element('results').prepend(reasons);
+  }
+  element('list-count').textContent = `미색인 ${data.total}건${data.total > data.items.length ? ` · 처음 ${data.items.length}건 표시` : ''}`;
+});
 async function watchIndex(){
   try{const state=await json(`/api/index/${job}`);const label: Record<string,string>={running:'갱신 중',completed:'완료',failed:'실패',cancelled:'중단',interrupted:'중단됨'};element('index-status').textContent=`${state.kind==='deferred'?'대용량 ':''}색인 ${label[state.state]??state.state} · 처리 ${state.processed} · 변경 ${state.updated} · 건너뜀 ${state.skipped} · 오류 ${state.errors}${state.deferred ? ` · 대기열 ${state.deferred}` : ''}${state.state==='failed'&&state.message ? ` · ${state.message}` : ''}`;
-    if(state.state==='running'){setTimeout(()=>void watchIndex(),1500);}else{element('cancel').hidden=true;job='';await browse();await search();}
+    if(state.state==='running'){setTimeout(()=>void watchIndex(),1500);}else{element('cancel').hidden=true;job='';await browse();await search();await renderIndexSummary(false).catch(() => {/* the job result stays on the status line */});}
   }catch(error){message(String(error));element('cancel').hidden=true;}
 }
 element('refresh').onclick=action(async()=>{job=(await json('/api/index',{method:'POST'})).id;element('cancel').hidden=false;void watchIndex();});
@@ -544,6 +564,7 @@ async function signedIn(){
     await initResearch(state);
   } catch {/* optional tools stay hidden */}
   await browse();updateControls();renderRecent();
+  await renderIndexSummary().catch(() => {/* status line only */});
   for (const key of expiredDraftKeys(await listDrafts(), Date.now())) await deleteDraft(key);
   await renderDrafts();
   await renderDeleted().catch(() => {/* list only */});

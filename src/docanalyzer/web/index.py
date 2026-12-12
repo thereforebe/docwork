@@ -67,6 +67,9 @@ class Index:
                 CREATE TABLE IF NOT EXISTS law_cache (
                     key TEXT PRIMARY KEY, fetched_at REAL NOT NULL, body TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS app_state (
+                    key TEXT PRIMARY KEY, value TEXT NOT NULL, updated REAL NOT NULL
+                );
             """)
             # Additive column for sorting by modification time; older databases gain it in place.
             columns = {row[1] for row in db.execute("PRAGMA table_info(documents)")}
@@ -79,6 +82,8 @@ class Index:
                 db.execute("ALTER TABLE documents ADD COLUMN fts_rowid INTEGER")
                 db.execute("UPDATE documents SET fts_rowid=f.rowid FROM (SELECT rowid, id FROM document_fts) f WHERE f.id=documents.id")
                 db.execute("DELETE FROM document_fts WHERE rowid NOT IN (SELECT fts_rowid FROM documents WHERE fts_rowid IS NOT NULL)")
+            # Counting by status otherwise reads every row with its text (about 69 MB for 25,000 NAS documents).
+            db.execute("CREATE INDEX IF NOT EXISTS documents_status ON documents(status)")
             # Older versions marked slow files 'timeout'; they now wait in the idle queue.
             db.execute(f"UPDATE documents SET status='deferred', error='{DEFERRED_NOTE}' WHERE status='timeout'")
 
@@ -319,6 +324,33 @@ class Index:
             db.execute("INSERT INTO jobs VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state,progress=excluded.progress",
                        (id, state, json.dumps(progress, ensure_ascii=False)))
 
+    def get_state(self, key: str) -> dict | None:
+        """Small records that outlive restarts (finished jobs are cleared at startup), such as the last full refresh."""
+        with self.connection() as db:
+            row = db.execute("SELECT value FROM app_state WHERE key=?", (key,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def set_state(self, key: str, value: dict):
+        with self.connection() as db:
+            db.execute("INSERT INTO app_state VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated=excluded.updated",
+                       (key, json.dumps(value, ensure_ascii=False), time.time()))
+
+    def summary(self) -> dict:
+        with self.connection() as db:
+            counts = {row[0]: row[1] for row in db.execute("SELECT status, count(*) FROM documents GROUP BY status")}
+            reasons = [{"error": row[0], "count": row[1]} for row in db.execute(
+                "SELECT error, count(*) c FROM documents WHERE status='error' GROUP BY error ORDER BY c DESC, error LIMIT 10")]
+        return {"counts": counts, "total": sum(counts.values()), "reasons": reasons, "last_full": self.get_state("index.full")}
+
+    def problems(self) -> dict:
+        """Documents not searchable by content, grouped by status."""
+        # shortcut: the first 500 only, with the total; add paging if the list is ever needed past that.
+        with self.connection() as db:
+            total = db.execute("SELECT count(*) FROM documents WHERE status!='ready'").fetchone()[0]
+            rows = db.execute("SELECT id,path,name,status,error,size,mtime FROM documents WHERE status!='ready' "
+                              "ORDER BY status, path LIMIT 500").fetchall()
+        return {"total": total, "items": [dict(row) for row in rows]}
+
     def job(self, id: str) -> dict | None:
         with self.connection() as db:
             row = db.execute("SELECT * FROM jobs WHERE id=?", (id,)).fetchone()
@@ -457,6 +489,15 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
             failed("error", "읽기 실패(파일 잠금·권한·저장 장치 확인 필요)", "errors")
 
     index.set_job(job_id, "running", progress)
+    started = time.time()
+
+    def finish(state: str):
+        index.set_job(job_id, state, progress)
+        if not deferred:  # the last full refresh, for the index summary
+            index.set_state("index.full", {"state": state, "started_at": started, "finished_at": time.time(), **progress})
+
+    if not deferred:
+        index.set_state("index.full", {"state": "running", "started_at": started})
     current = ""
     try:
         # Also remove hidden entries indexed before the exclusion rule, including queued files.
@@ -540,15 +581,15 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
         if version < 1 and not enumeration_errors:  # files in an unreadable folder still need the re-read
             with index.connection() as db:
                 db.execute("PRAGMA user_version=1")
-        index.set_job(job_id, "completed", progress)
+        finish("completed")
     except Cancelled:
-        index.set_job(job_id, "cancelled", progress)
+        finish("cancelled")
     except Exception as error:
         # The job record shows the exception type and the document being indexed (relative, as the list shows it);
         # the full trace goes to the container log.
         progress["errors"] += 1
         progress["message"] = type(error).__name__ + (f" · {current}" if current else "")
         traceback.print_exc()
-        index.set_job(job_id, "failed", progress)
+        finish("failed")
     finally:
         parse.close()

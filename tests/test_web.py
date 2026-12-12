@@ -569,6 +569,45 @@ def test_idle_queue_starts_only_when_idle(client, storage):
     assert storage.index.get(document_id("slow.hwpx"))["status"] == "ready"
 
 
+def test_index_summary_counts_reasons_and_lists_problems(storage, client):
+    for name, status, error in [("a.hwpx", "ready", ""), ("b.hwpx", "ready", ""), ("c.pdf", "empty", "추출 본문 없음"),
+                                ("d.hwp", "error", "배포용 HWP"), ("e.hwp", "error", "배포용 HWP"), ("f.hwp", "error", "암호"),
+                                ("g.hwpx", "deferred", "대기")]:
+        storage.index.upsert(name, "h", 1, "본문" if status == "ready" else "", status, error)
+    storage.index.register("h.hwpx")  # listed in a folder but never read
+    assert client.get("/api/index/summary").status_code == 401
+    login(client)
+    summary = client.get("/api/index/summary")  # not taken for a job id by GET /api/index/{job}
+    assert summary.status_code == 200
+    assert summary.json() == {"counts": {"ready": 2, "empty": 1, "error": 3, "deferred": 1, "pending": 1}, "total": 8,
+                              "reasons": [{"error": "배포용 HWP", "count": 2}, {"error": "암호", "count": 1}], "last_full": None}
+    problems = client.get("/api/index/problems").json()
+    assert problems["total"] == 6
+    assert [(item["path"], item["status"]) for item in problems["items"]][:2] == [("g.hwpx", "deferred"), ("c.pdf", "empty")]
+    assert problems["items"][-1]["path"] == "h.hwpx" and {"id", "name", "error", "size", "mtime"} <= set(problems["items"][0])
+
+
+def test_full_refresh_records_its_last_run(storage, monkeypatch):
+    import threading
+    (storage.root / "a.hwpx").write_bytes(hwpx())
+    refresh(str(storage.root), str(storage.data_dir), "done")
+    last = storage.index.get_state("index.full")
+    assert last["state"] == "completed" and last["processed"] == 1 and last["finished_at"] >= last["started_at"] > 0
+    refresh(str(storage.root), str(storage.data_dir), "queue", deferred=True)  # the idle queue is not a full refresh
+    assert storage.index.get_state("index.full")["started_at"] == last["started_at"]
+    stop = threading.Event()
+    stop.set()
+    refresh(str(storage.root), str(storage.data_dir), "stopped", cancel=stop)
+    assert storage.index.get_state("index.full")["state"] == "cancelled"
+    storage.index.set_state("index.full", {"state": "running", "started_at": 1})
+    with TestClient(create_app(Settings(storage.root, storage.data_dir, password_hash("virtual-password")))) as client:
+        login(client)
+        assert client.get("/api/index/summary").json()["last_full"]["state"] == "interrupted"
+        client.app.state.idle["last"] = 0
+        client.get("/api/index/problems")
+        assert client.app.state.idle["last"] == 0  # checking the index is not activity that holds back idle work
+
+
 def test_signature_decides_format_and_errors_name_reason(storage):
     from pypdf import PdfWriter
     from docanalyzer.web.storage import validated_text
