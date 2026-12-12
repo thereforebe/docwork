@@ -30,11 +30,22 @@ enum SaveRules {
     /// 여러 문서 이름을 한꺼번에 가린다(열다 실패한 문서·앞서 연 문서의 이름이 오류 문구에 남지 않게).
     /// 긴 표기부터 바꿔, 한 이름이 다른 이름의 일부(`회의록` ⊂ `회의록 사본.hwp`)를 먼저 바꿔 나머지가 드러나는 일을 막는다.
     static func hidingNames(_ names: [String], in text: String) -> String {
-        let plain = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()") // encodeURIComponent와 같다
-        let forms = Set(names.flatMap { [$0, ($0 as NSString).deletingPathExtension] }.filter { $0.count > 1 }
-            .flatMap { [$0, $0.addingPercentEncoding(withAllowedCharacters: plain) ?? $0] })
+        let forms = Set(names.flatMap { [$0, ($0 as NSString).deletingPathExtension] }.filter { $0.count > 1 })
         return forms.sorted { $0.count != $1.count ? $0.count > $1.count : $0 < $1 }
-            .reduce(text) { $0.replacingOccurrences(of: $1, with: "<문서>") }
+            .reduce(decodingPercentRuns(text)) { $0.replacingOccurrences(of: $1, with: "<문서>") }
+    }
+
+    /// URL에 실린 이름은 인코딩 규칙(encodeURIComponent, 브라우저 경로)마다 표기가 달라 풀어서 찾는다.
+    /// 연속한 %XX 묶음만 풀므로 홀로 있는 %나 UTF-8이 아닌 묶음은 그대로 남는다.
+    private static func decodingPercentRuns(_ text: String) -> String {
+        let result = NSMutableString(string: text)
+        let runs = try! NSRegularExpression(pattern: "(?:%[0-9A-Fa-f]{2})+")
+        for run in runs.matches(in: text, range: NSRange(location: 0, length: result.length)).reversed() {
+            if let plain = result.substring(with: run.range).removingPercentEncoding {
+                result.replaceCharacters(in: run.range, with: plain)
+            }
+        }
+        return result as String
     }
 
     /// 인쇄·PDF 공유 파일 이름(Studio 인쇄 화면 제목). 경로 구분·제어 문자는 '_'로 바꾸고, 비거나 점으로 시작하면 '문서'를 앞에 붙인다.

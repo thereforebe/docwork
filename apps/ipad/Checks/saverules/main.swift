@@ -32,6 +32,9 @@ precondition(SaveRules.hidingNames(["가안.hwp", "나안.hwpx", "나안.hwpx"],
 // 한 이름이 다른 이름의 일부여도 긴 이름을 먼저 가려 나머지가 드러나지 않는다(입력 순서와 무관).
 precondition(SaveRules.hidingNames(["회의록.hwp", "회의록 사본.hwp"], in: "회의록 사본.hwp 저장 실패") == "<문서> 저장 실패")
 precondition(SaveRules.hidingNames([], in: "x") == "x")
+// 브라우저 URL 경로는 [ ] , & 등을 인코딩하지 않는다(encodeURIComponent와 다른 표기). 어떤 표기든 풀어서 찾는다.
+precondition(SaveRules.hidingNames(["[최종] 회의록, 1차&2.hwp"], in: "CSP /studio/[%EC%B5%9C%EC%A2%85]%20%ED%9A%8C%EC%9D%98%EB%A1%9D,%201%EC%B0%A8&2.hwp") == "CSP /studio/<문서>")
+precondition(SaveRules.hidingNames(["회의록.hwp"], in: "100% /%ED%9A%8C%EC%9D%98%EB%A1%9D.hwp %ZZ") == "100% /<문서> %ZZ") // 홀로 있는 %는 그대로
 
 // 인쇄·PDF 공유 파일 이름.
 precondition(SaveRules.pdfFileName(title: "보고서") == "보고서.pdf")
