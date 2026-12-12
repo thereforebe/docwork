@@ -143,7 +143,7 @@ Studio 전체 검증: `docker build --target editor-tested -t docwork-studio-reg
 
 | TEST-ID | 상태 | 대표 입력·관찰 | 수준·목적·경계 | 시험 파일·근거 |
 |---|---|---|---|---|
-| TEST-WEB-TRASH | covered | 백업이 남았고 그 경로에 지금 파일이 없는 문서(앱에서 삭제·앱 밖에서 사라짐)만 최신순 목록, 항목은 삭제 시 만든 최신 백업. 그 백업으로 `If-None-Match: *` 복원하거나 밖에서 다시 만들면 목록에서 빠짐. 비로그인 401 | integration, regression protection. ASGI·가상 HWPX. 시작 화면·휴대폰 메뉴의 목록 표시·확인창은 수동 확인 대상 | `tests/test_web.py` `test_deleted_documents_list_only_files_now_missing`·`test_deleted_documents_leave_the_list_once_the_file_is_back` |
+| TEST-WEB-TRASH | covered | 백업이 남았고 그 경로에 지금 파일이 없는 문서(앱에서 삭제·앱 밖에서 사라짐)만 최신순 목록, 항목은 삭제 시 만든 최신 백업. 그 백업으로 `If-None-Match: *` 복원하거나 밖에서 다시 만들면 목록에서 빠짐. 비로그인 401 | integration, regression protection. ASGI·가상 HWPX. 시작 화면·휴대폰 메뉴의 목록 표시·확인창은 수동 확인 대상 | `tests/test_web.py` `test_deleted_documents_list_only_files_now_missing`·`test_deleted_documents_leave_the_list_once_the_file_is_back`·`test_deleted_pdf_restores_from_the_list`(PDF 백업 복원, 수정 전 400 실패 확인) |
 
 ## 앱 통합·하위 모듈 검증점
 

@@ -271,7 +271,7 @@ class Storage:
             raise StorageError("기존 폴더 안에 올바른 파일 이름을 지정하세요")
         if path.suffix.lower() not in supported_extensions():
             raise StorageError("HWP·HWPX·PDF 파일만 지원합니다")
-        if not upload and path.suffix.lower() == ".pdf":
+        if not (upload or restoring) and path.suffix.lower() == ".pdf":  # a PDF backup restores as it was uploaded
             raise StorageError("PDF는 조회·업로드만 지원합니다")
         if not upload and not restoring:
             self.check_report(report, path.suffix.lower())
