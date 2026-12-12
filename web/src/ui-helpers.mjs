@@ -29,12 +29,13 @@ export function rememberRecent(list, doc, now, limit = 5) {
 }
 
 /** Index summary → "색인 N · 미색인 M · 마지막 전체 갱신 <time>[ state]", the status line between refreshes. */
-export function indexSummaryText(summary) {
+export function indexSummaryText(summary, autoIndex = '') {
   const ready = summary.counts.ready ?? 0;
   const last = summary.last_full;
   const state = {completed: '', running: ' 진행 중', cancelled: ' 중단', interrupted: ' 중단', failed: ' 실패'};
-  const when = last ? `${shortTime((last.finished_at ?? last.started_at) * 1000)}${state[last.state] ?? ` ${last.state}`}` : '기록 없음';
-  return `색인 ${ready} · 미색인 ${summary.total - ready} · 마지막 전체 갱신 ${when}`;
+  const when = last ? `${shortTime((last.finished_at ?? last.started_at) * 1000)}${last.trigger === 'scheduled' ? '(자동)' : ''}${state[last.state] ?? ` ${last.state}`}` : '기록 없음';
+  const [from, to] = autoIndex.split('-');
+  return `색인 ${ready} · 미색인 ${summary.total - ready} · 마지막 전체 갱신 ${when}${autoIndex ? ` · 자동 색인 ${from}~${to}시` : ''}`;
 }
 
 /** Epoch milliseconds → "11. 23. 10:42" in Korean locale, 24-hour. */

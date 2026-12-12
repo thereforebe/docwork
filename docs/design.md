@@ -67,8 +67,8 @@
 ### 4.3 NAS 문서 작업실(`src/docanalyzer/`, `web/`)
 
 - **파서.** `parse_document`가 확장자로 나눈다. HWP5는 olefile로 본문 스트림을 읽고, FileHeader의 암호(0x02)·배포용(0x04) 비트가 있으면 본문 추출을 거부한다(2026-11-07). HWPX는 ZIP 압축 폭탄 한도(`check_archive_limits`)를 먼저 검사하고, manifest에 항목별 `encryption-data`가 있으면(암호·배포용) 본문 추출을 거부한다. PDF는 pypdf 텍스트이고, 빈 암호로 열리는 인쇄·복사 제한 PDF는 읽는다(AES 복호화에 `pypdf[crypto]`의 cryptography 필요, 2026-11-14).
-- **서버.** FastAPI 앱 하나(`create_app`)에 비밀번호 해시 로그인·세션 쿠키, 폴더 목록, 색인(작업 단위·파일별 시간 제한 `TimedParser`)·검색, 문서 본문 읽기·저장·업로드·삭제와 이전 버전, 정적 화면을 둔다. 저장은 버전을 남기고(문서마다 최신 20개, `KEEP_VERSIONS`) 검증한 텍스트만 색인한다.
-- **외부 자료.** 법제처 법령, PubMed·KCI·OpenAlex 논문, NTIS R&D, 국회 의안, 열린재정 예산, KOSIS 통계를 각 클라이언트가 가져오고 `RemoteCache`로 캐시한다. 키는 환경 변수(`compose.yaml`)로만 받는다. 논문은 프로젝트 단위로 가져와 CSV로 내보내고, 의안은 관심 목록으로 추적하며, 통계표는 저장해 증거로 쓴다. 시험은 고정 응답 픽스처로 하고 실시간 호출은 `live` 표지로 뺀다.
+- **서버.** FastAPI 앱 하나(`create_app`)에 비밀번호 해시 로그인·세션 쿠키, 폴더 목록, 색인(작업 단위·파일별 시간 제한 `TimedParser`, 사용자 요청이 5분 없을 때 도는 유휴 큐: 밤 시간대 전체 갱신 하루 한 번 → 큰 파일 대기열)·검색, 문서 본문 읽기·저장·업로드·삭제와 이전 버전, 정적 화면을 둔다. 저장은 버전을 남기고(문서마다 최신 20개, `KEEP_VERSIONS`) 검증한 텍스트만 색인한다.
+- **외부 자료.** 법제처 법령, PubMed·KCI·OpenAlex 논문, NTIS R&D, 국회 의안, 열린재정 예산, KOSIS 통계를 각 클라이언트가 가져오고 `RemoteCache`로 캐시한다. 키는 환경 변수(`compose.yaml`)로만 받는다. 논문은 프로젝트 단위로 가져와 CSV로 내보내고, 의안은 관심 목록으로 추적하고 하루 한 번 자동 확인하며, 통계표는 저장해 증거로 쓴다. 시험은 고정 응답 픽스처로 하고 실시간 호출은 `live` 표지로 뺀다.
 - **화면.** `web/`(Vite·TypeScript)가 문서 검색·법령·논문·R&D·의안·예산·통계 화면과 편집기 임베드(`createEditor`)를 맡는다. HWP·HWPX 편집은 브라우저의 rhwp WASM이 한다(서버는 바이트만 저장).
 - **운영 경계.** 호스트 게시 주소는 `DOCWORK_BIND_IP`(기본 127.0.0.1):8787, 실행 사용자는 `DOCWORK_UID:GID`(필수, 이미지 기본 1000), 읽기 전용 루트·`cap_drop: ALL`·메모리 2 GB, 쓰기는 문서·자료 볼륨과 tmpfs `/tmp`(noexec)뿐이다. 개인 NAS 글꼴은 사용자가 공급한다.
 

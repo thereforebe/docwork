@@ -1,6 +1,7 @@
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 from urllib.parse import quote, urlsplit
@@ -25,6 +26,7 @@ from .index import DEFERRED_TIMEOUT, MAX_BYTES, PARSE_TIMEOUT, refresh
 from .law import LawClient, LawError, checked, http_fetch
 from .papers import Papers, to_csv
 from .public import Public
+from .remote import KST, RemoteError
 from .stats import Stats, ids_from_url
 from .storage import Storage, StorageError
 
@@ -47,6 +49,8 @@ class Settings:
     kci_key: str = ""
     ncbi_email: str = ""
     ncbi_key: str = ""
+    auto_index_window: str = "off"  # "HH-HH" in Korean time; environment() turns the nightly pass on by default
+    auto_bills: bool = False  # daily check of watched bills; on in environment()
 
     @classmethod
     def environment(cls):
@@ -54,7 +58,27 @@ class Settings:
                    os.environ["DOCWORK_PASSWORD_HASH"], Path(os.environ.get("DOCWORK_STATIC_DIR", "/app/static")),
                    os.environ.get("DOCWORK_SECURE_COOKIE", "0") == "1",
                    *(os.environ.get(f"DOCWORK_{name}", "").strip() for name in ("LAW_OC", "KOSIS_KEY", "NTIS_KEY", "ASSEMBLY_KEY", "FISCAL_KEY",
-                                                                      "OPENALEX_MAILTO", "KCI_KEY", "NCBI_EMAIL", "NCBI_KEY")))
+                                                                      "OPENALEX_MAILTO", "KCI_KEY", "NCBI_EMAIL", "NCBI_KEY")),
+                   auto_index_window=os.environ.get("DOCWORK_AUTO_INDEX_WINDOW", "").strip() or "02-06", auto_bills=True)
+
+
+def auto_index_window(value: str) -> tuple[int, int] | None:
+    """'HH-HH' in Korean time, past midnight too (22-04). 'off' turns the nightly pass off, and so does a wrong value."""
+    match = re.fullmatch(r"(\d{1,2})-(\d{1,2})", value)
+    if match and int(match[1]) < 24 and int(match[2]) < 24 and int(match[1]) != int(match[2]):
+        return int(match[1]), int(match[2])
+    if value != "off":
+        logging.getLogger(__name__).error("DOCWORK_AUTO_INDEX_WINDOW=%r is not HH-HH; the nightly index refresh is off", value)
+    return None
+
+
+def window_start(window: tuple[int, int], now: datetime) -> datetime | None:
+    """Start of the window that now falls in, or None outside it."""
+    start, end = window
+    if not (start <= now.hour < end if start < end else now.hour >= start or now.hour < end):
+        return None
+    begin = now.replace(hour=start, minute=0, second=0, microsecond=0)
+    return begin if begin <= now else begin - timedelta(days=1)
 
 
 def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> FastAPI:
@@ -72,8 +96,10 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
     current_job = ""
     job_lock = threading.Lock()
     failures = defaultdict(deque)
-    # The idle queue runs only after IDLE_SECONDS without user requests and yields to the next one.
-    idle = {"last": time.time(), "deferred": False, "stop": threading.Event()}
+    # The idle queue (the nightly full pass, then queued large files) runs only after IDLE_SECONDS without user requests
+    # and yields to the next one.
+    idle = {"last": time.time(), "background": False, "stop": threading.Event()}
+    window = auto_index_window(settings.auto_index_window)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -218,6 +244,10 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
     def bill_refresh():
         return public.refresh()
 
+    @app.get("/api/bills/watch/status")
+    def bill_check_status():
+        return storage.index.get_state("bills.check") or {}
+
     @app.post("/api/bills/watch/{bill_id}/seen")
     def bill_seen(bill_id: str):
         return public.seen(bill_id)
@@ -302,7 +332,7 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
             # Progress polling is not user work; everything else pauses the idle queue.
             if not (request.method == "GET" and path.startswith("/api/index/")):
                 idle["last"] = time.time()
-                if idle["deferred"]:
+                if idle["background"]:
                     cancel.set()
             if path != "/api/login":
                 csrf = await run_in_threadpool(sessions.get, request.cookies.get("docwork_session", ""))
@@ -360,7 +390,8 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
         running = process is not None and process.is_alive()
         return {"csrf": request.state.csrf, "job": current_job if running else "", "law": law is not None,
                 "kci": bool(settings.kci_key), "stats": stats is not None, "ntis": bool(settings.ntis_key),
-                "assembly_key": bool(settings.assembly_key), "fiscal_key": bool(settings.fiscal_key)}
+                "assembly_key": bool(settings.assembly_key), "fiscal_key": bool(settings.fiscal_key),
+                "auto_index": "{}-{}".format(*window) if window else ""}
 
     @app.post("/api/logout")
     def logout(request: Request):
@@ -388,14 +419,16 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
         except TimeoutError as error:
             raise StorageError(str(error), 408) from error
 
-    def start_job(deferred: bool = False) -> str:
+    def start_job(kind: str = "full") -> str:
+        """kind: "full" (the user's), or the idle queue's "scheduled" full pass and "deferred" large files."""
         nonlocal process, cancel, current_job
+        background, deferred = kind != "full", kind == "deferred"
         with job_lock:
             if process is not None and process.is_alive():
-                if deferred:
+                if background:
                     return ""
                 # A finished or yielding idle job may still be shutting down its parse worker.
-                if idle["deferred"] or (storage.index.job(current_job) or {}).get("state") != "running":
+                if idle["background"] or (storage.index.job(current_job) or {}).get("state") != "running":
                     process.join(10)
                 if process.is_alive():
                     raise StorageError("색인 갱신이 이미 실행 중입니다", 409)
@@ -407,28 +440,56 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
             timeout = DEFERRED_TIMEOUT if deferred else PARSE_TIMEOUT
             # Not daemonic: it owns the parse worker.
             process = context.Process(target=refresh, args=(str(storage.root), str(storage.data_dir), job, cancel, timeout),
-                                      kwargs={"deferred": deferred})
+                                      kwargs={"deferred": deferred, "trigger": "scheduled" if kind == "scheduled" else "manual"})
             process.start()
-            current_job, idle["deferred"] = job, deferred
+            current_job, idle["background"] = job, background
             return job
+
+    def scheduled_due() -> bool:
+        """Inside the window, once per night: not after a full refresh completed since the window opened, and not within
+        an hour of the last start, so a pass the user's requests cancelled or that failed is tried again later."""
+        now = datetime.now(KST)
+        begin = window and window_start(window, now)
+        if not begin:
+            return False
+        completed = (storage.index.get_state("index.completed") or {}).get("finished_at", 0)
+        started = (storage.index.get_state("index.full") or {}).get("started_at", 0)
+        return completed < begin.timestamp() and started < now.timestamp() - 3600
 
     def idle_tick() -> str:
         if time.time() - idle["last"] < IDLE_SECONDS:
             return ""
+        if scheduled_due():
+            return start_job("scheduled")
         with storage.index.connection() as db:
             if not db.execute("SELECT 1 FROM documents WHERE status='deferred' LIMIT 1").fetchone():
                 return ""
-        return start_job(deferred=True)
+        return start_job("deferred")
+
+    def bills_tick() -> dict | None:
+        """Watched bills once a day, or an hour after a check that could not reach the Assembly for some of them."""
+        if not settings.auto_bills:
+            return None
+        last = storage.index.get_state("bills.check") or {}
+        if time.time() - last.get("at", 0) < (3600 if last.get("failed") else 86400) or not public.watched():
+            return None
+        try:
+            return public.refresh("auto")
+        except RemoteError as error:
+            if error.status != 409:  # 409: the user's own check is running and records its time
+                raise
+            return None
 
     def idle_loop():
         # shortcut: a queue that keeps failing retries every minute while idle; add backoff if the log below repeats.
         while not idle["stop"].wait(60):
-            try:
-                idle_tick()
-            except Exception:
-                logging.getLogger(__name__).exception("idle queue tick failed")
+            for tick in (idle_tick, bills_tick):
+                try:
+                    tick()
+                except Exception:
+                    logging.getLogger(__name__).exception("idle queue tick failed")
 
-    app.state.idle, app.state.idle_tick = idle, idle_tick
+    app.state.idle, app.state.idle_tick, app.state.bills_tick = idle, idle_tick, bills_tick
 
     @app.post("/api/index")
     def start_index():

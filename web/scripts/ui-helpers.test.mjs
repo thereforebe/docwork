@@ -35,4 +35,6 @@ test('indexSummaryText counts searchable documents and names the last full refre
   assert.equal(indexSummaryText({counts, total: 4, last_full: done}), `색인 2 · 미색인 2 · 마지막 전체 갱신 ${shortTime(200000)}`);
   assert.equal(indexSummaryText({counts: {}, total: 0, last_full: {...done, state: 'failed'}}), `색인 0 · 미색인 0 · 마지막 전체 갱신 ${shortTime(200000)} 실패`);
   assert.equal(indexSummaryText({counts, total: 4, last_full: {state: 'running', started_at: 100}}), `색인 2 · 미색인 2 · 마지막 전체 갱신 ${shortTime(100000)} 진행 중`);
+  assert.equal(indexSummaryText({counts, total: 4, last_full: {...done, trigger: 'scheduled'}}, '2-6'),
+    `색인 2 · 미색인 2 · 마지막 전체 갱신 ${shortTime(200000)}(자동) · 자동 색인 2~6시`);
 });

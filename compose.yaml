@@ -17,6 +17,8 @@ services:
       DOCWORK_OPENALEX_MAILTO: ${DOCWORK_OPENALEX_MAILTO:-}
       DOCWORK_NCBI_EMAIL: ${DOCWORK_NCBI_EMAIL:-}
       DOCWORK_NCBI_KEY: ${DOCWORK_NCBI_KEY:-}
+      # 밤 자동 색인 시간(한국 시각 HH-HH, 22-04처럼 자정을 넘겨도 됨). 비우면 02-06, off면 끔.
+      DOCWORK_AUTO_INDEX_WINDOW: ${DOCWORK_AUTO_INDEX_WINDOW:-}
     volumes:
       - type: bind
         source: ${DOCWORK_SOURCE_DIR:?문서 폴더 설정 필요}

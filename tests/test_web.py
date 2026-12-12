@@ -569,6 +569,64 @@ def test_idle_queue_starts_only_when_idle(client, storage):
     assert storage.index.get(document_id("slow.hwpx"))["status"] == "ready"
 
 
+def test_auto_index_window_parses_and_wraps_past_midnight():
+    from datetime import datetime
+    from docanalyzer.web.app import auto_index_window, window_start
+    from docanalyzer.web.remote import KST
+    assert (auto_index_window("02-06"), auto_index_window("22-04")) == ((2, 6), (22, 4))
+    assert [auto_index_window(value) for value in ("off", "25-03", "3-3", "새벽")] == [None] * 4
+    at = lambda day, hour, minute=0: datetime(2026, 12, day, hour, minute, tzinfo=KST)
+    assert window_start((2, 6), at(12, 3, 30)) == at(12, 2) and window_start((2, 6), at(12, 6)) is None
+    assert window_start((22, 4), at(12, 1)) == at(11, 22) and window_start((22, 4), at(12, 23)) == at(12, 22)
+    assert window_start((22, 4), at(12, 12)) is None
+
+
+def test_nightly_refresh_runs_once_inside_the_window(storage):
+    from datetime import datetime
+    from docanalyzer.web.remote import KST
+    (storage.root / "a.hwpx").write_bytes(hwpx("밤 색인"))
+    hour = datetime.now(KST).hour
+    settings = Settings(storage.root, storage.data_dir, password_hash("virtual-password"),
+                        auto_index_window=f"{hour:02d}-{(hour + 2) % 24:02d}")
+    with TestClient(create_app(settings)) as client:
+        app = client.app
+        app.state.idle["last"] = 0
+        storage.index.set_state("index.full", {"state": "failed", "started_at": time.time() - 60})
+        assert app.state.idle_tick() == ""  # a pass started a minute ago is not tried again yet
+        storage.index.set_state("index.full", {"state": "failed", "started_at": time.time() - 4000})
+        job = app.state.idle_tick()
+        assert job and app.state.idle["background"]
+        for _ in range(120):
+            if storage.index.job(job)["state"] != "running":
+                break
+            time.sleep(0.5)
+        assert storage.index.get_state("index.full")["trigger"] == "scheduled"
+        assert storage.index.get_state("index.completed")["trigger"] == "scheduled"
+        assert storage.index.get(document_id("a.hwpx"))["status"] == "ready"
+        assert app.state.idle_tick() == ""  # once a night
+        login(client)
+        assert client.get("/api/session").json()["auto_index"] == f"{hour}-{(hour + 2) % 24}"
+    with TestClient(create_app(Settings(storage.root, storage.data_dir, password_hash("virtual-password")))) as client:
+        storage.index.set_state("index.completed", {"finished_at": 0})
+        client.app.state.idle["last"] = 0
+        assert client.app.state.idle_tick() == ""  # off unless configured
+
+
+def test_resumed_hwp_migration_rereads_only_rows_not_read_yet(storage):
+    storage.save("a.hwpx", hwpx("새 본문"), report=REPORT)
+    storage.save("b.hwpx", hwpx("새 본문"), report=REPORT)
+    storage.index.set_state("index.migration", {"started_at": 1000})
+    with storage.index.connection() as db:
+        db.execute("UPDATE documents SET text='옛 본문'")
+        db.execute("UPDATE documents SET indexed_at=? WHERE path='a.hwpx'", (2000,))  # read by the cancelled pass
+        db.execute("UPDATE documents SET indexed_at=? WHERE path='b.hwpx'", (500,))
+        db.execute("PRAGMA user_version=0")
+    refresh(str(storage.root), str(storage.data_dir), "resume")
+    with storage.index.connection() as db:
+        texts = dict(db.execute("SELECT path, text FROM documents").fetchall())
+    assert texts == {"a.hwpx": "옛 본문", "b.hwpx": "새 본문"}  # before: a.hwpx was read again too
+
+
 def test_index_summary_counts_reasons_and_lists_problems(storage, client):
     for name, status, error in [("a.hwpx", "ready", ""), ("b.hwpx", "ready", ""), ("c.pdf", "empty", "추출 본문 없음"),
                                 ("d.hwp", "error", "배포용 HWP"), ("e.hwp", "error", "배포용 HWP"), ("f.hwp", "error", "암호"),

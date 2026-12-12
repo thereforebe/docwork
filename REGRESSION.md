@@ -45,5 +45,5 @@
 - Dependency evidence: Dockerfile builder/runtime의 편집기 산출물·Python 웹 복사, `checks/nas-smoke.py`의 실제 컨테이너 HTTP 요청. 재확인: `rg -n 'FROM|COPY --from|api/documents|If-Match' Dockerfile checks/nas-smoke.py`.
 - Regression acceptance command: `docker build --target runtime --load -t docwork-web:validation-20261026 .`, `python3 checks/nas-smoke.py docwork-web:validation-20261026`.
 - Propagation rule: 서버·공유 엔진·NAS build 변경 시 격리 컨테이너의 로그인·저장·412 충돌·복원 검사. 이는 NAS 브라우저 UI/배포·실제 데이터 검사를 대신하지 않는다.
-- Related test points: TEST-NAS-STORAGE, TEST-NAS-LIVE, TEST-NAS-LIVE-CONFLICT-RESTORE, TEST-HWP-TRUNCATED, TEST-HWPX-LIMITS, TEST-BUDGET-CSV-SCOPE, TEST-RESEARCH-SAVE, TEST-RESEARCH-STALE, TEST-WEB-TRASH, TEST-WEB-INDEX-SUMMARY.
+- Related test points: TEST-NAS-STORAGE, TEST-NAS-LIVE, TEST-NAS-LIVE-CONFLICT-RESTORE, TEST-HWP-TRUNCATED, TEST-HWPX-LIMITS, TEST-BUDGET-CSV-SCOPE, TEST-RESEARCH-SAVE, TEST-RESEARCH-STALE, TEST-WEB-TRASH, TEST-WEB-INDEX-SUMMARY, TEST-WEB-AUTO-INDEX, TEST-WEB-BILL-AUTO.
 - 가상 컨테이너·볼륨은 기존 실행기가 복구용으로 보존하고 자체 컨테이너만 정지한다.
