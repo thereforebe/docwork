@@ -165,7 +165,7 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
 
     @app.post("/api/law/watch")
     async def law_watch(request: Request):
-        return law_client().watch(await small_json(request))
+        return await run_in_threadpool(law_client().watch, await small_json(request))  # its first check waits on the API
 
     @app.post("/api/law/watch/refresh")
     def law_refresh():
