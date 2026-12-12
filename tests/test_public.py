@@ -257,3 +257,40 @@ def test_rnd_reports_stale_cache(tmp_path):
     online["up"] = True
     expire()
     assert public.rnd("가상")["stale"] is False
+
+
+def test_bill_check_goes_on_past_a_failed_bill_and_records_the_check(tmp_path):
+    def fetch(url):
+        if "BILL_NO=2" in url:
+            raise OSError("no answer")
+        return public_fetch(url)
+
+    public = Public(Index(tmp_path), fetch)
+    for number in ("1", "2"):
+        public.watch({"bill_id": f"PRC_VIRTUAL_{number}", "bill_no": number, "age": "22", "name": "가상"})
+    result = public.refresh("auto")  # before: the OSError stopped the whole check
+    assert (result["checked"], result["failed"]) == (1, 1)
+    check = public.index.get_state("bills.check")
+    assert check["trigger"] == "auto" and check["failed"] == 1 and check["at"] > 0
+    public.checking.acquire()
+    with pytest.raises(RemoteError) as busy:
+        public.refresh()
+    assert busy.value.status == 409
+    public.checking.release()
+
+
+def test_daily_bill_check_runs_only_when_due(tmp_path):
+    (tmp_path / "docs").mkdir()
+    settings = Settings(tmp_path / "docs", tmp_path / "data", password_hash("virtual-password"), auto_bills=True)
+    with TestClient(create_app(settings, public_fetch)) as client:
+        tick, index = client.app.state.bills_tick, Index(tmp_path / "data")
+        assert tick() is None and index.get_state("bills.check") is None  # nothing watched: no request, no record
+        client.post("/api/login", json={"password": "virtual-password"})
+        csrf = client.get("/api/session").json()["csrf"]
+        bill = client.get("/api/bills/search?q=가상").json()["bills"][0]
+        client.post("/api/bills/watch", json=bill, headers={"x-csrf-token": csrf})
+        assert tick() == {"checked": 1, "changed": 0, "failed": 0}
+        assert tick() is None  # checked today already
+        index.set_state("bills.check", {"at": 1, "failed": 1})
+        assert tick() is not None  # a failed check is tried again an hour later
+        assert client.get("/api/bills/watch/status").json()["trigger"] == "auto"

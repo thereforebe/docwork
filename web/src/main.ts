@@ -506,11 +506,12 @@ element('versions').onclick=action(async()=>{
 });
 // Between refreshes the status line sums up the index; documents not searchable by content are one tap away.
 let indexReasons: {error: string; count: number}[] = [];
+let autoIndex = '';  // the nightly window, "2-6"; empty when it is off
 async function renderIndexSummary(statusLine = true) {
   const summary = await json('/api/index/summary');
   const missing = summary.total - (summary.counts.ready ?? 0);
   indexReasons = summary.reasons;
-  if (statusLine) element('index-status').textContent = indexSummaryText(summary);
+  if (statusLine) element('index-status').textContent = indexSummaryText(summary, autoIndex);
   element('index-problems').hidden = !missing;
 }
 element('index-problems').onclick = action(async () => {
@@ -559,6 +560,7 @@ async function signedIn(){
   element('login').hidden=true;element('app').hidden=false;
   try {
     const state = await json('/api/session');
+    autoIndex = state.auto_index ?? '';
     element('mode-law').hidden = !state.law; element('mode-stats').hidden = !state.stats; element('mode-rnd').hidden = !state.ntis;
     for (const mode of ['law', 'stats', 'rnd']) document.querySelector<HTMLElement>(`#home-modes [data-mode=${mode}]`)!.hidden = element(`mode-${mode}`).hidden;
     await initResearch(state);

@@ -55,7 +55,7 @@
 <button>국가R&amp;D 과제 검색</button></form><p class="hint">NTIS 국가R&amp;D 과제검색 결과를 최근 연도순으로 최대 50건 표시합니다.</p></div>
 <div id="bills-panel" hidden><form id="bill-form" class="stat-form"><label>법률안명<input id="bill-query" required maxlength="100" placeholder="예: 보건의료기술"></label>
 <label>국회 대수<select id="bill-age"><option value="22">제22대</option><option value="21">제21대</option></select></label><button>발의법률안 검색</button></form>
-<h3 class="panel-title">관심 의안</h3><button type="button" id="bill-refresh">상태 다시 확인</button><div id="bill-watch"></div></div>
+<h3 class="panel-title">관심 의안</h3><button type="button" id="bill-refresh">상태 다시 확인</button><p id="bill-checked" class="hint" aria-live="polite"></p><div id="bill-watch"></div></div>
 <div id="budget-panel" hidden><form id="budget-form" class="stat-form"><div class="pair"><label>회계연도<input id="budget-year" required pattern="\d{4}" maxlength="4"></label><label>소관<input id="budget-office" required value="보건복지부" maxlength="50"></label></div>
 <label>사업명 검색어(선택)<input id="budget-query" maxlength="100" placeholder="예: 연구개발"></label><button>세출 예산 조회</button></form>
 <p class="hint">열린재정의 세부사업 단위 예산 편성현황(정부안·확정)을 조회합니다. 검색어는 프로그램·단위사업·세부사업명에서 찾습니다.</p></div>

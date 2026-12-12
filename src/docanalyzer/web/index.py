@@ -395,9 +395,12 @@ class TimedParser:
 
 
 def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout=PARSE_TIMEOUT, parser=None,
-            deferred: bool = False):
-    """Index every document, or with deferred=True only the queued large and slow ones."""
+            deferred: bool = False, trigger: str = "manual"):
+    """Index every document, or with deferred=True only the queued large and slow ones.
+    trigger="scheduled" is the nightly pass: it runs at lower CPU priority and is recorded as such."""
     from .storage import Storage, StorageError, validated_text
+    if trigger == "scheduled":
+        os.nice(10)  # before the parse worker starts, so it inherits it: the NAS stays responsive during the nightly pass
     parse = TimedParser(parser or validated_text, timeout, cancel)
     storage = Storage(Path(documents_dir), Path(data_dir))
     index = storage.index
@@ -493,11 +496,15 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
 
     def finish(state: str):
         index.set_job(job_id, state, progress)
-        if not deferred:  # the last full refresh, for the index summary
-            index.set_state("index.full", {"state": state, "started_at": started, "finished_at": time.time(), **progress})
+        if not deferred:  # the last full refresh, for the index summary and the nightly schedule
+            finished = time.time()
+            index.set_state("index.full", {"state": state, "trigger": trigger, "started_at": started, "finished_at": finished,
+                                           **progress})
+            if state == "completed":  # a cancelled night pass must not count as today's refresh
+                index.set_state("index.completed", {"finished_at": finished, "trigger": trigger})
 
     if not deferred:
-        index.set_state("index.full", {"state": "running", "started_at": started})
+        index.set_state("index.full", {"state": "running", "trigger": trigger, "started_at": started})
     current = ""
     try:
         # Also remove hidden entries indexed before the exclusion rule, including queued files.
@@ -521,15 +528,20 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
         # One read of the index basis for the whole pass, and progress written at most once a second: a row lookup
         # (with its text) and a commit per file took about 8 ms each on the NAS, minutes over 21,000 unchanged files.
         with index.connection() as db:
-            known = {row["path"]: dict(row) for row in db.execute("SELECT path,hash,size,mtime,status FROM documents")}
+            known = {row["path"]: dict(row) for row in db.execute("SELECT path,hash,size,mtime,status,indexed_at FROM documents")}
             version = db.execute("PRAGMA user_version").fetchall()[0][0]
         if version < 1:
             # Version 1 keeps 묶음·고정폭 빈칸 as spaces in HWP·HWPX text, so this pass re-reads those files: their hash and,
             # for large ones, size are dropped from the basis here. Not by an UPDATE at startup: rewriting 25,017 NAS rows
             # filled the container's /tmp with SQLite's journal, the app did not start and the 2026-12-08 deploy rolled back.
-            # shortcut: a pass that is cancelled or fails re-reads every HWP again next time; record progress if that recurs.
+            # A row indexed after the first migration pass started was already read with the version 1 rules, so a pass
+            # that resumes after a cancel or failure re-reads only the rest.
+            migration = index.get_state("index.migration")
+            if not migration:
+                migration = {"started_at": started}
+                index.set_state("index.migration", migration)
             for relative, row in known.items():
-                if relative.lower().endswith((".hwp", ".hwpx")):
+                if relative.lower().endswith((".hwp", ".hwpx")) and row["indexed_at"] < migration["started_at"]:
                     row["hash"], row["size"] = "", -1 if row["size"] > LARGE_BYTES else row["size"]
         reported = time.monotonic()
         for directory, dirs, files in os.walk(storage.root, followlinks=False, onerror=enumeration_errors.append):

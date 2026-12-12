@@ -1,5 +1,7 @@
 // 연구논문 선별표와 공공통계 근거표: 왼쪽 패널 목록과 탭 본문을 그린다. 외부 텍스트는 textContent로만 넣는다.
 
+import {shortTime} from './ui-helpers.mjs';
+
 export type ResearchView = {kind: 'papers'; id: number; name: string} | {kind: 'stats'; ids: number[]; name: string}
   | {kind: 'rnd'; q: string; field: string; year: string; name: string} | {kind: 'bills'; q: string; age: string; name: string}
   | {kind: 'budget'; year: string; office: string; q: string; name: string};
@@ -395,6 +397,16 @@ async function listWatched() {
     row.append(actions);
     list.append(row);
   }
+  // A dot on the 의안 menu while a watched bill has an unseen change (the daily check sets it).
+  const changed = bills.some((bill: {changed: number}) => bill.changed);
+  for (const button of [document.getElementById('mode-bills'), document.querySelector('#home-modes [data-mode=bills]')]) {
+    button?.classList.toggle('has-news', changed);
+    if (changed) button?.setAttribute('aria-description', '상태가 바뀐 관심 의안이 있습니다');
+    else button?.removeAttribute('aria-description');
+  }
+  const check = await deps.json('/api/bills/watch/status');
+  document.getElementById('bill-checked')!.textContent = check.at
+    ? `마지막 확인 ${shortTime(check.at * 1000)}(${check.trigger === 'auto' ? '자동' : '직접'})${check.failed ? ` · 연결 실패 ${check.failed}건` : ''}` : '';
 }
 
 async function renderBills(pane: HTMLElement, view: Extract<ResearchView, {kind: 'bills'}>) {
