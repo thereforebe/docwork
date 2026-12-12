@@ -1,5 +1,6 @@
 // 법령 시행시점·위임관계 탐색: 왼쪽 법령 검색 목록과 법령 탭 본문을 그린다.
 // 서버 응답은 모두 textContent로만 넣는다(법령 본문에 HTML이 섞여도 실행되지 않음).
+import {lawWatchLine, shortTime} from './ui-helpers.mjs';
 
 export type LawRef = {id: string; mst: string; name: string; effective: string; admrul?: boolean};
 type Version = LawRef & {kind: string; state: string; promulgated: string; change: string; ministry: string};
@@ -7,7 +8,7 @@ type Article = {label: string; title: string; heading: boolean; effective: strin
 type Delegation = {kind: string; law: string; article: string; title: string; ref: string; line: string};
 type CompareRow = {title: string; text: string; decree: {law: string; title: string; text: string}[]; rule: {law: string; title: string; text: string}[]};
 type Deps = {
-  json: (url: string) => Promise<any>;
+  json: (url: string, options?: RequestInit) => Promise<any>;
   run: (work: () => Promise<void>, label: string) => () => Promise<void>;
   message: (text: string, error?: boolean) => void;
   openLaw: (law: LawRef) => Promise<void>;
@@ -24,6 +25,8 @@ const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000
 const baseDate = () => ((document.getElementById('law-date') as HTMLInputElement).value || today()).replaceAll('-', '');
 
 let deps: Deps;
+let watchedIds = new Set<string>();
+const post = (body: unknown): RequestInit => ({method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body)});
 
 export function setupLaw(options: Deps) {
   deps = options;
@@ -37,6 +40,66 @@ export function setupLaw(options: Deps) {
     const query = (document.getElementById('law-query') as HTMLInputElement).value.trim();
     if (query) void deps.run(() => searchLaw(query), '법령 검색 중')();
   };
+  document.getElementById('law-refresh')!.onclick = deps.run(async () => {
+    const result = await deps.json('/api/law/watch/refresh', {method: 'POST'});
+    await listWatchedLaws();
+    deps.message(`관심 법령 ${result.checked}건 확인 · 새 판 ${result.changed}건${result.missing ? ` · 찾지 못함 ${result.missing}건` : ''}`
+      + (result.failed ? ` · 연결 실패 ${result.failed}건(이전 상태 유지)` : ''), !!result.failed);
+  }, '법령 개정 확인 중');
+}
+
+function watchButton(law: {id: string; name: string; kind?: string; ministry?: string}) {
+  const button = el('button', watchedIds.has(law.id) ? '관심 등록됨' : '관심', 'law-watch-add');
+  button.type = 'button';
+  button.disabled = watchedIds.has(law.id);
+  button.onclick = deps.run(async () => {
+    await deps.json('/api/law/watch', post({id: law.id, name: law.name, kind: law.kind ?? '', ministry: law.ministry ?? ''}));
+    button.textContent = '관심 등록됨'; button.disabled = true;
+    await listWatchedLaws();
+  }, '관심 등록 중');
+  return button;
+}
+
+export async function listWatchedLaws() {
+  const list = document.getElementById('law-watch')!;
+  const laws = await deps.json('/api/law/watch');
+  watchedIds = new Set(laws.map((law: {law_id: string}) => law.law_id));
+  list.replaceChildren();
+  if (!laws.length) list.append(el('p', '관심 법령이 없습니다. 검색 결과에서 \'관심\'을 누르면 새 판의 공포와 시행을 하루 한 번 확인합니다', 'hint'));
+  for (const law of laws) {
+    const row = el('div', '', 'bill-item' + (law.changed ? ' changed' : ''));
+    row.append(el('strong', (law.changed ? '● ' : '') + law.name), el('small', lawWatchLine(law)));
+    const actions = el('div', '', 'bill-actions');
+    if (law.changed) {
+      const open = el('button', '새 판 보기');
+      open.type = 'button';
+      open.onclick = deps.run(async () => {
+        await deps.openLaw({id: law.law_id, mst: law.news.mst, effective: law.news.effective, name: law.name});
+        await deps.json(`/api/law/watch/${law.law_id}/seen`, {method: 'POST'});
+        await listWatchedLaws();
+      }, '법령 여는 중');
+      actions.append(open);
+    }
+    const remove = el('button', '삭제', 'remove');
+    remove.type = 'button';
+    remove.onclick = deps.run(async () => {
+      await deps.json(`/api/law/watch/${law.law_id}`, {method: 'DELETE'});
+      await listWatchedLaws();
+    }, '삭제 중');
+    actions.append(remove);
+    row.append(actions);
+    list.append(row);
+  }
+  // A dot on the 법령 menu while a watched law has an unseen new version (the daily check sets it).
+  const changed = laws.some((law: {changed: number}) => law.changed);
+  for (const button of [document.getElementById('mode-law'), document.querySelector('#home-modes [data-mode=law]')]) {
+    button?.classList.toggle('has-news', changed);
+    if (changed) button?.setAttribute('aria-description', '새 판이 나온 관심 법령이 있습니다');
+    else button?.removeAttribute('aria-description');
+  }
+  const check = await deps.json('/api/law/watch/status');
+  document.getElementById('law-checked')!.textContent = check.at
+    ? `마지막 확인 ${shortTime(check.at * 1000)}(${check.trigger === 'auto' ? '자동' : '직접'})${check.failed ? ` · 연결 실패 ${check.failed}건` : ''}` : '';
 }
 
 async function searchLaw(query: string) {
@@ -59,6 +122,7 @@ async function searchLaw(query: string) {
     const latest = versions[0];
     const group = el('section', '', 'law-group');
     group.append(el('strong', latest.name), el('small', [latest.kind, latest.ministry].filter(Boolean).join(' · ')));
+    if (!admrul) group.append(watchButton(latest));
     for (const version of versions) {
       const button = el('button', '', 'law-version' + (version === applies ? ' applies' : ''));
       button.append(el('span', version.state, `state state-${version.state}`), el('span', `시행 ${ymd(version.effective)}`),
@@ -84,6 +148,7 @@ export async function renderLaw(pane: HTMLElement, law: LawRef) {
   const header = el('div', '', 'law-head');
   header.append(el('h2', text.name), el('p', [text.kind, `시행 ${ymd(text.effective)}`, `공포 ${ymd(text.promulgated)}`].filter(Boolean).join(' · ')));
   if (text.effective > base) header.append(el('p', `기준일(${ymd(base)}) 이후 시행되는 판입니다`, 'warning'));
+  header.append(watchButton({id: law.id, name: text.name, kind: text.kind}));
   if (!delegated) header.append(el('p', '위임법령 정보를 불러오지 못했습니다', 'warning'));
   const compare = el('button', '위임조문 3단 비교');
   const compareBox = el('section', '', 'law-compare');

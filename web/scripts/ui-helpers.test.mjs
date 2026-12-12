@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {badgeOf, crumbParts, DRAFT_MAX_AGE_MS, expiredDraftKeys, indexSummaryText, periodStart, rangeLabel, rememberRecent, shortTime} from '../src/ui-helpers.mjs';
+import {badgeOf, crumbParts, DRAFT_MAX_AGE_MS, expiredDraftKeys, indexSummaryText, lawWatchLine, periodStart, rangeLabel, rememberRecent, shortTime} from '../src/ui-helpers.mjs';
 
 test('crumbParts splits a folder into clickable cumulative paths', () => {
   assert.deepEqual(crumbParts('.'), [{name: '전체', path: '.'}]);
@@ -50,4 +50,12 @@ test('indexSummaryText counts searchable documents and names the last full refre
   assert.equal(indexSummaryText({counts, total: 4, last_full: {state: 'running', started_at: 100}}), `색인 2 · 미색인 2 · 마지막 전체 갱신 ${shortTime(100000)} 진행 중`);
   assert.equal(indexSummaryText({counts, total: 4, last_full: {...done, trigger: 'scheduled'}}, '2-6'),
     `색인 2 · 미색인 2 · 마지막 전체 갱신 ${shortTime(200000)}(자동) · 자동 색인 2~6시`);
+});
+
+test('lawWatchLine names promulgation, enforcement and a missing law', () => {
+  const news = {mst: '1002', state: '시행예정', effective: '20270101', promulgated: '20260601'};
+  assert.equal(lawWatchLine({changed: 1, missing: 0, news}), '개정 공포 2026.06.01 · 2027.01.01 시행 예정');
+  assert.equal(lawWatchLine({changed: 1, missing: 0, news: {...news, state: '현행'}}), '새 판 시행 2027.01.01');
+  assert.match(lawWatchLine({changed: 0, missing: 1, news: {}}), /찾지 못함/);
+  assert.equal(lawWatchLine({changed: 0, missing: 0, news: {}, kind: '법률', ministry: '가상부'}), '법률 · 가상부');
 });

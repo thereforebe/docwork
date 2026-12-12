@@ -252,7 +252,7 @@ details summary{cursor:pointer;color:var(--accent);font-size:13px;margin-top:6px
 .bill-item{padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
 .bill-item a{font-weight:600;color:var(--navy)}
 .bill-item small{display:block;color:var(--muted);font-size:12px;margin:2px 0 4px}
-.bill-item.changed a{color:var(--amber-text)}
+.bill-item.changed a,.bill-item.changed strong{color:var(--amber-text)}
 .bill-actions{display:flex;gap:4px}
 #bill-refresh{width:100%;margin-bottom:6px}
 .paper a{color:var(--navy)}

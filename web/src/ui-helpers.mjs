@@ -56,3 +56,12 @@ export function rangeLabel(total, shown, limited) {
 export function shortTime(ms) {
   return new Date(ms).toLocaleString('ko-KR', {month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false});
 }
+
+/** One status line for a watched law: the unseen new version, a law the API no longer answers for, or its kind. */
+export function lawWatchLine(row) {
+  const ymd = value => value.length === 8 ? `${value.slice(0, 4)}.${value.slice(4, 6)}.${value.slice(6)}` : value;
+  if (row.missing) return '현행·시행예정 판을 찾지 못함 · 폐지되었는지 확인하세요';
+  if (row.changed && row.news.state === '시행예정') return `개정 공포 ${ymd(row.news.promulgated)} · ${ymd(row.news.effective)} 시행 예정`;
+  if (row.changed) return `새 판 시행 ${ymd(row.news.effective)}`;
+  return [row.kind, row.ministry].filter(Boolean).join(' · ');
+}

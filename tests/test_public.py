@@ -281,7 +281,7 @@ def test_bill_check_goes_on_past_a_failed_bill_and_records_the_check(tmp_path):
 
 def test_daily_bill_check_runs_only_when_due(tmp_path):
     (tmp_path / "docs").mkdir()
-    settings = Settings(tmp_path / "docs", tmp_path / "data", password_hash("virtual-password"), auto_bills=True)
+    settings = Settings(tmp_path / "docs", tmp_path / "data", password_hash("virtual-password"), auto_watch=True)
     with TestClient(create_app(settings, public_fetch)) as client:
         tick, index = client.app.state.bills_tick, Index(tmp_path / "data")
         assert tick() is None and index.get_state("bills.check") is None  # nothing watched: no request, no record
