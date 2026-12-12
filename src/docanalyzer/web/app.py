@@ -83,6 +83,9 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
             db.execute("DELETE FROM jobs WHERE state!='running'")
             db.execute("UPDATE jobs SET state='interrupted' WHERE state='running'")
             db.execute("DELETE FROM law_cache WHERE key LIKE 'lawSearch.do?%' AND fetched_at<?", (time.time() - 30 * 86400,))
+        last = storage.index.get_state("index.full")
+        if last and last["state"] == "running":
+            storage.index.set_state("index.full", {**last, "state": "interrupted"})
         watcher = threading.Thread(target=idle_loop, daemon=True)
         watcher.start()
         yield
@@ -430,6 +433,15 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
     @app.post("/api/index")
     def start_index():
         return {"id": start_job()}
+
+    # Registered before /api/index/{job}, which would take "summary" for a job id.
+    @app.get("/api/index/summary")
+    def index_summary():
+        return storage.index.summary()
+
+    @app.get("/api/index/problems")
+    def index_problems():
+        return storage.index.problems()
 
     @app.get("/api/index/{job}")
     def index_status(job: str):

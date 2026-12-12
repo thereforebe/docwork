@@ -35,8 +35,9 @@ git grep --no-index --exclude-standard -nE '(#|//|/[*]) ?(shortcut|ponytail):'
 
 앱·운영:
 - `src/docanalyzer/web/app.py`, 유휴 큐 고정 1분 재시도. 트리거: `idle queue tick failed` 로그가 반복되면 backoff를 더함.
-- `src/docanalyzer/web/index.py` 2곳. 모든 파일에 한 한도. 트리거: NAS에서 큰 정상 파일이 시간 초과되면.
+- `src/docanalyzer/web/index.py` 3곳. 모든 파일에 한 한도. 트리거: NAS에서 큰 정상 파일이 시간 초과되면.
   - 취소·실패한 이관 갱신은 다음에 HWP를 처음부터 다시 읽음. 트리거: 주석에 적힌 조건.
+  - 미색인 문서 목록은 처음 500건과 총건수만. 트리거: 500건 뒤를 봐야 하는 일이 생기면 쪽 넘김을 더함.
 - `web/src/main.ts`, 탭 수 고정 상한. 트리거: 기기 메모리에 여유가 있으면.
 - `apps/ipad/HwpEditor/LoopbackServer.swift` = `apps/macos/server.js`, 포트 47823~47832. 트리거: 모두 사용 중 실패가 보이면.
 - `apps/ipad/HwpEditor/EditorViewController+Open.swift`, 메인 스레드 해석 30개. 트리거: 느린 파일 공급자.
