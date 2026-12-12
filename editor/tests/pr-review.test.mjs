@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {openItems} from '../../tools/pr-review.mjs';
+import {codexNote, openItems} from '../../tools/pr-review.mjs';
 
 const finding = title => `**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  ${title}**\n\n설명`;
 const passed = {checks: [{name: 'test', conclusion: 'SUCCESS'}], threads: [], reviews: [], comments: []};
@@ -27,4 +27,18 @@ test('다 읽지 못한 목록이 있으면 끝났다고 하지 않는다', () =
 test('CI가 없거나 끝나지 않았거나 실패하면 알린다', () => {
   assert.deepEqual(openItems({...passed, checks: []}), ['CI: 아직 시작하지 않음']);
   assert.deepEqual(openItems({...passed, checks: [{name: 'test', conclusion: null}, {name: 'app', conclusion: 'FAILURE'}]}), ['CI test: 진행 중', 'CI app: FAILURE']);
+});
+
+test('Codex가 최신 커밋을 검토하지 못했으면 지적 없음과 구분해 알린다', () => {
+  const head = '42d7e3a8ec64a7dff7b7513a3a8e7aa1da4d3dd2';
+  const state = (commit_sha, status, login = 'chatgpt-codex-connector') => ({author: {login}, body:
+    `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 ${JSON.stringify({code_review: {commit_sha, has_any_findings: false, status}, security_review: {commit_sha: null, status: null}})} -->\n요약`});
+  assert.equal(codexNote({head, comments: [state(head, 'completed')]}), '');
+  // PR #28: 사용 한도가 소진돼 검토가 실패했는데 '남은 지적 없음'만 알렸다
+  assert.match(codexNote({head, comments: [state(head, 'failed')]}), /42d7e3a 검토가 끝나지 않음.*failed/);
+  // PR #25: 앞 커밋만 검토한 채 병합했다
+  assert.match(codexNote({head, comments: [state('a6f42659ee49ccbcdb238e8a316fe3143aa401a7', 'completed')]}), /마지막 기록: a6f4265 completed/);
+  assert.match(codexNote({head, comments: []}), /기록 없음/);
+  assert.match(codexNote({head, comments: [state(head, 'completed', 'someone')]}), /기록 없음/);
+  assert.match(codexNote({head, comments: [{author: {login: 'chatgpt-codex-connector'}, body: '<!-- codex-review-state:v1 {깨짐 -->'}]}), /기록 없음/);
 });

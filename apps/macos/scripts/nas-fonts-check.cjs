@@ -3,7 +3,7 @@ const {app}=require('electron');
 const {checkWindow}=require('./check-env.cjs')();
 const assert=require('node:assert/strict');
 app.whenReady().then(async()=>{
-  const win=checkWindow({show:false,width:1200,height:900,webPreferences:{backgroundThrottling:false}});
+  const win=checkWindow({show:false,width:1200,height:900});
   try{
     await win.loadURL(process.argv[2]);
     const result=await win.webContents.executeJavaScript(`(async()=>{

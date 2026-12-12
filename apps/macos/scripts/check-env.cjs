@@ -6,9 +6,12 @@ const path = require('node:path');
 const { app, BrowserWindow } = require('electron');
 const root = path.join(__dirname, '../../..');
 
-/** 크기는 내용 영역이다. 화면이 작은 CI 기계에서도 줄지 않는다(생성 크기는 화면에 맞춰 줄어든다). */
-function checkWindow({ width, height, ...options } = {}) {
-  const win = new BrowserWindow({ enableLargerThanScreen: true, ...options });
+/**
+ * 크기는 내용 영역이다. 화면이 작은 CI 기계에서도 줄지 않는다(생성 크기는 화면에 맞춰 줄어든다).
+ * 점검 창은 숨겨 띄우므로 타이머를 늦추지 않는다. 늦춰지면 Studio 자동 저장(10초 타이머)이 점검 시간 안에 돌지 않을 수 있다.
+ */
+function checkWindow({ width, height, webPreferences, ...options } = {}) {
+  const win = new BrowserWindow({ enableLargerThanScreen: true, ...options, webPreferences: { backgroundThrottling: false, ...webPreferences } });
   if (width) win.setContentSize(width, height);
   return win;
 }
