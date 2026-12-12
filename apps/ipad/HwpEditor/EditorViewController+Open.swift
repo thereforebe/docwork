@@ -127,6 +127,7 @@ extension EditorViewController {
     func deliverPending() {
         guard pageReady, let doc = pending else { return }
         pending = nil
+        rememberName(doc.name) // 열기가 실패하면 제목 메시지가 오지 않으므로 웹에 넘기기 전에 적는다
         delivering += 1
         Task { @MainActor in
             defer { delivering -= 1 }

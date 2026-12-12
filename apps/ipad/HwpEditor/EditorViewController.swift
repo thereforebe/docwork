@@ -34,7 +34,7 @@ final class EditorViewController: UIViewController {
     var webContentTerminations = 0
     var shortcutHits: [String: Int] = [:] // "keyCommand:save", "webHook:save" 등
     var lastShortcut: (action: String, at: Date)?
-    var webErrors: [String] = [] // 최근 20건, 건마다 500자까지(추가할 때 자른다)
+    var webErrors: [String] = [], shownNames: [String] = [] // 웹 오류 최근 20건(건마다 500자), 진단 파일에서 가릴 문서 이름 최근 20개
     var downloads: [ObjectIdentifier: URL] = [:]
     var pdfMaker: PrintPDFMaker? // 인쇄·PDF를 만드는 중이면 다음 요청은 버린다
     typealias SavedFile = SaveRules.Fingerprint // 저장된 파일의 바이트 식별(크기·SHA-256)
