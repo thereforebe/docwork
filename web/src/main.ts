@@ -322,6 +322,8 @@ async function browse() {
 }
 function results(docs: Doc[], showPath: boolean, append = false) {
   if (!append) {element('results').replaceChildren(); element('more-results').hidden = true;}
+  // Jump to the words of the search on screen: "더 보기" may run after the box or the options have changed.
+  const shown = new URL(searchUrl, location.origin).searchParams;
   for (const doc of docs) {
     if (append && element('results').querySelector(`[data-id="${CSS.escape(doc.id)}"]`)) continue;  // shifted by a refresh
     const lines: string[] = [];
@@ -330,7 +332,7 @@ function results(docs: Doc[], showPath: boolean, append = false) {
     if (doc.status && doc.status !== 'ready') lines.push(doc.error || ({pending:'색인 대기',deferred:'유휴 시 색인',empty:'본문 없음',error:'읽기 오류'}[doc.status] ?? doc.status));
     lines.push(...doc.contexts ?? []);
     const button = docRow(badgeOf(doc.name), doc.name, lines); button.dataset.id = doc.id;
-    const jump = jumpTerms(input('query').value, {regex: input('opt-regex').checked, case: input('opt-case').checked}, doc.contexts ?? []);
+    const jump = jumpTerms(shown.get('q') ?? '', {regex: shown.get('regex') === 'true', case: shown.get('case') === 'true'}, doc.contexts ?? []);
     button.onclick = action(async () => open(doc, jump), '문서 여는 중'); element('results').append(button);
   }
   updateControls();
