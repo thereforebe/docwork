@@ -383,7 +383,8 @@ async function renderDeleted() {
 }
 async function restoreDeleted(item: Deleted) {
   const backup = `/api/documents/${item.id}/versions/${item.version}`;
-  if (!confirm(`${item.path}을(를) ${shortTime(item.deleted_at * 1000)} 백업으로 되살릴까요?`)) return;
+  // An outside delete (SMB, Finder) makes no backup, so its newest backup is the one before the last save.
+  if (!confirm(`${item.path}을(를) ${shortTime(item.deleted_at * 1000)} 백업으로 되살릴까요?\n앱 밖에서 지운 문서라면 이 백업 뒤의 수정(마지막 저장 포함)은 들어 있지 않습니다.`)) return;
   let restored: Doc;
   // If-None-Match: * only recreates a missing file: a file made at that path since is never overwritten (409).
   try {restored = await json(`${backup}/restore`, {method: 'POST', headers: {'If-None-Match': '*'}});}
@@ -601,8 +602,9 @@ async function signedIn(){
   await renderIndexSummary().catch(() => {/* status line only */});
   for (const key of expiredDraftKeys(await listDrafts(), Date.now())) await deleteDraft(key);
   await renderDrafts();
-  await renderDeleted().catch(() => {/* list only */});
   await action(restoreTabs)();
+  // After the tabs: the list reads every backup and took about 1 s for 1,000 documents x 20 backups.
+  await renderDeleted().catch(() => {/* list only */});
 }
 void (async()=>{try{const state=await json('/api/session');csrf=state.csrf;await signedIn();
   if(state.job){job=state.job;element('cancel').hidden=false;void watchIndex();}}catch{element('login').hidden=false;}})();
