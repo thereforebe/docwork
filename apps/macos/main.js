@@ -58,6 +58,7 @@ function createWindow(filePath, { start = false } = {}) {
   });
   win.__file = filePath; // 지금 문서의 파일. 여는 동안은 열 파일이고, 그 뒤에는 화면이 알려 준다(set-file)
   win.__files = new Map(); // 이 창이 쓸 수 있는 파일: 번호 → 경로(app-state.js fileIdFor)
+  win.__mtimes = new Map(); // 경로 → 이 창이 마지막으로 읽거나 쓴 때의 수정 시각. 저장 전에 다른 곳의 변경을 알아챈다
   // 빈 창: 파일 없이 만든 창이고 제목이 처음 값(Studio가 미리 연 새 문서)에서 바뀐 적이 없다. 열기는 이 창을 다시 쓴다(openPath).
   win.__blank = !filePath;
   win.__firstTitle = null;
@@ -102,8 +103,11 @@ function createWindow(filePath, { start = false } = {}) {
   return win;
 }
 
+const mtime = (p) => fs.stat(p).then((s) => s.mtimeMs, () => null);
+
 async function openInWindow(win, filePath) {
   try {
+    win.__mtimes.set(filePath, await mtime(filePath)); // 읽기 전에 잰다: 읽는 사이 바뀐 것을 놓치지 않게
     const bytes = await fs.readFile(filePath);
     win.webContents.send('load-file', { name: path.basename(filePath), bytes, id: fileIdFor(win.__files, filePath) });
     win.__blank = false;
@@ -293,7 +297,21 @@ function appWindowOf(e) {
 ipcMain.handle('save-file', async (e, id, bytes) => {
   const win = appWindowOf(e);
   const target = win?.__files.get(id);
+  // 연 뒤 다른 앱·기기에서 고친 파일이면 묻는다. 다른 곳에 저장하면 false를 돌려 Studio가 저장 위치를 묻게 한다(다운로드 저장).
+  const seen = win?.__mtimes.get(target), now = target && await mtime(target);
+  if (seen && now && seen !== now) {
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'warning',
+      buttons: ['덮어쓰기', '다른 곳에 저장…'],
+      defaultId: 1,
+      cancelId: 1,
+      message: '다른 곳에서 바뀐 파일입니다.',
+      detail: `${path.basename(target)}을(를) 연 뒤 다른 앱이나 기기에서 고쳤습니다. 덮어쓰면 그 변경이 사라집니다. 다른 곳에 저장하면 둘 다 남습니다.`,
+    });
+    if (response !== 0) { win.__newFile = null; return false; }
+  }
   const saved = await writeOpenedFile(target, bytes).catch((err) => { console.error('저장 실패:', err); return false; });
+  if (saved) win.__mtimes.set(target, await mtime(target));
   if (!saved && target && target === win.__newFile) await fs.rm(target, { force: true }); // 저장 대화상자가 만든 빈 파일
   if (win) win.__newFile = null;
   return saved;
