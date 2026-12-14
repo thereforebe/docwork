@@ -42,3 +42,8 @@ test('Codex가 최신 커밋을 검토하지 못했으면 지적 없음과 구�
   assert.match(codexNote({head, comments: [state(head, 'completed', 'someone')]}), /기록 없음/);
   assert.match(codexNote({head, comments: [{author: {login: 'chatgpt-codex-connector'}, body: '<!-- codex-review-state:v1 {깨짐 -->'}]}), /기록 없음/);
 });
+
+test('실패한 CI는 로그 링크를 함께 알린다', () => {
+  const url = 'https://github.com/o/r/actions/runs/1/job/2';
+  assert.deepEqual(openItems({...passed, checks: [{name: 'app', conclusion: 'FAILURE', detailsUrl: url}]}), [`CI app: FAILURE ${url}`]);
+});

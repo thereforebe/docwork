@@ -14,7 +14,7 @@ export function openItems({checks, threads, reviews, comments, truncated}) {
   const items = checks.length ? [] : ['CI: 아직 시작하지 않음'];
   // shortcut: 목록마다 100개까지만 본다, 넘는 PR이 생기면 cursor로 이어 읽는다(그때까지는 통과로 알리지 않는다)
   if (truncated) items.push('목록이 100개를 넘어 다 보지 못함: GitHub에서 직접 본다');
-  for (const {name, conclusion} of checks) if (!['SUCCESS', 'SKIPPED', 'NEUTRAL'].includes(conclusion)) items.push(`CI ${name}: ${conclusion || '진행 중'}`);
+  for (const {name, conclusion, detailsUrl} of checks) if (!['SUCCESS', 'SKIPPED', 'NEUTRAL'].includes(conclusion)) items.push(`CI ${name}: ${conclusion || '진행 중'}${detailsUrl ? ' ' + detailsUrl : ''}`);
   for (const {isResolved, path, body} of threads) if (!isResolved) items.push(`대화 ${path}: ${titles(body)[0] ?? body.slice(0, 80)}`);
   for (const review of reviews) for (const title of titles(review.body)) {
     if (!comments.some(comment => comment.createdAt > review.submittedAt && comment.body.includes(title))) items.push(`리뷰 본문: ${title}`);
@@ -34,7 +34,7 @@ export function codexNote({head, comments}) {
 }
 
 const QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){
-  commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{... on CheckRun{name conclusion} ... on StatusContext{name:context conclusion:state}}}}}}}
+  commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{... on CheckRun{name conclusion detailsUrl} ... on StatusContext{name:context conclusion:state detailsUrl:targetUrl}}}}}}}
   reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved path comments(first:1){nodes{body}}}}
   reviews(first:100){pageInfo{hasNextPage} nodes{body submittedAt}}
   comments(first:100){pageInfo{hasNextPage} nodes{author{login} body createdAt}}}}}`;

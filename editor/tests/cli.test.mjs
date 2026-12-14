@@ -105,3 +105,13 @@ import(${JSON.stringify(pathToFileURL(join(temp, 'editor/artifacts.mjs')).href)}
   assert.equal(restored.status, 1, '백업에서 되살린 옛 산출물을 넣음');
   assert.match(restored.stderr, /산출물이 빌드 기록과 다르다/);
 });
+
+test('verify-local이 실패하면 어느 단계인지 메시지에 나온다', (t) => {
+  // 임시 사본에는 .generated가 없어 첫 단계(check-native)가 실패한다.
+  const temp = mkdtempSync(join(tmpdir(), 'cli-step-'));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  cpSync(join(root, 'editor'), join(temp, 'editor'), { recursive: true, filter: (p) => !p.includes(join('editor', 'tests')) });
+  const r = spawnSync(process.execPath, [join(temp, 'editor/cli.mjs'), 'verify-local'], { cwd: temp, encoding: 'utf8' });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /editor\/cli\.mjs check-native 실행 실패 \(1\)/);
+});

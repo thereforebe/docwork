@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import {existsSync,mkdirSync,renameSync,readdirSync,readFileSync,rmSync} from 'node:fs';
+import {existsSync,mkdirSync,renameSync,readFileSync,rmSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
@@ -12,7 +12,9 @@ import {dockerfileSha256,writeBuildRecipe,checkBuildRecipe} from './build-recipe
 const root=fileURLToPath(new URL('..',import.meta.url));
 function run(command,args,options={}){
   const r=spawnSync(command,args,{cwd:root,stdio:'inherit',...options});
-  if(r.error)throw r.error;if(r.status!==0)throw new Error(`${command} 실행 실패 (${r.status})`);
+  if(r.error)throw r.error;
+  // 어느 단계가 실패했는지 보이게 명령과 앞 인자 셋을 저장소 기준 경로로 적는다.
+  if(r.status!==0)throw new Error(`${[command,...args].slice(0,4).map(a=>a.replace(root,'')).join(' ')} 실행 실패 (${r.status})`);
 }
 const cacheArgs=scope=>process.env.DOCWORK_DOCKER_CACHE==='gha'
   ?[...['nas','native','rust','runtime'].flatMap(s=>['--cache-from','type=gha,scope='+s]),...(process.env.DOCWORK_CACHE_SAVE?['--cache-to','type=gha,mode=max,ignore-error=true,scope='+scope]:[])]:[];
@@ -58,17 +60,18 @@ try{
     run(process.execPath,[fileURLToPath(import.meta.url),'check-native']);
     if(command==='verify-local'){
     run(process.env.DOCWORK_PYTHON||join(root,'.venv/bin/python'),['-m','pytest','-q'],{env:{...process.env,PYTHONPATH:join(root,'src')+':'+root}});
-    run(process.execPath,['--test',...readdirSync(join(root,'editor/tests')).filter(n=>n.endsWith('.test.mjs')).sort().map(n=>'editor/tests/'+n)]);
-    run('npm',['test','--prefix','web']);
-    run('npm',['test','--prefix','apps/macos']);
-    run(process.execPath,['--test','apps/ipad/Checks/scripts.test.mjs']);
+    // node 시험은 점 표시로 줄인다(실패한 시험의 이름·오류는 끝에 그대로 나온다). editor/tests는 web의 npm test가 함께 돈다.
+    const dot={env:{...process.env,NODE_OPTIONS:[process.env.NODE_OPTIONS,'--test-reporter=dot'].filter(Boolean).join(' ')}};
+    run('npm',['test','--prefix','web'],dot);
+    run('npm',['test','--prefix','apps/macos'],dot);
+    run(process.execPath,['--test','apps/ipad/Checks/scripts.test.mjs'],dot);
     }
     const output=join(root,'output/editor-consolidation');mkdirSync(output,{recursive:true});
     for(const [name,sources] of [['paths',['WebPathRules.swift','../Checks/main.swift']],['save',['SaveRules.swift','../Checks/saverules/main.swift']],['loopback',['WebPathRules.swift','LoopbackServer.swift','../Checks/loopback/main.swift']]]){
       const exe=join(output,name);run('swiftc',[...sources.map(n=>join(root,'apps/ipad/HwpEditor',n)),'-o',exe]);run(exe,[]);
     }
     await runAppChecks(root);
-    run('xcodebuild',['-project','apps/ipad/HwpEditor.xcodeproj','-scheme','HwpEditor','-configuration','Debug','-destination','generic/platform=iOS Simulator','-derivedDataPath',join(output,'DerivedData'),'build']);
+    run('xcodebuild',['-quiet','-project','apps/ipad/HwpEditor.xcodeproj','-scheme','HwpEditor','-configuration','Debug','-destination','generic/platform=iOS Simulator','-derivedDataPath',join(output,'DerivedData'),'build']);
     console.log('로컬 자동 검사 완료. 실제 IME·WebKit·실기기·설치본 검사는 운영 문서를 따르세요.');
   }else if(command==='app-checks'){
     await runAppChecks(root,arg);
