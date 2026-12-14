@@ -1158,71 +1158,226 @@ app.whenReady().then(async () => {
     await wait(1200);
     r.closeDoc = (await paragraphs()).join('|');
 
-    r.ok = r.easyCalc && r.pageDialog === 'ok' && /pos="BOTTOM_RIGHT"/.test(r.pageNum) && /formatType="ROMAN_CAPITAL"/.test(r.pageNum)
-      && r.pageText.join('') === '본문' && r.pageDialogPrefill === '6,2' && r.pageNumCount === 1 && /pos="TOP_CENTER"/.test(r.pageNum2)
-      && /pos="BOTTOM_RIGHT"/.test(r.pageNumUndo) && r.quickMark === 'Zabc'
-      && r.moveUp === 'a|c|b' && r.moveDown === 'a|b|c' && r.moveUndo === 'a|b|c' && r.moveCaret === 'a|b|c!'
-      && r.sectionBreak === 'ab|Xcd' && r.sectionUndo === 'abcd'
-      && r.autofill === '1,2,3,4,5,6,7,8,9,10' && r.autofillUndo === '1,2,,,,,,,,' && r.exitTable
-      && r.multicolumn === '1,2' && r.multicolumnText === 'ab|cd'
-      && r.dateDefault && r.dateDialog === 15 && r.dateIso && r.tableFirstCell === ',y' && r.docInfo === '10,2,4,2,1,true,6,true' && r.fontReplace === 'true,true,true,true,true,true' && r.summaryOle === 'True' && r.china === '漢語 發展 한글 abc' && r.chinaUndo === '汉语 发展 한글 abc' && r.columnMove === 'aX|bY' && r.objectTab === 'border' && r.objectPrev === ',q' && r.romanRunsKept && r.romanObject === '1:서울부산' && r.romanObjectToast.includes('개체가 섞인') && r.tableFlip === '3x2:d,a,e,b,f,c' && r.tableFlipUndo === '2x3:a,b,c,d,e,f' && r.tableStyle === 'true:true:a,,,,,,,,'
-      && r.dropCap2 === 'DoubleLine:가:나다라' && r.dropCap3 === 'TripleLine:가:나다라' && r.dropCapNone === '-::가나다' && r.dropCapUndo === 'TripleLine'
-      && r.columnDirection === 'RIGHT' && r.columnDirectionKept === 'RIGHT' && r.columnDirectionUndo === 'LEFT' && r.grayscale === 'grayscale(1)|none'
-      && r.memo === 'true:첫 메모|첫 메모|가나 다라' && r.memoEdit === 'true:고친 메모|고친 메모|가나 다라' && r.memoDelete === 'none||가나 다라' && r.memoUndo === 'true:고친 메모|고친 메모|가나 다라' && r.memoNext === '가나 Z다라'
-      && /^ab\|?XY$/.test(r.insertFile) && r.insertFileUndo === 'XY' && r.insertFileBroken === 'XY' && r.insertFileOver === 'abZ'
-      && r.quickCorrect === '오늘 휴게실 ' && r.quickCorrectUndo === '오늘 휴계실 ' && r.quickCorrectEnter === '오늘 휴계실 됐다|'
-      && r.columnBlockCopy === 'b|e|h' && r.columnBlockDelete === 'a>>c|d>>f|g>>i' && r.columnBlockUndo === 'a>b>c|d>e>f|g>h>i'
-      && r.caseWord === 'Hello World' && r.caseRuns && r.caseUpper === 'HELLO WORLD' && r.widthFull === 'ＨＥＬＬＯ\u3000ＷＯＲＬＤ'
-      && r.widthUndo === 'HELLO WORLD' && r.kana === 'HELLO WORLD|ヒラガナ'
-      && r.sortText === '가 10|나 2|다 3' && r.sortNumber === '가 10|다 3|나 2' && r.sortUndo === '가 10|나 2|다 3'
-      && r.sortTable === '이름,값,가,1,나,2' && r.sortCell === '가나다' && r.sortCellUndo === '다가나' && r.eraseKinds === 'table' && r.eraseTables === 0 && r.eraseUndo === 1
-      && r.captionLeft === 'LEFT' && r.captionBottom === 'BOTTOM' && r.captionNone === 'none' && r.captionUndo === 'BOTTOM' && r.paraBand === '10000:PARA:300' && r.paraBandUndo === 0
-      && r.textToTable === 'a,b,,c,d,e' && r.tableToText === 'a-b-|c-d-e|' && r.tableToTextUndo === 'a,b,,c,d,e'
-      && r.noteBefore === '1/0' && r.noteModes === 'toEndnote+,toFootnote-,swap-' && r.noteAfter === '0/1' && r.noteUndo === '1/0'
-      && r.hiddenComment === '숨은 메모' && r.hiddenBody === 'abXcd' && r.hiddenModifyInitial === '숨은 메모' && r.hiddenModified === '고친 메모' && r.hiddenModifyUndo === '숨은 메모' && r.hiddenUndo === 'none'
-      && r.overlap === '<hp:compose circleType="SHAPE_CIRCLE" charSz="-4" composeType="OVERLAP" composeText="A1">' && r.overlapOrder && r.overlapUndo === false
-      && r.rubyMainInitial === '한글' && r.ruby === 'TOP:0:한글:덧' && r.rubyBody === 'ab' && r.rubyEditInitial === '한글/덧' && r.rubyModified === 'BOTTOM:0:한글:덧'
-      && r.rubyRemoved === 'none|a한글b' && r.rubyRemoveUndo === 'BOTTOM:0:한글:덧'
-      && r.outlineOn === '개요 1|개요 1' && r.outlineOff === '개요 1|바탕글' && r.outlineUndo === '개요 1|개요 1'
-      && r.outlineShapeDialog === '1. 1.1 1.1.1 1.1.1.1' && r.outlineShape === '^1. ^1.^2' && r.outlineShapeUndo === r.outlineShapeBefore && r.outlineShapeBefore !== r.outlineShape
-      && r.linkDialog === '?목적' && r.linkCommand === '?목적;0;0;0;' && r.linkClick === 'clicked' && /^(Y가기|가Y기|가기Y)\|목ZW적지$/.test(r.linkTexts)
-      && r.objLinkDialog === '링크' && r.objLinkField === '링크' && r.objLinkBmInside === false && /^https\\?:\/\/example\.com\/a;/.test(r.objLinkCommand) && r.objLinkBody.startsWith('ab링크Z') && r.objLinkAfterNote
-      && r.gotoSection === 'ok' && r.gotoStyle === 'ok' && r.gotoCode === 'ok' && r.gotoTexts === 'Uab|WVScdTef'
-      && r.dateCodeCommand === ':1년 2월 3일' && r.dateCodeText && r.dateCodeBody
-      && r.crossRefTargets === '?참조' && r.crossRefCommands === '?참조;6;0;0;0;|?참조;6;3;0;0;|?참조;6;2;0;0;' && r.crossRefBody === '쪽 2아래Z참조목적지'
-      && r.tocDialog === 'ok' && r.tocMarks === '1,1,0' && r.tocBody === '<제목 차례>|첫 제목 끝\t1||Z첫 제목 끝|숨긴 제목' && r.tocField && r.tocTab
-      && r.tocRefreshBody === '<제목 차례>|Z첫 제목 끝\t1|셋째 제목\t1||Z첫 제목 끝|숨긴 제목|셋째 제목'
-      && r.indexPrefill === '사과' && r.indexMark && r.indexBody === '사과Z|||(ㅅ)|사과\t1'
-      && r.pageHideFirst === '000000' && /hideHeader="1" hideFooter="1" hideMasterPage="0" hideBorder="0" hideFill="0" hidePageNum="1"/.test(r.pageHideXml)
-      && r.pageHideAgain === '110001' && r.pageHideCleared && /\.hwpx?$/.test(r.fileNameField)
-      && r.hanjaFirst === '國' && r.hanjaOne === '國' && r.hanjaBack === '국' && r.hanjaPair === '國(국)Z' && r.hanjaToHangul === '국(국)Z'
-      && r.romanGeneral === 'Jongno Silla haedojiZ' && r.romanUndo === '종로 신라 해돋이' && r.romanName === 'Hong Gildong'
-      && r.wrapBehind === 'textWrap="BEHIND_TEXT"' && r.wrapFront === 'textWrap="IN_FRONT_OF_TEXT"' && r.wrapUndo === 'textWrap="BEHIND_TEXT"'
-      && r.quickMenu && r.closePrompt === '저장|저장 안 함|취소' && r.closeDoc === ''
-      && r.deletePageMid === 'A|C' && r.deletePageLast === 'YA' && r.deletePageUndo === 'YA|C'
-      && /^A\|B\|A\|?C:3$/.test(r.pastePage) && r.pastePageUndo === 'A|B|C:2' && /^A\|B\|C\|?A:3$/.test(r.pastePageEnd)
-      && r.piiDefault === '8:' && r.piiFind === '1/2' && r.piiOne === '연락 ***-****-**** 메일 hong@example.com'
-      && r.piiAll === '1개를 보호했습니다.|연락 ***-****-**** 메일 ****@*******.***' && r.piiUndo === r.piiOne
-      && r.previewOpen === '2/2쪽 · A4 · 쪽 맞춤#1' && r.previewPrev === '1/2쪽 · A4 · 쪽 맞춤#1' && r.previewMulti === '1/2쪽 · A4 · 2x2#2' && r.previewClosed === 'none'
-      && r.hanjaPronounce === '국|가:國家' && r.hanjaPronounceOff === ''
-      && r.spellLine === 3 && r.spellWrap === '|문서 끝까지 검사했습니다. 처음부터 계속하려면 [처음부터]를 누르세요.' && r.spellFirst === '부엌|'
-      && r.spellAll === '부엌 갈께 부엌' && r.spellDone === '|맞춤법 검사를 마쳤습니다.|부엌 갈게 부엌' && r.spellUndo === '부엌 갈께 부엌'
-      && r.objectImage === '.png:PNG'
-      && r.kogl === 'a이 저작물은 "공공누리" 출처표시-상업적이용금지 조건에 따라 이용할 수 있습니다.' && r.koglUndo === 'a'
-      && r.mailMergeMark === '귀하 {{이름}}' && r.mailMergePicker === 'file:.csv,.tsv,.txt,.hwp,.hwpx'
-      && r.mailMergeResult === '귀하 홍길동|귀하 김철수:1'
-      && r.verticalPunct === "true|가.나,'다'3.5" && r.styleSet === '1500' && r.styleSetUndo === '1000' && r.styleSetReset === '2800|1000'
-      && r.docTemplate === '회 의 록|회의명,,일시'
-      && r.lineNumbers === '1,2,3|true' && r.lineNumberSkip === '1,2' && r.lineNumberCount === '2' && r.lineNumberUndo === '1,2'
-      && r.pageOutline === 'true|true|true|A|BZ'
-      && r.documentPassword === 'true|1|asked|secret|현재 암호가 맞지 않습니다./true|2|open|secret'
-      && r.masterPage === 'true|true|true|본문|true'
-      && r.lastMasterPage === 'true|true|본문'
-      && r.braille === '$ci|가나다|$ci';
+    // 판정마다 이름을 붙여 실패한 것만 실제값과 함께 낸다. 한 판정이 예외를 던져도 나머지는 평가한다.
+    const checks = [
+      ['easyCalc', () => r.easyCalc],
+      ['pageDialog', () => r.pageDialog === 'ok'],
+      ['pageNum', () => /pos="BOTTOM_RIGHT"/.test(r.pageNum)],
+      ['pageNum', () => /formatType="ROMAN_CAPITAL"/.test(r.pageNum)],
+      ['pageText', () => r.pageText.join('') === '본문'],
+      ['pageDialogPrefill', () => r.pageDialogPrefill === '6,2'],
+      ['pageNumCount', () => r.pageNumCount === 1],
+      ['pageNum2', () => /pos="TOP_CENTER"/.test(r.pageNum2)],
+      ['pageNumUndo', () => /pos="BOTTOM_RIGHT"/.test(r.pageNumUndo)],
+      ['quickMark', () => r.quickMark === 'Zabc'],
+      ['moveUp', () => r.moveUp === 'a|c|b'],
+      ['moveDown', () => r.moveDown === 'a|b|c'],
+      ['moveUndo', () => r.moveUndo === 'a|b|c'],
+      ['moveCaret', () => r.moveCaret === 'a|b|c!'],
+      ['sectionBreak', () => r.sectionBreak === 'ab|Xcd'],
+      ['sectionUndo', () => r.sectionUndo === 'abcd'],
+      ['autofill', () => r.autofill === '1,2,3,4,5,6,7,8,9,10'],
+      ['autofillUndo', () => r.autofillUndo === '1,2,,,,,,,,'],
+      ['exitTable', () => r.exitTable],
+      ['multicolumn', () => r.multicolumn === '1,2'],
+      ['multicolumnText', () => r.multicolumnText === 'ab|cd'],
+      ['dateDefault', () => r.dateDefault],
+      ['dateDialog', () => r.dateDialog === 15],
+      ['dateIso', () => r.dateIso],
+      ['tableFirstCell', () => r.tableFirstCell === ',y'],
+      ['docInfo', () => r.docInfo === '10,2,4,2,1,true,6,true'],
+      ['fontReplace', () => r.fontReplace === 'true,true,true,true,true,true'],
+      ['summaryOle', () => r.summaryOle === 'True'],
+      ['china', () => r.china === '漢語 發展 한글 abc'],
+      ['chinaUndo', () => r.chinaUndo === '汉语 发展 한글 abc'],
+      ['columnMove', () => r.columnMove === 'aX|bY'],
+      ['objectTab', () => r.objectTab === 'border'],
+      ['objectPrev', () => r.objectPrev === ',q'],
+      ['romanRunsKept', () => r.romanRunsKept],
+      ['romanObject', () => r.romanObject === '1:서울부산'],
+      ['romanObjectToast', () => r.romanObjectToast.includes('개체가 섞인')],
+      ['tableFlip', () => r.tableFlip === '3x2:d,a,e,b,f,c'],
+      ['tableFlipUndo', () => r.tableFlipUndo === '2x3:a,b,c,d,e,f'],
+      ['tableStyle', () => r.tableStyle === 'true:true:a,,,,,,,,'],
+      ['dropCap2', () => r.dropCap2 === 'DoubleLine:가:나다라'],
+      ['dropCap3', () => r.dropCap3 === 'TripleLine:가:나다라'],
+      ['dropCapNone', () => r.dropCapNone === '-::가나다'],
+      ['dropCapUndo', () => r.dropCapUndo === 'TripleLine'],
+      ['columnDirection', () => r.columnDirection === 'RIGHT'],
+      ['columnDirectionKept', () => r.columnDirectionKept === 'RIGHT'],
+      ['columnDirectionUndo', () => r.columnDirectionUndo === 'LEFT'],
+      ['grayscale', () => r.grayscale === 'grayscale(1)|none'],
+      ['memo', () => r.memo === 'true:첫 메모|첫 메모|가나 다라'],
+      ['memoEdit', () => r.memoEdit === 'true:고친 메모|고친 메모|가나 다라'],
+      ['memoDelete', () => r.memoDelete === 'none||가나 다라'],
+      ['memoUndo', () => r.memoUndo === 'true:고친 메모|고친 메모|가나 다라'],
+      ['memoNext', () => r.memoNext === '가나 Z다라'],
+      ['insertFile', () => /^ab\|?XY$/.test(r.insertFile)],
+      ['insertFileUndo', () => r.insertFileUndo === 'XY'],
+      ['insertFileBroken', () => r.insertFileBroken === 'XY'],
+      ['insertFileOver', () => r.insertFileOver === 'abZ'],
+      ['quickCorrect', () => r.quickCorrect === '오늘 휴게실 '],
+      ['quickCorrectUndo', () => r.quickCorrectUndo === '오늘 휴계실 '],
+      ['quickCorrectEnter', () => r.quickCorrectEnter === '오늘 휴계실 됐다|'],
+      ['columnBlockCopy', () => r.columnBlockCopy === 'b|e|h'],
+      ['columnBlockDelete', () => r.columnBlockDelete === 'a>>c|d>>f|g>>i'],
+      ['columnBlockUndo', () => r.columnBlockUndo === 'a>b>c|d>e>f|g>h>i'],
+      ['caseWord', () => r.caseWord === 'Hello World'],
+      ['caseRuns', () => r.caseRuns],
+      ['caseUpper', () => r.caseUpper === 'HELLO WORLD'],
+      ['widthFull', () => r.widthFull === 'ＨＥＬＬＯ\u3000ＷＯＲＬＤ'],
+      ['widthUndo', () => r.widthUndo === 'HELLO WORLD'],
+      ['kana', () => r.kana === 'HELLO WORLD|ヒラガナ'],
+      ['sortText', () => r.sortText === '가 10|나 2|다 3'],
+      ['sortNumber', () => r.sortNumber === '가 10|다 3|나 2'],
+      ['sortUndo', () => r.sortUndo === '가 10|나 2|다 3'],
+      ['sortTable', () => r.sortTable === '이름,값,가,1,나,2'],
+      ['sortCell', () => r.sortCell === '가나다'],
+      ['sortCellUndo', () => r.sortCellUndo === '다가나'],
+      ['eraseKinds', () => r.eraseKinds === 'table'],
+      ['eraseTables', () => r.eraseTables === 0],
+      ['eraseUndo', () => r.eraseUndo === 1],
+      ['captionLeft', () => r.captionLeft === 'LEFT'],
+      ['captionBottom', () => r.captionBottom === 'BOTTOM'],
+      ['captionNone', () => r.captionNone === 'none'],
+      ['captionUndo', () => r.captionUndo === 'BOTTOM'],
+      ['paraBand', () => r.paraBand === '10000:PARA:300'],
+      ['paraBandUndo', () => r.paraBandUndo === 0],
+      ['textToTable', () => r.textToTable === 'a,b,,c,d,e'],
+      ['tableToText', () => r.tableToText === 'a-b-|c-d-e|'],
+      ['tableToTextUndo', () => r.tableToTextUndo === 'a,b,,c,d,e'],
+      ['noteBefore', () => r.noteBefore === '1/0'],
+      ['noteModes', () => r.noteModes === 'toEndnote+,toFootnote-,swap-'],
+      ['noteAfter', () => r.noteAfter === '0/1'],
+      ['noteUndo', () => r.noteUndo === '1/0'],
+      ['hiddenComment', () => r.hiddenComment === '숨은 메모'],
+      ['hiddenBody', () => r.hiddenBody === 'abXcd'],
+      ['hiddenModifyInitial', () => r.hiddenModifyInitial === '숨은 메모'],
+      ['hiddenModified', () => r.hiddenModified === '고친 메모'],
+      ['hiddenModifyUndo', () => r.hiddenModifyUndo === '숨은 메모'],
+      ['hiddenUndo', () => r.hiddenUndo === 'none'],
+      ['overlap', () => r.overlap === '<hp:compose circleType="SHAPE_CIRCLE" charSz="-4" composeType="OVERLAP" composeText="A1">'],
+      ['overlapOrder', () => r.overlapOrder],
+      ['overlapUndo', () => r.overlapUndo === false],
+      ['rubyMainInitial', () => r.rubyMainInitial === '한글'],
+      ['ruby', () => r.ruby === 'TOP:0:한글:덧'],
+      ['rubyBody', () => r.rubyBody === 'ab'],
+      ['rubyEditInitial', () => r.rubyEditInitial === '한글/덧'],
+      ['rubyModified', () => r.rubyModified === 'BOTTOM:0:한글:덧'],
+      ['rubyRemoved', () => r.rubyRemoved === 'none|a한글b'],
+      ['rubyRemoveUndo', () => r.rubyRemoveUndo === 'BOTTOM:0:한글:덧'],
+      ['outlineOn', () => r.outlineOn === '개요 1|개요 1'],
+      ['outlineOff', () => r.outlineOff === '개요 1|바탕글'],
+      ['outlineUndo', () => r.outlineUndo === '개요 1|개요 1'],
+      ['outlineShapeDialog', () => r.outlineShapeDialog === '1. 1.1 1.1.1 1.1.1.1'],
+      ['outlineShape', () => r.outlineShape === '^1. ^1.^2'],
+      ['outlineShapeUndo', () => r.outlineShapeUndo === r.outlineShapeBefore],
+      ['outlineShapeBefore', () => r.outlineShapeBefore !== r.outlineShape],
+      ['linkDialog', () => r.linkDialog === '?목적'],
+      ['linkCommand', () => r.linkCommand === '?목적;0;0;0;'],
+      ['linkClick', () => r.linkClick === 'clicked'],
+      ['linkTexts', () => /^(Y가기|가Y기|가기Y)\|목ZW적지$/.test(r.linkTexts)],
+      ['objLinkDialog', () => r.objLinkDialog === '링크'],
+      ['objLinkField', () => r.objLinkField === '링크'],
+      ['objLinkBmInside', () => r.objLinkBmInside === false],
+      ['objLinkCommand', () => /^https\\?:\/\/example\.com\/a;/.test(r.objLinkCommand)],
+      ['objLinkBody', () => r.objLinkBody.startsWith('ab링크Z')],
+      ['objLinkAfterNote', () => r.objLinkAfterNote],
+      ['gotoSection', () => r.gotoSection === 'ok'],
+      ['gotoStyle', () => r.gotoStyle === 'ok'],
+      ['gotoCode', () => r.gotoCode === 'ok'],
+      ['gotoTexts', () => r.gotoTexts === 'Uab|WVScdTef'],
+      ['dateCodeCommand', () => r.dateCodeCommand === ':1년 2월 3일'],
+      ['dateCodeText', () => r.dateCodeText],
+      ['dateCodeBody', () => r.dateCodeBody],
+      ['crossRefTargets', () => r.crossRefTargets === '?참조'],
+      ['crossRefCommands', () => r.crossRefCommands === '?참조;6;0;0;0;|?참조;6;3;0;0;|?참조;6;2;0;0;'],
+      ['crossRefBody', () => r.crossRefBody === '쪽 2아래Z참조목적지'],
+      ['tocDialog', () => r.tocDialog === 'ok'],
+      ['tocMarks', () => r.tocMarks === '1,1,0'],
+      ['tocBody', () => r.tocBody === '<제목 차례>|첫 제목 끝\t1||Z첫 제목 끝|숨긴 제목'],
+      ['tocField', () => r.tocField],
+      ['tocTab', () => r.tocTab],
+      ['tocRefreshBody', () => r.tocRefreshBody === '<제목 차례>|Z첫 제목 끝\t1|셋째 제목\t1||Z첫 제목 끝|숨긴 제목|셋째 제목'],
+      ['indexPrefill', () => r.indexPrefill === '사과'],
+      ['indexMark', () => r.indexMark],
+      ['indexBody', () => r.indexBody === '사과Z|||(ㅅ)|사과\t1'],
+      ['pageHideFirst', () => r.pageHideFirst === '000000'],
+      ['pageHideXml', () => /hideHeader="1" hideFooter="1" hideMasterPage="0" hideBorder="0" hideFill="0" hidePageNum="1"/.test(r.pageHideXml)],
+      ['pageHideAgain', () => r.pageHideAgain === '110001'],
+      ['pageHideCleared', () => r.pageHideCleared],
+      ['fileNameField', () => /\.hwpx?$/.test(r.fileNameField)],
+      ['hanjaFirst', () => r.hanjaFirst === '國'],
+      ['hanjaOne', () => r.hanjaOne === '國'],
+      ['hanjaBack', () => r.hanjaBack === '국'],
+      ['hanjaPair', () => r.hanjaPair === '國(국)Z'],
+      ['hanjaToHangul', () => r.hanjaToHangul === '국(국)Z'],
+      ['romanGeneral', () => r.romanGeneral === 'Jongno Silla haedojiZ'],
+      ['romanUndo', () => r.romanUndo === '종로 신라 해돋이'],
+      ['romanName', () => r.romanName === 'Hong Gildong'],
+      ['wrapBehind', () => r.wrapBehind === 'textWrap="BEHIND_TEXT"'],
+      ['wrapFront', () => r.wrapFront === 'textWrap="IN_FRONT_OF_TEXT"'],
+      ['wrapUndo', () => r.wrapUndo === 'textWrap="BEHIND_TEXT"'],
+      ['quickMenu', () => r.quickMenu],
+      ['closePrompt', () => r.closePrompt === '저장|저장 안 함|취소'],
+      ['closeDoc', () => r.closeDoc === ''],
+      ['deletePageMid', () => r.deletePageMid === 'A|C'],
+      ['deletePageLast', () => r.deletePageLast === 'YA'],
+      ['deletePageUndo', () => r.deletePageUndo === 'YA|C'],
+      ['pastePage', () => /^A\|B\|A\|?C:3$/.test(r.pastePage)],
+      ['pastePageUndo', () => r.pastePageUndo === 'A|B|C:2'],
+      ['pastePageEnd', () => /^A\|B\|C\|?A:3$/.test(r.pastePageEnd)],
+      ['piiDefault', () => r.piiDefault === '8:'],
+      ['piiFind', () => r.piiFind === '1/2'],
+      ['piiOne', () => r.piiOne === '연락 ***-****-**** 메일 hong@example.com'],
+      ['piiAll', () => r.piiAll === '1개를 보호했습니다.|연락 ***-****-**** 메일 ****@*******.***'],
+      ['piiUndo', () => r.piiUndo === r.piiOne],
+      ['previewOpen', () => r.previewOpen === '2/2쪽 · A4 · 쪽 맞춤#1'],
+      ['previewPrev', () => r.previewPrev === '1/2쪽 · A4 · 쪽 맞춤#1'],
+      ['previewMulti', () => r.previewMulti === '1/2쪽 · A4 · 2x2#2'],
+      ['previewClosed', () => r.previewClosed === 'none'],
+      ['hanjaPronounce', () => r.hanjaPronounce === '국|가:國家'],
+      ['hanjaPronounceOff', () => r.hanjaPronounceOff === ''],
+      ['spellLine', () => r.spellLine === 3],
+      ['spellWrap', () => r.spellWrap === '|문서 끝까지 검사했습니다. 처음부터 계속하려면 [처음부터]를 누르세요.'],
+      ['spellFirst', () => r.spellFirst === '부엌|'],
+      ['spellAll', () => r.spellAll === '부엌 갈께 부엌'],
+      ['spellDone', () => r.spellDone === '|맞춤법 검사를 마쳤습니다.|부엌 갈게 부엌'],
+      ['spellUndo', () => r.spellUndo === '부엌 갈께 부엌'],
+      ['objectImage', () => r.objectImage === '.png:PNG'],
+      ['kogl', () => r.kogl === 'a이 저작물은 "공공누리" 출처표시-상업적이용금지 조건에 따라 이용할 수 있습니다.'],
+      ['koglUndo', () => r.koglUndo === 'a'],
+      ['mailMergeMark', () => r.mailMergeMark === '귀하 {{이름}}'],
+      ['mailMergePicker', () => r.mailMergePicker === 'file:.csv,.tsv,.txt,.hwp,.hwpx'],
+      ['mailMergeResult', () => r.mailMergeResult === '귀하 홍길동|귀하 김철수:1'],
+      ['verticalPunct', () => r.verticalPunct === "true|가.나,'다'3.5"],
+      ['styleSet', () => r.styleSet === '1500'],
+      ['styleSetUndo', () => r.styleSetUndo === '1000'],
+      ['styleSetReset', () => r.styleSetReset === '2800|1000'],
+      ['docTemplate', () => r.docTemplate === '회 의 록|회의명,,일시'],
+      ['lineNumbers', () => r.lineNumbers === '1,2,3|true'],
+      ['lineNumberSkip', () => r.lineNumberSkip === '1,2'],
+      ['lineNumberCount', () => r.lineNumberCount === '2'],
+      ['lineNumberUndo', () => r.lineNumberUndo === '1,2'],
+      ['pageOutline', () => r.pageOutline === 'true|true|true|A|BZ'],
+      ['documentPassword', () => r.documentPassword === 'true|1|asked|secret|현재 암호가 맞지 않습니다./true|2|open|secret'],
+      ['masterPage', () => r.masterPage === 'true|true|true|본문|true'],
+      ['lastMasterPage', () => r.lastMasterPage === 'true|true|본문'],
+      ['braille', () => r.braille === '$ci|가나다|$ci'],
+    ];
+    const failed = {};
+    for (const [name, check] of checks) {
+      let pass = false;
+      try { pass = Boolean(check()); } catch { /* 예외도 실패로 센다 */ }
+      if (!pass) failed[name] = r[name] ?? null; // undefined는 JSON에서 빠지므로 null로 남긴다
+    }
+    r.ok = Object.keys(failed).length === 0;
+    if (!r.ok) r.failed = failed;
   } catch (e) {
     r.error = String(e.stack || e);
   }
-  console.log(JSON.stringify(r, null, 1));
+  // 성공·판정 실패는 짧게, 예외는 어디까지 진행했는지 보려고 전체를 한 줄로 낸다.
+  console.log(JSON.stringify(r.error ? r : r.ok ? { ok: true } : { ok: false, failed: r.failed }));
   server.close();
   app.exit(r.ok ? 0 : 1);
 });
