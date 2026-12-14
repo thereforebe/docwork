@@ -2,6 +2,7 @@
 // 1) Studio 화면의 열기로 연 두 폴더의 같은 이름 문서가 창을 따로 쓰고, 저장이 각자의 파일에만 들어간다. 이미 연 파일은 그 창을 앞으로 가져온다.
 // 2) 다른 이름으로 저장하면 그 뒤의 저장은 새 파일에 쓴다. 취소하거나 다른 창이 연 파일을 고르면 아무것도 쓰지 않고 미저장으로 남는다.
 // 3) 같은 창에서 새 문서로 바꾸면 앞 파일의 창이 아니다.
+// 4) 연 뒤 다른 곳에서 바뀐 파일은 저장 전에 묻는다. 다른 곳에 저장을 고르면 덮어쓰지 않고 저장 위치를 묻는다(다운로드 저장).
 // macOS 대화상자만 대역으로 바꾼다(실제 대화상자 조작은 사용자 확인). 실행: npx electron scripts/file-dialog-check.cjs
 'use strict';
 require('./check-env.cjs')('apps/macos/static', { override: null }); // main.js가 자기 자원을 띄운다
@@ -20,10 +21,12 @@ const A = file('a', '같은 이름.hwpx'), B = file('b', '같은 이름.hwpx'), 
 const R = file('c', '잠긴 파일.hwpx'), Z = file('z', '내려받은 파일.hwpx'), E = file('c', '마지막.hwpx');
 
 let toOpen = null, toSave = null; // null이면 대화상자에서 취소한 것
-const saveDialogs = [], errors = [];
+const saveDialogs = [], errors = [], prompts = [];
+let answer = 0; // 변경 확인 창에서 고를 단추 번호
 dialog.showOpenDialog = async () => ({ canceled: !toOpen, filePaths: toOpen ? [toOpen] : [] });
 dialog.showSaveDialog = async (_win, options) => { saveDialogs.push(options.defaultPath); return { canceled: !toSave, filePath: toSave || '' }; };
 dialog.showErrorBox = (title) => errors.push(title);
+dialog.showMessageBox = async (_win, options) => { prompts.push(options.message); return { response: answer }; };
 
 require(process.env.HWP_MAIN || '../main.js');
 
@@ -82,6 +85,27 @@ app.whenReady().then(async () => {
     await save(second);
     assert.deepStrictEqual([await text(first, A), await text(first, B)], ['첫째', '둘째'], '각자의 파일에만 저장');
     assert.deepStrictEqual(saveDialogs, [], '연 파일은 위치를 다시 묻지 않는다');
+    assert.deepStrictEqual(prompts, [], '자기 저장 뒤에는 묻지 않는다');
+
+    // 4. 다른 앱이 A를 고쳤다(시각은 같은 ms를 피해 앞으로 옮긴다).
+    const changed = fs.readFileSync(B), later = new Date(Date.now() + 5000);
+    fs.writeFileSync(A, changed);
+    fs.utimesSync(A, later, later);
+    let downloads = 0;
+    session.defaultSession.once('will-download', (_e, item) => { downloads += 1; item.cancel(); }); // 저장 위치 창에서 취소한 것
+    answer = 1;
+    await type(first, '바뀐 뒤');
+    command(first, 'file:save');
+    await until('변경 확인', () => prompts.length === 1, 15000);
+    await until('다른 곳에 저장(다운로드)', () => downloads === 1, 15000);
+    assert.ok(changed.equals(fs.readFileSync(A)), '다른 곳에 저장을 고르면 덮어쓰지 않는다');
+    assert.strictEqual(await dirty(first), true, '미저장 유지');
+    answer = 0;
+    await save(first);
+    assert.ok((await text(first, A)).includes('바뀐 뒤'), '덮어쓰기');
+    await type(first, '다시');
+    await save(first);
+    assert.strictEqual(prompts.length, 2, '덮어쓴 뒤의 저장은 묻지 않는다');
     assert.deepStrictEqual([shown(first), shown(second)], [A, B]);
     toOpen = A.normalize('NFD');
     command(second, 'file:open');
@@ -148,6 +172,7 @@ app.whenReady().then(async () => {
     // 3. 같은 창에서 새 문서로 바꿈
     await js(second, 'window.__hwpStudio.newDocument({ skipUnsavedGuard: true })');
     await until('파일에서 떨어짐', () => shown(second) === '', 5000);
+    assert.strictEqual(prompts.length, 2, '다른 이름으로 저장한 파일은 묻지 않는다');
     console.log(JSON.stringify({ ok: true, saveDialogs: saveDialogs.length }));
     process.exitCode = 0;
   } catch (e) {
