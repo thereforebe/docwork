@@ -8,10 +8,11 @@ description: docwork HWP/HWPX 편집기(macOS Electron 앱이 띄우는 rhwp Stu
 대상은 사용자가 만지는 macOS 앱 화면이다. `apps/macos/static/`(release 산출물)을 `apps/macos/server.js`로 띄우고, `apps/macos/preload.cjs`를 넣은 Electron 창에서 Studio(`window.__hwpStudio`)를 연다. 웹앱(`web/`, NAS)과 iPad 앱도 같은 엔진을 쓰지만 이 스킬은 macOS 화면만 다룬다.
 
 ## Launch
-1. release 산출물이 앱 자원에 들어가 있어야 한다. 빠른 WASM은 거부된다(`editor/README.md` '빌드와 준비').
+1. 앱 자원(`apps/macos/static`, 직접 고치지 않음)이 지금 소스로 만든 것이어야 한다. 되풀이 확인은 빠른 빌드로 하고, 최종 증거만 release로 만든다(`editor/README.md` '빌드와 준비').
    ```bash
-   npm run editor:native      # 약 12분. 엔진·Studio를 바꾼 뒤에만
-   npm run prepare:native     # apps/macos/static 생성(직접 고치지 않음)
+   npm run editor:native:fast   # 반복 확인용 빠른 빌드(준비 포함, 약 71초). 엔진·Studio를 바꾼 뒤에만
+   npm run editor:native        # 최종 증거용 release 빌드(약 720초)
+   npm run prepare:native       # release 빌드 뒤 앱 자원 생성
    ```
 2. 구동은 한 번의 명령이다. 창을 띄우고, 단계를 실행하고, 증거를 쓰고, 자기 창과 서버만 닫고 끝난다. 따로 띄워 둘 서버는 없다.
    ```bash
@@ -29,7 +30,8 @@ node editor/cli.mjs check-native macos   # '네이티브 자원 일치: <engineI
 lsof -nP -iTCP:47990-47999 -sTCP:LISTEN  # 구동기 포트. 끝난 뒤에도 남아 있으면 이전 실행이 비정상 종료한 것
 ```
 - `artifact engine identity mismatch`면 release 빌드 뒤 `prepare:native`를 안 한 것이다. 지금 static은 이전 빌드라 새 변경을 증명하지 못한다.
-- 보고에는 어느 엔진(`check-native`의 engineId)으로 확인했는지 적는다.
+- 빠른 자원이면 `check-native`는 거부한다. 구동기(`drive.cjs`)가 시작 때 자원이 지금 소스와 맞는지 확인하므로 따로 돌리지 않는다.
+- 보고에는 어느 엔진(`check-native`의 engineId)으로 확인했는지 적는다. 빠른 빌드로 확인했으면 그렇다고 적는다.
 
 ## Drive
 단계 문법은 `drive.cjs`의 `STEP_USAGE`가 원본이다. 인자 없이 실행하거나 모르는 단계를 주면 그 목록을 출력한다.
