@@ -27,7 +27,9 @@ app.whenReady().then(async () => {
   try {
     await win.loadURL(`${origin}/index.html`);
     const ready = await win.webContents.executeJavaScript(`(async () => { const w = (ms) => new Promise((r) => setTimeout(r, ms));
-      for (let i = 0; i < 120 && !window.__hwpStudio; i++) await w(500); return !!window.__hwpStudio && typeof window.hwpHost === 'object'; })()`);
+      for (let i = 0; i < 120 && !window.__hwpStudio; i++) await w(500);
+      if (window.__hwpStudio) await window.__hwpStudio.newDocument(); // Studio가 스스로 여는 빈 문서는 준비 신호보다 늦게 편집 가능해진다
+      return !!window.__hwpStudio && typeof window.hwpHost === 'object'; })()`);
     if (!ready) throw new Error('Studio 준비 안 됨');
     const studio = win.webContents.mainFrame.frames.find((f) => f.url.includes('/studio/'));
     const r = await studio.executeJavaScript(`(async () => {
