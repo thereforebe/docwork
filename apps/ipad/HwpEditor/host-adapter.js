@@ -27,12 +27,13 @@
 
   // 공유 host.js의 열기 콜백은 실제 열기가 끝나면 이행, 실패·미저장 확인 취소면 거부되는 Promise를 돌려준다.
   const OPEN_CANCELLED = '문서 열기가 취소되었습니다.'; // rhwp-studio embed loadFile의 취소 문구(host.js와 같음)
-  const settle = (name, bytes) => Promise.resolve().then(() => loadFile(name, bytes));
+  // id: 파일 앱에서 제자리로 연 파일의 번호. 있으면 host.js가 Studio 문서에 그 파일을 붙여 ⌘S가 saveFile로 온다.
+  const settle = (name, bytes, id) => Promise.resolve().then(() => loadFile(name, bytes, id ?? undefined));
 
   window.hwpHost = {
     onLoadFile(fn) {
       loadFile = fn;
-      queued.splice(0).forEach(([name, bytes, done]) => done(settle(name, bytes)));
+      queued.splice(0).forEach(([name, bytes, id, done]) => done(settle(name, bytes, id)));
       post({ type: 'ready' });
     },
     onCommand(fn) {
@@ -50,12 +51,21 @@
       post({ type: 'title', title: String(title), ...(name == null ? {} : { name: String(name) }) });
     },
 
+    // 원래 파일에 저장(⌘S). 네이티브가 실제로 썼을 때만 true. false면 Studio가 다운로드 저장(내보내기 창)으로 넘어간다.
+    async saveFile(id, bytes) {
+      try {
+        return (await window.webkit.messageHandlers.hwpSave.postMessage({ id, b64: toBase64(bytes) })) === true;
+      } catch {
+        return false;
+      }
+    },
+
     // ── 네이티브 전용 ──
     // 문서 열기가 실제로 끝난 뒤 결과를 돌려준다. 네이티브는 ok일 때만 현재 문서 이름·재열기 원본으로 확정한다.
-    async __deliver(name, b64) {
+    async __deliver(name, b64, id) {
       const bytes = fromBase64(b64);
       try {
-        await (loadFile ? settle(name, bytes) : new Promise((done) => queued.push([name, bytes, done])));
+        await (loadFile ? settle(name, bytes, id) : new Promise((done) => queued.push([name, bytes, id, done])));
         return { ok: true };
       } catch (e) {
         const message = String((e && e.message) || e);

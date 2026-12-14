@@ -55,12 +55,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.makeKeyAndVisible()
         self.window = window
         // 파일 앱에서 "열기"로 앱이 시작된 경우
-        if let url = connectionOptions.urlContexts.first?.url { editor.open(url: url) }
+        if let context = connectionOptions.urlContexts.first { editor.open(url: context.url, inPlace: context.options.openInPlace) }
     }
 
     // 실행 중에 파일 앱·공유 시트에서 문서가 넘어온 경우
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
-        if let url = URLContexts.first?.url { editor?.open(url: url) }
+        if let context = URLContexts.first { editor?.open(url: context.url, inPlace: context.options.openInPlace) }
     }
 
     // 백그라운드에서는 로컬 서버를 멈추고, 돌아오면 같은 포트로 다시 연다.

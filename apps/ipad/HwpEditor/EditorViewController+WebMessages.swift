@@ -7,10 +7,7 @@ import os
 
 extension EditorViewController: WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        // 로컬 서버 origin의 프레임에서 온 것만 받는다.
-        let origin = message.frameInfo.securityOrigin
-        guard origin.protocol == "http", origin.host == "127.0.0.1", origin.port == Int(server.port),
-              let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
+        guard fromLocalServer(message), let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
         let isMain = message.frameInfo.isMainFrame
         switch type {
         case "ready" where isMain:
@@ -59,6 +56,26 @@ extension EditorViewController: WKScriptMessageHandler {
     }
 }
 
+extension EditorViewController: WKScriptMessageHandlerWithReply {
+    /// 원래 파일에 저장(hwpSave, 웹 saveFile). 이 화면 문서의 원본에 다 쓴 뒤에만 true로 답한다.
+    func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+        guard fromLocalServer(message), message.frameInfo.isMainFrame, let body = message.body as? [String: Any],
+              let id = body["id"] as? Int, let b64 = body["b64"] as? String else { return replyHandler(false, nil) }
+        Task { @MainActor in replyHandler(await saveInPlace(id: id, b64: b64), nil) }
+    }
+
+    func addMessageHandlers(to ucc: WKUserContentController) {
+        ucc.add(WeakMessageHandler(self), name: "hwp")
+        ucc.addScriptMessageHandler(WeakMessageHandler(self), contentWorld: .page, name: "hwpSave")
+    }
+
+    /// 로컬 서버 origin의 프레임에서 온 것만 받는다.
+    func fromLocalServer(_ message: WKScriptMessage) -> Bool {
+        let origin = message.frameInfo.securityOrigin
+        return origin.protocol == "http" && origin.host == "127.0.0.1" && origin.port == Int(server.port)
+    }
+}
+
 // MARK: - 진단 파일에서 가릴 문서 이름
 
 extension EditorViewController {
@@ -73,10 +90,14 @@ extension EditorViewController {
 }
 
 /// WKUserContentController가 핸들러를 강하게 잡아 생기는 순환 참조를 끊는다.
-final class WeakMessageHandler: NSObject, WKScriptMessageHandler {
-    weak var target: WKScriptMessageHandler?
-    init(_ target: WKScriptMessageHandler) { self.target = target }
+final class WeakMessageHandler: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
+    weak var target: EditorViewController?
+    init(_ target: EditorViewController) { self.target = target }
     func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
         target?.userContentController(c, didReceive: message)
+    }
+    func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+        guard let target else { return replyHandler(false, nil) }
+        target.userContentController(c, didReceive: message, replyHandler: replyHandler)
     }
 }

@@ -16,7 +16,8 @@ extension EditorViewController {
 
     /// 파일 앱·다른 앱에서 넘어온 문서를 연다(보안 범위 URL, NAS·iCloud는 파일 조정으로 읽음).
     /// 읽기·base64 변환은 NAS·iCloud에서 오래 걸릴 수 있어 메인 스레드 밖에서 하고, 그 사이 다른 문서를 고르면 늦은 결과는 버린다.
-    func open(url: URL) {
+    /// inPlace: 원래 파일을 연 것(사본이 아님). 북마크가 있으면 그 파일을 ⌘S의 저장 대상으로 둔다(샘플은 북마크가 없음).
+    func open(url: URL, inPlace: Bool = true) {
         openRequest += 1
         let request = openRequest
         let name = url.lastPathComponent
@@ -29,9 +30,10 @@ extension EditorViewController {
             DispatchQueue.main.async { [weak self] in
                 guard let self, request == self.openRequest else { return }
                 switch result {
-                case .success(let (b64, bookmark)):
+                case .success(let (b64, bookmark, modified)):
                     if let bookmark { self.rememberRecent(name: name, bookmark: bookmark) }
-                    self.pending = Doc(name: name, b64: b64)
+                    let target = inPlace ? bookmark.map { InPlaceTarget(id: request, bookmark: $0, modified: modified) } : nil
+                    self.pending = Doc(name: name, b64: b64, target: target)
                     self.deliverPending()
                 case .failure(let error):
                     self.showAlert("문서를 열 수 없습니다", "\(name)\n\(error.localizedDescription)")
@@ -47,19 +49,25 @@ extension EditorViewController {
 
     /// 보안 범위 권한은 읽기가 끝날 때까지 유지하고 성공·실패 모두 해제한다. 백그라운드 스레드에서 부른다.
     /// 앱 번들 밖 파일이면 최근 문서 재열기용 북마크도 권한이 살아 있는 동안 만든다(실패하면 nil, 열기는 계속).
-    nonisolated static func readDocument(at url: URL, delay: TimeInterval) -> Result<(String, Data?), Error> {
+    /// 수정 시각은 바이트보다 먼저 읽는다(읽는 사이 바뀌면 저장 때 알아챈다).
+    nonisolated static func readDocument(at url: URL, delay: TimeInterval) -> Result<(String, Data?, Date?), Error> {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         if delay > 0 { Thread.sleep(forTimeInterval: delay) }
         var coordinationError: NSError?
-        var result: Result<Data, Error> = .failure(CocoaError(.fileReadUnknown))
+        var result: Result<(Data, Date?), Error> = .failure(CocoaError(.fileReadUnknown))
         NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { readURL in
-            result = Result { try Data(contentsOf: readURL) }
+            let modified = try? modificationDate(readURL)
+            result = Result { (try Data(contentsOf: readURL), modified) }
         }
         if let coordinationError { return .failure(coordinationError) }
         let inBundle = url.standardizedFileURL.path.hasPrefix(Bundle.main.bundleURL.standardizedFileURL.path + "/")
         let bookmark = inBundle ? nil : try? url.bookmarkData()
-        return result.map { ($0.base64EncodedString(), bookmark) }
+        return result.map { ($0.0.base64EncodedString(), bookmark, $0.1) }
+    }
+
+    nonisolated static func modificationDate(_ url: URL) throws -> Date? {
+        try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
     }
 
     // MARK: - 최근 문서(기기 파일 위치)
@@ -133,8 +141,8 @@ extension EditorViewController {
             defer { delivering -= 1 }
             do {
                 let reply = try await webView.callAsyncJavaScript(
-                    "return await window.hwpHost.__deliver(name, b64)",
-                    arguments: ["name": doc.name, "b64": doc.b64],
+                    "return await window.hwpHost.__deliver(name, b64, id)",
+                    arguments: ["name": doc.name, "b64": doc.b64, "id": doc.target.map { $0.id as Any } ?? NSNull()],
                     contentWorld: .page) as? [String: Any]
                 if reply?["ok"] as? Bool == true {
                     lastLoaded = doc

@@ -131,7 +131,7 @@ window.__hwpNotifySaved = async (name, size, sha256) => {
   return { matched: r.matched === true, clean: r.clean === true, reason: r.reason ?? null };
 };
 
-// id: macOS 앱이 그 파일에 매긴 번호. iPad는 주지 않는다(네이티브가 저장 위치를 맡음).
+// id: 앱이 그 파일에 매긴 번호. iPad는 파일 앱에서 제자리로 연 파일에만 준다(샘플·사본은 저장 위치를 네이티브가 물음).
 host.onLoadFile((name, bytes, id) =>
   run(async (s) => {
     if (id !== undefined) s.element.contentWindow.rhwpStudio?.files?.setNextHandle(fileHandle({ id, name }));

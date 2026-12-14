@@ -22,6 +22,13 @@ enum SaveRules {
         reply?["matched"] as? Bool == true
     }
 
+    /// 원래 파일에 저장하기 전: 연(마지막으로 쓴) 뒤 다른 곳에서 바뀌었는지. 두 수정 시각이 다 있고 다를 때만 true
+    /// (시각을 못 읽었거나 파일이 지워졌으면 묻지 않고 쓴다).
+    static func changedOnDisk(opened: Date?, now: Date?) -> Bool {
+        guard let opened, let now else { return false }
+        return opened != now
+    }
+
     /// 진단 파일에 적을 웹 오류 문구에서 문서 이름을 가린다(확장자를 뺀 이름, URL로 적힌 이름 포함).
     static func hidingName(_ name: String, in text: String) -> String {
         hidingNames([name], in: text)

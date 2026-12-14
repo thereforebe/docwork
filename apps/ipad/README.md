@@ -9,9 +9,10 @@ iPad Pro 13"(M4)에서 rhwp Studio로 HWP·HWPX 문서를 여는 시제품. 설�
 
 | 들어 있음 | 아직 없음(단계) |
 |---|---|
-| 로컬 서버(127.0.0.1) + WKWebView + rhwp Studio + 한컴 글꼴 | 원본 파일에 바로 저장·자동 저장(2단계) |
+| 로컬 서버(127.0.0.1) + WKWebView + rhwp Studio + 한컴 글꼴 | 자동 저장(2단계) |
 | 문서 열기: 문서 선택기(Studio 파일 메뉴), 파일 앱에서 편집 화면으로 끌어다 놓기, 내장 샘플(UI 시험 실행의 위쪽 막대에만), 파일 앱에서 "열기", Studio 최근 문서와 문서가 없을 때의 시작 화면 최근 문서(폴더 이름 함께 표시, 앱이 연 파일 위치를 이름별 북마크로 30개 기억해 바로 다시 엶. 이동한 파일은 북마크가 해소되면 재열고, 북마크 해소 실패면 안내 뒤 목록에서 뺌). 인쇄·PDF(2026-11-10): Studio "PDF로 저장"·⌘P·내보내기 메뉴 → 쪽마다 PDF를 만들어 공유 시트(인쇄·파일에 저장·보내기) | Studio "인쇄"(미리 보기 팝업 창). 앱이 팝업을 열지 않아 PDF로 저장 경로를 쓴다 |
-| 복사본으로 내보내기: HWPX(⌘S), HWP(⌥V), Studio 메뉴 저장 | 여러 창 |
+| 원래 파일에 저장(⌘S): 파일 앱에서 연 문서(제자리 열기·문서 선택기·최근 문서)는 선택기 없이 원본에 씀. 연 뒤 다른 곳에서 바뀌었으면 덮어쓸지 물음(덮어쓰기/다른 곳에 저장…). 쓰지 못하면 내보내기 창으로 넘어감. 샘플·사본으로 받은 문서는 복사본 저장 | 여러 창 |
+| 복사본으로 내보내기: HWPX(⌘S), HWP(⌥V), Studio 메뉴 저장 | |
 | 단축키(한컴 공식 목록 기준, Ctrl은 ⌘): ⌥O 열기·⌘S·⌥V·⌘P·⌘W(문서 닫기: 미저장 확인 뒤 '열린 문서 없음' 화면, Studio 메뉴 닫기도 같음)·⌥⇧⌘D(진단). ⌘N·⌘M·⌘Q·⌘K·⌘G 겹글쇠 첫 키는 네이티브가 받아 Studio로 다시 보냄. 나머지(⌘Y 줄 지우기, ⌘O 문서 끼워 넣기 등)는 Studio `?keyboard=hancom` | |
 | 손가락 탭으로 커서 이동, 두 번 탭으로 줄 선택, 길게 끌어 블록 선택, 핀치 확대/축소 | |
 | 진단: 쪽 수·내보내기 시간·WebGL2·렌더러·글꼴·메모리·단축키 경로·웹 프로세스 종료 횟수 | |
@@ -24,7 +25,7 @@ iPad Pro 13"(M4)에서 rhwp Studio로 HWP·HWPX 문서를 여는 시제품. 설�
 |---|---|
 | `HwpEditor/AppDelegate.swift` | 앱·장면 시작, 파일 앱에서 넘어온 문서, 백그라운드 시 서버 정지 |
 | `HwpEditor/EditorViewController.swift` | WKWebView 화면, 서버·페이지 복구, 단축키, 상태 프로퍼티 |
-| `HwpEditor/EditorViewController+*.swift` | 같은 클래스의 extension: `Open`(열기·최근 문서), `Save`(복사본 저장), `Diagnostics`(진단), `Print`(인쇄·PDF), `Reload`(로컬 서버 시작·웹 화면 다시 불러오기), `WebMessages`(웹 메시지), `Navigation`(탐색·다운로드·대화상자·파일 선택기) |
+| `HwpEditor/EditorViewController+*.swift` | 같은 클래스의 extension: `Open`(열기·최근 문서), `Save`(원래 파일·복사본 저장), `Diagnostics`(진단), `Print`(인쇄·PDF), `Reload`(로컬 서버 시작·웹 화면 다시 불러오기), `WebMessages`(웹 메시지), `Navigation`(탐색·다운로드·대화상자·파일 선택기) |
 | `HwpEditor/LoopbackServer.swift` | 127.0.0.1 정적 서버(NWListener, 포트 47823~47832) |
 | `HwpEditor/WebPathRules.swift` | 요청 경로 규칙(macOS `server.js`와 동일) |
 | `HwpEditor/SaveRules.swift` | 저장 계약의 순수 규칙(`Checks/saverules/`가 시험) |
