@@ -11,7 +11,7 @@ effort: high
 ## 먼저 읽을 원본(여기에 절차를 복제하지 않는다)
 - `AGENTS.md`의 '편집기와 패치 스택'.
 - 주 세션이 브리프에 주는 이관 폴더의 `rules.md`(대상·관문 사전 등록)와 지난 이관 폴더의 해소 기록 TSV, `agent-memory projects/docwork/worklog/rhwp-upstream-update.md`의 지난 이관 판단(정책 D).
-- `docs/patch-stack.md`의 패치 목록(패치별 목적)과 '앞으로의 수정·검증·복구 절차'.
+- `docs/patch-stack.md`의 패치 목록(패치별 목적)과 '앞으로의 수정·검증·복구 절차'. 패치 목록(약 117KB)은 통째로 읽지 말고 `grep -n '<패치 이름>' docs/patch-stack.md`로 해당 행만 본다.
 - 주 세션의 브리프가 위 문서와 다르면 브리프를 따르고, 다른 점을 보고에 적는다.
 
 ## 브리프에서 받을 것
