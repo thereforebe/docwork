@@ -8,7 +8,11 @@
   <!-- WKWebView의 messageHandlers를 흉내 낸 뒤 iPad와 같은 순서로 어댑터 → host.js를 읽는다 -->
   <script>
     window.__posted = [];
-    window.webkit = { messageHandlers: { hwp: { postMessage: (m) => window.__posted.push(m) } } };
+    window.__saved = []; // 원래 파일에 저장(hwpSave) 요청. 응답은 __saveReply(기본 true)
+    window.webkit = { messageHandlers: {
+      hwp: { postMessage: (m) => window.__posted.push(m) },
+      hwpSave: { postMessage: (m) => { window.__saved.push(m); return Promise.resolve(window.__saveReply ?? true); } },
+    } };
   </script>
   <script src="host-adapter.js"></script>
 </head>

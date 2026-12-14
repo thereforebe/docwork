@@ -3,6 +3,8 @@
 // 1) 오래된 저장 통지: 저장 바이트를 만든 뒤 친 글자는 저장 완료 통지로 미저장 표시가 지워지지 않는다. 다른 문서를 연 뒤 도착한
 //    통지, 알 수 없는 파일의 통지도 현재 문서를 바꾸지 않는다. 저장을 취소(통지 안 함)하면 그대로 미저장.
 // 2) 암호 문서: 암호로 연 문서를 ⌘S(file:save)로 저장해도 암호 보호가 유지되고(평문 저장 불가), 암호 입력을 취소하면 아무것도 바뀌지 않는다.
+// 3) 원래 파일에 저장: 파일 앱에서 제자리로 연 문서(id 있음)의 ⌘S는 선택기 없이 hwpSave로 원래 형식 바이트를 보낸다. 네이티브가 거부하면
+//    다운로드(내보내기 창)로 넘어가고 미저장으로 남는다. 다른 이름으로 저장한 뒤의 ⌘S는 원래 파일에 쓰지 않는다.
 // 실행: npx --prefix ../macos electron Checks/save-contract-electron.cjs   (apps/ipad 폴더에서, HWP_STATIC=<정적 폴더>로 바꿀 수 있음)
 // 한계: WebKit·WKWebView·UIDocumentPicker가 아니다. 다운로드 가로채기와 이 스크립트의 통지 호출이 네이티브를 대신한다.
 'use strict';
@@ -128,7 +130,7 @@ app.whenReady().then(() => server.listen(0, '127.0.0.1', async () => {
     out.titleAfter = await host(`window.__posted.filter((m) => m.type === 'title').map((m) => m.name).at(-1)`);
 
     // ── 2. 암호 문서(HWPX·HWP 모두) ──
-    const openBytes = (name, bytes) => host(`window.hwpHost.__deliver(${JSON.stringify(name)}, '${Buffer.from(bytes).toString('base64')}')`);
+    const openBytes = (name, bytes, id) => host(`window.hwpHost.__deliver(${JSON.stringify(name)}, '${Buffer.from(bytes).toString('base64')}'${id === undefined ? '' : `, ${id}`})`);
     const clickCancel = () => host(`(() => { const d = window.__hwpStudio.element.contentDocument; [...d.querySelectorAll('button')].find((b) => b.offsetParent && /취소/.test(b.textContent)).click(); })()`);
     // TEST-IPAD-ROUNDTRIP: 실제 저장 명령·어댑터 재열기·독립 파서를 함께 사용한다.
     // 선택기만 __downloads/notify로 대신한다. UIDocumentPicker 동작은 WebKit UI 검사에서 별도로 본다.
@@ -239,7 +241,47 @@ app.whenReady().then(() => server.listen(0, '127.0.0.1', async () => {
         && r.resaved === true && r.resavedHasPlainText === false && r.resavedAsksPassword === true;
     }
 
-    out.ok = out.firstDownload === true
+    // ── 3. 원래 파일에 저장(제자리로 연 문서) ──
+    out.inPlace = {};
+    const savedCount = () => host(`window.__saved.length`);
+    // n번째 저장 요청의 id와 바이트 앞 4바이트(16진수)
+    const savedAt = (n) => host(`window.__t.find(() => window.__saved[${n}]).then((m) => m && { id: m.id,
+      head: Array.from(atob(m.b64.slice(0, 8)), (ch) => ch.charCodeAt(0).toString(16).padStart(2, '0')).join('').slice(0, 8) })`);
+    for (const [format, id] of [['hwpx', 7], ['hwp', 8]]) {
+      await host(`window.__hwpStudio.newDocument({ skipUnsavedGuard: true })`);
+      const bytes = await host(`window.__hwpStudio.export${format === 'hwp' ? 'Hwp' : 'Hwpx'}().then((b) => Array.from(b))`);
+      const opened = await openBytes(`제자리.${format}`, bytes, id);
+      await host(`window.__t.type('제자리')`);
+      const n = await host(`window.__t.count()`), s = await savedCount();
+      await host(`window.hwpHost.__command('file:save')`);
+      const saved = await savedAt(s);
+      await wait(1000);
+      out.inPlace[format] = { opened: opened.ok, saved, downloads: (await host(`window.__t.count()`)) - n, dirty: await host(`window.__t.dirty()`) };
+    }
+    // 네이티브가 거부(쓰기 실패·바뀐 파일에서 다른 곳에 저장 선택): 다운로드로 넘어가고 미저장
+    await host(`window.__saveReply = false`);
+    await host(`window.__t.type('거부')`);
+    let n5 = await host(`window.__t.count()`), s5 = await savedCount();
+    await host(`window.hwpHost.__command('file:save')`);
+    out.inPlace.refused = { asked: !!(await savedAt(s5)), downloaded: await host(`window.__t.download(${n5}).then((d) => !!d)`), dirty: await host(`window.__t.dirty()`) };
+    await host(`window.__saveReply = true`);
+    // 다른 이름으로 저장(다운로드 → 선택기에서 저장)한 뒤의 ⌘S는 원래 파일이 아니라 다시 다운로드
+    n5 = await host(`window.__t.count()`);
+    await host(`window.hwpHost.__command('file:save-as')`);
+    await host(`window.__t.confirmName()`);
+    const savedAs = await host(`window.__t.download(${n5}).then((d) => !!d)`);
+    await host(`window.__t.notify(window.__hwpStudio.element.contentWindow.__downloads[${n5}], '사본.hwp')`);
+    await host(`window.__t.type('사본')`);
+    n5 = await host(`window.__t.count()`); s5 = await savedCount();
+    await host(`window.hwpHost.__command('file:save')`);
+    out.inPlace.afterSaveAs = { savedAs, downloaded: await host(`window.__t.download(${n5}).then((d) => !!d)`), inPlace: (await savedCount()) - s5 };
+
+    const ip = out.inPlace;
+    const inPlaceOk = (r, id, head) => r.opened === true && r.saved?.id === id && r.saved.head === head && r.downloads === 0 && r.dirty === false;
+    out.ok = inPlaceOk(ip.hwpx, 7, '504b0304') && inPlaceOk(ip.hwp, 8, 'd0cf11e0')
+      && ip.refused.asked === true && ip.refused.downloaded === true && ip.refused.dirty === true
+      && ip.afterSaveAs.savedAs === true && ip.afterSaveAs.downloaded === true && ip.afterSaveAs.inPlace === 0
+      && out.firstDownload === true
       && out.cancelledConversion === '504b0304'
       && out.converted.name === '변환.hwp' && out.converted.head === 'd0cf11e0'
       && out.staleNotify.matched === true && out.staleNotify.clean === false && out.dirtyAfterStale === true

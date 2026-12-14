@@ -1,9 +1,13 @@
-// 편집 화면: 저장(복사본 저장).
+// 편집 화면: 저장(제자리로 연 문서는 원래 파일, 그 밖은 복사본 저장).
 import UIKit
 import WebKit
 import os
 
 extension EditorViewController {
+    /// 파일 앱에서 제자리로 연 원본. id는 그 열기의 번호(웹이 ⌘S 때 돌려줌), modified는 마지막으로 읽거나 쓴 때의 수정 시각.
+    /// 지금 화면 문서의 원본은 lastLoaded?.target이다(다른 이름으로 저장한 뒤의 복구 기준에는 없음: Studio도 그때 원본을 뗀다).
+    struct InPlaceTarget { let id: Int; let bookmark: Data; var modified: Date? }
+
     // MARK: - 저장
 
     /// 저장·내보내기는 Studio의 저장 명령(`file:save`·`file:save-as*`)에 맡긴다. 암호 문서의 암호 입력과 보호 해제 확인, 형식 손실 안내,
@@ -23,6 +27,68 @@ extension EditorViewController {
             } catch {
                 showAlert("저장하지 못했습니다", "\(error)")
             }
+        }
+    }
+
+    /// ⌘S로 원래 파일에 쓴다. false면 Studio가 다운로드 저장(내보내기 창)으로 넘어가고 문서는 미저장으로 남는다: 다른 문서로 바뀐 뒤 온
+    /// 요청, 연 뒤 다른 곳에서 바뀐 파일에서 '다른 곳에 저장…'을 고름, 쓰기 실패(NAS 연결 끊김 등). 실패 알림은 띄우지 않는다(내보내기 창과 겹침).
+    func saveInPlace(id: Int, b64: String) async -> Bool {
+        guard let target = lastLoaded?.target, target.id == id, let data = Data(base64Encoded: b64) else { return false }
+        let request = openRequest
+        saveCount += 1
+        let seq = saveCount
+        let bookmark = target.bookmark
+        let now = try? await Task.detached(priority: .userInitiated) { try Self.inPlaceFile(bookmark, writing: false) { try Self.modificationDate($0) } }.value
+        if SaveRules.changedOnDisk(opened: target.modified, now: now), !(await confirmOverwrite()) { return false }
+        do {
+            let modified = try await Task.detached(priority: .userInitiated) {
+                try Self.inPlaceFile(bookmark, writing: true) { url in
+                    try data.write(to: url, options: .atomic)
+                    return try? Self.modificationDate(url)
+                }
+            }.value
+            guard lastLoaded?.target?.id == id else { return true } // 쓰는 사이 다른 문서를 열었음
+            lastLoaded?.target?.modified = modified
+            // 복구 기준(웹 화면이 죽으면 다시 여는 원본)도 쓴 바이트로. markSaved와 같은 순번·문서 확인
+            if request == openRequest, delivering == 0, pending == nil, seq > adoptedSave, let doc = lastLoaded {
+                adoptedSave = seq
+                lastLoaded = Doc(name: doc.name, b64: b64, target: doc.target)
+            }
+            return true
+        } catch {
+            log.error("save in place failed: \(String(describing: error), privacy: .private)")
+            return false
+        }
+    }
+
+    /// 북마크가 가리키는 원본을 보안 범위·파일 조정 안에서 읽거나 바꾼다. 백그라운드에서 부른다.
+    nonisolated static func inPlaceFile<T>(_ bookmark: Data, writing: Bool, _ body: (URL) throws -> T) throws -> T {
+        var stale = false
+        let url = try URL(resolvingBookmarkData: bookmark, bookmarkDataIsStale: &stale)
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        var coordinationError: NSError?
+        var result: Result<T, Error> = .failure(CocoaError(.fileWriteUnknown))
+        if writing {
+            NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { result = Result { try body($0) } }
+        } else {
+            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { result = Result { try body($0) } }
+        }
+        if let coordinationError { throw coordinationError }
+        return try result.get()
+    }
+
+    /// 연 뒤 다른 곳에서 바뀐 원본: 덮어쓸지 묻는다(macOS와 같은 두 단추). 알림창이 닫힌 뒤 답하므로 '다른 곳에 저장…'이면
+    /// 이어서 내보내기 창이 뜬다. 다른 창이 떠 있으면 묻지 않고 덮어쓰지 않는다.
+    func confirmOverwrite() async -> Bool {
+        guard presentedViewController == nil else { return false }
+        return await withCheckedContinuation { done in
+            let alert = UIAlertController(title: "다른 곳에서 바뀐 파일입니다",
+                                          message: "연 뒤 다른 앱이나 기기에서 바뀌었습니다. 덮어쓰면 그 변경이 사라집니다. 다른 곳에 저장하면 둘 다 남습니다.",
+                                          preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "덮어쓰기", style: .destructive) { _ in done.resume(returning: true) })
+            alert.addAction(UIAlertAction(title: "다른 곳에 저장…", style: .cancel) { _ in done.resume(returning: false) })
+            present(alert, animated: true)
         }
     }
 

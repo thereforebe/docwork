@@ -1,5 +1,5 @@
 // 편집 화면: WKWebView에 로컬 서버의 rhwp Studio를 띄우고 열기·저장·단축키·진단을 연결한다.
-// 문서 저장은 "복사본 저장"이다. 저장은 Studio의 저장 명령(암호·손실 확인)을 거치고,
+// 파일 앱에서 제자리로 연 문서의 저장(⌘S)은 원래 파일에 쓴다(saveInPlace). 그 밖의 저장은 "복사본 저장"이다. 저장은 Studio의 저장 명령(암호·손실 확인)을 거치고,
 // 결과 파일은 웹의 다운로드로 나와 저장 선택기로 넘어간다. 선택기에서 실제로 저장했을 때만 파일 바이트(크기·SHA-256)를 Studio에 알려
 // 그 바이트를 만든 순간의 문서·수정 세대와 맞으면 미저장 표시·복구본을 지운다.
 import UIKit
@@ -11,8 +11,8 @@ final class EditorViewController: UIViewController {
     let log = Logger(subsystem: "local.nightagain.hwpeditor", category: "editor")
     var webView: WKWebView!
 
-    /// 웹으로 넘길 문서. 바이트는 넘길 때 쓰는 base64로만 보관한다(백그라운드에서 한 번 변환).
-    struct Doc { let name: String; let b64: String }
+    /// 웹으로 넘길 문서. 바이트는 넘길 때 쓰는 base64로만 보관한다(백그라운드에서 한 번 변환). target은 제자리로 연 원본(+Save).
+    struct Doc { let name: String; let b64: String; var target: InPlaceTarget? = nil }
 
     var pageReady = false
     var pending: Doc? // 페이지 준비 전에 고른 문서(가장 최근 하나)
@@ -109,7 +109,7 @@ final class EditorViewController: UIViewController {
         }
         ucc.addUserScript(WKUserScript(source: Self.bundleText("host-adapter.js"), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         ucc.addUserScript(WKUserScript(source: Self.bundleText("studio-hooks.js"), injectionTime: .atDocumentStart, forMainFrameOnly: false))
-        ucc.add(WeakMessageHandler(self), name: "hwp")
+        addMessageHandlers(to: ucc)
 
         let config = WKWebViewConfiguration()
         config.userContentController = ucc

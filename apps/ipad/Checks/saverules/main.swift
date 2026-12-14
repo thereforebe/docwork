@@ -18,6 +18,12 @@ precondition(!SaveRules.adoptsAsRecoveryBaseline(reply: ["matched": false, "clea
 precondition(!SaveRules.adoptsAsRecoveryBaseline(reply: [:]))
 precondition(!SaveRules.adoptsAsRecoveryBaseline(reply: nil)) // 응답을 못 받음(스크립트 오류 등)
 precondition(!SaveRules.adoptsAsRecoveryBaseline(reply: ["matched": "true"])) // 형식이 다르면 믿지 않는다
+// 원래 파일에 저장 전 변경 확인: 두 시각이 다 있고 다를 때만 묻는다.
+let opened = Date(timeIntervalSince1970: 1_000)
+precondition(!SaveRules.changedOnDisk(opened: opened, now: opened))
+precondition(SaveRules.changedOnDisk(opened: opened, now: opened.addingTimeInterval(1)))
+precondition(!SaveRules.changedOnDisk(opened: nil, now: opened)) // 연 때 시각을 못 읽음
+precondition(!SaveRules.changedOnDisk(opened: opened, now: nil)) // 지워졌거나 시각을 못 읽음
 print("SaveRules 점검 통과")
 
 // 진단 파일의 웹 오류 문구에서 문서 이름을 가린다.
