@@ -35,7 +35,7 @@ server=$!
 trap 'kill $server 2>/dev/null || true' EXIT
 for _ in $(seq 20); do curl -fs "http://127.0.0.1:$port/ping" >/dev/null && break; sleep 0.5; done
 curl -fs "http://127.0.0.1:$port/ping" >/dev/null || { echo "창구가 뜨지 않음(포트 $port)" >&2; exit 1; }
-tests=(testSaveInPlaceTwiceWithoutPrompt testSaveInPlaceAfterExternalChange testPasswordSaveInPlace testCopiesSaveThroughExport)
+tests=(testSaveInPlaceTwiceWithoutPrompt testSaveInPlaceAfterExternalChange testPasswordSaveInPlace testSaveInPlaceWhileLocationUnreachable testCopiesSaveThroughExport)
 # 인자로 시험 이름을 주면 그것만 돈다.
 [ $# -gt 0 ] && tests=("$@")
 only=(); for t in "${tests[@]}"; do only+=("-only-testing:EditorUITests/EditorUITests/$t"); done

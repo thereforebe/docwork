@@ -115,6 +115,45 @@ final class EditorUITests: XCTestCase {
         XCTAssertTrue(after.contains("웹 프로세스 종료: 0회"), after)
     }
 
+    /// 큰 문서(77쪽)에서 입력 직후 앱을 전환해도 친 글자가 모두 문서에 들어간다(2026-12-17 실기기에서 끝 글자가 사라짐).
+    /// 먼저 전환 없이 쳐서 입력 자체가 늦게라도 다 들어가는지 보고, 이어 1초 뒤 전환한다.
+    func testLargeDocumentTypingSurvivesAppSwitch() throws {
+        #if targetEnvironment(simulator) && arch(x86_64)
+        throw XCTSkip("x86_64 시뮬레이터에서는 JavaScriptCore JIT 결함으로 큰 문서가 늘 실패함: arm64·실기기에서 실행")
+        #else
+        let app = launchBlank()
+        openSample(app, "kps-ai.hwp")
+        XCTAssertTrue(title(app, contains: "kps-ai.hwp").waitForExistence(timeout: 120))
+        waitForDocumentLoaded(app)
+        app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
+        sleep(1)
+        app.typeText("stayhere")
+        sleep(15)
+        let stay = diagnosticsSummary(app)
+        XCTAssertTrue(try XCTUnwrap(paragraphs(stay)).joined().contains("stayhere"), "전환 없이도 빠짐: \(stay)")
+        app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
+        sleep(1)
+        app.typeText("keepalltext")
+        sleep(1)
+        XCUIDevice.shared.press(.home)
+        sleep(5)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
+        sleep(10)
+        let after = diagnosticsSummary(app)
+        XCTAssertTrue(try XCTUnwrap(paragraphs(after)).joined().contains("keepalltext"), "전환 뒤 빠짐: \(after)")
+        #endif
+    }
+
+    /// Studio 상태줄의 "파일 로딩 N%"가 사라질 때까지(큰 문서는 제목이 먼저 바뀌고 입력은 불러오기가 끝나야 받는다).
+    private func waitForDocumentLoaded(_ app: XCUIApplication, timeout: TimeInterval = 180) {
+        let loading = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '파일 로딩'")).firstMatch
+        let end = Date().addingTimeInterval(timeout)
+        while loading.exists, Date() < end { sleep(2) }
+        XCTAssertFalse(loading.exists, "불러오기가 \(Int(timeout))초 안에 끝나지 않음")
+        sleep(2)
+    }
+
     // TEST-IPAD-ROTATION: 회전 뒤 본문을 유지하고 새 입력을 현재 문단에 잇는다.
     func testRotationKeepsEditingAndMenus() throws {
         let app = launchBlank()
@@ -747,6 +786,70 @@ final class EditorUITests: XCTestCase {
         app.webViews.buttons["확인"].firstMatch.tap()
         XCTAssertTrue(title(app, contains: file).waitForExistence(timeout: 120))
         XCTAssertTrue(try XCTUnwrap(paragraphs(diagnosticsSummary(app))).joined().contains("secret"))
+    }
+
+    /// 항목 5: SMB가 끊긴 채 ⌘S면 멈추지 않고(원본 조정 15초 제한) 내보내기 창으로 넘어가고, 다시 이어지면 ⌘S가 원본에 쓴다.
+    /// 실사용처럼 iPad Wi-Fi를 Control Center에서 끈다(창구도 끊기므로 다시 켠 뒤 확인). SMB 위치에서만 돈다.
+    func testSaveInPlaceWhileLocationUnreachable() throws {
+        let app = launchBlank()
+        let (file, picker) = try placeInLocation(app)
+        if ["나의 iPad", "iCloud Drive"].contains(picker.first ?? "") { throw XCTSkip("SMB 위치에서만: iCloud·나의 iPad는 끊겨도 기기 안에 씀") }
+        #if targetEnvironment(simulator)
+        throw XCTSkip("Wi-Fi를 끌 수 없는 시뮬레이터")
+        #else
+        openWithPicker(app, picker, file)
+        let before = try saved(file)
+        typeIntoDocument(app, "offline")
+        addTeardownBlock { self.setWiFi(on: true) }
+        setWiFi(on: false)
+        sleep(5)
+        let started = Date()
+        app.typeKey("s", modifierFlags: .command)
+        XCTAssertTrue(cancelExportPicker(app, timeout: 45), "끊긴 위치에 ⌘S: 45초 안에 내보내기 창이 뜨지 않음")
+        let waited = Int(Date().timeIntervalSince(started))
+        let offline = diagnosticsSummary(app)
+        XCTAssertEqual(state(offline)["dirty"] as? Bool, true, "내보내기 취소 뒤에는 미저장이어야 함")
+        setWiFi(on: true)
+        XCTAssertEqual(try saved(file), before, "끊긴 동안 원본이 바뀜(\(waited)초)") // 창구가 다시 닿을 때까지 기다린다
+        sleep(10) // SMB 다시 연결
+        app.typeKey("s", modifierFlags: .command)
+        XCTAssertNotNil(try waitForChange(app, file, from: before), "다시 이어진 뒤 ⌘S: 원본이 바뀌지 않음(\(offline))")
+        XCTAssertFalse(cancelExportPicker(app, timeout: 3), "다시 이어진 뒤 ⌘S: 내보내기 창이 뜸")
+        #endif
+    }
+
+    /// Control Center의 Wi-Fi 단추로 켜거나 끈다. 창구에 닿는지로 상태를 확인한다(단추 값은 언어마다 다름).
+    private func setWiFi(on: Bool) {
+        if reachable() == on { return }
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.0))
+            .press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)))
+        let wifi = springboard.buttons.matching(NSPredicate(format: "identifier == 'wifi-button' OR label == 'Wi-Fi'")).firstMatch
+        guard wifi.waitForExistence(timeout: 10) else {
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.lifetime = .keepAlways
+            add(shot)
+            return XCTFail("Control Center에 Wi-Fi 단추가 없음")
+        }
+        wifi.tap()
+        sleep(2)
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap() // Control Center 닫기
+        let end = Date().addingTimeInterval(on ? 60 : 15) // 켤 때는 같은 망에 다시 붙을 때까지
+        while reachable() != on, Date() < end { sleep(2) }
+        XCTAssertEqual(reachable(), on, "Wi-Fi \(on ? "켜기" : "끄기") 실패")
+    }
+
+    /// 창구에 3초 안에 닿는지(재시도·허용 알림 처리 없이).
+    private func reachable() -> Bool {
+        guard let base = ProcessInfo.processInfo.environment["HWP_SAVE_HOST"], let url = URL(string: base + "/sample/biz_plan.hwp") else { return false }
+        var ok = false
+        let done = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: URLRequest(url: url, timeoutInterval: 3)) { _, response, _ in
+            ok = (response as? HTTPURLResponse)?.statusCode == 200
+            done.signal()
+        }.resume()
+        done.wait()
+        return ok
     }
 
     /// 항목 6: 샘플과 다른 앱이 넘긴 파일(앱 폴더 사본)은 원본 저장 대상이 아니어서 내보내기 선택기가 뜬다.
