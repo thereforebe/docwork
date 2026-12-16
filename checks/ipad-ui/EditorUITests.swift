@@ -454,6 +454,234 @@ final class EditorUITests: XCTestCase {
         #endif
     }
 
+    // MARK: - 원본 저장(#43 기기 확인 항목)
+    // 원본 저장 시험은 파일 앱 위치의 파일을 열기 선택기로 연다(app.open으로 넘긴 파일은 앱에 사본으로 들어감).
+    // HWP_SAVE_DIR: 그 위치의 폴더(Mac 경로), HWP_SAVE_PICKER: 선택기에서 그 폴더까지의 이름("나의 iPad/hwp-save-ui").
+    // apps/ipad/scripts/test-ui-save.sh가 둘을 정한다.
+
+    private var root: URL {
+        URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    }
+
+    private func sampleData(_ name: String) throws -> Data {
+        try Data(contentsOf: root.appendingPathComponent("apps/ipad/web/studio/samples/" + name))
+    }
+
+    /// 시험 파일을 앱의 내보내기로 파일 앱 위치에 저장한다. 파일 공급자는 Mac에서 직접 만든 파일을 목록에 올리지 않아
+    /// 공급자를 거쳐 만든다(받은 사본 열기 → 저장 → 내보내기 선택기에서 위치를 골라 저장). 위치가 없으면 건너뛴다.
+    private func placeInLocation(_ app: XCUIApplication) throws -> (file: URL, picker: [String]) {
+        let env = ProcessInfo.processInfo.environment
+        guard let dir = env["HWP_SAVE_DIR"], let picker = env["HWP_SAVE_PICKER"] else {
+            throw XCTSkip("파일 앱 위치가 필요함: apps/ipad/scripts/test-ui-save.sh로 실행")
+        }
+        let path = picker.split(separator: "/").map(String.init)
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("save-\(UUID().uuidString.prefix(8)).hwp")
+        try sampleData("biz_plan.hwp").write(to: copy)
+        app.open(copy)
+        XCTAssertTrue(title(app, contains: copy.lastPathComponent).waitForExistence(timeout: 120), app.debugDescription)
+        sleep(2)
+        menu(app, "파일", "저장")
+        XCTAssertTrue(waitForExportPicker(app), "시험 파일 만들기: 내보내기 선택기가 뜨지 않음")
+        for name in path { tapPickerItem(app, name) }
+        let save = app.buttons.matching(NSPredicate(format: "label == %@ AND isEnabled == true", "저장")).firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 10), app.debugDescription)
+        save.tap()
+        let file = URL(fileURLWithPath: dir).appendingPathComponent(copy.lastPathComponent)
+        let end = Date().addingTimeInterval(30)
+        while !FileManager.default.fileExists(atPath: file.path), Date() < end { usleep(500_000) }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "시험 파일이 위치에 저장되지 않음: \(file.path)")
+        sleep(2)
+        return (file, path)
+    }
+
+    /// 선택기 안의 누를 수 있는 칸을 누른다(제목줄 글자는 제외). 폴더·파일 칸 이름표는 "이름, 3개의 항목"처럼 뒤에 설명이 붙는다.
+    private func tapPickerItem(_ app: XCUIApplication, _ name: String) {
+        let matches = app.descendants(matching: .any).matching(NSPredicate(
+            format: "(label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@) AND elementType != %d",
+            name, name + ",", name + ".", XCUIElement.ElementType.staticText.rawValue))
+        // 선택기는 다른 프로세스라 술어 대기 안에서 조회하면 끊긴다(Interrupted by waiter). 직접 다시 묻는다.
+        var target: XCUIElement?
+        for _ in 0..<30 where target == nil {
+            target = matches.allElementsBoundByIndex.first { $0.exists && $0.isHittable }
+            if target == nil { sleep(1) }
+        }
+        guard let target else { return XCTFail("선택기에 없음: \(name)\n\(app.debugDescription)") }
+        target.tap()
+        sleep(1)
+    }
+
+    /// 앱의 열기 단추 → 선택기에서 위치·폴더·파일을 차례로 누른다.
+    private func openWithPicker(_ app: XCUIApplication, _ path: [String], _ file: URL) {
+        app.buttons["열기"].tap()
+        for name in path + [file.deletingPathExtension().lastPathComponent] { tapPickerItem(app, name) }
+        XCTAssertTrue(title(app, contains: file.lastPathComponent).waitForExistence(timeout: 120), app.debugDescription)
+        sleep(2)
+    }
+
+    private func typeIntoDocument(_ app: XCUIApplication, _ text: String) {
+        app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
+        sleep(1)
+        app.typeText(text)
+        sleep(1)
+    }
+
+    private func menu(_ app: XCUIApplication, _ top: String, _ item: String) {
+        app.webViews.staticTexts[top].firstMatch.tap()
+        let entry = app.webViews.staticTexts[item].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 10), app.debugDescription)
+        entry.tap()
+    }
+
+    /// 파일이 before와 다른 바이트가 될 때까지 기다린다(원본 저장이 끝났다는 증거).
+    private func waitForChange(_ file: URL, from before: Data, timeout: TimeInterval = 30) -> Data? {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if let now = try? Data(contentsOf: file), now != before { return now }
+            usleep(500_000)
+        }
+        return nil
+    }
+
+    /// Studio의 저장 옵션 창을 지나 네이티브 내보내기 선택기(선택기의 저장 단추)가 뜰 때까지 기다린다.
+    private func waitForExportPicker(_ app: XCUIApplication, timeout: TimeInterval = 30) -> Bool {
+        let picker = app.buttons["저장"].firstMatch // 선택기의 단추(Studio 메뉴 항목은 staticText)
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if picker.exists { return true }
+            let confirm = app.webViews.buttons["확인"]
+            if confirm.exists { confirm.tap() }
+            usleep(500_000)
+        }
+        return false
+    }
+
+    /// 내보내기 선택기가 뜨면 닫는다. 뜨지 않았으면 false.
+    @discardableResult
+    private func cancelExportPicker(_ app: XCUIApplication, timeout: TimeInterval = 30) -> Bool {
+        guard waitForExportPicker(app, timeout: timeout) else { return false }
+        let close = app.buttons.matching(NSPredicate(format: "label IN %@", ["취소", "Cancel", "닫기", "Close"])).firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 5), app.debugDescription)
+        close.tap()
+        sleep(1)
+        return true
+    }
+
+    private func reopen(_ app: XCUIApplication, _ file: URL) {
+        openSample(app, "footnote-01.hwp")
+        XCTAssertTrue(title(app, contains: "footnote-01.hwp").waitForExistence(timeout: 120))
+        openRecent(app, file.lastPathComponent)
+    }
+
+    /// 항목 1·8: 원본으로 연 문서를 연속 두 번 저장하면 묻지 않고 원본에 쓰고, 다시 열면 고친 내용이다.
+    func testSaveInPlaceTwiceWithoutPrompt() throws {
+        let app = launchBlank()
+        let (file, picker) = try placeInLocation(app)
+        openWithPicker(app, picker, file)
+        var bytes = try Data(contentsOf: file)
+        for marker in ["savefirst", "savesecond"] {
+            typeIntoDocument(app, marker)
+            menu(app, "파일", "저장")
+            let written = waitForChange(file, from: bytes)
+            XCTAssertNotNil(written, "\(marker): 원본이 바뀌지 않음")
+            XCTAssertFalse(app.alerts["다른 곳에서 바뀐 파일입니다"].exists, "\(marker): 앱 자신의 저장에 변경 확인이 뜸")
+            XCTAssertFalse(cancelExportPicker(app, timeout: 3), "\(marker): 내보내기 선택기가 뜸")
+            bytes = written ?? bytes
+            XCTAssertEqual(state(diagnosticsSummary(app))["dirty"] as? Bool, false)
+        }
+        reopen(app, file)
+        XCTAssertTrue(title(app, contains: file.lastPathComponent).waitForExistence(timeout: 120))
+        let text = try XCTUnwrap(paragraphs(diagnosticsSummary(app))).joined()
+        XCTAssertTrue(text.contains("savefirst") && text.contains("savesecond"), text)
+    }
+
+    /// 항목 4: 연 뒤 다른 곳에서 바뀐 원본은 묻는다. '다른 곳에 저장…'이면 바깥 내용 유지·내보내기, '덮어쓰기'면 앱 내용.
+    func testSaveInPlaceAfterExternalChange() throws {
+        let app = launchBlank()
+        let (file, picker) = try placeInLocation(app)
+        openWithPicker(app, picker, file)
+        typeIntoDocument(app, "mine")
+        let outside = try sampleData("footnote-01.hwp")
+        try outside.write(to: file)
+        // 같은 초 안의 쓰기와 헷갈리지 않게 수정 시각을 뚜렷이 옮긴다(변경 판정은 수정 시각 비교).
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(60)], ofItemAtPath: file.path)
+        let changed = app.alerts["다른 곳에서 바뀐 파일입니다"]
+
+        menu(app, "파일", "저장")
+        XCTAssertTrue(changed.waitForExistence(timeout: 30), "변경 확인이 뜨지 않음")
+        changed.buttons["다른 곳에 저장…"].tap()
+        XCTAssertTrue(cancelExportPicker(app), "다른 곳에 저장: 내보내기 선택기가 뜨지 않음")
+        XCTAssertEqual(try Data(contentsOf: file), outside, "다른 곳에 저장: 바깥 내용이 바뀜")
+        XCTAssertEqual(state(diagnosticsSummary(app))["dirty"] as? Bool, true)
+
+        menu(app, "파일", "저장")
+        XCTAssertTrue(changed.waitForExistence(timeout: 30), "두 번째 저장에서 변경 확인이 뜨지 않음")
+        changed.buttons["덮어쓰기"].tap()
+        XCTAssertNotNil(waitForChange(file, from: outside), "덮어쓰기: 원본이 바뀌지 않음")
+        XCTAssertFalse(cancelExportPicker(app, timeout: 3), "덮어쓰기: 내보내기 선택기가 뜸")
+
+        typeIntoDocument(app, "again")
+        let bytes = try Data(contentsOf: file)
+        menu(app, "파일", "저장")
+        XCTAssertNotNil(waitForChange(file, from: bytes), "덮어쓴 뒤 저장: 원본이 바뀌지 않음")
+        XCTAssertFalse(changed.exists, "덮어쓴 뒤 저장에 변경 확인이 뜸")
+        reopen(app, file)
+        XCTAssertTrue(title(app, contains: file.lastPathComponent).waitForExistence(timeout: 120))
+        XCTAssertTrue(try XCTUnwrap(paragraphs(diagnosticsSummary(app))).joined().contains("mine"))
+    }
+
+    /// 항목 7: 문서 암호 설정은 원본에 저장하고, 다시 열 때 암호를 묻는다.
+    func testPasswordSaveInPlace() throws {
+        let app = launchBlank()
+        let (file, picker) = try placeInLocation(app)
+        openWithPicker(app, picker, file)
+        typeIntoDocument(app, "secret")
+        let bytes = try Data(contentsOf: file)
+        let password = "test12345" // 시험 전용 값
+        menu(app, "보안", "문서 암호 설정")
+        let fields = app.webViews.secureTextFields
+        XCTAssertTrue(fields.firstMatch.waitForExistence(timeout: 15), app.debugDescription)
+        for index in 0..<2 {
+            fields.element(boundBy: index).tap()
+            app.typeText(password)
+        }
+        app.webViews.buttons["확인"].firstMatch.tap()
+        XCTAssertNotNil(waitForChange(file, from: bytes), "암호 저장: 원본이 바뀌지 않음")
+        XCTAssertFalse(cancelExportPicker(app, timeout: 3), "암호 저장: 내보내기 선택기가 뜸")
+
+        reopen(app, file)
+        let prompt = app.webViews.secureTextFields.firstMatch
+        XCTAssertTrue(prompt.waitForExistence(timeout: 60), "다시 열 때 암호를 묻지 않음")
+        prompt.tap()
+        app.typeText(password)
+        app.webViews.buttons["확인"].firstMatch.tap()
+        XCTAssertTrue(title(app, contains: file.lastPathComponent).waitForExistence(timeout: 120))
+        XCTAssertTrue(try XCTUnwrap(paragraphs(diagnosticsSummary(app))).joined().contains("secret"))
+    }
+
+    /// 항목 6: 샘플과 다른 앱이 넘긴 파일(앱 폴더 사본)은 원본 저장 대상이 아니어서 내보내기 선택기가 뜬다.
+    func testCopiesSaveThroughExport() throws {
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("copy-\(UUID().uuidString.prefix(8)).hwp")
+        try sampleData("biz_plan.hwp").write(to: copy)
+        let app = launchBlank()
+        app.open(copy) // 다른 앱에서 받은 파일처럼 앱 폴더(Inbox) 사본으로 들어온다
+        XCTAssertTrue(title(app, contains: copy.lastPathComponent).waitForExistence(timeout: 120), app.debugDescription)
+        sleep(2)
+        typeIntoDocument(app, "copy")
+        menu(app, "파일", "저장")
+        XCTAssertTrue(cancelExportPicker(app), "받은 사본: 내보내기 선택기가 뜨지 않음")
+        XCTAssertEqual(try Data(contentsOf: copy), try sampleData("biz_plan.hwp"), "받은 사본: 보낸 파일이 바뀜")
+
+        openSample(app, "footnote-01.hwp")
+        let discard = app.webViews.buttons.matching(NSPredicate(format: "label IN %@", ["저장 안 함", "저장하지 않음", "버리기"])).firstMatch
+        if discard.waitForExistence(timeout: 10) { discard.tap() }
+        XCTAssertTrue(title(app, contains: "footnote-01.hwp").waitForExistence(timeout: 120), app.debugDescription)
+        sleep(2)
+        typeIntoDocument(app, "sample")
+        menu(app, "파일", "저장")
+        XCTAssertTrue(cancelExportPicker(app), "샘플: 내보내기 선택기가 뜨지 않음")
+        XCTAssertEqual(state(diagnosticsSummary(app))["dirty"] as? Bool, true)
+    }
+
     private func openRecent(_ app: XCUIApplication, _ name: String) {
         app.webViews.staticTexts["파일"].firstMatch.tap()
         let recent = app.webViews.staticTexts["최근 문서"].firstMatch
