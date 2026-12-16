@@ -463,6 +463,11 @@ final class EditorUITests: XCTestCase {
         URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     }
 
+    /// 위치와 Mac 사이 동기화를 기다리는 시간(초). iCloud는 HWP_SAVE_WAIT로 늘린다.
+    private var syncWait: TimeInterval {
+        ProcessInfo.processInfo.environment["HWP_SAVE_WAIT"].flatMap(TimeInterval.init) ?? 30
+    }
+
     private func sampleData(_ name: String) throws -> Data {
         try Data(contentsOf: root.appendingPathComponent("apps/ipad/web/studio/samples/" + name))
     }
@@ -487,26 +492,25 @@ final class EditorUITests: XCTestCase {
         XCTAssertTrue(save.waitForExistence(timeout: 10), app.debugDescription)
         save.tap()
         let file = URL(fileURLWithPath: dir).appendingPathComponent(copy.lastPathComponent)
-        let end = Date().addingTimeInterval(30)
+        let end = Date().addingTimeInterval(syncWait)
         while !FileManager.default.fileExists(atPath: file.path), Date() < end { usleep(500_000) }
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "시험 파일이 위치에 저장되지 않음: \(file.path)")
         sleep(2)
         return (file, path)
     }
 
-    /// 선택기 안의 누를 수 있는 칸을 누른다(제목줄 글자는 제외). 폴더·파일 칸 이름표는 "이름, 3개의 항목"처럼 뒤에 설명이 붙는다.
+    /// 선택기의 칸(옆 목록의 위치, 목록의 폴더·파일)을 누른다. 폴더·파일 칸 이름표는 "이름, 3개의 항목"처럼 뒤에 설명이 붙는다.
+    /// 칸의 isHittable은 보이는데도 거짓일 때가 있어(iCloud Drive) 존재만 본다.
     private func tapPickerItem(_ app: XCUIApplication, _ name: String) {
-        let matches = app.descendants(matching: .any).matching(NSPredicate(
-            format: "(label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@) AND elementType != %d",
-            name, name + ",", name + ".", XCUIElement.ElementType.staticText.rawValue))
+        // 'iCloud Drive' 이름표는 줄바꿈 없는 공백(U+00A0)을 쓴다('나의 iPad'는 보통 공백).
+        let names = [name, name.replacingOccurrences(of: " ", with: "\u{00A0}")]
+        let cell = app.cells.matching(NSCompoundPredicate(orPredicateWithSubpredicates: names.map {
+            NSPredicate(format: "label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@", $0, $0 + ",", $0 + ".")
+        })).firstMatch
         // 선택기는 다른 프로세스라 술어 대기 안에서 조회하면 끊긴다(Interrupted by waiter). 직접 다시 묻는다.
-        var target: XCUIElement?
-        for _ in 0..<30 where target == nil {
-            target = matches.allElementsBoundByIndex.first { $0.exists && $0.isHittable }
-            if target == nil { sleep(1) }
-        }
-        guard let target else { return XCTFail("선택기에 없음: \(name)\n\(app.debugDescription)") }
-        target.tap()
+        for _ in 0..<Int(max(30, syncWait)) where !cell.exists { sleep(1) }
+        guard cell.exists else { return XCTFail("선택기에 없음: \(name)\n\(app.debugDescription)") }
+        cell.tap()
         sleep(1)
     }
 
@@ -533,8 +537,8 @@ final class EditorUITests: XCTestCase {
     }
 
     /// 파일이 before와 다른 바이트가 될 때까지 기다린다(원본 저장이 끝났다는 증거).
-    private func waitForChange(_ file: URL, from before: Data, timeout: TimeInterval = 30) -> Data? {
-        let end = Date().addingTimeInterval(timeout)
+    private func waitForChange(_ file: URL, from before: Data) -> Data? {
+        let end = Date().addingTimeInterval(syncWait)
         while Date() < end {
             if let now = try? Data(contentsOf: file), now != before { return now }
             usleep(500_000)
@@ -604,6 +608,7 @@ final class EditorUITests: XCTestCase {
         try outside.write(to: file)
         // 같은 초 안의 쓰기와 헷갈리지 않게 수정 시각을 뚜렷이 옮긴다(변경 판정은 수정 시각 비교).
         try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(60)], ofItemAtPath: file.path)
+        if syncWait > 30 { sleep(UInt32(syncWait / 2)) } // iCloud: 바깥 변경이 iPad 쪽에 내려올 때까지
         let changed = app.alerts["다른 곳에서 바뀐 파일입니다"]
 
         menu(app, "파일", "저장")

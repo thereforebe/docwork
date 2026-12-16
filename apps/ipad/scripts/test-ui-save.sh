@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # 원본 저장 UI 시험(#43 기기 확인 1·4·6·7·8)을 시뮬레이터의 파일 앱 위치에서 돌린다.
 # 시험 파일(save-*.hwp)은 위치에 남는다. 공급자가 Mac 쪽 삭제를 목록에 반영하지 않으므로 지울 때는 파일 앱에서 지운다.
-# 기본 위치는 '나의 iPad'. iCloud·SMB는 HWP_SAVE_DIR(그 위치의 Mac 쪽 폴더)·HWP_SAVE_PICKER(선택기 경로)를 직접 준다.
+# 기본 위치는 '나의 iPad'. 다른 위치는 HWP_SAVE_DIR(그 위치의 Mac 쪽 폴더)·HWP_SAVE_PICKER(선택기 경로)를 직접 주고,
+# 동기화가 있는 위치는 HWP_SAVE_WAIT(초, 기본 30)를 늘린다. 시뮬레이터와 Mac이 같은 Apple 계정이면 iCloud는:
+#   HWP_SAVE_DIR="$HOME/Library/Mobile Documents/com~apple~CloudDocs/hwp-save-ui" HWP_SAVE_PICKER="iCloud Drive/hwp-save-ui" HWP_SAVE_WAIT=180
 set -euo pipefail
 : "${HWP_SIMULATOR_UDID:?시험 전용 iPad 시뮬레이터 ID를 HWP_SIMULATOR_UDID로 지정하세요.}"
 cd "$(dirname "$0")/../../.."
@@ -20,5 +22,5 @@ tests=(testSaveInPlaceTwiceWithoutPrompt testSaveInPlaceAfterExternalChange test
 # 인자로 시험 이름을 주면 그것만 돈다.
 [ $# -gt 0 ] && tests=("$@")
 only=(); for t in "${tests[@]}"; do only+=("-only-testing:EditorUITests/EditorUITests/$t"); done
-TEST_RUNNER_HWP_SAVE_DIR="$HWP_SAVE_DIR" TEST_RUNNER_HWP_SAVE_PICKER="$HWP_SAVE_PICKER" \
+TEST_RUNNER_HWP_SAVE_DIR="$HWP_SAVE_DIR" TEST_RUNNER_HWP_SAVE_PICKER="$HWP_SAVE_PICKER" TEST_RUNNER_HWP_SAVE_WAIT="${HWP_SAVE_WAIT:-30}" \
   bash apps/ipad/scripts/test-ui.sh "${only[@]}"
