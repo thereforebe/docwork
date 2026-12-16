@@ -602,7 +602,8 @@ final class EditorUITests: XCTestCase {
         app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
         sleep(1)
         app.typeText(text)
-        sleep(1)
+        // 큰 문서(77쪽)는 열 글자 반영에 1초 넘게 걸리고, 그 사이 앱을 전환하면 남은 글자가 사라졌다(2026-12-17 실기기).
+        sleep(5)
     }
 
     private func menu(_ app: XCUIApplication, _ top: String, _ item: String) {
