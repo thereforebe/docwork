@@ -24,6 +24,15 @@ precondition(!SaveRules.changedOnDisk(opened: opened, now: opened))
 precondition(SaveRules.changedOnDisk(opened: opened, now: opened.addingTimeInterval(1)))
 precondition(!SaveRules.changedOnDisk(opened: nil, now: opened)) // 연 때 시각을 못 읽음
 precondition(!SaveRules.changedOnDisk(opened: opened, now: nil)) // 지워졌거나 시각을 못 읽음
+// 원본 조정이 멈추면 기다리지 않는다: 시간 안에 끝난 값은 그대로, 넘으면 onTimeout을 부르고 Timeout.
+var timedOut = false
+precondition((try? SaveRules.withDeadline(1, onTimeout: { timedOut = true }) { 7 }) == 7 && !timedOut)
+let started = Date()
+do { _ = try SaveRules.withDeadline(0.2, onTimeout: { timedOut = true }) { Thread.sleep(forTimeInterval: 5); return 1 }; preconditionFailure("시간 초과여야 함") }
+catch { precondition(error is SaveRules.Timeout && timedOut && Date().timeIntervalSince(started) < 2) }
+do { _ = try SaveRules.withDeadline(1, onTimeout: {}) { throw CocoaError(.fileWriteNoPermission) } as Int; preconditionFailure("오류가 전달돼야 함") }
+catch { precondition((error as? CocoaError)?.code == .fileWriteNoPermission) } // 쓰기 오류는 시간 초과로 바뀌지 않는다
+
 // 최근 문서 재열기: 앱 폴더 안 사본은 원래 파일 저장 대상이 아니다.
 let home = "/var/mobile/Containers/Data/Application/A1"
 precondition(SaveRules.isAppCopy(path: home + "/Documents/Inbox/보고서.hwp", appHome: home))

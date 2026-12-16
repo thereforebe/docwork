@@ -39,6 +39,18 @@ enum SaveRules {
         return folders.contains { $0 == "Inbox" || $0.hasSuffix("-Inbox") }
     }
 
+    struct Timeout: Error {}
+
+    /// work를 다른 스레드에서 돌리고 seconds 안에 끝나지 않으면 onTimeout을 부른 뒤 Timeout을 던진다.
+    /// 연결이 끊긴 NAS의 파일 조정처럼 끝나지 않는 작업이 저장 응답을 막지 않게 한다(멈춘 work는 그대로 남을 수 있다).
+    static func withDeadline<T>(_ seconds: TimeInterval, onTimeout: () -> Void, _ work: @escaping () throws -> T) throws -> T {
+        let done = DispatchSemaphore(value: 0)
+        var result: Result<T, Error>?
+        DispatchQueue.global(qos: .userInitiated).async { result = Result(catching: work); done.signal() }
+        guard done.wait(timeout: .now() + seconds) == .success, let result else { onTimeout(); throw Timeout() }
+        return try result.get()
+    }
+
     /// 진단 파일에 적을 웹 오류 문구에서 문서 이름을 가린다(확장자를 뺀 이름, URL로 적힌 이름 포함).
     static func hidingName(_ name: String, in text: String) -> String {
         hidingNames([name], in: text)

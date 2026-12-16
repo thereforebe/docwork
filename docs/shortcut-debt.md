@@ -40,6 +40,7 @@ git grep --no-index --exclude-standard -nE '(#|//|/[*]) ?(shortcut|ponytail):'
 - `web/src/main.ts`, 탭 수 고정 상한. 트리거: 기기 메모리에 여유가 있으면.
 - `apps/ipad/HwpEditor/LoopbackServer.swift` = `apps/macos/server.js`, 포트 47823~47832. 트리거: 모두 사용 중 실패가 보이면.
 - `apps/ipad/HwpEditor/EditorViewController+Open.swift`, 메인 스레드 해석 30개. 트리거: 느린 파일 공급자.
+- `apps/ipad/HwpEditor/EditorViewController+Save.swift`, 원본 저장 조정 15초 고정. 트리거: 진단 `lastInPlaceSave`가 느린 SMB의 정상 저장에서 timeout.
 - `packages/native-host/host.js`, `modal-overlay` class에 기댐. 트리거: Studio가 열림 이벤트를 주면.
 
 ## P3 — 기능 범위·근거 대기(트리거 없음, `no-trigger` 7개)
