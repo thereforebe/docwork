@@ -511,13 +511,13 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
     started = time.time()
 
     def finish(state: str):
-        index.set_job(job_id, state, progress)
         if not deferred:  # the last full refresh, for the index summary and the nightly schedule
             finished = time.time()
             index.set_state("index.full", {"state": state, "trigger": trigger, "started_at": started, "finished_at": finished,
                                            **progress})
             if state == "completed":  # a cancelled night pass must not count as today's refresh
                 index.set_state("index.completed", {"finished_at": finished, "trigger": trigger})
+        index.set_job(job_id, state, progress)  # last, so a client that sees the job end reads the new summary
 
     if not deferred:
         index.set_state("index.full", {"state": "running", "trigger": trigger, "started_at": started})

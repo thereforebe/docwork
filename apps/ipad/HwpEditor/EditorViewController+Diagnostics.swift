@@ -157,6 +157,7 @@ extension EditorViewController {
             "appFootprintMB": (Self.physFootprint() ?? 0) / 1_048_576, // 앱 프로세스만(웹 화면은 별도 프로세스라 포함 안 됨)
             "webContentTerminations": webContentTerminations,
             "shortcutHits": shortcutHits,
+            "lastInPlaceSave": lastInPlaceSave ?? [:],
             "webErrors": webErrors.map { SaveRules.hidingNames(namesToHide, in: $0) }, // 문서를 여는 중의 오류는 이름이 정해지기 전에 쌓인다
             "serverOrigin": server.origin,
             "documentHash": Self.documentHash(currentName), // 문서 이름은 알림에만 보이고 파일에는 해시로 남긴다

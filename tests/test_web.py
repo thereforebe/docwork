@@ -628,6 +628,17 @@ def test_nightly_refresh_runs_once_inside_the_window(storage):
         assert client.app.state.idle_tick() == ""  # off unless configured
 
 
+def test_full_refresh_writes_summary_before_the_job_ends(storage, monkeypatch):
+    # The nightly test polls the job and then reads index.completed; the job must end last.
+    (storage.root / "a.hwpx").write_bytes(hwpx("본문"))
+    calls = []
+    set_job, set_state = Index.set_job, Index.set_state
+    monkeypatch.setattr(Index, "set_job", lambda self, id, state, progress: (calls.append(state), set_job(self, id, state, progress))[1])
+    monkeypatch.setattr(Index, "set_state", lambda self, key, value: (calls.append(key), set_state(self, key, value))[1])
+    refresh(str(storage.root), str(storage.data_dir), "order")
+    assert calls[-3:] == ["index.full", "index.completed", "completed"]
+
+
 def test_resumed_hwp_migration_rereads_only_rows_not_read_yet(storage):
     storage.save("a.hwpx", hwpx("새 본문"), report=REPORT)
     storage.save("b.hwpx", hwpx("새 본문"), report=REPORT)
