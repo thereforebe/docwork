@@ -1,11 +1,20 @@
 diff --git a/src/renderer/font_metrics_data.rs b/src/renderer/font_metrics_data.rs
-index db15fd80..4ee61304 100644
+index db15fd80..73e3fd3e 100644
 --- a/src/renderer/font_metrics_data.rs
 +++ b/src/renderer/font_metrics_data.rs
-@@ -334,6 +334,16 @@ pub(crate) fn verified_missing_glyph_supplier(
+@@ -334,6 +334,25 @@ pub(crate) fn verified_missing_glyph_supplier(
      }
  }
  
++/// 한/글 2022는 맑은 고딕에 없는 한컴 PUA 마름모(U+F02EE ◆, U+F02EF 작은 ◆)를 HCR Dotum에서 가져와
++/// 그 글꼴 전진(PDF 내장 HCRDotum·HCRDotum-Bold /W 970)으로 놓는다. 원문 글자로 판정한다.
++pub(crate) fn w85_hcr_pua_symbol_em(metric: &FontMetric, ch: char) -> Option<f64> {
++    match (metric.name, metric.em_size, metric.italic, ch) {
++        ("Malgun Gothic", 2048, false, '\u{F02EE}' | '\u{F02EF}') => Some(970.0 / 1000.0),
++        _ => None,
++    }
++}
++
 +pub(crate) fn w84_missing_glyph_supplier(metric: &FontMetric, ch: char) -> Option<&'static str> {
 +    match (metric.name, metric.em_size, metric.bold, metric.italic, ch) {
 +        ("Malgun Gothic", 2048, _, false, '\u{2023}' | '\u{2024}' | '\u{2027}' | '\u{25AA}' | '\u{25AE}' | '\u{25B4}'
@@ -20,7 +29,7 @@ index db15fd80..4ee61304 100644
  pub struct MetricMatch {
      pub metric: &'static FontMetric,
 diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
-index 82fe101c..bdf30dcb 100644
+index 82fe101c..bbea0e2a 100644
 --- a/src/renderer/layout/text_measurement.rs
 +++ b/src/renderer/layout/text_measurement.rs
 @@ -2354,6 +2354,20 @@ fn measure_scalar_advance<'a>(
@@ -44,7 +53,24 @@ index 82fe101c..bdf30dcb 100644
      if c == '\u{2007}' {
          // [#6597] 고정폭 빈칸(HWP5 문자 컨트롤 31 → `U+2007`)의 전진폭은 **0.25em** 이다.
          //
-@@ -2695,7 +2709,9 @@ fn measure_scalar_advance<'a>(
+@@ -2448,6 +2462,16 @@ fn measure_scalar_advance<'a>(
+             None,
+             "hit",
+         )
++    } else if let Some(em) = font_metrics_data::find_metric(
++        css_primary_face(style.metric_font_family.as_deref().unwrap_or(&style.font_family)),
++        style.bold,
++        style.italic,
++    )
++    .and_then(|found| font_metrics_data::w85_hcr_pua_symbol_em(found.metric, chars[i]))
++    {
++        // 원문 글자로 본다: U+F02EF는 표시 문자가 `·`라 아래 갈래에서는 그 폭이 된다.
++        em_exact = Some(em);
++        (quantize_hwp_px(font_size * em), "hcrPuaSymbol", None, "exact")
+     } else if let Some(em) = style
+         .native_pua_metrics
+         .as_ref()
+@@ -2695,7 +2719,9 @@ fn measure_scalar_advance<'a>(
          // 해소한다. 표시 치환이 원본의 독립 Print 전진을 전각 추정으로 바꾸지 않는다.
          // HFT 원본은 대체 메트릭이 가리키는 TTF 프로그램을 쓰지 않으므로 그 cmap 결측이
          // 공급 근거가 아니다(#8619: `#세고딕` 기호 슬롯은 독립 Print 가 HFT 전각 점을 그린다).
@@ -55,7 +81,7 @@ index 82fe101c..bdf30dcb 100644
              && !supplied_primary_hit
              && latin.is_none()
              && !style.hft_hangul_face
-@@ -2704,6 +2720,11 @@ fn measure_scalar_advance<'a>(
+@@ -2704,6 +2730,11 @@ fn measure_scalar_advance<'a>(
          {
              if let Some(metric) = embedded.metric.and_then(|primary| {
                  font_metrics_data::verified_missing_glyph_supplier(primary.metric, c)
@@ -67,7 +93,7 @@ index 82fe101c..bdf30dcb 100644
                      .and_then(|face| font_metrics_data::find_metric_decision(face, false, false))
              }) {
                  if let Some(width) = metric.metric.get_width(c) {
-@@ -2716,6 +2737,26 @@ fn measure_scalar_advance<'a>(
+@@ -2716,6 +2747,26 @@ fn measure_scalar_advance<'a>(
                          metric: Some(metric),
                          character_match: "hit",
                      };
@@ -94,7 +120,16 @@ index 82fe101c..bdf30dcb 100644
                  }
              }
          }
-@@ -5296,6 +5337,54 @@ mod tests {
+@@ -3048,7 +3099,7 @@ fn measure_scalar_advance<'a>(
+     // 원본 HFT로 확인한 전진은 표시용 프로그램의 hmtx와 별도의 조판 계약이다.
+     let verified_source_advance = matches!(
+         width_source,
+-        "measuredOriginalGlyph" | "implicitSymbolProgram" | "verifiedSourcePua"
++        "measuredOriginalGlyph" | "implicitSymbolProgram" | "verifiedSourcePua" | "hcrPuaSymbol"
+     ) || (style.source_font_is_hft
+         && character_match == "hit"
+         && width_source == "embeddedMetric"
+@@ -5296,6 +5347,88 @@ mod tests {
          }
      }
  
@@ -143,6 +178,40 @@ index 82fe101c..bdf30dcb 100644
 +        for (face, want) in [("휴먼고딕", 1.0), ("한컴 윤고딕 230", 1.0), ("휴먼명조", 178.0 / 1024.0)] {
 +            let (em, _, src) = d(face, false, '\u{2024}');
 +            assert!(near(em, want), "{face} U+2024 {em} ≠ {want} ({src})");
++        }
++    }
++
++    #[test]
++    fn w85_malgun_hancom_pua_diamonds_use_hcr_dotum_width() {
++        // 한/글 2022 PDF는 맑은 고딕의 U+F02EE(◆)·U+F02EF(작은 ◆)를 내장 HCRDotum /W 970으로 놓는다.
++        let fs = 100.0;
++        let d = |face: &str, bold: bool, c: char| {
++            let style = TextStyle {
++                font_family: face.into(),
++                font_size: fs,
++                ratio: 1.0,
++                bold,
++                ..Default::default()
++            };
++            let d = char_width_decision(&[c], &[1], 0, &style, false);
++            (d.base_width_px / fs, d.width_source)
++        };
++        for bold in [false, true] {
++            for c in ['\u{F02EE}', '\u{F02EF}'] {
++                let (em, src) = d("맑은 고딕", bold, c);
++                assert!((em - 0.970).abs() < 1e-3, "맑은 고딕 bold={bold} {c:?} {em} ({src})");
++            }
++        }
++        // 범위 밖: 다른 기본 글꼴과 다른 PUA는 종전 폭 그대로.
++        for (face, c, want) in [
++            ("바탕", '\u{F02EE}', 0.5),
++            ("바탕", '\u{F02EF}', 0.3329),
++            ("HY헤드라인M", '\u{F02EF}', 0.2997),
++            ("맑은 고딕", '\u{F02B1}', 1.0),
++            ("맑은 고딕", '\u{F02EC}', 1.0),
++        ] {
++            let (em, src) = d(face, false, c);
++            assert!((em - want).abs() < 1e-3, "{face} {c:?} {em} ≠ {want} ({src})");
 +        }
 +    }
 +
