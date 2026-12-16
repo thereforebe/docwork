@@ -29,7 +29,9 @@ let home = "/var/mobile/Containers/Data/Application/A1"
 precondition(SaveRules.isAppCopy(path: home + "/Documents/Inbox/보고서.hwp", appHome: home))
 precondition(SaveRules.isAppCopy(path: home + "/tmp/kr.docwork-Inbox/a.hwpx", appHome: home + "/"))
 precondition(!SaveRules.isAppCopy(path: "/var/mobile/Library/Mobile Documents/com~apple~CloudDocs/a.hwp", appHome: home))
-precondition(!SaveRules.isAppCopy(path: home + "2/Documents/a.hwp", appHome: home)) // 이름이 겹치는 다른 앱 폴더
+precondition(!SaveRules.isAppCopy(path: home + "2/Documents/Inbox/a.hwp", appHome: home)) // 이름이 겹치는 다른 앱 폴더
+precondition(!SaveRules.isAppCopy(path: home + "/Documents/a.hwp", appHome: home)) // 파일 앱 '나의 iPad › HwpEditor'의 원본
+precondition(!SaveRules.isAppCopy(path: home + "/Documents/Inbox.hwp", appHome: home)) // 이름이 Inbox인 파일은 폴더가 아니다
 
 print("SaveRules 점검 통과")
 
