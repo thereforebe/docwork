@@ -33,13 +33,16 @@ extension EditorViewController {
     /// ⌘S로 원래 파일에 쓴다. false면 Studio가 다운로드 저장(내보내기 창)으로 넘어가고 문서는 미저장으로 남는다: 다른 문서로 바뀐 뒤 온
     /// 요청, 연 뒤 다른 곳에서 바뀐 파일에서 '다른 곳에 저장…'을 고름, 쓰기 실패(NAS 연결 끊김 등). 실패 알림은 띄우지 않는다(내보내기 창과 겹침).
     func saveInPlace(id: Int, b64: String) async -> Bool {
-        guard let target = lastLoaded?.target, target.id == id, let data = Data(base64Encoded: b64) else { return false }
+        guard let target = lastLoaded?.target, target.id == id, let data = Data(base64Encoded: b64) else { noteInPlaceSave("mismatch"); return false }
+        noteInPlaceSave("running")
         let request = openRequest
         saveCount += 1
         let seq = saveCount
         let bookmark = target.bookmark
-        let now = try? await Task.detached(priority: .userInitiated) { try Self.inPlaceFile(bookmark, writing: false) { try Self.modificationDate($0) } }.value
-        if SaveRules.changedOnDisk(opened: target.modified, now: now), !(await confirmOverwrite()) { return false }
+        let read = await Task.detached(priority: .userInitiated) { Result { try Self.inPlaceFile(bookmark, writing: false) { try Self.modificationDate($0) } } }.value
+        if case .failure(let error) = read, error is SaveRules.Timeout { noteInPlaceSave("timeout"); return false } // 쓰기에서 한 번 더 기다리지 않는다
+        let now = try? read.get()
+        if SaveRules.changedOnDisk(opened: target.modified, now: now), !(await confirmOverwrite()) { noteInPlaceSave("declined"); return false }
         do {
             let modified = try await Task.detached(priority: .userInitiated) {
                 try Self.inPlaceFile(bookmark, writing: true) { url in
@@ -47,6 +50,7 @@ extension EditorViewController {
                     return try? Self.modificationDate(url)
                 }
             }.value
+            noteInPlaceSave("saved")
             guard lastLoaded?.target?.id == id else { return true } // 쓰는 사이 다른 문서를 열었음
             lastLoaded?.target?.modified = modified
             // 복구 기준(웹 화면이 죽으면 다시 여는 원본)도 쓴 바이트로. markSaved와 같은 순번·문서 확인
@@ -57,26 +61,39 @@ extension EditorViewController {
             return true
         } catch {
             log.error("save in place failed: \(String(describing: error), privacy: .private)")
+            let ns = error as NSError
+            noteInPlaceSave(error is SaveRules.Timeout ? "timeout" : "failed \(ns.domain) \(ns.code)")
             return false
         }
     }
 
-    /// 북마크가 가리키는 원본을 보안 범위·파일 조정 안에서 읽거나 바꾼다. 백그라운드에서 부른다.
-    nonisolated static func inPlaceFile<T>(_ bookmark: Data, writing: Bool, _ body: (URL) throws -> T) throws -> T {
-        var stale = false
-        let url = try URL(resolvingBookmarkData: bookmark, bookmarkDataIsStale: &stale)
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        var coordinationError: NSError?
-        var result: Result<T, Error> = .failure(CocoaError(.fileWriteUnknown))
-        if writing {
-            NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { coordinated in result = Result { try body(coordinated) } }
-        } else {
-            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinated in result = Result { try body(coordinated) } }
-        }
-        if let coordinationError { throw coordinationError }
-        return try result.get()
+    /// 진단 파일에 남길 마지막 원본 저장 결과(saved·running·mismatch·declined·timeout·failed <오류 도메인> <코드>). 문서 이름·경로는 넣지 않는다.
+    func noteInPlaceSave(_ result: String) {
+        lastInPlaceSave = ["result": result, "time": ISO8601DateFormatter().string(from: Date())]
     }
+
+    /// 북마크가 가리키는 원본을 보안 범위·파일 조정 안에서 읽거나 바꾼다. 백그라운드에서 부른다.
+    /// 연결이 끊긴 NAS 등에서 조정이 inPlaceTimeout 안에 끝나지 않으면 조정을 취소하고 SaveRules.Timeout을 던진다(웹은 내보내기 창으로 넘어감).
+    nonisolated static func inPlaceFile<T>(_ bookmark: Data, writing: Bool, _ body: @escaping (URL) throws -> T) throws -> T {
+        let coordinator = NSFileCoordinator()
+        return try SaveRules.withDeadline(inPlaceTimeout, onTimeout: { coordinator.cancel() }) {
+            var stale = false
+            let url = try URL(resolvingBookmarkData: bookmark, bookmarkDataIsStale: &stale)
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            var coordinationError: NSError?
+            var result: Result<T, Error> = .failure(CocoaError(.fileWriteUnknown))
+            if writing {
+                coordinator.coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { coordinated in result = Result { try body(coordinated) } }
+            } else {
+                coordinator.coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinated in result = Result { try body(coordinated) } }
+            }
+            if let coordinationError { throw coordinationError }
+            return try result.get()
+        }
+    }
+    /// shortcut: 15초로 고정, 느린 SMB에서 정상 저장이 끊기면(진단 lastInPlaceSave의 timeout) 늘린다.
+    nonisolated static let inPlaceTimeout: TimeInterval = 15
 
     /// 연 뒤 다른 곳에서 바뀐 원본: 덮어쓸지 묻는다(macOS와 같은 두 단추). 알림창이 닫힌 뒤 답하므로 '다른 곳에 저장…'이면
     /// 이어서 내보내기 창이 뜬다. 다른 창이 떠 있으면 묻지 않고 덮어쓰지 않는다.

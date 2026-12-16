@@ -31,7 +31,7 @@ final class EditorViewController: UIViewController {
     var reloadDeferred = false
 
     // 진단 기록
-    var webContentTerminations = 0
+    var webContentTerminations = 0, lastInPlaceSave: [String: String]? // lastInPlaceSave: 마지막 원본 저장(⌘S) 결과와 시각
     var shortcutHits: [String: Int] = [:] // "keyCommand:save", "webHook:save" 등
     var lastShortcut: (action: String, at: Date)?
     var webErrors: [String] = [], shownNames: [String] = [] // 웹 오류 최근 20건(건마다 500자), 진단 파일에서 가릴 문서 이름 최근 20개
