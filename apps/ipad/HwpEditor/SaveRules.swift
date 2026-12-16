@@ -29,6 +29,16 @@ enum SaveRules {
         return opened != now
     }
 
+    /// 최근 문서가 "복사해서 열기"로 받은 사본(앱 홈 안 Inbox: `Documents/Inbox/`, `tmp/<번들 ID>-Inbox/`)인지. 사본은 원래 파일이 아니므로
+    /// ⌘S의 저장 대상으로 두지 않는다. 파일 앱의 '나의 iPad › HwpEditor'(앱 Documents, UIFileSharingEnabled)에 둔 원본은 사본이 아니다.
+    /// 두 경로는 심볼릭 링크를 푼 표기(/private/var와 /var를 같게)로 넘긴다.
+    static func isAppCopy(path: String, appHome: String) -> Bool {
+        let home = appHome.hasSuffix("/") ? appHome : appHome + "/"
+        guard path.hasPrefix(home) else { return false }
+        let folders = path.dropFirst(home.count).split(separator: "/").dropLast()
+        return folders.contains { $0 == "Inbox" || $0.hasSuffix("-Inbox") }
+    }
+
     /// 진단 파일에 적을 웹 오류 문구에서 문서 이름을 가린다(확장자를 뺀 이름, URL로 적힌 이름 포함).
     static func hidingName(_ name: String, in text: String) -> String {
         hidingNames([name], in: text)

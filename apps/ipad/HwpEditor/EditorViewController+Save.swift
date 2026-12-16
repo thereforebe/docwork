@@ -70,9 +70,9 @@ extension EditorViewController {
         var coordinationError: NSError?
         var result: Result<T, Error> = .failure(CocoaError(.fileWriteUnknown))
         if writing {
-            NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { result = Result { try body($0) } }
+            NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { coordinated in result = Result { try body(coordinated) } }
         } else {
-            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { result = Result { try body($0) } }
+            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinated in result = Result { try body(coordinated) } }
         }
         if let coordinationError { throw coordinationError }
         return try result.get()
