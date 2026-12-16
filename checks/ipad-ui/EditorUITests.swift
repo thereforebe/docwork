@@ -454,6 +454,331 @@ final class EditorUITests: XCTestCase {
         #endif
     }
 
+    // MARK: - 원본 저장(#43 기기 확인 항목)
+    // 원본 저장 시험은 파일 앱 위치의 파일을 열기 선택기로 연다(app.open으로 넘긴 파일은 앱에 사본으로 들어감).
+    // HWP_SAVE_HOST: 위치 폴더의 Mac 쪽 창구(apps/ipad/scripts/save-host.py) 주소. 실기기의 시험은 Mac 파일을 직접 못 읽는다.
+    // HWP_SAVE_PICKER: 선택기에서 그 폴더까지의 이름("iCloud Drive/hwp-save-ui"). apps/ipad/scripts/test-ui-save.sh가 정한다.
+
+    /// 위치와 Mac 사이 동기화를 기다리는 시간(초). iCloud는 HWP_SAVE_WAIT로 늘린다.
+    private var syncWait: TimeInterval {
+        ProcessInfo.processInfo.environment["HWP_SAVE_WAIT"].flatMap(TimeInterval.init) ?? 30
+    }
+
+    /// 창구에 요청하고 본문을 돌려준다(404면 nil). 실기기는 첫 요청에서 로컬 네트워크 허용을 물어 그 알림을 누르고 다시 한다.
+    @discardableResult
+    private func host(_ method: String, _ path: String, _ body: Data? = nil) throws -> Data? {
+        guard let base = ProcessInfo.processInfo.environment["HWP_SAVE_HOST"], let url = URL(string: base + "/" + path) else {
+            throw XCTSkip("파일 앱 위치가 필요함: apps/ipad/scripts/test-ui-save.sh로 실행")
+        }
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.httpMethod = method
+        request.httpBody = body
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        // 실기기의 시험 실행 앱은 화면 앞에 있을 때만 로컬 네트워크 허용을 묻는다(Apple 포럼 thread 668729).
+        // shortcut: 커뮤니티 우회, 안 되면 창구를 devicectl 파일 복사 방식으로 바꾼다.
+        let runner = XCUIApplication(bundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+        var runnerInFront = false
+        defer { if runnerInFront { XCUIApplication().activate() } }
+        var failure: Error?
+        for _ in 0..<6 {
+            var result: Result<(Data, Int), Error>?
+            let done = DispatchSemaphore(value: 0)
+            URLSession.shared.dataTask(with: request) { data, response, error in
+                result = error.map { .failure($0) } ?? .success((data ?? Data(), (response as? HTTPURLResponse)?.statusCode ?? 0))
+                done.signal()
+            }.resume()
+            done.wait()
+            switch result! {
+            case .success((let data, 200)): return data
+            case .success((_, 404)): return nil
+            case .success((_, let status)): throw NSError(domain: "save-host", code: status, userInfo: [NSLocalizedDescriptionKey: "\(method) \(path): \(status)"])
+            case .failure(let error): failure = error
+            }
+            if !runnerInFront { runner.activate(); runnerInFront = true; continue }
+            let allow = springboard.alerts.buttons.matching(NSPredicate(format: "label IN %@", ["허용", "Allow"])).firstMatch
+            if allow.waitForExistence(timeout: 5) { allow.tap() }
+        }
+        throw failure!
+    }
+
+    /// 시험 파일의 원본 샘플(HWP_SAVE_SAMPLE, 기본 biz_plan.hwp). 확장자도 따른다(HWPX 저장 확인).
+    private var saveSample: String { ProcessInfo.processInfo.environment["HWP_SAVE_SAMPLE"] ?? "biz_plan.hwp" }
+
+    private func sampleData(_ name: String) throws -> Data {
+        try XCTUnwrap(host("GET", "sample/" + name), "샘플 없음: \(name)")
+    }
+
+    /// 위치에 있는 시험 파일의 지금 내용.
+    private func saved(_ file: String) throws -> Data {
+        try XCTUnwrap(host("GET", "file/" + file), "위치에 없음: \(file)")
+    }
+
+    /// 시험 파일을 파일 앱 위치에 만든다. iCloud·SMB는 창구로 Mac 쪽 폴더에 넣는다(실기기는 시험 실행 앱의 파일을 app.open으로 넘기지 못함).
+    /// '나의 iPad' 공급자는 Mac에서 직접 만든 파일을 목록에 올리지 않아 공급자를 거쳐 만든다
+    /// (받은 사본 열기 → 저장 → 내보내기 선택기에서 위치를 골라 저장). 위치가 없으면 건너뛴다.
+    private func placeInLocation(_ app: XCUIApplication) throws -> (file: String, picker: [String]) {
+        guard let picker = ProcessInfo.processInfo.environment["HWP_SAVE_PICKER"] else {
+            throw XCTSkip("파일 앱 위치가 필요함: apps/ipad/scripts/test-ui-save.sh로 실행")
+        }
+        let path = picker.split(separator: "/").map(String.init)
+        let file = "save-\(UUID().uuidString.prefix(8)).\((saveSample as NSString).pathExtension)"
+        if path.first != "나의 iPad" {
+            try host("PUT", "file/" + file, sampleData(saveSample))
+            return (file, path)
+        }
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent(file)
+        try sampleData(saveSample).write(to: copy)
+        app.open(copy)
+        XCTAssertTrue(title(app, contains: copy.lastPathComponent).waitForExistence(timeout: 120), app.debugDescription)
+        sleep(2)
+        menu(app, "파일", "저장")
+        XCTAssertTrue(waitForExportPicker(app), "시험 파일 만들기: 내보내기 선택기가 뜨지 않음")
+        for name in path { tapPickerItem(app, name) }
+        let save = app.buttons.matching(NSPredicate(format: "label == %@ AND isEnabled == true", "저장")).firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 10), app.debugDescription)
+        save.tap()
+        let end = Date().addingTimeInterval(syncWait)
+        while try host("GET", "file/" + file) == nil, Date() < end { sleep(1) }
+        XCTAssertNotNil(try host("GET", "file/" + file), "시험 파일이 위치에 저장되지 않음: \(file)")
+        sleep(2)
+        return (file, path)
+    }
+
+    /// 선택기의 칸(옆 목록의 위치, 목록의 폴더·파일)을 누른다. 폴더·파일 칸 이름표는 "이름, 3개의 항목"처럼 뒤에 설명이 붙는다.
+    /// 칸의 isHittable은 보이는데도 거짓일 때가 있어(iCloud Drive) 존재만 본다.
+    private func pickerCell(_ app: XCUIApplication, _ name: String) -> XCUIElement {
+        // 'iCloud Drive' 이름표는 줄바꿈 없는 공백(U+00A0)을 쓴다('나의 iPad'는 보통 공백).
+        let names = [name, name.replacingOccurrences(of: " ", with: "\u{00A0}")]
+        return app.cells.matching(NSCompoundPredicate(orPredicateWithSubpredicates: names.map {
+            NSPredicate(format: "label == %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@", $0, $0 + ",", $0 + ".")
+        })).firstMatch
+    }
+
+    private func tapPickerItem(_ app: XCUIApplication, _ name: String, sidebar: Bool = false) {
+        let cell = pickerCell(app, name)
+        // 선택기는 다른 프로세스라 술어 대기 안에서 조회하면 끊긴다(Interrupted by waiter). 직접 다시 묻는다.
+        // 횟수가 아니라 시각으로 끊는다(실기기는 선택기 조회 한 번이 IPC 시간 초과로 2분 걸리기도 함).
+        // 항목이 많은 폴더(실사용 iCloud Drive)·위치 목록(SMB 서버는 iCloud Drive 아래)은 화면 밖 칸이 아직 없다.
+        // 3초마다 그 목록(sidebar면 왼쪽 위치 목록)을 두 줄쯤 끌어 올린다.
+        let end = Date().addingTimeInterval(max(30, syncWait))
+        var tries = 0
+        while !cell.exists, Date() < end {
+            sleep(1)
+            tries += 1
+            if tries % 3 == 0 {
+                let x = sidebar ? 0.18 : 0.65
+                app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.62))
+                    .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.42)))
+            }
+        }
+        guard cell.exists else {
+            // 선택기는 다른 프로세스라 app.debugDescription에 안 나온다. 화면 사진을 남긴다.
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = "picker-\(name)"
+            shot.lifetime = .keepAlways
+            add(shot)
+            return XCTFail("선택기에 없음: \(name)")
+        }
+        if tries >= 3 { sleep(2) } // 끌어 올린 목록이 멈춘 뒤 누른다(미끄러지는 중의 탭은 스크롤만 멈춤)
+        cell.tap()
+        sleep(1)
+    }
+
+    /// 앱의 열기 단추 → 선택기에서 위치·폴더·파일을 차례로 누른다.
+    private func openWithPicker(_ app: XCUIApplication, _ path: [String], _ file: String) {
+        app.buttons["열기"].tap()
+        let stem = (file as NSString).deletingPathExtension
+        // 선택기는 마지막에 연 폴더에서 열리기도 한다. 이미 시험 폴더(제목)이거나 파일이 보이면 위치 단계를 건너뛴다.
+        // 실기기의 '최근 항목'은 항목이 많아 조회가 IPC 시간 초과로 멈출 수 있어, 시험 폴더에서 열리는 편이 빠르다.
+        sleep(3)
+        let inFolder = path.last.map { app.navigationBars[$0].exists } ?? false
+        let steps = (inFolder || pickerCell(app, stem).exists ? [] : path) + [stem]
+        for (index, name) in steps.enumerated() { tapPickerItem(app, name, sidebar: index == 0 && steps.count > 1) }
+        XCTAssertTrue(title(app, contains: file).waitForExistence(timeout: 120), app.debugDescription)
+        sleep(2)
+    }
+
+    private func typeIntoDocument(_ app: XCUIApplication, _ text: String) {
+        app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
+        sleep(1)
+        app.typeText(text)
+        // 큰 문서(77쪽)는 열 글자 반영에 1초 넘게 걸리고, 그 사이 앱을 전환하면 남은 글자가 사라졌다(2026-12-17 실기기).
+        sleep(5)
+    }
+
+    private func menu(_ app: XCUIApplication, _ top: String, _ item: String) {
+        app.webViews.staticTexts[top].firstMatch.tap()
+        let entry = app.webViews.staticTexts[item].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 10), app.debugDescription)
+        entry.tap()
+    }
+
+    /// 파일이 before와 다른 바이트가 될 때까지 기다린다(원본 저장이 끝났다는 증거).
+    /// 바뀌지 않으면 진단(마지막 원본 저장 결과가 든 알림)을 첨부해 앱 쪽 실패인지 동기화 지연인지 가른다.
+    private func waitForChange(_ app: XCUIApplication, _ file: String, from before: Data) throws -> Data? {
+        let end = Date().addingTimeInterval(syncWait)
+        while Date() < end {
+            if let now = try host("GET", "file/" + file), now != before { return now }
+            sleep(1)
+        }
+        _ = diagnosticsSummary(app)
+        return nil
+    }
+
+    /// Studio의 저장 옵션 창을 지나 네이티브 내보내기 선택기(선택기의 저장 단추)가 뜰 때까지 기다린다.
+    private func waitForExportPicker(_ app: XCUIApplication, timeout: TimeInterval = 30) -> Bool {
+        let picker = app.buttons["저장"].firstMatch // 선택기의 단추(Studio 메뉴 항목은 staticText)
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if picker.exists { return true }
+            let confirm = app.webViews.buttons["확인"]
+            if confirm.exists { confirm.tap() }
+            usleep(500_000)
+        }
+        return false
+    }
+
+    /// 내보내기 선택기가 뜨면 닫는다. 뜨지 않았으면 false.
+    @discardableResult
+    private func cancelExportPicker(_ app: XCUIApplication, timeout: TimeInterval = 30) -> Bool {
+        guard waitForExportPicker(app, timeout: timeout) else { return false }
+        let close = app.buttons.matching(NSPredicate(format: "label IN %@", ["취소", "Cancel", "닫기", "Close"])).firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 5), app.debugDescription)
+        close.tap()
+        sleep(1)
+        return true
+    }
+
+    private func reopen(_ app: XCUIApplication, _ file: String) {
+        openSample(app, "footnote-01.hwp")
+        XCTAssertTrue(title(app, contains: "footnote-01.hwp").waitForExistence(timeout: 120))
+        openRecent(app, file)
+    }
+
+    /// 항목 1·8: 원본으로 연 문서를 연속 두 번 저장하면(메뉴, 앱 전환 뒤 ⌘S) 묻지 않고 원본에 쓰고, 다시 열면 고친 내용이다.
+    func testSaveInPlaceTwiceWithoutPrompt() throws {
+        let app = launchBlank()
+        let (file, picker) = try placeInLocation(app)
+        openWithPicker(app, picker, file)
+        var bytes = try saved(file)
+        for marker in ["savefirst", "savesecond"] {
+            typeIntoDocument(app, marker)
+            if marker == "savefirst" {
+                menu(app, "파일", "저장")
+            } else {
+                // 실사용: 다른 앱에 다녀온 뒤 키보드 ⌘S로 저장한다(원본 접근 권한이 앱 전환 뒤에도 남는지).
+                XCUIDevice.shared.press(.home)
+                sleep(5)
+                app.activate()
+                sleep(2)
+                app.typeKey("s", modifierFlags: .command)
+            }
+            let written = try waitForChange(app, file, from: bytes)
+            XCTAssertNotNil(written, "\(marker): 원본이 바뀌지 않음")
+            XCTAssertFalse(app.alerts["다른 곳에서 바뀐 파일입니다"].exists, "\(marker): 앱 자신의 저장에 변경 확인이 뜸")
+            XCTAssertFalse(cancelExportPicker(app, timeout: 3), "\(marker): 내보내기 선택기가 뜸")
+            bytes = written ?? bytes
+            XCTAssertEqual(state(diagnosticsSummary(app))["dirty"] as? Bool, false)
+        }
+        reopen(app, file)
+        XCTAssertTrue(title(app, contains: file).waitForExistence(timeout: 120))
+        let text = try XCTUnwrap(paragraphs(diagnosticsSummary(app))).joined()
+        XCTAssertTrue(text.contains("savefirst") && text.contains("savesecond"), text)
+    }
+
+    /// 항목 4: 연 뒤 다른 곳에서 바뀐 원본은 묻는다. '다른 곳에 저장…'이면 바깥 내용 유지·내보내기, '덮어쓰기'면 앱 내용.
+    func testSaveInPlaceAfterExternalChange() throws {
+        let app = launchBlank()
+        let (file, picker) = try placeInLocation(app)
+        openWithPicker(app, picker, file)
+        typeIntoDocument(app, "mine")
+        let outside = try sampleData("footnote-01.hwp")
+        try host("PUT", "file/\(file)?future=60", outside) // 수정 시각을 60초 뒤로(창구 설명)
+        if syncWait > 30 { sleep(UInt32(syncWait / 2)) } // iCloud: 바깥 변경이 iPad 쪽에 내려올 때까지
+        let changed = app.alerts["다른 곳에서 바뀐 파일입니다"]
+
+        menu(app, "파일", "저장")
+        XCTAssertTrue(changed.waitForExistence(timeout: 30), "변경 확인이 뜨지 않음")
+        changed.buttons["다른 곳에 저장…"].tap()
+        XCTAssertTrue(cancelExportPicker(app), "다른 곳에 저장: 내보내기 선택기가 뜨지 않음")
+        XCTAssertEqual(try saved(file), outside, "다른 곳에 저장: 바깥 내용이 바뀜")
+        XCTAssertEqual(state(diagnosticsSummary(app))["dirty"] as? Bool, true)
+
+        menu(app, "파일", "저장")
+        XCTAssertTrue(changed.waitForExistence(timeout: 30), "두 번째 저장에서 변경 확인이 뜨지 않음")
+        changed.buttons["덮어쓰기"].tap()
+        XCTAssertNotNil(try waitForChange(app, file, from: outside), "덮어쓰기: 원본이 바뀌지 않음")
+        XCTAssertFalse(cancelExportPicker(app, timeout: 3), "덮어쓰기: 내보내기 선택기가 뜸")
+
+        typeIntoDocument(app, "again")
+        let bytes = try saved(file)
+        menu(app, "파일", "저장")
+        XCTAssertNotNil(try waitForChange(app, file, from: bytes), "덮어쓴 뒤 저장: 원본이 바뀌지 않음")
+        XCTAssertFalse(changed.exists, "덮어쓴 뒤 저장에 변경 확인이 뜸")
+        reopen(app, file)
+        XCTAssertTrue(title(app, contains: file).waitForExistence(timeout: 120))
+        XCTAssertTrue(try XCTUnwrap(paragraphs(diagnosticsSummary(app))).joined().contains("mine"))
+    }
+
+    /// 항목 7: 문서 암호 설정은 원본에 저장하고, 다시 열 때 암호를 묻는다.
+    func testPasswordSaveInPlace() throws {
+        let app = launchBlank()
+        let (file, picker) = try placeInLocation(app)
+        openWithPicker(app, picker, file)
+        typeIntoDocument(app, "secret")
+        let bytes = try saved(file)
+        let password = "test12345" // 시험 전용 값
+        menu(app, "보안", "문서 암호 설정")
+        let fields = app.webViews.secureTextFields
+        XCTAssertTrue(fields.firstMatch.waitForExistence(timeout: 15), app.debugDescription)
+        for index in 0..<2 {
+            fields.element(boundBy: index).tap()
+            app.typeText(password)
+        }
+        app.webViews.buttons["확인"].firstMatch.tap()
+        XCTAssertNotNil(try waitForChange(app, file, from: bytes), "암호 저장: 원본이 바뀌지 않음")
+        XCTAssertFalse(cancelExportPicker(app, timeout: 3), "암호 저장: 내보내기 선택기가 뜸")
+
+        reopen(app, file)
+        let prompt = app.webViews.secureTextFields.firstMatch
+        XCTAssertTrue(prompt.waitForExistence(timeout: 60), "다시 열 때 암호를 묻지 않음")
+        prompt.tap()
+        app.typeText(password)
+        app.webViews.buttons["확인"].firstMatch.tap()
+        XCTAssertTrue(title(app, contains: file).waitForExistence(timeout: 120))
+        XCTAssertTrue(try XCTUnwrap(paragraphs(diagnosticsSummary(app))).joined().contains("secret"))
+    }
+
+    /// 항목 6: 샘플과 다른 앱이 넘긴 파일(앱 폴더 사본)은 원본 저장 대상이 아니어서 내보내기 선택기가 뜬다.
+    func testCopiesSaveThroughExport() throws {
+        #if targetEnvironment(simulator)
+        let onDevice = false
+        #else
+        let onDevice = true
+        #endif
+        if onDevice { throw XCTSkip("실기기는 시험 실행 앱의 파일을 app.open으로 넘기지 못함. 위치와 무관해 시뮬레이터에서 확인") }
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("copy-\(UUID().uuidString.prefix(8)).hwp")
+        try sampleData("biz_plan.hwp").write(to: copy)
+        let app = launchBlank()
+        app.open(copy) // 다른 앱에서 받은 파일처럼 앱 폴더(Inbox) 사본으로 들어온다
+        XCTAssertTrue(title(app, contains: copy.lastPathComponent).waitForExistence(timeout: 120), app.debugDescription)
+        sleep(2)
+        typeIntoDocument(app, "copy")
+        menu(app, "파일", "저장")
+        XCTAssertTrue(cancelExportPicker(app), "받은 사본: 내보내기 선택기가 뜨지 않음")
+        XCTAssertEqual(try Data(contentsOf: copy), try sampleData("biz_plan.hwp"), "받은 사본: 보낸 파일이 바뀜")
+
+        openSample(app, "footnote-01.hwp")
+        let discard = app.webViews.buttons.matching(NSPredicate(format: "label IN %@", ["저장 안 함", "저장하지 않음", "버리기"])).firstMatch
+        if discard.waitForExistence(timeout: 10) { discard.tap() }
+        XCTAssertTrue(title(app, contains: "footnote-01.hwp").waitForExistence(timeout: 120), app.debugDescription)
+        sleep(2)
+        typeIntoDocument(app, "sample")
+        menu(app, "파일", "저장")
+        XCTAssertTrue(cancelExportPicker(app), "샘플: 내보내기 선택기가 뜨지 않음")
+        XCTAssertEqual(state(diagnosticsSummary(app))["dirty"] as? Bool, true)
+    }
+
     private func openRecent(_ app: XCUIApplication, _ name: String) {
         app.webViews.staticTexts["파일"].firstMatch.tap()
         let recent = app.webViews.staticTexts["최근 문서"].firstMatch

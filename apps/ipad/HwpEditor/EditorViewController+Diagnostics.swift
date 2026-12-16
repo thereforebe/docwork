@@ -33,7 +33,7 @@ extension EditorViewController {
                     "WebGL2: \((web?["webgl2"] as? Bool).map { $0 ? "예" : "아니요" } ?? "?"), 렌더러: \((web?["renderer"] as? [String: Any])?["effectiveBackend"] ?? web?["renderer"] ?? "?")",
                     "웹 프로세스 종료: \(webContentTerminations)회",
                     "저장 위치: 파일 앱 › 나의 iPad › HwpEditor › diagnostics › \(url.lastPathComponent)",
-                ] + Self.paragraphLine(web)).joined(separator: "\n")
+                ] + (Self.diagText ? ["원본 저장: \(lastInPlaceSave ?? [:])"] : []) + Self.paragraphLine(web)).joined(separator: "\n")
                 showAlert("진단 완료", summary)
             } catch {
                 showAlert("진단 기록 실패", "\(error)")
@@ -42,14 +42,17 @@ extension EditorViewController {
     }
 
     /// UI 시험(-HWPDiagText)에서만 문단과 시험 상태를 알림에 붙여 XCTest가 직접 판정한다.
+    /// 알림 글은 접근성에서 약 1만 자로 잘린다. 시험 상태를 먼저 두고, 문단은 8천 자 안에 드는 앞부분만 싣는다(긴 문서).
     static func paragraphLine(_ web: [String: Any]?) -> [String] {
-        guard diagText, let paragraphs = web?["paragraphs"] as? [String],
-              let data = try? JSONSerialization.data(withJSONObject: paragraphs) else { return [] }
-        var lines = ["문단: " + String(decoding: data, as: UTF8.self)]
+        guard diagText, let all = web?["paragraphs"] as? [String] else { return [] }
+        var budget = 8000 // 문단마다 따옴표·쉼표 몫 3자를 더해 센다(이스케이프는 무시)
+        let paragraphs = all.prefix { budget -= $0.count + 3; return budget >= 0 }
+        guard let data = try? JSONSerialization.data(withJSONObject: Array(paragraphs)) else { return [] }
+        var lines: [String] = []
         if let state = web?["testState"], let json = try? JSONSerialization.data(withJSONObject: state) {
             lines.append("시험 상태: " + String(decoding: json, as: UTF8.self))
         }
-        return lines
+        return lines + ["문단: " + String(decoding: data, as: UTF8.self)]
     }
 
     /// 웹 쪽 진단(호스트 페이지 realm). macOS 앱의 HWP_MAC_SMOKE와 같은 항목을 잰다.

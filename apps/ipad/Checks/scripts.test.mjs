@@ -254,3 +254,36 @@ test('진단 파일에는 문서 이름 대신 이름의 해시를 적는다(알
   assert.match(read('EditorViewController+WebMessages.swift'), /SaveRules\.hidingNames\(namesToHide, in: body\["message"\]/);
   assert.match(swift, /static func documentHash\(_ name: String\) -> String \{\s*String\(SaveRules\.fingerprint\(of: Data\(name\.precomposedStringWithCanonicalMapping\.utf8\)\)\.sha256\.prefix\(16\)\)/);
 });
+
+test('원본 저장 시험 창구(save-host.py): 위치 파일 읽기·쓰기·수정 시각, 샘플, 이름 밖 경로 거부', async () => {
+  const { spawn } = await import('node:child_process');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'save-host-'));
+  const samples = fs.mkdtempSync(path.join(os.tmpdir(), 'save-host-samples-'));
+  fs.writeFileSync(path.join(samples, 'a.hwp'), 'sample');
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const script = new URL('../scripts/save-host.py', import.meta.url).pathname;
+  const server = spawn('python3', [script, dir, samples, '127.0.0.1', String(port)], { stdio: 'ignore' });
+  const url = (p) => `http://127.0.0.1:${port}/${p}`;
+  try {
+    for (let i = 0; i < 50; i++) {
+      try { if ((await fetch(url('ping'))).ok) break; } catch {}
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.strictEqual((await fetch(url('file/x.hwp'))).status, 404);
+    assert.strictEqual(await (await fetch(url('sample/a.hwp'))).text(), 'sample');
+    assert.strictEqual((await fetch(url('file/x.hwp?future=60'), { method: 'PUT', body: 'out' })).status, 200);
+    assert.strictEqual(await (await fetch(url('file/x.hwp'))).text(), 'out');
+    const moved = fs.statSync(path.join(dir, 'x.hwp')).mtimeMs - Date.now();
+    assert.ok(moved > 50_000 && moved < 70_000, String(moved));
+    for (const bad of ['file/..%2Fy.hwp', 'file/y.txt', 'sample/../a.hwp', 'other/x.hwp']) {
+      assert.strictEqual((await fetch(url(bad), { method: 'PUT', body: 'z' })).status, 400, bad);
+    }
+    assert.deepStrictEqual(fs.readdirSync(dir), ['x.hwp']);
+  } finally {
+    server.kill();
+    fs.rmSync(dir, { recursive: true });
+    fs.rmSync(samples, { recursive: true });
+  }
+});
