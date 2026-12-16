@@ -44,15 +44,16 @@ extension EditorViewController {
         let now = try? read.get()
         if SaveRules.changedOnDisk(opened: target.modified, now: now), !(await confirmOverwrite()) { noteInPlaceSave("declined"); return false }
         do {
-            let modified = try await Task.detached(priority: .userInitiated) {
+            try await Task.detached(priority: .userInitiated) {
                 try Self.inPlaceFile(bookmark, writing: true) { url in
                     try data.write(to: url, options: .atomic)
-                    return try? Self.modificationDate(url)
+                    let modified = try? Self.modificationDate(url)
+                    // 시간 초과 뒤 늦게 끝난 쓰기도 기록해야 다음 ⌘S의 변경 확인이 앱 자신의 쓰기에 뜨지 않는다.
+                    Task { @MainActor in self.noteWritten(id: id, modified: modified) }
                 }
             }.value
             noteInPlaceSave("saved")
             guard lastLoaded?.target?.id == id else { return true } // 쓰는 사이 다른 문서를 열었음
-            lastLoaded?.target?.modified = modified
             // 복구 기준(웹 화면이 죽으면 다시 여는 원본)도 쓴 바이트로. markSaved와 같은 순번·문서 확인
             if request == openRequest, delivering == 0, pending == nil, seq > adoptedSave, let doc = lastLoaded {
                 adoptedSave = seq
@@ -67,7 +68,13 @@ extension EditorViewController {
         }
     }
 
-    /// 진단 파일에 남길 마지막 원본 저장 결과(saved·running·mismatch·declined·timeout·failed <오류 도메인> <코드>). 문서 이름·경로는 넣지 않는다.
+    /// 원본에 쓴 뒤의 수정 시각을 그 문서의 기준으로 삼는다. 시간 초과(내보내기로 넘어감) 뒤에 끝난 쓰기면 진단에 saved late로 남긴다.
+    func noteWritten(id: Int, modified: Date?) {
+        if lastLoaded?.target?.id == id { lastLoaded?.target?.modified = modified }
+        if lastInPlaceSave?["result"] == "timeout" { noteInPlaceSave("saved late") }
+    }
+
+    /// 진단 파일에 남길 마지막 원본 저장 결과(saved·saved late·running·mismatch·declined·timeout·failed <오류 도메인> <코드>). 문서 이름·경로는 넣지 않는다.
     func noteInPlaceSave(_ result: String) {
         lastInPlaceSave = ["result": result, "time": ISO8601DateFormatter().string(from: Date())]
     }
