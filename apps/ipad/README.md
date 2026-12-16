@@ -170,7 +170,7 @@ HWP_SIMULATOR_UDID=<시험 전용 iPad 시뮬레이터 ID> npm run test:ipad
 HWP_SIMULATOR_UDID=<같은 ID> npm run test:ipad -- -only-testing:EditorUITests/EditorUITests/testExportCancelKeepsUnsavedDocument
 ```
 
-먼저 공통 자원을 준비하고(`npm run prepare:native`), 시험 전용 시뮬레이터의 언어를 한국어로 설정하고 두벌식 한글 키보드를 추가한다. Simulator의 I/O → Keyboard에서 Connect Hardware Keyboard를 꺼 화면 자판이 나오게 한다. 기존 사용자 데이터가 있는 시뮬레이터·실기기에 실행하지 않는다. 테스트가 미저장 복구본을 버리며, 진단에 가상 입력 문자를 남긴다.
+먼저 공통 자원을 준비하고(`npm run prepare:native`), 시험 전용 시뮬레이터의 언어를 한국어로 설정하고 두벌식 한글 키보드를 추가한다. Simulator의 I/O → Keyboard에서 Connect Hardware Keyboard를 꺼 화면 자판이 나오게 한다. 기존 사용자 데이터가 있는 시뮬레이터·앱에 실행하지 않는다. 테스트가 미저장 복구본을 버리며, 진단에 가상 입력 문자를 남긴다. 실기기 실행은 시험용 앱을 프로젝트 번들 ID(`local.nightagain.hwpeditor2`)로 따로 설치하므로, 평소 쓰는 앱이 같은 ID면 실행하지 않는다(`xcrun devicectl device info apps --device <기기 ID>`로 확인).
 
 실행기는 자원 일치를 검사하고 전체 19개를 순차 실행하며, 매번 새 `output/ipad-ui/run.*/tests.xcresult`에 결과를 남긴다. 진단 문자열과 실패 화면을 XCTest 첨부로 보존한다. 종료 코드가 0이어도 TESTS.md에 명시된 실기기 경계를 통과한 것으로 해석하지 않는다.
 
@@ -190,6 +190,14 @@ HWP_SIMULATOR_UDID=<시험 전용 ID> bash apps/ipad/scripts/test-ui-host-keys.s
 HWP_SIMULATOR_UDID=<시험 전용 ID> bash apps/ipad/scripts/test-ui-save.sh
 ```
 
-기본 위치는 '나의 iPad'다. 시험은 받은 사본을 열어 내보내기 선택기로 그 위치에 저장한 파일을 열기 선택기로 다시 연다. 파일 공급자가 Mac에서 직접 만든 파일을 목록에 올리지 않기 때문이다(이미 있는 파일의 내용 변경은 반영됨). 시험 파일 `save-*.hwp`는 위치에 남으므로 파일 앱에서 지운다. 다른 위치는 `HWP_SAVE_DIR`(그 위치의 Mac 쪽 폴더)과 `HWP_SAVE_PICKER`(선택기에서 누를 이름들, `/`로 구분)를 주고 실행한다. 확인 2026-12-16: 시뮬레이터 '나의 iPad'에서 4개 통과, 2회 반복. 같은 날 시뮬레이터에서 iCloud Drive는 켠 뒤에도 목록이 내려오지 않았고(공급자 `needs-auth`), SMB '서버에 연결'은 Mac에서 열리는 NAS에도 '연결 중'에서 멈춰 두 위치는 기기에서 확인한다.
+기본 위치는 '나의 iPad'다. 시험은 받은 사본을 열어 내보내기 선택기로 그 위치에 저장한 파일을 열기 선택기로 다시 연다. 파일 공급자가 Mac에서 직접 만든 파일을 목록에 올리지 않기 때문이다(이미 있는 파일의 내용 변경은 반영됨). 시험 파일 `save-*.hwp`는 위치에 남으므로 파일 앱에서 지운다. 다른 위치는 `HWP_SAVE_DIR`(그 위치의 Mac 쪽 폴더)과 `HWP_SAVE_PICKER`(선택기에서 누를 이름들, `/`로 구분)를 주고 실행한다. 시험은 위치 폴더의 파일과 샘플을 스크립트가 띄운 Mac 쪽 창구(`scripts/save-host.py`, HTTP)로 읽고 쓴다. 실기기의 시험 실행 앱이 Mac 파일을 직접 읽지 못해서이며 시뮬레이터도 같은 길을 쓴다.
+
+실기기는 `HWP_DEVICE_UDID`(`xcrun xctrace list devices`의 ID)를 주고, Mac에서도 보이는 위치(iCloud Drive 폴더, Mac에 연결한 SMB 공유)를 `HWP_SAVE_DIR`·`HWP_SAVE_PICKER`로 지정한다. iPad와 Mac이 같은 네트워크에 있어야 하며(창구 주소는 Mac `en0`, 다르면 `HWP_SAVE_HOST_IP`), 첫 실행에서 시험 실행 앱의 로컬 네트워크 허용 알림을 시험이 누른다. 무료 개발자 프로필은 앱 3개까지라 시험용 앱과 시험 실행 앱(`local.nightagain.hwpeditor.uitests.xctrunner`) 두 칸이 필요하다.
+
+```bash
+HWP_DEVICE_UDID=<기기 ID> HWP_SAVE_DIR="$HOME/Library/Mobile Documents/com~apple~CloudDocs/hwp-save-ui" HWP_SAVE_PICKER="iCloud Drive/hwp-save-ui" HWP_SAVE_WAIT=180 bash apps/ipad/scripts/test-ui-save.sh
+```
+
+확인 2026-12-16: 시뮬레이터 '나의 iPad'에서 4개 통과, 2회 반복. 같은 날 시뮬레이터에서 iCloud Drive는 켠 뒤에도 목록이 내려오지 않았고(공급자 `needs-auth`), SMB '서버에 연결'은 Mac에서 열리는 NAS에도 '연결 중'에서 멈춰 두 위치는 기기에서 확인한다.
 
 `-HWPDiagText` 실행에서만 문단과 시험 상태(배율·선택·미저장)를 진단 알림에 제공하고 '되돌리기 시험'·'다시 실행 시험' 단추를 표시한다. 이 단추는 네이티브 처리 함수를 확인하며, Magic Keyboard의 실제 키 전달을 검증하지 않는다. 같은 시험 모드에서만 현재 캐럿을 '시험 캐럿' 접근성 요소로 노출하므로, 진단창을 닫고 키보드·문서가 재배치된 뒤에도 현재 위치를 읽는다.
