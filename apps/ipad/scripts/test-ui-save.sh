@@ -6,6 +6,7 @@
 # 실기기(HWP_DEVICE_UDID): Mac에서도 보이는 위치를 HWP_SAVE_DIR(그 위치의 Mac 쪽 폴더)·HWP_SAVE_PICKER(선택기 경로)로 준다.
 # 동기화가 있는 위치는 HWP_SAVE_WAIT(초, 기본 30)를 늘린다. iPad와 Mac이 같은 Apple 계정이면 iCloud는:
 #   HWP_SAVE_DIR="$HOME/Library/Mobile Documents/com~apple~CloudDocs/hwp-save-ui" HWP_SAVE_PICKER="iCloud Drive/hwp-save-ui" HWP_SAVE_WAIT=180
+# 시험 파일의 원본 샘플은 HWP_SAVE_SAMPLE(apps/ipad/web/studio/samples의 이름, 기본 biz_plan.hwp)로 바꾼다. HWPX면 HWPX로 저장한다.
 # 실기기는 iPad가 Mac과 같은 네트워크에 있어야 하고(창구 주소는 en0, 다르면 HWP_SAVE_HOST_IP), 첫 실행에 로컬 네트워크 허용을 시험이 누른다.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -39,4 +40,5 @@ tests=(testSaveInPlaceTwiceWithoutPrompt testSaveInPlaceAfterExternalChange test
 [ $# -gt 0 ] && tests=("$@")
 only=(); for t in "${tests[@]}"; do only+=("-only-testing:EditorUITests/EditorUITests/$t"); done
 TEST_RUNNER_HWP_SAVE_HOST="http://$ip:$port" TEST_RUNNER_HWP_SAVE_PICKER="$HWP_SAVE_PICKER" TEST_RUNNER_HWP_SAVE_WAIT="${HWP_SAVE_WAIT:-30}" \
+TEST_RUNNER_HWP_SAVE_SAMPLE="${HWP_SAVE_SAMPLE:-biz_plan.hwp}" \
   bash apps/ipad/scripts/test-ui.sh "${only[@]}"
