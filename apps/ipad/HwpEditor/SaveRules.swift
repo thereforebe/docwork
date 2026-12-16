@@ -29,6 +29,12 @@ enum SaveRules {
         return opened != now
     }
 
+    /// 최근 문서가 앱 폴더 안의 사본("복사해서 열기"로 받은 Inbox 사본)인지. 사본은 원래 파일이 아니므로 ⌘S의 저장 대상으로 두지 않는다.
+    /// 두 경로는 심볼릭 링크를 푼 표기(/private/var와 /var를 같게)로 넘긴다.
+    static func isAppCopy(path: String, appHome: String) -> Bool {
+        path.hasPrefix(appHome.hasSuffix("/") ? appHome : appHome + "/")
+    }
+
     /// 진단 파일에 적을 웹 오류 문구에서 문서 이름을 가린다(확장자를 뺀 이름, URL로 적힌 이름 포함).
     static func hidingName(_ name: String, in text: String) -> String {
         hidingNames([name], in: text)

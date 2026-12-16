@@ -24,6 +24,13 @@ precondition(!SaveRules.changedOnDisk(opened: opened, now: opened))
 precondition(SaveRules.changedOnDisk(opened: opened, now: opened.addingTimeInterval(1)))
 precondition(!SaveRules.changedOnDisk(opened: nil, now: opened)) // 연 때 시각을 못 읽음
 precondition(!SaveRules.changedOnDisk(opened: opened, now: nil)) // 지워졌거나 시각을 못 읽음
+// 최근 문서 재열기: 앱 폴더 안 사본은 원래 파일 저장 대상이 아니다.
+let home = "/var/mobile/Containers/Data/Application/A1"
+precondition(SaveRules.isAppCopy(path: home + "/Documents/Inbox/보고서.hwp", appHome: home))
+precondition(SaveRules.isAppCopy(path: home + "/tmp/kr.docwork-Inbox/a.hwpx", appHome: home + "/"))
+precondition(!SaveRules.isAppCopy(path: "/var/mobile/Library/Mobile Documents/com~apple~CloudDocs/a.hwp", appHome: home))
+precondition(!SaveRules.isAppCopy(path: home + "2/Documents/a.hwp", appHome: home)) // 이름이 겹치는 다른 앱 폴더
+
 print("SaveRules 점검 통과")
 
 // 진단 파일의 웹 오류 문구에서 문서 이름을 가린다.
