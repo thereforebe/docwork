@@ -554,12 +554,23 @@ final class EditorUITests: XCTestCase {
         })).firstMatch
     }
 
-    private func tapPickerItem(_ app: XCUIApplication, _ name: String) {
+    private func tapPickerItem(_ app: XCUIApplication, _ name: String, sidebar: Bool = false) {
         let cell = pickerCell(app, name)
         // 선택기는 다른 프로세스라 술어 대기 안에서 조회하면 끊긴다(Interrupted by waiter). 직접 다시 묻는다.
         // 횟수가 아니라 시각으로 끊는다(실기기는 선택기 조회 한 번이 IPC 시간 초과로 2분 걸리기도 함).
+        // 항목이 많은 폴더(실사용 iCloud Drive)·위치 목록(SMB 서버는 iCloud Drive 아래)은 화면 밖 칸이 아직 없다.
+        // 3초마다 그 목록(sidebar면 왼쪽 위치 목록)을 두 줄쯤 끌어 올린다.
         let end = Date().addingTimeInterval(max(30, syncWait))
-        while !cell.exists, Date() < end { sleep(1) }
+        var tries = 0
+        while !cell.exists, Date() < end {
+            sleep(1)
+            tries += 1
+            if tries % 3 == 0 {
+                let x = sidebar ? 0.18 : 0.65
+                app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.62))
+                    .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.42)))
+            }
+        }
         guard cell.exists else {
             // 선택기는 다른 프로세스라 app.debugDescription에 안 나온다. 화면 사진을 남긴다.
             let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -568,6 +579,7 @@ final class EditorUITests: XCTestCase {
             add(shot)
             return XCTFail("선택기에 없음: \(name)")
         }
+        if tries >= 3 { sleep(2) } // 끌어 올린 목록이 멈춘 뒤 누른다(미끄러지는 중의 탭은 스크롤만 멈춤)
         cell.tap()
         sleep(1)
     }
@@ -580,7 +592,8 @@ final class EditorUITests: XCTestCase {
         // 실기기의 '최근 항목'은 항목이 많아 조회가 IPC 시간 초과로 멈출 수 있어, 시험 폴더에서 열리는 편이 빠르다.
         sleep(3)
         let inFolder = path.last.map { app.navigationBars[$0].exists } ?? false
-        for name in (inFolder || pickerCell(app, stem).exists ? [] : path) + [stem] { tapPickerItem(app, name) }
+        let steps = (inFolder || pickerCell(app, stem).exists ? [] : path) + [stem]
+        for (index, name) in steps.enumerated() { tapPickerItem(app, name, sidebar: index == 0 && steps.count > 1) }
         XCTAssertTrue(title(app, contains: file).waitForExistence(timeout: 120), app.debugDescription)
         sleep(2)
     }
@@ -600,12 +613,14 @@ final class EditorUITests: XCTestCase {
     }
 
     /// 파일이 before와 다른 바이트가 될 때까지 기다린다(원본 저장이 끝났다는 증거).
-    private func waitForChange(_ file: String, from before: Data) throws -> Data? {
+    /// 바뀌지 않으면 진단(마지막 원본 저장 결과가 든 알림)을 첨부해 앱 쪽 실패인지 동기화 지연인지 가른다.
+    private func waitForChange(_ app: XCUIApplication, _ file: String, from before: Data) throws -> Data? {
         let end = Date().addingTimeInterval(syncWait)
         while Date() < end {
             if let now = try host("GET", "file/" + file), now != before { return now }
             sleep(1)
         }
+        _ = diagnosticsSummary(app)
         return nil
     }
 
@@ -657,7 +672,7 @@ final class EditorUITests: XCTestCase {
                 sleep(2)
                 app.typeKey("s", modifierFlags: .command)
             }
-            let written = try waitForChange(file, from: bytes)
+            let written = try waitForChange(app, file, from: bytes)
             XCTAssertNotNil(written, "\(marker): 원본이 바뀌지 않음")
             XCTAssertFalse(app.alerts["다른 곳에서 바뀐 파일입니다"].exists, "\(marker): 앱 자신의 저장에 변경 확인이 뜸")
             XCTAssertFalse(cancelExportPicker(app, timeout: 3), "\(marker): 내보내기 선택기가 뜸")
@@ -691,13 +706,13 @@ final class EditorUITests: XCTestCase {
         menu(app, "파일", "저장")
         XCTAssertTrue(changed.waitForExistence(timeout: 30), "두 번째 저장에서 변경 확인이 뜨지 않음")
         changed.buttons["덮어쓰기"].tap()
-        XCTAssertNotNil(try waitForChange(file, from: outside), "덮어쓰기: 원본이 바뀌지 않음")
+        XCTAssertNotNil(try waitForChange(app, file, from: outside), "덮어쓰기: 원본이 바뀌지 않음")
         XCTAssertFalse(cancelExportPicker(app, timeout: 3), "덮어쓰기: 내보내기 선택기가 뜸")
 
         typeIntoDocument(app, "again")
         let bytes = try saved(file)
         menu(app, "파일", "저장")
-        XCTAssertNotNil(try waitForChange(file, from: bytes), "덮어쓴 뒤 저장: 원본이 바뀌지 않음")
+        XCTAssertNotNil(try waitForChange(app, file, from: bytes), "덮어쓴 뒤 저장: 원본이 바뀌지 않음")
         XCTAssertFalse(changed.exists, "덮어쓴 뒤 저장에 변경 확인이 뜸")
         reopen(app, file)
         XCTAssertTrue(title(app, contains: file).waitForExistence(timeout: 120))
@@ -720,7 +735,7 @@ final class EditorUITests: XCTestCase {
             app.typeText(password)
         }
         app.webViews.buttons["확인"].firstMatch.tap()
-        XCTAssertNotNil(try waitForChange(file, from: bytes), "암호 저장: 원본이 바뀌지 않음")
+        XCTAssertNotNil(try waitForChange(app, file, from: bytes), "암호 저장: 원본이 바뀌지 않음")
         XCTAssertFalse(cancelExportPicker(app, timeout: 3), "암호 저장: 내보내기 선택기가 뜸")
 
         reopen(app, file)

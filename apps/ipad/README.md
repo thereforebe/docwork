@@ -190,9 +190,9 @@ HWP_SIMULATOR_UDID=<시험 전용 ID> bash apps/ipad/scripts/test-ui-host-keys.s
 HWP_SIMULATOR_UDID=<시험 전용 ID> bash apps/ipad/scripts/test-ui-save.sh
 ```
 
-기본 위치는 '나의 iPad'다. 시험은 받은 사본을 열어 내보내기 선택기로 그 위치에 저장한 파일을 열기 선택기로 다시 연다. 파일 공급자가 Mac에서 직접 만든 파일을 목록에 올리지 않기 때문이다(이미 있는 파일의 내용 변경은 반영됨). 시험 파일 `save-*.hwp`는 위치에 남으므로 파일 앱에서 지운다. 다른 위치는 `HWP_SAVE_DIR`(그 위치의 Mac 쪽 폴더)과 `HWP_SAVE_PICKER`(선택기에서 누를 이름들, `/`로 구분)를 주고 실행한다. 시험은 위치 폴더의 파일과 샘플을 스크립트가 띄운 Mac 쪽 창구(`scripts/save-host.py`, HTTP)로 읽고 쓴다. 실기기의 시험 실행 앱이 Mac 파일을 직접 읽지 못해서이며 시뮬레이터도 같은 길을 쓴다.
+기본 위치는 '나의 iPad'다. 여기서는 시험이 받은 사본을 열어 내보내기 선택기로 그 위치에 저장한 파일을 열기 선택기로 다시 연다. 파일 공급자가 Mac에서 직접 만든 파일을 목록에 올리지 않기 때문이다(이미 있는 파일의 내용 변경은 반영됨). iCloud·SMB는 Mac 쪽 폴더에 만든 파일이 동기화로 목록에 올라오므로 창구로 바로 만든다. 샘플은 `HWP_SAVE_SAMPLE`(`apps/ipad/web/studio/samples`의 파일, 기본 `biz_plan.hwp`, HWPX면 HWPX로 저장)로 고른다. 시험 파일 `save-*.hwp`는 위치에 남으므로 파일 앱에서 지운다. 다른 위치는 `HWP_SAVE_DIR`(그 위치의 Mac 쪽 폴더)과 `HWP_SAVE_PICKER`(선택기에서 누를 이름들, `/`로 구분)를 주고 실행한다. 시험은 위치 폴더의 파일과 샘플을 스크립트가 띄운 Mac 쪽 창구(`scripts/save-host.py`, HTTP)로 읽고 쓴다. 실기기의 시험 실행 앱이 Mac 파일을 직접 읽지 못해서이며 시뮬레이터도 같은 길을 쓴다.
 
-실기기는 `HWP_DEVICE_UDID`(`xcrun xctrace list devices`의 ID)를 주고, Mac에서도 보이는 위치(iCloud Drive 폴더, Mac에 연결한 SMB 공유)를 `HWP_SAVE_DIR`·`HWP_SAVE_PICKER`로 지정한다. iPad와 Mac이 같은 네트워크에 있어야 하며(창구 주소는 Mac `en0`, 다르면 `HWP_SAVE_HOST_IP`), 첫 실행에서 시험 실행 앱의 로컬 네트워크 허용 알림을 시험이 누른다. 무료 개발자 프로필은 앱 3개까지라 시험용 앱과 시험 실행 앱(`local.nightagain.hwpeditor.uitests.xctrunner`) 두 칸이 필요하다.
+실기기는 `HWP_DEVICE_UDID`(`xcrun xctrace list devices`의 ID)를 주고, Mac에서도 보이는 위치(iCloud Drive 폴더, Mac에 연결한 SMB 공유)를 `HWP_SAVE_DIR`·`HWP_SAVE_PICKER`로 지정한다. iPad와 Mac이 같은 네트워크에 있어야 하며(창구 주소는 Mac `en0`, 다르면 `HWP_SAVE_HOST_IP`), 첫 실행에서 시험 실행 앱의 로컬 네트워크 허용 알림을 시험이 누른다. 무료 개발자 프로필은 앱 3개까지라 시험용 앱과 시험 실행 앱(`local.nightagain.hwpeditor.uitests.xctrunner`) 두 칸이 필요하다. 실행 전 준비: Xcode › Settings › Accounts에 Apple ID, iPad 설정 › 개발자 › UI 자동화 켬(없으면 `Timed out while enabling automation mode`), VPN 앱 끔(켜 있으면 창구 요청이 -1009), 자동 잠금 '안 함'(잠기면 시험 실행 앱이 시작하지 못하고 멈춤). 시험 실행 앱은 화면 앞에 있을 때만 로컬 네트워크 허용을 물어, 시험이 그 앱을 잠시 앞으로 불러 허용을 누른다. 실기기에서는 시험 실행 앱의 파일을 `app.open`으로 넘기지 못해 받은 사본 시험(`testCopiesSaveThroughExport`)은 건너뛴다.
 
 ```bash
 HWP_DEVICE_UDID=<기기 ID> HWP_SAVE_DIR="$HOME/Library/Mobile Documents/com~apple~CloudDocs/hwp-save-ui" HWP_SAVE_PICKER="iCloud Drive/hwp-save-ui" HWP_SAVE_WAIT=180 bash apps/ipad/scripts/test-ui-save.sh
