@@ -1,18 +1,3 @@
-diff --git a/Cargo.toml b/Cargo.toml
-index 62972abb..2214c7ac 100644
---- a/Cargo.toml
-+++ b/Cargo.toml
-@@ -229,6 +229,10 @@ path = "tests/issue_4099_hwpx_chart_to_hwp.rs"
- name = "issue_4100_chart_data_edit"
- path = "tests/issue_4100_chart_data_edit.rs"
- 
-+[[test]]
-+name = "w88_tac_lead_rows"
-+path = "tests/w88_tac_lead_rows.rs"
-+
- [[test]]
- name = "issue_4126_cursor_rect_empty_para_pages"
- path = "tests/issue_4126_cursor_rect_empty_para_pages.rs"
 diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
 index a297cf7e..6ee101bf 100644
 --- a/src/renderer/float_placement.rs
@@ -339,11 +324,11 @@ index 3198f149..e223042f 100644
      let stored_step_px = if profile.hwpx_stored_layout() && para.text.is_empty() {
          para.line_segs
              .first()
-diff --git a/tests/w88_tac_lead_rows.rs b/tests/w88_tac_lead_rows.rs
+diff --git a/tests/cases/w88_tac_lead_rows.rs b/tests/cases/w88_tac_lead_rows.rs
 new file mode 100644
 index 00000000..e0334237
 --- /dev/null
-+++ b/tests/w88_tac_lead_rows.rs
++++ b/tests/cases/w88_tac_lead_rows.rs
 @@ -0,0 +1,256 @@
 +//! [W88] 글자 없는 TAC 표 host 의 앞 조판 부호 줄 진행량(R1)과 열기 흐름 하한(R2) 합성 모형.
 +//!
