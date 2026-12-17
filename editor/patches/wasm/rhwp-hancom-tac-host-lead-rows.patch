@@ -326,10 +326,10 @@ index 3198f149..e223042f 100644
              .first()
 diff --git a/tests/cases/w88_tac_lead_rows.rs b/tests/cases/w88_tac_lead_rows.rs
 new file mode 100644
-index 00000000..e0334237
+index 00000000..a8c7cee8
 --- /dev/null
 +++ b/tests/cases/w88_tac_lead_rows.rs
-@@ -0,0 +1,256 @@
+@@ -0,0 +1,268 @@
 +//! [W88] 글자 없는 TAC 표 host 의 앞 조판 부호 줄 진행량(R1)과 열기 흐름 하한(R2) 합성 모형.
 +//!
 +//! host = [구역 정의, 단 정의, 쪽 번호 위치, 글자처럼 취급 1×1 표], 뒤 문단 = 글줄 하나.
@@ -497,6 +497,14 @@ index 00000000..e0334237
 +    }
 +}
 +
++/// 표 아래끝이 0 번째 줄부터 잰 표 줄 위 + 위 바깥 여백 + 표 높이(HU)에 있는지.
++fn check_table(name: &str, got: Flow, expected_hu: i32, failures: &mut Vec<String>) {
++    let want = got.body_top + px(expected_hu);
++    if (got.table_bottom - want).abs() > 0.1 {
++        failures.push(format!("{name}: table_bottom {:.3} != {want:.3}", got.table_bottom));
++    }
++}
++
 +fn check(name: &str, got: Flow, expected_hu: i32, failures: &mut Vec<String>) {
 +    let want = got.body_top + px(expected_hu);
 +    let ok = (got.next_top - want).abs() <= 0.1;
@@ -555,8 +563,12 @@ index 00000000..e0334237
 +        )
 +    };
 +
-+    check("R1 composed", flow(r1_composed), 60 + 4125 - 600, &mut failures);
-+    check("R1 unstored", flow(r1_unstored), 3567, &mut failures);
++    let composed = flow(r1_composed);
++    check("R1 composed", composed, 60 + 4125 - 600, &mut failures);
++    check_table("R1 composed 표", composed, 60 + OM as i32 + TABLE_H, &mut failures);
++    let unstored = flow(r1_unstored);
++    check("R1 unstored", unstored, 3567, &mut failures);
++    check_table("R1 unstored 표", unstored, 120 + OM as i32 + (4047 - 2 * OM as i32), &mut failures);
 +    check("R2 overlap", flow(stored_host), 3585, &mut failures);
 +
 +    // 음성 대조 1: 양수 줄간격 host(b59d717f형)는 이 수정 전과 같은 자리(수정 전 191.533px)다.
