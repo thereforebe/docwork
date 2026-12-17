@@ -1,0 +1,603 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 62972abb..2214c7ac 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -229,6 +229,10 @@ path = "tests/issue_4099_hwpx_chart_to_hwp.rs"
+ name = "issue_4100_chart_data_edit"
+ path = "tests/issue_4100_chart_data_edit.rs"
+ 
++[[test]]
++name = "w88_tac_lead_rows"
++path = "tests/w88_tac_lead_rows.rs"
++
+ [[test]]
+ name = "issue_4126_cursor_rect_empty_para_pages"
+ path = "tests/issue_4126_cursor_rect_empty_para_pages.rs"
+diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
+index a297cf7e..6ee101bf 100644
+--- a/src/renderer/float_placement.rs
++++ b/src/renderer/float_placement.rs
+@@ -8834,6 +8834,9 @@ pub struct InlineBoxPlacement {
+     pub stored_horizontal_pen: Option<f64>,
+     /// 수용한 저장 TAC 줄의 기준값과 단 앵커. 뒤 글줄도 같은 쌍을 소비한다.
+     pub stored_column_frame: Option<StoredColumnFrame>,
++    /// [W88 R2] typeset 판정: 음수 줄간격 표 줄이 저장 사다리로 닫혀 다음 문단 저장 vpos 가
++    /// 표 테두리 아래끝보다 위다. 한/글은 다음 문단을 밀지 않으므로 렌더 흐름 하한을 걸지 않는다.
++    pub w88_ladder_closed_overlap: bool,
+ }
+ crate::storage::clone_copy!(InlineBoxPlacement);
+ 
+@@ -8907,6 +8910,7 @@ pub(crate) fn place_inline_box(
+         resolved_x: true,
+         advance_end: None,
+         stored_horizontal_pen: None,
++        w88_ladder_closed_overlap: false,
+         stored_column_frame: None,
+     })
+ }
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index 02b2a223..8d97baba 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -11895,7 +11895,8 @@ impl LayoutEngine {
+                     .contains(&(*para_index, *control_index))
+                     || col_content
+                         .inline_placements
+-                        .contains_key(&(*para_index, *control_index))
++                        .get(&(*para_index, *control_index))
++                        .is_some_and(|placement| !placement.w88_ladder_closed_overlap)
+                 {
+                     let content_bottom = self.last_item_content_bottom.get();
+                     if content_bottom.is_finite() {
+@@ -17549,7 +17550,11 @@ impl LayoutEngine {
+                 } else {
+                     None
+                 };
++                // [W88 R1] 앞 조판 부호 줄 뒤 표 줄(음수 ls)은 표가 소유한 줄로 고르고, 문단
++                // 흐름은 0 번째 줄부터 잰다(아래 음수 ls 분기에서 앞 줄 오프셋을 더한다).
++                let w88_lead_rows = crate::renderer::w88_textless_tac_lead_rows_hu(para);
+                 let host_seg = projected_seg
++                    .or_else(|| w88_lead_rows.and_then(|(k, _)| para.line_segs.get(k)))
+                     .or_else(|| para.line_segs.get(control_index))
+                     .or_else(|| {
+                         if only_invisible_before_tac {
+@@ -17679,6 +17684,11 @@ impl LayoutEngine {
+                         } else {
+                             tac_table_y_before + advance
+                         };
++                        if let Some((_, lead)) = w88_lead_rows
++                            .filter(|(k, _)| std::ptr::eq(seg, &para.line_segs[*k]))
++                        {
++                            y_offset += hwpunit_to_px(lead, self.dpi);
++                        }
+                     }
+                 } else if crate::renderer::para_has_no_stored_line_segs(para) {
+                     // [#5788] 저장 lineseg 가 없는(기계생성) 문서는 앵커 줄의 trailing
+diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
+index e4f92de5..0aa512da 100644
+--- a/src/renderer/mod.rs
++++ b/src/renderer/mod.rs
+@@ -2149,6 +2149,82 @@ pub(crate) fn para_has_composed_object_rows(p: &crate::model::paragraph::Paragra
+     p.text.is_empty() && p.line_segs.len() >= 2 && para_has_no_stored_line_segs(p)
+ }
+ 
++/// [W88 R1] 글자 없는 host 의 TAC 표 하나가 k>0 번째 재조판 줄을 차지하고, 0..k 줄이 조판
++/// 부호만 담고, 표 줄 줄간격이 음수일 때 0 번째 줄 → 표 줄 오프셋(HU).
++/// 한/글은 이 문단의 흐름을 0 번째 줄부터 잰다(끝 = seg[k].vp + 표 줄 lh + ls).
++/// 양수 줄간격 host 는 다른 경로가 이미 앞 줄을 세므로 대상이 아니다.
++pub(crate) fn w88_textless_tac_lead_rows_hu(
++    p: &crate::model::paragraph::Paragraph,
++) -> Option<(usize, i32)> {
++    use crate::model::control::Control;
++    if !para_has_composed_object_rows(p)
++        || crate::renderer::layout::para_has_non_whitespace_text(p)
++        || p.stored_text_partition_is_dirty()
++        || p.cell_format_vpos_dirty
++    {
++        return None;
++    }
++    let mut tables = p
++        .controls
++        .iter()
++        .enumerate()
++        .filter(|(_, c)| matches!(c, Control::Table(_)));
++    let (ci, _) = tables.next()?;
++    let only_markers = p.controls.iter().enumerate().all(|(i, c)| {
++        i == ci || composer::control_is_width_neutral_marker(c)
++    });
++    if tables.next().is_some()
++        || !matches!(&p.controls[ci], Control::Table(t) if t.common.treat_as_char)
++        || !only_markers
++    {
++        return None;
++    }
++    let k = crate::renderer::layout::control_line_seg_index(p, ci).filter(|k| *k > 0)?;
++    let rows = p.line_segs.get(..=k)?;
++    (rows[k].line_spacing < 0
++        && rows.windows(2).all(|w| w[1].vertical_pos > w[0].vertical_pos))
++    .then(|| (k, rows[k].vertical_pos - rows[0].vertical_pos))
++}
++
++/// [W88 R2] 저장 TAC 표 줄의 줄간격이 음수이고, 다음 문단의 저장 vpos 가 그 줄의
++/// `vpos + 줄 높이 + 줄간격` 으로 닫히며, 표 테두리 아래끝(`vpos + 위 바깥 여백 + 표 높이`)이
++/// 그 vpos 보다 아래인지. 한/글은 이때 다음 문단을 표 아래로 밀지 않는다(겹친다).
++pub(crate) fn w88_ladder_closed_tac_overlap(
++    para: &crate::model::paragraph::Paragraph,
++    control_index: usize,
++    next: Option<&crate::model::paragraph::Paragraph>,
++) -> bool {
++    use crate::model::{control::Control, paragraph::LineSeg};
++    let stored = |s: &LineSeg| s.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY == 0;
++    let judge = || {
++        let Some(Control::Table(t)) = para.controls.get(control_index) else {
++            return None;
++        };
++        let seg = para
++            .line_segs
++            .get(crate::renderer::layout::control_line_seg_index(para, control_index)?)?;
++        let next_vp = i64::from(next?.line_segs.first().filter(|s| stored(s))?.vertical_pos);
++        let vp = i64::from(seg.vertical_pos);
++        // 표가 여럿인 host 는 범위 밖이다(뒤 문단이 밀리는 폭이 정적 겹침과 다른 별개 기제).
++        let single_table = para
++            .controls
++            .iter()
++            .filter(|c| matches!(c, Control::Table(_)))
++            .count()
++            == 1;
++        Some(
++            single_table
++                && t.common.treat_as_char
++                && t.common.height < 0x8000_0000
++                && stored(seg)
++                && seg.line_spacing < 0
++                && next_vp == vp + i64::from(seg.line_height) + i64::from(seg.line_spacing)
++                && vp + i64::from(t.outer_margin_top) + i64::from(t.common.height) > next_vp,
++        )
++    };
++    judge().unwrap_or(false)
++}
++
+ /// 본문 글자가 없는 표 host 문단에서 표 줄(`table_line`) 뒤의 저장 줄들이 차지하는 높이(HU).
+ ///
+ /// 쪽 번호 감추기 같은 컨트롤만 남은 줄도 한/글은 줄 상자(높이+간격)를 쌓는다.
+diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
+index c2e5b365..2c2d1991 100755
+--- a/src/renderer/typeset.rs
++++ b/src/renderer/typeset.rs
+@@ -4972,6 +4972,7 @@ impl TypesetEngine {
+                         y: column.y + origin,
+                         clearance: 0.0,
+                         resolved_x: false,
++                        w88_ladder_closed_overlap: false,
+                         stored_column_frame: None,
+                         stored_horizontal_pen: None,
+                         advance_end: None,
+@@ -5144,6 +5145,7 @@ impl TypesetEngine {
+                     resolved_x: true,
+                     advance_end: None,
+                     stored_horizontal_pen: None,
++                    w88_ladder_closed_overlap: false,
+                     stored_column_frame: None,
+                 }));
+             }
+@@ -5220,6 +5222,7 @@ impl TypesetEngine {
+                     clearance: 0.0,
+                     advance_end: owns_vertical_frame.then_some(st.current_height + table_height),
+                     stored_horizontal_pen: Some(row.horizontal_pen),
++                    w88_ladder_closed_overlap: false,
+                     stored_column_frame: None,
+                 },
+             );
+@@ -5239,6 +5242,7 @@ impl TypesetEngine {
+                     resolved_x: false,
+                     advance_end: Some(st.current_height + table_height),
+                     stored_horizontal_pen: None,
++                    w88_ladder_closed_overlap: false,
+                     stored_column_frame: None,
+                 },
+             );
+@@ -5660,6 +5664,7 @@ impl TypesetEngine {
+                     resolved_x: false,
+                     advance_end: Some(end),
+                     stored_horizontal_pen: None,
++                    w88_ladder_closed_overlap: false,
+                     stored_column_frame: None,
+                 },
+             );
+@@ -6877,8 +6882,14 @@ impl TypesetEngine {
+             && !composed_tail_owns_spacing;
+         if restore_terminal_tac_spacing {
+             let occupied_end = st.current_height;
++            // [W88 R1] format 이 앞 조판 부호 줄을 내지 않은 host 는 그 줄 몫을 함께 전진한다
++            // (그리기와 같은 0 번째 줄 기준, tac_reconcile 상한과 같은 조건).
++            let w88_lead = crate::renderer::w88_textless_tac_lead_rows_hu(para)
++                .filter(|_| fmt.line_heights.len() != para.line_segs.len())
++                .map_or(0.0, |(_, lead)| hwpunit_to_px(lead, self.dpi));
+             st.advance_flow_by(
+-                table_line_owned_spacing.unwrap_or(fmt.total_height - fmt.height_for_fit),
++                table_line_owned_spacing.unwrap_or(fmt.total_height - fmt.height_for_fit)
++                    + w88_lead,
+             );
+             // 같은 줄의 확정 끝에도 복원한 간격을 반영해 뒤 상한이 되감지 않게 한다.
+             // [#8418] 저장 pen이 소유한 끝은 1HU 이내의 환산 잡음까지 같은 끝으로 본다.
+@@ -6932,6 +6943,7 @@ impl TypesetEngine {
+                             resolved_x: false,
+                             advance_end: None,
+                             stored_horizontal_pen: None,
++                            w88_ladder_closed_overlap: false,
+                             stored_column_frame: None,
+                         });
+                     placement.advance_end = Some(st.current_height);
+@@ -6999,6 +7011,7 @@ impl TypesetEngine {
+                     resolved_x: false,
+                     advance_end: Some(st.current_height),
+                     stored_horizontal_pen: None,
++                    w88_ladder_closed_overlap: false,
+                     stored_column_frame: None,
+                 },
+             );
+diff --git a/src/renderer/typeset/controls.rs b/src/renderer/typeset/controls.rs
+index 738a90b9..0dad9540 100644
+--- a/src/renderer/typeset/controls.rs
++++ b/src/renderer/typeset/controls.rs
+@@ -868,7 +868,12 @@ pub(super) fn try_place_stored_tac_paragraph(
+     }
+     break computed;
+     };
+-    if let Some(placement) = computed {
++    if let Some(mut placement) = computed {
++        placement.inline.w88_ladder_closed_overlap = crate::renderer::w88_ladder_closed_tac_overlap(
++            para,
++            placement.control_index,
++            paragraphs.get(para_idx + 1),
++        );
+         // 합성 표 줄의 간격은 확정 끝에 이미 포함된다. 같은 끝점에서 좌표축을
+         // 연결해 다음 문단의 lazy 역산이 그 간격을 다시 더하지 않게 한다.
+         let rebase_line_origin = placement.rebase_line_origin;
+@@ -1000,7 +1005,12 @@ pub(super) fn try_place_stored_tac_paragraph(
+     break plan;
+     };
+     for line in &plan.lines {
+-        let placement = plan.placement(line, fmt.spacing_after, dpi);
++        let mut placement = plan.placement(line, fmt.spacing_after, dpi);
++        placement.inline.w88_ladder_closed_overlap = crate::renderer::w88_ladder_closed_tac_overlap(
++            para,
++            placement.control_index,
++            paragraphs.get(para_idx + 1),
++        );
+         st.commit_stored_tac_control(para_idx, placement);
+     }
+     if let Some(frame) = plan.source_frame {
+diff --git a/src/renderer/typeset/controls/mixed_host_line.rs b/src/renderer/typeset/controls/mixed_host_line.rs
+index cab81f53..842dc353 100644
+--- a/src/renderer/typeset/controls/mixed_host_line.rs
++++ b/src/renderer/typeset/controls/mixed_host_line.rs
+@@ -216,6 +216,7 @@ pub(in crate::renderer::typeset) fn prepare(
+             resolved_x: true,
+             advance_end: Some(table_flow_end),
+             stored_horizontal_pen: None,
++            w88_ladder_closed_overlap: false,
+             stored_column_frame: None,
+         },
+         table_end,
+diff --git a/src/renderer/typeset/controls/physical_tac.rs b/src/renderer/typeset/controls/physical_tac.rs
+index 84d259b9..e3c2b55b 100644
+--- a/src/renderer/typeset/controls/physical_tac.rs
++++ b/src/renderer/typeset/controls/physical_tac.rs
+@@ -105,6 +105,7 @@ pub(in crate::renderer::typeset) fn prepare(
+             resolved_x: false,
+             advance_end: Some(end),
+             stored_horizontal_pen: None,
++            w88_ladder_closed_overlap: false,
+             stored_column_frame: source_frame
+                 .filter(|frame| frame.accepts_line_origin(seg.vertical_pos, origin, dpi)),
+         },
+diff --git a/src/renderer/typeset/controls/stored_tac.rs b/src/renderer/typeset/controls/stored_tac.rs
+index acffbd9e..92339d7a 100644
+--- a/src/renderer/typeset/controls/stored_tac.rs
++++ b/src/renderer/typeset/controls/stored_tac.rs
+@@ -337,6 +337,7 @@ pub(super) fn prepare_coanchored_first_line(
+             resolved_x: false,
+             advance_end: Some(end),
+             stored_horizontal_pen: None,
++            w88_ladder_closed_overlap: false,
+             stored_column_frame: source_frame,
+         },
+         end,
+@@ -613,6 +614,7 @@ pub(super) fn prepare_computed(
+             resolved_x: false,
+             advance_end: Some(end),
+             stored_horizontal_pen: None,
++            w88_ladder_closed_overlap: false,
+             stored_column_frame: source_frame.filter(|frame| {
+                 closed_stored_line && frame.accepts_line_origin(seg.vertical_pos, origin, dpi)
+             }),
+@@ -1174,6 +1176,7 @@ impl StoredTacPlan {
+                 resolved_x: false,
+                 advance_end: Some(end),
+                 stored_horizontal_pen: None,
++                w88_ladder_closed_overlap: false,
+                 stored_column_frame: self.source_frame,
+             },
+             end,
+diff --git a/src/renderer/typeset/controls/tac_reconcile.rs b/src/renderer/typeset/controls/tac_reconcile.rs
+index 3198f149..e223042f 100644
+--- a/src/renderer/typeset/controls/tac_reconcile.rs
++++ b/src/renderer/typeset/controls/tac_reconcile.rs
+@@ -574,6 +574,14 @@ pub(super) fn measure(
+     // 일치). 이때 cap 을 fmt.total 로 올리고 ladder 를 dirty 로 표시해
+     // 후속 스냅이 성장분을 압축 anchor 로 되감지 못하게 한다. 스텝이
+     // fmt.total 과 일치(±1px)하는 정상 생성기 ladder 는 불변.
++    // [W88 R1] 재조판 format 이 앞 조판 부호 줄을 따로 내지 않으면(줄 수 불일치) 위 앞줄
++    // 가산이 건너뛰어진다. 그리기와 같이 0 번째 줄부터 잰 표 줄 오프셋을 상한에 더한다.
++    let cap = match crate::renderer::w88_textless_tac_lead_rows_hu(para) {
++        Some((_, lead)) if fmt.line_heights.len() != para.line_segs.len() => {
++            cap + hwpunit_to_px(lead, dpi)
++        }
++        _ => cap,
++    };
+     let stored_step_px = if profile.hwpx_stored_layout() && para.text.is_empty() {
+         para.line_segs
+             .first()
+diff --git a/tests/w88_tac_lead_rows.rs b/tests/w88_tac_lead_rows.rs
+new file mode 100644
+index 00000000..e0334237
+--- /dev/null
++++ b/tests/w88_tac_lead_rows.rs
+@@ -0,0 +1,256 @@
++//! [W88] 글자 없는 TAC 표 host 의 앞 조판 부호 줄 진행량(R1)과 열기 흐름 하한(R2) 합성 모형.
++//!
++//! host = [구역 정의, 단 정의, 쪽 번호 위치, 글자처럼 취급 1×1 표], 뒤 문단 = 글줄 하나.
++//! 표 높이 3843HU, 위·아래 바깥 여백 141HU(표 줄 lh 4125 = 표 + 여백). 수치는 공개 문서
++//! 0a0eea39 첫 문단의 한/글 저장 줄과 같은 꼴이다(8400bcce형은 표 줄 lh 4047 = 3765 + 여백).
++//! - R1: 표가 둘째 줄(앞 줄은 조판 부호만, 표 줄 ls < 0)을 차지하면 뒤 문단은 0 번째 줄부터 잰
++//!   `seg[1].vp + lh + ls` 에서 시작한다.
++//! - R2: 저장 표 줄 ls < 0 으로 다음 문단 저장 vpos 가 표 테두리 아래끝보다 위면 한/글은 다음
++//!   문단을 밀지 않는다.
++//!
++//! 수정 전 값(진단 게이트로 잰 것): R1 composed 179.267, R1 unstored 178.227, R2 186.187(px, 본문 위 132.267).
++#![cfg(not(target_arch = "wasm32"))]
++
++use rhwp::document_core::DocumentCore;
++use rhwp::model::control::{Control, PageNumberPos};
++use rhwp::model::paragraph::{LineSeg, Paragraph};
++use rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
++
++const SYN: u32 = LineSeg::TAG_IMPLEMENTATION_PROPERTY;
++const TABLE_H: i32 = 3843;
++const OM: i16 = 141;
++const DPI: f64 = 96.0;
++
++fn px(hu: i32) -> f64 {
++    hu as f64 * DPI / 7200.0
++}
++
++fn seg(text_start: u32, vp: i32, lh: i32, ls: i32, tag: u32) -> LineSeg {
++    LineSeg {
++        text_start,
++        vertical_pos: vp,
++        line_height: lh,
++        text_height: lh,
++        baseline_distance: lh * 85 / 100,
++        line_spacing: ls,
++        segment_width: 48188,
++        tag: tag | 0x60000,
++        ..Default::default()
++    }
++}
++
++/// `prev` = host 앞 글줄 문단의 저장 줄(있으면 host 는 문단 1). `reopen` = 그 형식(HWPX·HWP)으로
++/// 저장해 다시 연 문서(탐침 경로와 같은 조판 설정)에 줄을 다시 넣는다.
++fn host_doc(
++    table_h: i32,
++    host_segs: Vec<LineSeg>,
++    next_segs: Vec<LineSeg>,
++    prev: Option<LineSeg>,
++    reopen: Option<&str>,
++) -> DocumentCore {
++    let mut core = DocumentCore::new_empty();
++    core.create_blank_document_native().expect("빈 문서");
++    core.create_table_native(0, 0, 0, 1, 1).expect("표");
++    let mut doc = core.document().clone();
++    let paras = &mut doc.sections[0].paragraphs;
++    let host_index = paras
++        .iter()
++        .position(|p| p.controls.iter().any(|c| matches!(c, Control::Table(_))))
++        .expect("표 host");
++    let mut host = paras[host_index].clone();
++    let defs: Vec<Control> = paras[0]
++        .controls
++        .iter()
++        .filter(|c| matches!(c, Control::SectionDef(_) | Control::ColumnDef(_)))
++        .cloned()
++        .collect();
++    let mut table = host
++        .controls
++        .iter()
++        .find_map(|c| match c {
++            Control::Table(t) => Some(t.clone()),
++            _ => None,
++        })
++        .expect("표");
++    table.common.treat_as_char = true;
++    table.common.height = table_h as u32;
++    table.outer_margin_top = OM;
++    table.outer_margin_bottom = OM;
++    for cell in &mut table.cells {
++        cell.height = table_h as u32;
++    }
++    host.text = String::new();
++    host.char_offsets.clear();
++    host.controls = if prev.is_some() { Vec::new() } else { defs.clone() };
++    host.controls.push(Control::PageNumberPos(PageNumberPos::default()));
++    host.controls.push(Control::Table(table));
++    host.char_count = host.controls.len() as u32 * 8 + 1;
++    host.line_segs = host_segs;
++    let mut next = Paragraph::new_empty();
++    next.text = "가".to_string();
++    next.char_count = 2;
++    next.char_offsets = vec![0];
++    next.line_segs = next_segs;
++    let text_para = |segs: Vec<LineSeg>| {
++        let mut p = next.clone();
++        p.line_segs = segs;
++        p
++    };
++    let (host_segs, next_segs) = (host.line_segs.clone(), next.line_segs.clone());
++    // 구역·단 정의는 첫 문단에 둔다.
++    let first = prev.map(|s| {
++        let mut p = text_para(vec![s]);
++        p.char_offsets = vec![defs.len() as u32 * 8];
++        p.char_count = defs.len() as u32 * 8 + 2;
++        p.controls = defs;
++        p
++    });
++    *paras = first.into_iter().chain([host, next]).collect();
++    doc.sections[0].raw_stream = None;
++    core.set_document(doc);
++    let bytes = match reopen {
++        None => return core,
++        Some("hwp") => core.export_hwp_native().expect("HWP 저장"),
++        Some(_) => core.export_hwpx_native().expect("HWPX 저장"),
++    };
++    let mut core = DocumentCore::from_bytes(&bytes).expect("다시 열기");
++    let mut doc = core.document().clone();
++    let n = doc.sections[0].paragraphs.len();
++    doc.sections[0].paragraphs[n - 2].line_segs = host_segs;
++    doc.sections[0].paragraphs[n - 1].line_segs = next_segs;
++    core.set_document(doc);
++    core
++}
++
++fn walk<'a>(node: &'a RenderNode, out: &mut Vec<&'a RenderNode>) {
++    out.push(node);
++    for c in &node.children {
++        walk(c, out);
++    }
++}
++
++#[derive(Debug, Clone, Copy)]
++struct Flow {
++    body_top: f64,
++    table_bottom: f64,
++    next_top: f64,
++}
++
++fn flow(build: impl Fn() -> DocumentCore) -> Flow {
++    flow_at(0, build)
++}
++
++fn flow_at(host: usize, build: impl Fn() -> DocumentCore) -> Flow {
++    let core = build();
++    let tree = core.build_page_render_tree(0).expect("쪽 0");
++    let mut nodes = Vec::new();
++    walk(&tree.root, &mut nodes);
++    let table = nodes
++        .iter()
++        .find(|n| matches!(&n.node_type, RenderNodeType::Table(t) if t.para_index == Some(host)))
++        .expect("표");
++    let line = nodes
++        .iter()
++        .find(|n| matches!(&n.node_type, RenderNodeType::TextLine(l) if l.para_index == Some(host + 1)))
++        .expect("뒤 문단 줄");
++    let body_top = nodes
++        .iter()
++        .find(|n| matches!(n.node_type, RenderNodeType::Body { .. }))
++        .map(|n| n.bbox.y)
++        .expect("본문");
++    Flow {
++        body_top,
++        table_bottom: table.bbox.y + table.bbox.height,
++        next_top: line.bbox.y,
++    }
++}
++
++fn check(name: &str, got: Flow, expected_hu: i32, failures: &mut Vec<String>) {
++    let want = got.body_top + px(expected_hu);
++    let ok = (got.next_top - want).abs() <= 0.1;
++    eprintln!("W88 {name}: {got:?} want_next_top={want:.3} ok={ok}");
++    if !ok {
++        failures.push(format!("{name}: next_top {:.3} != {want:.3}", got.next_top));
++    }
++}
++
++#[test]
++fn w88_textless_tac_host_lead_rows_and_open_floor() {
++    let mut failures = Vec::new();
++
++    // R1 재조판형(0a0eea39): 태그된 [조판 부호 줄 lh100 ls−40, 표 줄 vp60 lh4125 ls−600].
++    let r1_composed = || {
++        host_doc(
++            TABLE_H,
++            vec![seg(0, 0, 100, -40, SYN), seg(24, 60, 4125, -600, SYN)],
++            vec![seg(0, 0, 1000, 600, SYN)],
++            None,
++            Some("hwpx"),
++        )
++    };
++    // R1 저장 줄 없는 host(8400bcce 열기형): host 줄은 엔진 합성, 뒤 문단은 저장 줄(vp 3567).
++    let r1_unstored = || {
++        host_doc(
++            4047 - 2 * OM as i32,
++            vec![seg(0, 0, 200, -80, SYN), seg(24, 120, 4047, -600, SYN)],
++            vec![seg(0, 3567, 1000, 600, 0)],
++            None,
++            Some("hwpx"),
++        )
++    };
++    // R2 열기형: 저장 [lh4125 th100 ls−40, 표 줄 vp60 lh4125 ls−600], 다음 문단 저장 vp 3585.
++    // 표 테두리 아래끝 60 + 141 + 3843 = 4044 > 3585(겹침 459HU).
++    let stored_host = || {
++        let mut row0 = seg(0, 0, 4125, -40, 0);
++        row0.text_height = 100;
++        row0.baseline_distance = 85;
++        host_doc(
++            TABLE_H,
++            vec![row0, seg(24, 60, 4125, -600, 0)],
++            vec![seg(0, 3585, 1000, 600, 0)],
++            None,
++            None,
++        )
++    };
++    // 음성 대조 1: 양수 줄간격 host(b59d717f형) — 고침 전후 같아야 한다.
++    let positive = || {
++        host_doc(
++            TABLE_H,
++            vec![seg(0, 0, 100, 20, SYN), seg(24, 120, 4125, 200, SYN)],
++            vec![seg(0, 0, 1000, 600, SYN)],
++            None,
++            Some("hwpx"),
++        )
++    };
++
++    check("R1 composed", flow(r1_composed), 60 + 4125 - 600, &mut failures);
++    check("R1 unstored", flow(r1_unstored), 3567, &mut failures);
++    check("R2 overlap", flow(stored_host), 3585, &mut failures);
++
++    // 음성 대조 1: 양수 줄간격 host(b59d717f형)는 이 수정 전과 같은 자리(수정 전 191.533px)다.
++    let got = flow(positive);
++    eprintln!("W88 positive ls: {got:?}");
++    if (got.next_top - 191.533).abs() > 0.01 {
++        failures.push(format!("양수 ls host 가 바뀜: {got:?}"));
++    }
++
++    // 음성 대조 2: R2 조건을 갖췄지만 저장 TAC 배치(inline 배치)가 없는 host 는 표식이 쓰이지 않아
++    // 수정 전 자리(221.720px)에 남는다. `ladder_band_tables`(#5699 H1) 하한은
++    // `tests/cases/issue_5699_ladder_band_tripwire.rs` 가 지킨다.
++    let band_host = || {
++        host_doc(
++            TABLE_H,
++            vec![seg(0, 1600, 800, -100, 0)],
++            vec![seg(0, 2300, 1000, 600, 0)],
++            Some(seg(0, 0, 1000, 600, 0)),
++            Some("hwp"),
++        )
++    };
++    let got = flow_at(1, band_host);
++    eprintln!("W88 no-placement host: {got:?}");
++    if (got.next_top - 221.720).abs() > 0.01 {
++        failures.push(format!("inline 배치 없는 host 가 바뀜: {got:?}"));
++    }
++
++    assert!(failures.is_empty(), "{failures:#?}");
++}
