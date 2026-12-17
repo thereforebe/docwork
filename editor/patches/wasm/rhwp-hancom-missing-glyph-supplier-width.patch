@@ -1,5 +1,5 @@
 diff --git a/src/renderer/font_metrics_data.rs b/src/renderer/font_metrics_data.rs
-index db15fd80..73e3fd3e 100644
+index db15fd80..a8dd586c 100644
 --- a/src/renderer/font_metrics_data.rs
 +++ b/src/renderer/font_metrics_data.rs
 @@ -334,6 +334,25 @@ pub(crate) fn verified_missing_glyph_supplier(
@@ -8,7 +8,7 @@ index db15fd80..73e3fd3e 100644
  
 +/// 한/글 2022는 맑은 고딕에 없는 한컴 PUA 마름모(U+F02EE ◆, U+F02EF 작은 ◆)를 HCR Dotum에서 가져와
 +/// 그 글꼴 전진(PDF 내장 HCRDotum·HCRDotum-Bold /W 970)으로 놓는다. 원문 글자로 판정한다.
-+pub(crate) fn w85_hcr_pua_symbol_em(metric: &FontMetric, ch: char) -> Option<f64> {
++pub(crate) fn w84b_hcr_pua_symbol_em(metric: &FontMetric, ch: char) -> Option<f64> {
 +    match (metric.name, metric.em_size, metric.italic, ch) {
 +        ("Malgun Gothic", 2048, false, '\u{F02EE}' | '\u{F02EF}') => Some(970.0 / 1000.0),
 +        _ => None,
@@ -29,7 +29,7 @@ index db15fd80..73e3fd3e 100644
  pub struct MetricMatch {
      pub metric: &'static FontMetric,
 diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
-index 82fe101c..bbea0e2a 100644
+index 82fe101c..8df2f0f0 100644
 --- a/src/renderer/layout/text_measurement.rs
 +++ b/src/renderer/layout/text_measurement.rs
 @@ -2354,6 +2354,20 @@ fn measure_scalar_advance<'a>(
@@ -62,7 +62,7 @@ index 82fe101c..bbea0e2a 100644
 +        style.bold,
 +        style.italic,
 +    )
-+    .and_then(|found| font_metrics_data::w85_hcr_pua_symbol_em(found.metric, chars[i]))
++    .and_then(|found| font_metrics_data::w84b_hcr_pua_symbol_em(found.metric, chars[i]))
 +    {
 +        // 원문 글자로 본다: U+F02EF는 표시 문자가 `·`라 아래 갈래에서는 그 폭이 된다.
 +        em_exact = Some(em);
@@ -182,7 +182,7 @@ index 82fe101c..bbea0e2a 100644
 +    }
 +
 +    #[test]
-+    fn w85_malgun_hancom_pua_diamonds_use_hcr_dotum_width() {
++    fn w84b_malgun_hancom_pua_diamonds_use_hcr_dotum_width() {
 +        // 한/글 2022 PDF는 맑은 고딕의 U+F02EE(◆)·U+F02EF(작은 ◆)를 내장 HCRDotum /W 970으로 놓는다.
 +        let fs = 100.0;
 +        let d = |face: &str, bold: bool, c: char| {
