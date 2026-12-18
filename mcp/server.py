@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any, Literal
 import hashlib
 import hmac
+import logging
 import os
 
 import httpx
@@ -17,6 +18,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
 KST = timezone(timedelta(hours=9))
+logging.getLogger("httpx").setLevel(logging.WARNING)  # request lines carry search words into the container log
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
 CLIENT_HASH = os.environ["MCP_CLIENT_TOKEN_HASH"]
 docwork = httpx.Client(base_url=os.environ["DOCWORK_URL"], timeout=httpx.Timeout(70, connect=5),
