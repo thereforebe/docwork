@@ -1,14 +1,13 @@
-import {readFileSync, writeFileSync, existsSync, readdirSync, statSync} from 'node:fs';
+import {readFileSync, existsSync, readdirSync, statSync} from 'node:fs';
 import {resolve, join} from 'node:path';
 
 const root=resolve(process.argv[2]);
 const studio=join(root,'rhwp');
 const html=join(studio,'index.html');
-let source=readFileSync(html,'utf8');
-// Upstream classic bootstrap scripts are not transformed by Vite's base setting.
-source=source.replaceAll('src="/theme-init.js"','src="/rhwp/theme-init.js"').replaceAll('src="/locale-init.js"','src="/rhwp/locale-init.js"');
+const source=readFileSync(html,'utf8');
+// editor/pipeline.mjs moves the upstream bootstrap scripts under /rhwp/; Vite's base setting does not.
+if(/src="\/(theme|locale)-init\.js"/.test(source))throw new Error('초기 스크립트 경로가 /rhwp/ 아래가 아닙니다');
 if(/<script[^>]*src=["']https?:/i.test(source))throw new Error('외부 초기 스크립트를 허용하지 않습니다');
-writeFileSync(html,source);
 for(const name of ['theme-init.js','locale-init.js','fonts/NotoSansKR-Regular.woff2','fonts/NotoSerifKR-Regular.woff2']) {
   if(!existsSync(join(studio,name)))throw new Error(`로컬 리소스 누락: ${name}`);
 }
