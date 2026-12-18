@@ -1,0 +1,402 @@
+diff --git a/src/renderer/inline_flow.rs b/src/renderer/inline_flow.rs
+index 17bf8fb9..3047fdd1 100644
+--- a/src/renderer/inline_flow.rs
++++ b/src/renderer/inline_flow.rs
+@@ -1183,7 +1183,20 @@ fn row_geometry_with_storage<S: crate::storage::Storage>(
+ pub(crate) fn supports_plain_text(para: &Paragraph) -> bool {
+     super::para_has_no_stored_line_segs(para)
+         && !para.text.trim().is_empty()
+-        && para.controls.is_empty()
++        && (para.controls.is_empty() || plain_text_markers_only(para))
++}
++
++/// 저장 줄 없는 글자 문단의 컨트롤이 폭 없는 표지(누름틀 시작 등)뿐이면 글자만 있는 문단처럼
++/// 앞 개체의 배제 영역을 따라 다시 짠다. 한/글은 그림 띠 안의 누름틀 문단도 좁혀 흘린다
++/// (discovery a34bd763·ba3d46a7 문단 6, 한/글 2022 저장 줄 6/6·4/4 좁힘). 번호 컨트롤은 폭이 있어 뺀다.
++pub(crate) fn plain_text_markers_only(para: &Paragraph) -> bool {
++    super::para_has_no_stored_line_segs(para)
++        && !para.text.trim().is_empty()
++        && !para.controls.is_empty()
++        && para.controls.iter().all(|c| {
++            !matches!(c, Control::AutoNumber(_) | Control::NewNumber(_))
++                && super::composer::control_is_width_neutral_marker(c)
++        })
+ }
+ 
+ pub(crate) fn plan_plain_text(
+@@ -1238,7 +1251,11 @@ pub(crate) fn supports_square_float_host(para: &Paragraph) -> bool {
+             .iter()
+             .any(super::composer::control_is_square_float_object)
+         && para.controls.iter().all(|control| match control {
+-            Control::Picture(picture) => picture.caption.is_none(),
++            // 캡션은 `picture_exclusion`이 배제 상자에 함께 넣는다(한/글은 캡션 있는 어울림 그림
++            // 옆도 좁혀 흘린다, discovery 44d2c34c 문단 55·71).
++            Control::Picture(picture) => {
++                picture.caption.is_none() || super::composer::control_is_square_float_object(control)
++            }
+             Control::Shape(shape) => {
+                 super::composer::control_is_square_float_object(control)
+                     && super::composer::shape_caption_for_layout(shape).is_none()
+@@ -1251,7 +1268,9 @@ pub(crate) fn supports_square_float_host(para: &Paragraph) -> bool {
+             | Control::ColumnDef(_)
+             | Control::PageNumberPos(_)
+             | Control::PageNumCtrl(_) => true,
+-            _ => false,
++            Control::AutoNumber(_) | Control::NewNumber(_) => false,
++            // 폭 없는 표지(필드 시작 등)는 줄 폭을 바꾸지 않는다(discovery 773aea9e 문단 6).
++            other => super::composer::control_is_width_neutral_marker(other),
+         })
+         && super::composer::supports_picture_band_frame_controls(para)
+ }
+diff --git a/src/renderer/typeset/section/controls.rs b/src/renderer/typeset/section/controls.rs
+index 77440a63..4f7447c1 100644
+--- a/src/renderer/typeset/section/controls.rs
++++ b/src/renderer/typeset/section/controls.rs
+@@ -491,7 +491,13 @@ impl TypesetEngine {
+                         // 저장 첫 줄과 배치 전 펜이 같은 원점을 증명하고 같은 쪽/단에
+                         // 수용된 host도 확정 원점을 전달한다. 소유 줄이 다른 쪽으로
+                         // 옮겨진 그림의 위치를 원시 vpos만으로 추정하지 않는다.
+-                        let host_top = ((para.line_segs.is_empty() || picture_host_origin.3)
++                        // 줄 정보를 지운 뒤 다시 연 문단(합성 줄뿐)도 저장 줄이 없는 문단이다.
++                        // 문단 기준 어울림 그림의 배제를 등록해 뒤 문단을 좁힌다(그림만, 도형은 그대로).
++                        let host_origin_known = para.line_segs.is_empty()
++                            || picture_host_origin.3
++                            || (crate::renderer::para_has_no_stored_line_segs(para)
++                                && matches!(para.controls.get(ctrl_idx), Some(Control::Picture(_))));
++                        let host_top = (host_origin_known
+                             && (st.pages.len(), st.current_column)
+                                 == (picture_host_origin.0, picture_host_origin.1))
+                             .then_some(picture_host_origin.2);
+diff --git a/tests/cases/w83_square_wrap_hosts.rs b/tests/cases/w83_square_wrap_hosts.rs
+new file mode 100644
+index 00000000..e9467415
+--- /dev/null
++++ b/tests/cases/w83_square_wrap_hosts.rs
+@@ -0,0 +1,327 @@
++//! [W83] 저장 줄 없는 어울림 그림 host·뒤 문단 좁힘 합성 모형(R1·R2·R3)과 음성 대조.
++//!
++//! 문단 0 = 구역·단 정의 + 짧은 글, 문단 1 = host(문단 기준·단 왼쪽 0 위치 어울림 그림), 문단 2 = 뒤 글자 문단.
++//! 대상 문단의 줄은 탐침 reflow 경로(줄 지움 → HWPX 왕복)에서 실제 문서 a34bd763 문단 5·6 이 받은 꼴처럼
++//! 개체 배제를 모르는 전폭 합성 줄(tag bit31)로 둔다.
++//! - R1a: 캡션 있는 어울림 그림 host(글자 있음, 저장 줄 없음)의 줄이 그림 오른쪽에 짜인다.
++//! - R1b: 누름틀(필드 시작) 컨트롤이 있는 어울림 그림 host 도 같다.
++//! - R2: 합성 줄(tag bit31)만 있는 글자 없는 그림 host 가 배제를 등록해 저장 줄 없는 뒤 글자 문단이 좁혀진다.
++//! - R3: R2 모형에서 뒤 문단이 폭 없는 표지 컨트롤 하나(누름틀 — 공개 문서 a34bd763·ba3d46a7 문단 6 의
++//!   `fieldBegin type=CLICK_HERE`)를 가져도 좁혀진다.
++//! - 음성: AutoNumber 가 있는 host·뒤 문단은 전폭 그대로, 저장 줄(태그 없음)이 있는 host 는 저장 cs 그대로.
++#![cfg(not(target_arch = "wasm32"))]
++
++use rhwp::document_core::DocumentCore;
++use rhwp::model::control::Control;
++use rhwp::model::paragraph::LineSeg;
++use rhwp::renderer::render_tree::{BoundingBox, RenderNode, RenderNodeType};
++
++const SYN: u32 = LineSeg::TAG_IMPLEMENTATION_PROPERTY;
++const TOL: f64 = 0.5;
++/// 그림만 있는 host 합성 줄의 vpos 어긋남(HU). `stored_wrap_rows_start_at_flow_pen` 허용치(1HU)를 넘는다.
++const HOST_VPOS_DRIFT: i32 = 100;
++
++/// 1x1 투명 PNG.
++const TINY_PNG: &[u8] = &[
++    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
++    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
++    0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x62, 0x00, 0x01, 0x00, 0x00,
++    0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
++    0x42, 0x60, 0x82,
++];
++
++#[derive(Clone, Copy, PartialEq)]
++enum Host {
++    /// 글자 + 캡션 있는 그림, 저장 줄 없음.
++    Caption,
++    /// 글자 + 그림 + 누름틀, 저장 줄 없음.
++    Field,
++    /// 글자 + 그림 + 쪽 번호(AutoNumber), 저장 줄 없음.
++    AutoNumber,
++    /// 글자 + 그림, 태그 없는 저장 줄.
++    Stored,
++    /// 그림만, 합성 줄(tag bit31)만.
++    PictureOnlySynthetic,
++}
++
++#[derive(Clone, Copy, PartialEq)]
++enum Next {
++    None,
++    Text,
++    Field,
++    AutoNumber,
++}
++
++fn long_text() -> String {
++    "가나다라마바사아자차카타파하 ".repeat(24)
++}
++
++fn picture_index(core: &DocumentCore, para: usize) -> usize {
++    core.document().sections[0].paragraphs[para]
++        .controls
++        .iter()
++        .position(|c| matches!(c, Control::Picture(_)))
++        .expect("그림 컨트롤")
++}
++
++fn build_with_wrap(host: Host, next: Next, wrap: &str) -> DocumentCore {
++    let mut core = DocumentCore::new_empty();
++    core.create_blank_document_native().expect("빈 문서");
++    core.insert_text_native(0, 0, 0, "가").expect("문단 0 글");
++    core.split_paragraph_native(0, 0, 1, None).expect("문단 1");
++    if next != Next::None {
++        core.split_paragraph_native(0, 1, 0, None).expect("문단 2");
++        core.insert_text_native(0, 2, 0, &long_text()).expect("문단 2 글");
++        match next {
++            Next::Field => {
++                core.insert_click_here_field_at(0, 2, 0, "", "", "", true).expect("누름틀");
++            }
++            Next::AutoNumber => {
++                core.insert_auto_number_at_cursor(0, 2, 0, "page").expect("쪽 번호");
++            }
++            _ => {}
++        }
++    }
++    if host != Host::PictureOnlySynthetic {
++        core.insert_text_native(0, 1, 0, &long_text()).expect("host 글");
++    }
++    core.insert_picture_native(0, 1, 0, &[], TINY_PNG, 14000, 9000, 1, 1, "png", "", None, None)
++        .expect("그림");
++    let caption = if host == Host::Caption { ",\"hasCaption\":true,\"captionDirection\":\"Bottom\"" } else { "" };
++    let props = format!(
++        "{{\"treatAsChar\":false,\"textWrap\":\"{wrap}\",\"vertRelTo\":\"Para\",\"vertAlign\":\"Top\",\
++         \"horzRelTo\":\"Column\",\"horzAlign\":\"Left\",\"vertOffset\":0,\"horzOffset\":0{caption}}}"
++    );
++    let pic = picture_index(&core, 1);
++    core.set_picture_properties_native(0, 1, pic, &props).expect("그림 속성");
++    match host {
++        Host::Field => {
++            core.insert_click_here_field_at(0, 1, 3, "", "", "", true).expect("host 누름틀");
++        }
++        Host::AutoNumber => {
++            core.insert_auto_number_at_cursor(0, 1, 16, "page").expect("host 쪽 번호");
++        }
++        _ => {}
++    }
++    core
++}
++
++/// 실제 문서의 "저장 줄 없음" 꼴을 만든다: 대상 문단(host, 뒤 문단)의 줄을 개체 배제를 모르는 전폭 합성 줄
++/// (tag bit31)로 바꾼다. 전폭 줄은 같은 문서를 그림만 글 앞으로(InFrontOfText) 둔 쌍둥이에서 얻는다.
++/// 빈 줄 목록은 따로 받는 옛 경로가 있어 쓰지 않는다. `Host::Stored`는 같은 전폭 줄을 태그 없이(저장 줄로) 둔다.
++fn build(host: Host, next: Next) -> DocumentCore {
++    let twin = build_with_wrap(host, next, "InFrontOfText");
++    let mut core = build_with_wrap(host, next, "Square");
++    let synthetic = |para: usize, drift: i32| -> Vec<LineSeg> {
++        twin.document().sections[0].paragraphs[para]
++            .line_segs
++            .iter()
++            .map(|s| LineSeg { tag: s.tag | SYN, vertical_pos: s.vertical_pos + drift, ..s.clone() })
++            .collect()
++    };
++    let mut doc = core.document().clone();
++    let paras = &mut doc.sections[0].paragraphs;
++    paras[1].line_segs = if host == Host::Stored {
++        // 전폭 저장 줄: R1이 잘못 받으면 그림 높이 안 줄이 그림 오른쪽으로 옮겨져 갈린다.
++        synthetic(1, 0).into_iter().map(|s| LineSeg { tag: s.tag & !SYN, ..s }).collect()
++    } else if host == Host::PictureOnlySynthetic {
++        // 합성 줄 vpos 는 원점 증거가 아니다: 실제 문서(W83 N 진단의 r2 줄)처럼 흐름 펜과 1HU 넘게 어긋난 꼴로 둔다.
++        synthetic(1, HOST_VPOS_DRIFT)
++    } else {
++        synthetic(1, 0)
++    };
++    if next != Next::None {
++        paras[2].line_segs = synthetic(2, 0);
++    }
++    doc.sections[0].raw_stream = None;
++    core.set_document(doc);
++    core
++}
++
++fn walk<'a>(node: &'a RenderNode, out: &mut Vec<&'a RenderNode>) {
++    out.push(node);
++    for c in &node.children {
++        walk(c, out);
++    }
++}
++
++struct Geo {
++    column_left: f64,
++    image: BoundingBox,
++    /// 배제 상자 아래끝: 그림 아래끝과 캡션 줄 아래끝 중 큰 값(캡션도 배제 상자에 든다).
++    exclusion_bottom: f64,
++    rows: Vec<BoundingBox>,
++}
++
++fn geo(name: &str, core: &DocumentCore, para: usize) -> Geo {
++    let tree = core.build_page_render_tree(0).expect("쪽 0");
++    let mut nodes = Vec::new();
++    walk(&tree.root, &mut nodes);
++    let column_left = nodes
++        .iter()
++        .find(|n| matches!(n.node_type, RenderNodeType::Column(_)))
++        .expect("단")
++        .bbox
++        .x;
++    let image = nodes
++        .iter()
++        .find(|n| matches!(&n.node_type, RenderNodeType::Image(i) if i.para_index == Some(1)))
++        .expect("host 그림")
++        .bbox;
++    let mut rows: Vec<BoundingBox> = nodes
++        .iter()
++        .filter(|n| matches!(&n.node_type, RenderNodeType::TextLine(l) if l.para_index == Some(para) && l.caption_owner.is_none()))
++        .map(|n| n.bbox)
++        .collect();
++    rows.sort_by(|a, b| a.y.total_cmp(&b.y));
++    let exclusion_bottom = nodes
++        .iter()
++        .filter(|n| matches!(&n.node_type, RenderNodeType::TextLine(l) if l.caption_owner.is_some()))
++        .map(|n| n.bbox.y + n.bbox.height)
++        .fold(image.y + image.height, f64::max);
++    eprintln!(
++        "W83 {name}: column_left={column_left:.3} image=({:.3},{:.3},{:.3},{:.3})",
++        image.x, image.y, image.width, image.height
++    );
++    eprintln!("W83 {name}: exclusion_bottom={exclusion_bottom:.3}");
++    for s in &core.document().sections[0].paragraphs[para].line_segs {
++        eprintln!("W83 {name}:   seg ts={} vp={} lh={} cs={} sw={} tag={:#x}", s.text_start, s.vertical_pos, s.line_height, s.column_start, s.segment_width, s.tag);
++    }
++    for r in &rows {
++        eprintln!("W83 {name}:   row x={:.3} y={:.3} w={:.3}", r.x, r.y, r.width);
++    }
++    Geo { column_left, image, exclusion_bottom, rows }
++}
++
++/// 문단이 합성 줄(tag bit31)만 갖는다(빈 줄 목록이 아님 — 빈 목록은 따로 받는 옛 경로가 있다).
++fn no_stored_lines(core: &DocumentCore, para: usize) -> bool {
++    let segs = &core.document().sections[0].paragraphs[para].line_segs;
++    !segs.is_empty() && segs.iter().all(|s| s.tag & SYN != 0)
++}
++
++/// 배제 상자(그림과 캡션) 높이 안에서 시작하는 줄이 있고 모두 그림 오른쪽(단 왼쪽 아님)에서 시작한다.
++fn assert_beside_picture(name: &str, g: &Geo) {
++    let image_right = g.image.x + g.image.width;
++    let beside: Vec<&BoundingBox> = g.rows.iter().filter(|r| r.y < g.exclusion_bottom - TOL).collect();
++    assert!(!beside.is_empty(), "{name}: 그림 높이 안의 줄이 없다");
++    for r in beside {
++        assert!(
++            r.x >= image_right - TOL && r.x > g.column_left + 1.0,
++            "{name}: 줄 x={:.3} y={:.3} 이 그림 오른쪽 {image_right:.3} 에 있지 않다(단 왼쪽 {:.3})",
++            r.x,
++            r.y,
++            g.column_left
++        );
++    }
++}
++
++/// 모든 줄이 단 왼쪽(전폭)에서 시작한다.
++fn assert_full_width(name: &str, g: &Geo) {
++    assert!(!g.rows.is_empty(), "{name}: 줄이 없다");
++    for r in &g.rows {
++        assert!(
++            (r.x - g.column_left).abs() <= TOL,
++            "{name}: 줄 x={:.3} y={:.3} 이 단 왼쪽 {:.3} 이 아니다",
++            r.x,
++            r.y,
++            g.column_left
++        );
++    }
++}
++
++/// 그림 높이 안에서 시작하는 줄이 있고 모두 단 왼쪽(전폭)에서 시작한다 — host 가 감싸기 틀에 들지 않았다.
++fn assert_not_beside_picture(name: &str, g: &Geo) {
++    let image_bottom = g.image.y + g.image.height;
++    let beside: Vec<&BoundingBox> = g.rows.iter().filter(|r| r.y < image_bottom - TOL).collect();
++    assert!(!beside.is_empty(), "{name}: 그림 높이 안의 줄이 없다");
++    for r in beside {
++        assert!(
++            (r.x - g.column_left).abs() <= TOL,
++            "{name}: 그림 높이 안 줄 x={:.3} y={:.3} 이 단 왼쪽 {:.3} 이 아니다",
++            r.x,
++            r.y,
++            g.column_left
++        );
++    }
++}
++
++#[test]
++fn w83_r1a_captioned_square_picture_host_rows_narrowed() {
++    let core = build(Host::Caption, Next::None);
++    let p = &core.document().sections[0].paragraphs[1];
++    assert!(matches!(&p.controls[picture_index(&core, 1)], Control::Picture(pic) if pic.caption.is_some()));
++    assert!(no_stored_lines(&core, 1), "host 저장 줄 없음");
++    let g = geo("R1a", &core, 1);
++    let image_bottom = g.image.y + g.image.height;
++    // 캡션 자리(그림 아래끝~캡션 아래끝)에서 시작하는 host 줄이 있어야 캡션 배제까지 검사한다.
++    assert!(
++        g.rows.iter().any(|r| r.y >= image_bottom - TOL && r.y < g.exclusion_bottom - TOL),
++        "R1a: 캡션 자리에서 시작하는 줄이 없다(그림 아래 {image_bottom:.3}, 배제 아래 {:.3})",
++        g.exclusion_bottom
++    );
++    assert_beside_picture("R1a", &g);
++}
++
++#[test]
++fn w83_r1b_field_marker_square_picture_host_rows_narrowed() {
++    let core = build(Host::Field, Next::None);
++    let p = &core.document().sections[0].paragraphs[1];
++    assert!(p.controls.iter().any(|c| matches!(c, Control::Field(_))), "host 누름틀");
++    assert!(no_stored_lines(&core, 1), "host 저장 줄 없음");
++    assert_beside_picture("R1b", &geo("R1b", &core, 1));
++}
++
++#[test]
++fn w83_r2_synthetic_line_picture_host_narrows_next_paragraph() {
++    let core = build(Host::PictureOnlySynthetic, Next::Text);
++    let host = &core.document().sections[0].paragraphs[1];
++    assert!(no_stored_lines(&core, 1), "host 는 합성 줄만");
++    assert!(core.document().sections[0].paragraphs[2].controls.is_empty());
++    assert!(no_stored_lines(&core, 2), "뒤 문단 저장 줄 없음");
++    assert_beside_picture("R2", &geo("R2", &core, 2));
++}
++
++#[test]
++fn w83_r3_click_here_marker_next_paragraph_narrowed() {
++    let core = build(Host::PictureOnlySynthetic, Next::Field);
++    let host = &core.document().sections[0].paragraphs[1];
++    assert!(no_stored_lines(&core, 1), "host 는 합성 줄만");
++    let next = &core.document().sections[0].paragraphs[2];
++    assert_eq!(next.controls.len(), 1, "뒤 문단 컨트롤 하나");
++    assert!(matches!(&next.controls[0], Control::Field(f) if matches!(f.field_type, rhwp::model::control::FieldType::ClickHere)));
++    assert!(no_stored_lines(&core, 2), "뒤 문단 저장 줄 없음");
++    assert_beside_picture("R3", &geo("R3", &core, 2));
++}
++
++#[test]
++fn w83_negative_auto_number_next_paragraph_stays_full_width() {
++    let core = build(Host::PictureOnlySynthetic, Next::AutoNumber);
++    let next = &core.document().sections[0].paragraphs[2];
++    assert!(next.controls.iter().any(|c| matches!(c, Control::AutoNumber(_))), "뒤 문단 쪽 번호");
++    assert!(no_stored_lines(&core, 2), "뒤 문단 저장 줄 없음");
++    assert_full_width("NEG-next-autonumber", &geo("NEG-next-autonumber", &core, 2));
++}
++
++#[test]
++fn w83_negative_auto_number_host_stays_rejected() {
++    let core = build(Host::AutoNumber, Next::None);
++    let p = &core.document().sections[0].paragraphs[1];
++    assert!(p.controls.iter().any(|c| matches!(c, Control::AutoNumber(_))), "host 쪽 번호");
++    assert!(no_stored_lines(&core, 1), "host 저장 줄 없음");
++    // 게이트를 끈 엔진도 이 host 의 그림 높이 아래 줄 일부를 그림 오른쪽에 두는데(합성 줄 수보다 줄이 많다),
++    // 게이트와 무관한 기존 동작이라 그림 높이 안의 줄만 본다.
++    assert_not_beside_picture("NEG-host-autonumber", &geo("NEG-host-autonumber", &core, 1));
++}
++
++#[test]
++fn w83_negative_stored_line_host_keeps_stored_rows() {
++    let core = build(Host::Stored, Next::None);
++    let segs = core.document().sections[0].paragraphs[1].line_segs.clone();
++    assert!(!segs.is_empty() && segs.iter().all(|s| s.tag & SYN == 0), "host 저장 줄(태그 없음)");
++    let g = geo("NEG-stored", &core, 1);
++    assert_eq!(g.rows.len(), segs.len(), "저장 줄 수 그대로");
++    for (r, s) in g.rows.iter().zip(&segs) {
++        let want = g.column_left + f64::from(s.column_start) * 96.0 / 7200.0;
++        assert!((r.x - want).abs() <= TOL, "NEG-stored: 줄 x={:.3} != 저장 cs {want:.3}", r.x);
++    }
++}

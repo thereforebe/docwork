@@ -101,7 +101,8 @@
     "wasm/rhwp-hancom-control-marks.patch",
     "wasm/rhwp-hancom-tail-space-hang.patch",
     "wasm/rhwp-nested-cell-line-keys.patch",
-    "wasm/rhwp-hancom-tac-host-lead-rows.patch"
+    "wasm/rhwp-hancom-tac-host-lead-rows.patch",
+    "wasm/rhwp-hancom-square-wrap-hosts.patch"
   ],
   "sdkPatches": [
     "sdk/rhwp-docwork-sdk.patch"
