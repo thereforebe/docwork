@@ -8,6 +8,7 @@ build/
 .pytest_cache/
 .env
 .env.*
+*.env
 .DS_Store
 Thumbs.db
 .vs/

@@ -71,6 +71,7 @@
 - **외부 자료.** 법제처 법령, PubMed·KCI·OpenAlex 논문, NTIS R&D, 국회 의안, 열린재정 예산, KOSIS 통계를 각 클라이언트가 가져오고 `RemoteCache`로 캐시한다. 키는 환경 변수(`compose.yaml`)로만 받는다. 논문은 프로젝트 단위로 가져와 CSV로 내보내고, 의안과 법령은 관심 목록으로 추적하고 하루 한 번 자동 확인하며(법령은 법령ID로 시행예정·현행 판만 조회해 새 판의 공포와 시행을 각각 알림), 통계표는 저장해 증거로 쓴다. 시험은 고정 응답 픽스처로 하고 실시간 호출은 `live` 표지로 뺀다.
 - **화면.** `web/`(Vite·TypeScript)가 문서 검색·법령·논문·R&D·의안·예산·통계 화면과 편집기 임베드(`createEditor`)를 맡는다. HWP·HWPX 편집은 브라우저의 rhwp WASM이 한다(서버는 바이트만 저장).
 - **운영 경계.** 호스트 게시 주소는 `DOCWORK_BIND_IP`(기본 127.0.0.1):8787, 실행 사용자는 `DOCWORK_UID:GID`(필수, 이미지 기본 1000), 읽기 전용 루트·`cap_drop: ALL`·메모리 2 GB, 쓰기는 문서·자료 볼륨과 tmpfs `/tmp`(noexec)뿐이다. 개인 NAS 글꼴은 사용자가 공급한다.
+- **읽기 토큰.** `DOCWORK_READ_TOKEN_HASH`(SHA-256)와 `DOCWORK_READ_TOKEN_ALLOW`(CIDR 하나)를 함께 설정하면, 그 주소에서 온 `Authorization: Bearer` 요청은 `GET /api/search`와 `GET /api/documents/{id}/text`(추출 본문 일부, 최대 20,000자)만 쓸 수 있다. 그 밖의 경로·메서드·주소는 세션 쿠키가 있어도 401이다. MCP 검색 서버가 내부 Docker 네트워크(`docwork-read`, `tools/package_nas.py`가 `DOCWORK_READ_SUBNET`·`DOCWORK_READ_IP`로 덧붙임)로 붙는 데 쓴다.
 
 ### 4.4 편집기 빌드(`editor/`)
 

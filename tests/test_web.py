@@ -1063,3 +1063,74 @@ def test_old_index_queues_unchanged_large_hwp_for_reread(storage, monkeypatch, v
     monkeypatch.setattr(index_module, "LARGE_BYTES", 10)
     refresh(str(storage.root), str(storage.data_dir), "large")
     assert storage.index.get(document_id("big.hwpx"))["status"] == status
+
+
+READ_TOKEN = "virtual-read-token"
+
+
+@pytest.fixture
+def token_app(storage):
+    return create_app(Settings(storage.root, storage.data_dir, password_hash("virtual-password"),
+                               read_token_hash=sha256(READ_TOKEN.encode()).hexdigest(), read_token_allow="203.0.113.7/32"))
+
+
+def bearer(token=READ_TOKEN):
+    return {"Authorization": "Bearer " + token}
+
+
+def test_read_token_searches_and_reads_text_in_slices(storage, token_app):
+    (storage.root / "a.hwpx").write_bytes(b"x")
+    storage.index.upsert("a.hwpx", "h", 1, "가나다라마바사")
+    id = document_id("a.hwpx")
+    with TestClient(token_app, client=("203.0.113.7", 50000)) as client:
+        body = client.get("/api/search", params={"q": "가나", "content": "true"}, headers=bearer()).json()
+        assert [item["id"] for item in body["results"]] == [id]
+        first = client.get(f"/api/documents/{id}/text", params={"limit": 5}, headers=bearer()).json()
+        assert (first["text"], first["total_chars"], first["next_offset"], first["path"]) == ("가나다라마", 7, 5, "a.hwpx")
+        rest = client.get(f"/api/documents/{id}/text", params={"offset": 5}, headers=bearer()).json()
+        assert (rest["text"], rest["offset"], rest["next_offset"]) == ("바사", 5, None)
+
+
+def test_read_token_allows_only_two_get_paths_from_one_address(storage, token_app):
+    (storage.root / "a.hwpx").write_bytes(hwpx())
+    storage.index.upsert("a.hwpx", "h", 1, "본문")
+    id = document_id("a.hwpx")
+    with TestClient(token_app, client=("203.0.113.7", 50000)) as client:
+        headers = login(client)  # a valid session cookie must not carry a token request through
+        for wrong in (bearer("wrong"), {"Authorization": "Basic " + READ_TOKEN}, {"Authorization": "Bearer "}):
+            assert client.get("/api/search?q=a", headers=wrong).status_code == 401
+        for path in (f"/api/documents/{id}/content", "/api/folders", "/api/session", f"/api/documents/{id}/versions", "/api/search/"):
+            assert client.get(path, headers=bearer()).status_code == 401, path
+        for method, path in (("POST", "/api/documents?path=b.hwpx"), ("POST", "/api/uploads?path=b.hwpx"),
+                             ("PUT", f"/api/documents/{id}/content"), ("DELETE", f"/api/documents/{id}"),
+                             ("POST", "/api/index"), ("HEAD", "/api/search?q=a")):
+            assert client.request(method, path, headers={**headers, **bearer()}, content=b"x").status_code == 401, path
+        assert sorted(p.name for p in storage.root.iterdir()) == ["a.hwpx"] and storage.index.get(id)["text"] == "본문"
+        client.cookies.clear()
+        assert client.get(f"/api/search?q=a&token={READ_TOKEN}").status_code == 401
+    for address in ("203.0.113.8", "testclient"):
+        with TestClient(token_app, client=(address, 50000)) as other:
+            assert other.get("/api/search?q=a", headers=bearer()).status_code == 401, address
+
+
+def test_read_token_is_off_without_settings_and_text_errors(storage, client):
+    assert client.get("/api/search?q=a", headers=bearer()).status_code == 401
+    headers = login(client)
+    (storage.root / "gone.hwpx").write_bytes(b"x")
+    storage.index.upsert("gone.hwpx", "h", 1, "본문")
+    storage.index.upsert("bad.hwpx", "", 1, "", "error", "읽기 실패")
+    (storage.root / "bad.hwpx").write_bytes(b"x")
+    bad = client.get(f"/api/documents/{document_id('bad.hwpx')}/text").json()
+    assert (bad["text"], bad["error"], bad["status"]) == ("", "읽기 실패", "error")
+    (storage.root / "gone.hwpx").unlink()  # synthetic fixture only
+    assert client.get(f"/api/documents/{document_id('gone.hwpx')}/text").status_code == 404
+    assert client.get(f"/api/documents/{'0' * 64}/text").status_code == 404
+    for params in ({"limit": 0}, {"limit": 20001}, {"offset": -1}):
+        assert client.get(f"/api/documents/{document_id('bad.hwpx')}/text", params=params).status_code == 400, params
+    assert client.get("/api/documents/xyz/text").status_code == 400
+
+
+@pytest.mark.parametrize("hash, allow", [("a" * 64, ""), ("", "10.0.0.1/32"), ("xyz", "10.0.0.1/32"), ("a" * 64, "10.0.0.1/8")])
+def test_read_token_settings_are_checked_at_start(storage, hash, allow):
+    with pytest.raises(ValueError):
+        create_app(Settings(storage.root, storage.data_dir, password_hash("x"), read_token_hash=hash, read_token_allow=allow))
