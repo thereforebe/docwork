@@ -367,3 +367,13 @@ def test_text_files_utf8_then_cp949_and_bad_office_archive(tmp_path: Path):
     (tmp_path / "locked.xlsx").write_bytes(b"\xd0\xcf\x11\xe0" + b"\0" * 100)  # encrypted Office files are OLE
     with pytest.raises(ParseError):
         parse_document(tmp_path / "locked.xlsx")
+
+
+def test_office_entry_is_capped_like_an_hwpx_section(tmp_path: Path, monkeypatch):
+    import docanalyzer.parsers.hwpx as hwpx
+
+    body = f'<w:document {W}><w:body><w:p><w:r><w:t>{"가" * 100}</w:t></w:r></w:p></w:body></w:document>'
+    path = _zip(tmp_path / "big.docx", {"word/document.xml": body})
+    monkeypatch.setattr(hwpx, "MAX_SECTION_BYTES", len(body.encode()) - 1)
+    with pytest.raises(hwpx.ArchiveLimitError):
+        parse_document(path)

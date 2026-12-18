@@ -5,6 +5,7 @@ from pathlib import Path, PurePosixPath
 from xml.etree import ElementTree as ET
 
 from .base import ParsedDocument, ParseError
+from . import hwpx
 from .hwpx import MAX_UNCOMPRESSED_BYTES, ArchiveLimitError, check_archive_limits
 
 MAX_TEXT_BYTES = 64 * 1024 * 1024
@@ -25,7 +26,9 @@ class _Archive:
         if name not in self.names:
             return None
         with self.zf.open(name) as stream:
-            data = stream.read(self.left + 1)
+            data = stream.read(min(self.left, hwpx.MAX_SECTION_BYTES) + 1)
+        if len(data) > hwpx.MAX_SECTION_BYTES:  # an XML tree is about 10x its text: one entry stays well under the container
+            raise ArchiveLimitError(f"{name} is larger than {hwpx.MAX_SECTION_BYTES // 1024 // 1024} MiB")
         self.left -= len(data)
         if self.left < 0:
             raise ArchiveLimitError(f"archive expands beyond {MAX_UNCOMPRESSED_BYTES // 1024 // 1024} MiB")
