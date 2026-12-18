@@ -1,0 +1,28 @@
+# NAS Container Manager 프로젝트 docwork-mcp. docwork 프로젝트가 만든 내부 네트워크 docwork-read에 붙으므로
+# docwork(DOCWORK_READ_SUBNET·DOCWORK_READ_IP 설정)를 먼저 올린다. 비밀값은 docwork-mcp.env(Git 제외, 권한 600).
+name: docwork-mcp
+services:
+  docwork-mcp:
+    build: .
+    image: docwork-mcp:local
+    env_file: docwork-mcp.env
+    ports:
+      - "127.0.0.1:8790:8790"  # NAS 밖에서 직접 닿지 않는다. DSM 역방향 프록시만 연결
+    networks:
+      default: {}
+      docwork-read:
+        ipv4_address: ${DOCWORK_MCP_IP:-172.31.87.3}
+    restart: unless-stopped
+    init: true
+    mem_limit: 256m
+    pids_limit: 64
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+networks:
+  docwork-read:
+    external: true
