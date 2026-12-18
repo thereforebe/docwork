@@ -12,7 +12,12 @@ export function crumbParts(folder) {
 /** File name → format badge text. */
 export function badgeOf(name) {
   const extension = name.toLowerCase().split('.').pop();
-  return extension === 'pdf' ? 'PDF' : extension === 'hwp' ? 'HWP' : 'HWPX';
+  return extension === 'pdf' ? 'PDF' : extension === 'hwp' ? 'HWP' : openable(name) ? 'HWPX' : extension.toUpperCase();
+}
+
+/** HWP·HWPX·PDF open in a tab; the other indexed formats (xlsx·docx·pptx·txt·md) only download. */
+export function openable(name) {
+  return !name.includes('.') || /\.(hwp|hwpx|pdf)$/i.test(name);
 }
 
 export const DRAFT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;

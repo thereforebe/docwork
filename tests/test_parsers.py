@@ -53,7 +53,7 @@ def test_parse_document_dispatches_by_extension(tmp_path: Path):
 
 
 def test_parse_document_rejects_unsupported_extension(tmp_path: Path):
-    unsupported = tmp_path / "notes.txt"
+    unsupported = tmp_path / "notes.rtf"
     unsupported.write_text("hello")
 
     with pytest.raises(ParseError):
@@ -318,3 +318,52 @@ def test_encrypted_hwpx_without_section_names_is_still_encrypted(tmp_path: Path)
         zf.writestr("META-INF/manifest.xml", "<m><encryption-data/></m>")
     with pytest.raises(EncryptedDocumentError):
         parse_document(path)
+
+
+def _zip(path: Path, entries: dict) -> Path:
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, text in entries.items():
+            archive.writestr(name, text)
+    return path
+
+
+S = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+A = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
+
+
+def test_xlsx_rows_follow_sheet_order_with_shared_and_inline_strings(tmp_path: Path):
+    path = _zip(tmp_path / "표.xlsx", {
+        "xl/workbook.xml": f'<workbook {S}><sheets><sheet name="예산" r:id="rId2"/><sheet name="인력" r:id="rId1"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels": '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                                      '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="/xl/worksheets/sheet2.xml"/></Relationships>',
+        "xl/sharedStrings.xml": f'<sst {S}><si><t>사업명</t></si><si><r><t>의사</t></r><r><t>과학자</t></r></si></sst>',
+        "xl/worksheets/sheet2.xml": f'<worksheet {S}><sheetData><row><c t="s"><v>0</v></c><c><v>1200</v></c></row>'
+                                    f'<row><c t="s"><v>1</v></c><c t="inlineStr"><is><t>신규  사업</t></is></c><c/></row></sheetData></worksheet>',
+        "xl/worksheets/sheet1.xml": f'<worksheet {S}><sheetData><row><c><v>3</v></c></row></sheetData></worksheet>',
+    })
+    assert parse_document(path).text == "[예산]\n사업명\t1200\n의사과학자\t신규 사업\n[인력]\n3"
+
+
+def test_docx_paragraphs_and_table_rows(tmp_path: Path):
+    body = (f'<w:document {W}><w:body><w:p><w:r><w:t>제목 </w:t></w:r><w:r><w:t>문단</w:t></w:r></w:p>'
+            '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>구분</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>금액</w:t></w:r></w:p></w:tc></w:tr>'
+            '<w:tr><w:tc><w:p><w:r><w:t>가</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>10</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
+            '<w:p/></w:body></w:document>')
+    assert parse_document(_zip(tmp_path / "a.docx", {"word/document.xml": body})).text == "제목 문단\n구분\t금액\n가\t10"
+
+
+def test_pptx_slides_in_number_order(tmp_path: Path):
+    slide = lambda text: f'<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" {A}><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:sld>'
+    path = _zip(tmp_path / "a.pptx", {"ppt/slides/slide10.xml": slide("열"), "ppt/slides/slide2.xml": slide("둘")})
+    assert parse_document(path).text == "[슬라이드 1]\n둘\n[슬라이드 2]\n열"
+
+
+def test_text_files_utf8_then_cp949_and_bad_office_archive(tmp_path: Path):
+    (tmp_path / "a.md").write_bytes("\ufeff# 제목".encode("utf-8"))
+    (tmp_path / "b.txt").write_bytes("한글 메모".encode("cp949"))
+    assert parse_document(tmp_path / "a.md").text == "# 제목"
+    assert parse_document(tmp_path / "b.txt").text == "한글 메모"
+    (tmp_path / "locked.xlsx").write_bytes(b"\xd0\xcf\x11\xe0" + b"\0" * 100)  # encrypted Office files are OLE
+    with pytest.raises(ParseError):
+        parse_document(tmp_path / "locked.xlsx")

@@ -3,7 +3,7 @@ import {createEditor, type RhwpEditor} from '@rhwp/editor';
 import './style.css';
 import {listWatchedLaws, renderLaw, setupLaw, ymd, type LawRef} from './law';
 import {initResearch, renderView, setupResearch, type ResearchView} from './research';
-import {badgeOf, crumbParts, expiredDraftKeys, indexSummaryText, jumpTerms, periodStart, rangeLabel, rememberRecent, shortTime} from './ui-helpers.mjs';
+import {badgeOf, openable, crumbParts, expiredDraftKeys, indexSummaryText, jumpTerms, periodStart, rangeLabel, rememberRecent, shortTime} from './ui-helpers.mjs';
 import {clearDrafts, deleteDraft, getDraft, listDrafts, putDraft, type Draft} from './drafts';
 
 type Doc = {id: string; path: string; name: string; size?: number; mtime?: number; status?: string; error?: string; contexts?: string[]};
@@ -333,7 +333,10 @@ function results(docs: Doc[], showPath: boolean, append = false) {
     lines.push(...doc.contexts ?? []);
     const button = docRow(badgeOf(doc.name), doc.name, lines); button.dataset.id = doc.id;
     const jump = jumpTerms(shown.get('q') ?? '', {regex: shown.get('regex') === 'true', case: shown.get('case') === 'true'}, doc.contexts ?? []);
-    button.onclick = action(async () => open(doc, jump), '문서 여는 중'); element('results').append(button);
+    // Search-only formats (xlsx·docx·pptx·txt·md) are not opened in a tab: the original file downloads.
+    button.onclick = openable(doc.name) ? action(async () => open(doc, jump), '문서 여는 중')
+      : () => download(`/api/documents/${doc.id}/content`, doc.name);
+    element('results').append(button);
   }
   updateControls();
 }
@@ -502,7 +505,7 @@ element('reopen').onclick=action(async () => {
   if (!tab?.doc || (await refreshDirty(tab) && !confirm('미저장 변경을 버리고 다시 열까요?'))) return;
   await loading(tab, () => load(tab));
 }, '문서 여는 중');
-function download(url: string) {const link=document.createElement('a');link.href=url;link.download=active?.doc?.name ?? '';link.click();}
+function download(url: string, name = active?.doc?.name ?? '') {const link=document.createElement('a');link.href=url;link.download=name;link.click();}
 element('download').onclick=()=>{if(active?.doc) download(`/api/documents/${active.doc.id}/content`);};
 input('upload').onchange=()=>{void action(async () => {
   const file=input('upload').files?.[0];if(!file)return;

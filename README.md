@@ -58,7 +58,7 @@ git ls-files -- '*.hwp' '*.hwpx' '*.pdf' '*.docx' '*.xlsx' '*.pptx'
 
 ## Python 시험
 
-NAS 서버(`src/docanalyzer/web/`)와 HWP·HWPX·PDF 파서(`src/docanalyzer/parsers/`)의 오프라인 시험이다. 전체 시험 자산과 iPadOS 전용 검사 명령·실행 근거는 [TESTS.md](TESTS.md)에 정리한다.
+NAS 서버(`src/docanalyzer/web/`)와 HWP·HWPX·PDF·검색 전용 xlsx·docx·pptx·txt·md 파서(`src/docanalyzer/parsers/`)의 오프라인 시험이다. 전체 시험 자산과 iPadOS 전용 검사 명령·실행 근거는 [TESTS.md](TESTS.md)에 정리한다.
 
 ```bash
 python3 -m venv .venv

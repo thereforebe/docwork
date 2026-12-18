@@ -8,11 +8,11 @@ import stat
 import time
 import unicodedata
 
-from ..parsers.base import EncryptedDocumentError, ParsedDocument
+from ..parsers.base import EncryptedDocumentError, ParsedDocument, ParseError
 from ..parsers.hwp import parse_hwp
 from ..parsers.hwpx import ArchiveLimitError, parse_hwpx
 from ..parsers.pdf import parse_pdf
-from ..parsers.registry import supported_extensions
+from ..parsers.registry import DOCUMENT_EXTENSIONS, parse_document, supported_extensions
 import xml.etree.ElementTree as ET
 
 from .index import Index, MAX_BYTES, PARSE_TIMEOUT, SKIP_DIRS, ParseTimeout, TimedParser, document_id
@@ -131,6 +131,13 @@ class Storage:
     def validate(path: Path):
         if path.suffix.lower() not in supported_extensions():
             raise StorageError("HWP·HWPX·PDF 파일만 지원합니다")
+        if path.suffix.lower() not in DOCUMENT_EXTENSIONS:  # search-only formats: xlsx·docx·pptx·txt·md
+            try:
+                return parse_document(path)
+            except ArchiveLimitError:
+                raise StorageError("문서 내부 데이터가 처리 한도를 초과합니다", 413)
+            except ParseError as error:
+                raise StorageError("본문 해석 실패(손상·암호 또는 지원하지 않는 구조)") from error
         kind = Storage.detect(path)
         try:
             if kind == "hwpx":
@@ -269,7 +276,7 @@ class Storage:
         relative = path.relative_to(self.root).as_posix()
         if path == self.root or not path.parent.is_dir() or path.name.startswith("."):
             raise StorageError("기존 폴더 안에 올바른 파일 이름을 지정하세요")
-        if path.suffix.lower() not in supported_extensions():
+        if path.suffix.lower() not in DOCUMENT_EXTENSIONS:
             raise StorageError("HWP·HWPX·PDF 파일만 지원합니다")
         if not (upload or restoring) and path.suffix.lower() == ".pdf":  # a PDF backup restores as it was uploaded
             raise StorageError("PDF는 조회·업로드만 지원합니다")

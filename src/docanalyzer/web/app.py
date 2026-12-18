@@ -24,6 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from .auth import Sessions, check_password
+from ..parsers.registry import supported_extensions
 from .index import DEFERRED_TIMEOUT, MAX_BYTES, PARSE_TIMEOUT, refresh
 from .law import LawClient, LawError, checked, http_fetch
 from .papers import Papers, to_csv
@@ -469,7 +470,7 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
         if len(q) > 1000:
             raise StorageError("검색어는 1000자까지 지원합니다")
         exts = tuple(dict.fromkeys(filter(None, ext.split(","))))
-        if not set(exts) <= {"hwp", "hwpx", "pdf"} or not 0 <= offset <= 100_000:
+        if not set(exts) <= {ext[1:] for ext in supported_extensions()} or not 0 <= offset <= 100_000:
             raise StorageError("검색 형식·위치를 확인하세요")
         try:  # dates are Korean days: modified_to includes its whole day
             start = datetime.strptime(modified_from, "%Y-%m-%d").replace(tzinfo=KST).timestamp() if modified_from else None

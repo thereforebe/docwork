@@ -1134,3 +1134,17 @@ def test_read_token_is_off_without_settings_and_text_errors(storage, client):
 def test_read_token_settings_are_checked_at_start(storage, hash, allow):
     with pytest.raises(ValueError):
         create_app(Settings(storage.root, storage.data_dir, password_hash("x"), read_token_hash=hash, read_token_allow=allow))
+
+
+def test_search_only_formats_are_indexed_listed_but_not_saved(storage, client):
+    with zipfile.ZipFile(storage.root / "인력.docx", "w") as archive:
+        archive.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                                              '<w:body><w:p><w:r><w:t>가상 인력 현황</w:t></w:r></w:p></w:body></w:document>')
+    (storage.root / "메모.md").write_text("# 가상 인력 메모", encoding="utf-8")
+    refresh(str(storage.root), str(storage.data_dir), "office")
+    headers = login(client)
+    found = lambda **params: sorted(r["name"] for r in client.get("/api/search", params={"q": "인력", "content": "true", **params}).json()["results"])
+    assert found() == ["메모.md", "인력.docx"] and found(ext="docx") == ["인력.docx"]
+    assert sorted(d["name"] for d in client.get("/api/folders").json()["documents"]) == ["메모.md", "인력.docx"]
+    for path in ("/api/uploads?path=새.docx", "/api/documents?path=새.md"):
+        assert client.post(path, headers=headers, content=b"x").status_code == 400, path
