@@ -134,4 +134,4 @@ class Stats:
         data = self.evidence(table_ids)
         # The screen's checks (connection failure, unit/period mismatch) travel with the exported rows.
         notes = data["sources"] + ["확인: " + check for check in data["checks"]]
-        return to_csv(COLUMNS, data["rows"]) + "\n" + "\n".join(notes) + "\n"
+        return to_csv(COLUMNS, data["rows"], notes)

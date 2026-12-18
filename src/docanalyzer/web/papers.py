@@ -256,12 +256,16 @@ class Papers:
         return to_csv(COLUMNS, self.rows(project)["papers"])
 
 
-def to_csv(columns, rows) -> str:
-    """UTF-8 BOM CSV for Excel; cells that Excel would run as formulas are prefixed with a quote."""
+def to_csv(columns, rows, notes=()) -> str:
+    """UTF-8 BOM CSV for Excel; cells that Excel would run as formulas are prefixed with a quote.
+    Notes (source, warnings) follow a blank row, one quoted cell each, so commas in them stay in one cell."""
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(columns)
     for row in rows:
         values = [str(row.get(column, "") if isinstance(row, dict) else row[i]) for i, column in enumerate(columns)]
         writer.writerow(["'" + v if v[:1] in ("=", "+", "-", "@") and not NUMBER.fullmatch(v) else v for v in values])
+    if notes:
+        writer.writerow([])
+        writer.writerows([note] for note in notes)
     return "﻿" + out.getvalue()
