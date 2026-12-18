@@ -69,10 +69,10 @@ index 77440a63..4f7447c1 100644
                              .then_some(picture_host_origin.2);
 diff --git a/tests/cases/w83_square_wrap_hosts.rs b/tests/cases/w83_square_wrap_hosts.rs
 new file mode 100644
-index 00000000..a67328cd
+index 00000000..e9467415
 --- /dev/null
 +++ b/tests/cases/w83_square_wrap_hosts.rs
-@@ -0,0 +1,312 @@
+@@ -0,0 +1,327 @@
 +//! [W83] 저장 줄 없는 어울림 그림 host·뒤 문단 좁힘 합성 모형(R1·R2·R3)과 음성 대조.
 +//!
 +//! 문단 0 = 구역·단 정의 + 짧은 글, 문단 1 = host(문단 기준·단 왼쪽 0 위치 어울림 그림), 문단 2 = 뒤 글자 문단.
@@ -223,6 +223,8 @@ index 00000000..a67328cd
 +struct Geo {
 +    column_left: f64,
 +    image: BoundingBox,
++    /// 배제 상자 아래끝: 그림 아래끝과 캡션 줄 아래끝 중 큰 값(캡션도 배제 상자에 든다).
++    exclusion_bottom: f64,
 +    rows: Vec<BoundingBox>,
 +}
 +
@@ -247,17 +249,23 @@ index 00000000..a67328cd
 +        .map(|n| n.bbox)
 +        .collect();
 +    rows.sort_by(|a, b| a.y.total_cmp(&b.y));
++    let exclusion_bottom = nodes
++        .iter()
++        .filter(|n| matches!(&n.node_type, RenderNodeType::TextLine(l) if l.caption_owner.is_some()))
++        .map(|n| n.bbox.y + n.bbox.height)
++        .fold(image.y + image.height, f64::max);
 +    eprintln!(
 +        "W83 {name}: column_left={column_left:.3} image=({:.3},{:.3},{:.3},{:.3})",
 +        image.x, image.y, image.width, image.height
 +    );
++    eprintln!("W83 {name}: exclusion_bottom={exclusion_bottom:.3}");
 +    for s in &core.document().sections[0].paragraphs[para].line_segs {
 +        eprintln!("W83 {name}:   seg ts={} vp={} lh={} cs={} sw={} tag={:#x}", s.text_start, s.vertical_pos, s.line_height, s.column_start, s.segment_width, s.tag);
 +    }
 +    for r in &rows {
 +        eprintln!("W83 {name}:   row x={:.3} y={:.3} w={:.3}", r.x, r.y, r.width);
 +    }
-+    Geo { column_left, image, rows }
++    Geo { column_left, image, exclusion_bottom, rows }
 +}
 +
 +/// 문단이 합성 줄(tag bit31)만 갖는다(빈 줄 목록이 아님 — 빈 목록은 따로 받는 옛 경로가 있다).
@@ -266,11 +274,10 @@ index 00000000..a67328cd
 +    !segs.is_empty() && segs.iter().all(|s| s.tag & SYN != 0)
 +}
 +
-+/// 그림 높이 안에서 시작하는 줄이 있고 모두 그림 오른쪽(단 왼쪽 아님)에서 시작한다.
++/// 배제 상자(그림과 캡션) 높이 안에서 시작하는 줄이 있고 모두 그림 오른쪽(단 왼쪽 아님)에서 시작한다.
 +fn assert_beside_picture(name: &str, g: &Geo) {
 +    let image_right = g.image.x + g.image.width;
-+    let image_bottom = g.image.y + g.image.height;
-+    let beside: Vec<&BoundingBox> = g.rows.iter().filter(|r| r.y < image_bottom - TOL).collect();
++    let beside: Vec<&BoundingBox> = g.rows.iter().filter(|r| r.y < g.exclusion_bottom - TOL).collect();
 +    assert!(!beside.is_empty(), "{name}: 그림 높이 안의 줄이 없다");
 +    for r in beside {
 +        assert!(
@@ -319,7 +326,15 @@ index 00000000..a67328cd
 +    let p = &core.document().sections[0].paragraphs[1];
 +    assert!(matches!(&p.controls[picture_index(&core, 1)], Control::Picture(pic) if pic.caption.is_some()));
 +    assert!(no_stored_lines(&core, 1), "host 저장 줄 없음");
-+    assert_beside_picture("R1a", &geo("R1a", &core, 1));
++    let g = geo("R1a", &core, 1);
++    let image_bottom = g.image.y + g.image.height;
++    // 캡션 자리(그림 아래끝~캡션 아래끝)에서 시작하는 host 줄이 있어야 캡션 배제까지 검사한다.
++    assert!(
++        g.rows.iter().any(|r| r.y >= image_bottom - TOL && r.y < g.exclusion_bottom - TOL),
++        "R1a: 캡션 자리에서 시작하는 줄이 없다(그림 아래 {image_bottom:.3}, 배제 아래 {:.3})",
++        g.exclusion_bottom
++    );
++    assert_beside_picture("R1a", &g);
 +}
 +
 +#[test]
