@@ -50,6 +50,22 @@ services:
     stop_grace_period: 15s
 """
 
+# Only when private/nas.env sets DOCWORK_READ_SUBNET and DOCWORK_READ_IP: a network with no internet route that
+# the docwork-mcp project joins by this fixed name (external), so the read token's allowed address stays fixed.
+READ_NETWORK = """\
+    networks:
+      default: {{}}
+      read:
+        ipv4_address: {ip}
+networks:
+  read:
+    name: docwork-read
+    internal: true
+    ipam:
+      config:
+        - subnet: {subnet}
+"""
+
 
 def settings(path: Path) -> dict:
     values = {}
@@ -57,8 +73,8 @@ def settings(path: Path) -> dict:
         if "=" in line and not line.lstrip().startswith("#"):
             key, value = line.split("=", 1)
             values[key.strip()] = value.strip().strip("'\"")
-    if "DOCWORK_PASSWORD_HASH" in values:
-        raise SystemExit("로컬 private/nas.env에 비밀번호 해시를 두지 마세요")
+    if "DOCWORK_PASSWORD_HASH" in values or "DOCWORK_READ_TOKEN_HASH" in values:
+        raise SystemExit("로컬 private/nas.env에 비밀번호·읽기 토큰 해시를 두지 마세요")
     missing = [key for key in REQUIRED if not values.get(key)]
     if missing:
         raise SystemExit("private/nas.env에 값 필요: " + ", ".join(missing))
@@ -70,7 +86,9 @@ def render(values: dict, tag: str) -> str:
     group_add = "    group_add:\n" + "".join(f'      - "{g}"\n' for g in groups) if groups else ""
     return COMPOSE.format(tag=tag, uid=values["DOCWORK_UID"], gid=values["DOCWORK_GID"], group_add=group_add,
                           bind=values["DOCWORK_BIND_IP"], port=values["DOCWORK_PORT"],
-                          source=values["DOCWORK_SOURCE_DIR"], state=values["DOCWORK_STATE_DIR"])
+                          source=values["DOCWORK_SOURCE_DIR"], state=values["DOCWORK_STATE_DIR"]) + (
+        READ_NETWORK.format(ip=values["DOCWORK_READ_IP"], subnet=values["DOCWORK_READ_SUBNET"])
+        if values.get("DOCWORK_READ_SUBNET") and values.get("DOCWORK_READ_IP") else "")
 
 
 def main():

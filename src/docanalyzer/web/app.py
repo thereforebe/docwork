@@ -2,6 +2,8 @@ from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from hashlib import sha256
+from ipaddress import ip_address, ip_network
 from pathlib import Path
 from uuid import uuid4
 from urllib.parse import quote, urlsplit
@@ -31,6 +33,8 @@ from .stats import Stats, ids_from_url
 from .storage import Storage, StorageError
 
 IDLE_SECONDS = 300
+# The only paths a read token opens (GET): the MCP server searches and reads extracted text.
+READ_PATHS = re.compile(r"/api/search|/api/documents/[0-9a-f]{64}/text")
 
 
 @dataclass
@@ -51,6 +55,8 @@ class Settings:
     ncbi_key: str = ""
     auto_index_window: str = "off"  # "HH-HH" in Korean time; environment() turns the nightly pass on by default
     auto_watch: bool = False  # daily check of watched bills and laws; on in environment()
+    read_token_hash: str = ""  # SHA-256 hex of the read token; set together with read_token_allow
+    read_token_allow: str = ""  # the one network (CIDR) a read token may come from
 
     @classmethod
     def environment(cls):
@@ -59,7 +65,9 @@ class Settings:
                    os.environ.get("DOCWORK_SECURE_COOKIE", "0") == "1",
                    *(os.environ.get(f"DOCWORK_{name}", "").strip() for name in ("LAW_OC", "KOSIS_KEY", "NTIS_KEY", "ASSEMBLY_KEY", "FISCAL_KEY",
                                                                       "OPENALEX_MAILTO", "KCI_KEY", "NCBI_EMAIL", "NCBI_KEY")),
-                   auto_index_window=os.environ.get("DOCWORK_AUTO_INDEX_WINDOW", "").strip() or "02-06", auto_watch=True)
+                   auto_index_window=os.environ.get("DOCWORK_AUTO_INDEX_WINDOW", "").strip() or "02-06", auto_watch=True,
+                   read_token_hash=os.environ.get("DOCWORK_READ_TOKEN_HASH", "").strip(),
+                   read_token_allow=os.environ.get("DOCWORK_READ_TOKEN_ALLOW", "").strip())
 
 
 def auto_index_window(value: str) -> tuple[int, int] | None:
@@ -86,6 +94,13 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
     os.umask(0o077)
     if not settings.password_hash.startswith("scrypt$"):
         raise ValueError("scrypt 비밀번호 해시를 설정하세요")
+    read_network = None
+    if settings.read_token_hash or settings.read_token_allow:
+        if not (settings.read_token_hash and settings.read_token_allow):
+            raise ValueError("읽기 토큰 해시와 허용 주소를 함께 설정하세요")
+        if not re.fullmatch(r"[0-9a-f]{64}", settings.read_token_hash):
+            raise ValueError("읽기 토큰 해시는 SHA-256 16진수 64자로 설정하세요")
+        read_network = ip_network(settings.read_token_allow)  # ValueError for a bad CIDR or host bits set
     storage = Storage(settings.documents, settings.data)
     sessions = Sessions(storage.index)
     law = LawClient(settings.law_oc, storage.index, remote_fetch) if settings.law_oc else None
@@ -346,6 +361,18 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
         print(f"filesystem error on {request.method} {request.url.path}: {error!r}", flush=True)  # cause for the container log
         return JSONResponse({"detail": "파일 처리 실패: 저장 공간·폴더 권한을 확인하세요"}, status_code=503)
 
+    def read_allowed(request: Request, path: str, authorization: str) -> bool:
+        if read_network is None or request.method != "GET" or not READ_PATHS.fullmatch(path):
+            return False
+        try:  # uvicorn runs with --no-proxy-headers: client.host is the peer that connected
+            if request.client is None or ip_address(request.client.host) not in read_network:
+                return False
+        except ValueError:
+            return False
+        scheme, _, token = authorization.partition(" ")
+        return scheme == "Bearer" and bool(token) and hmac.compare_digest(
+            sha256(token.encode()).hexdigest(), settings.read_token_hash)
+
     @app.middleware("http")
     async def boundary(request: Request, call_next):
         path = request.url.path
@@ -359,7 +386,13 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
                 idle["last"] = time.time()
                 if idle["background"]:
                     cancel.set()
-            if path != "/api/login":
+            authorization = request.headers.get("authorization")
+            if authorization is not None:
+                # A token request never falls through to the cookie session: every failure ends here.
+                if not read_allowed(request, path, authorization):
+                    return JSONResponse({"detail": "읽기 토큰을 확인하세요"}, status_code=401,
+                                        headers={"WWW-Authenticate": "Bearer"})
+            elif path != "/api/login":
                 csrf = await run_in_threadpool(sessions.get, request.cookies.get("docwork_session", ""))
                 if not csrf:
                     return JSONResponse({"detail": "로그인이 필요합니다"}, status_code=401)
@@ -577,6 +610,21 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
         if request.headers.get("if-none-match") == '"' + digest + '"':
             return Response(status_code=304, headers={"ETag": '"' + digest + '"'})
         return content_response(data, path.name, digest, inline=True)
+
+    @app.get("/api/documents/{id}/text")
+    def text(id: str, offset: int = 0, limit: int = 20_000):
+        if not re.fullmatch(r"[0-9a-f]{64}", id) or offset < 0 or not 1 <= limit <= 20_000:
+            raise StorageError("위치·길이를 확인하세요")
+        record = storage.index.text_slice(id, offset, limit)
+        if not record:
+            raise StorageError("문서를 찾을 수 없습니다", 404)
+        if not storage.resolve(record["path"]).is_file():
+            raise StorageError("원본 파일이 없습니다. 색인을 새로고침하세요", 404)
+        text = record["text"] if record["status"] == "ready" else ""
+        end = offset + len(text)
+        return {"id": id, **{key: record[key] for key in ("path", "name", "status", "error", "mtime", "indexed_at")},
+                "total_chars": record["total"], "offset": offset, "text": text,
+                "next_offset": end if text and end < record["total"] else None}
 
     @app.post("/api/documents")
     async def create(request: Request, path: str):

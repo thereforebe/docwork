@@ -121,6 +121,13 @@ class Index:
             row = db.execute("SELECT * FROM documents WHERE id=?", (id,)).fetchone()
             return dict(row) if row else None
 
+    def text_slice(self, id: str, offset: int, limit: int) -> dict | None:
+        """Part of the extracted text in characters, without loading the whole row."""
+        with self.connection() as db:
+            row = db.execute("""SELECT path, name, status, error, mtime, indexed_at, length(text) AS total,
+                substr(text, ?, ?) AS text FROM documents WHERE id=?""", (offset + 1, limit, id)).fetchone()
+            return dict(row) if row else None
+
     def upsert(self, path: str, digest: str, size: int, text: str,
                status: str = "ready", error: str = "", db=None, mtime: float = 0):
         if db is None:

@@ -24,3 +24,14 @@ def test_settings_rejects_hash_and_missing(tmp_path):
     path.write_text("DOCWORK_UID=1\n", encoding="utf-8")
     with pytest.raises(SystemExit):
         settings(path)
+
+
+def test_read_network_only_when_set_and_token_hash_rejected(tmp_path):
+    assert "networks:" not in render(BASE, "abc1234")
+    compose = render({**BASE, "DOCWORK_READ_SUBNET": "172.31.87.0/29", "DOCWORK_READ_IP": "172.31.87.2"}, "abc1234")
+    assert "internal: true" in compose and "ipv4_address: 172.31.87.2" in compose and "subnet: 172.31.87.0/29" in compose
+    assert "name: docwork-read" in compose and "default: {}" in compose
+    path = tmp_path / "nas.env"
+    path.write_text("\n".join(f"{k}={v}" for k, v in BASE.items()) + "\nDOCWORK_READ_TOKEN_HASH=" + "a" * 64 + "\n", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        settings(path)
