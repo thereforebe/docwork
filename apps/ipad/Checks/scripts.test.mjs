@@ -239,6 +239,14 @@ test('내보내기 선택기로 저장한 파일은 번호가 있으면 다음 �
   assert.match(mark, /InPlaceTarget\(id: -seq,/);
 });
 
+test('문서 선택기를 닫으면(고름·취소) 웹 화면 초점을 되돌린다(24차: 닫은 뒤 입력이 안 들어감)', () => {
+  const nav = read('EditorViewController+Navigation.swift');
+  for (const name of ['didPickDocumentsAt urls: \\[URL\\]\\) \\{', 'documentPickerWasCancelled\\(_ controller: UIDocumentPickerViewController\\) \\{']) {
+    assert.match(nav, new RegExp(name + '\\s*defer \\{ restoreWebFocus\\(\\) \\}'), name);
+  }
+  assert.match(nav, /func restoreWebFocus\(\)[\s\S]*?webView\.becomeFirstResponder\(\)/);
+});
+
 test('진단 파일의 웹 오류 문구는 지금 문서뿐 아니라 열다 실패한 문서·앞서 연 문서의 이름도 가린다', () => {
   // currentName은 웹의 제목 메시지로만 바뀌어, 열다 실패한 문서는 들어가지 않는다. 웹에 넘기기 전에 이름을 적어야 한다.
   assert.match(read('EditorViewController+WebMessages.swift'), /var namesToHide: \[String\] \{ shownNames \+ \[currentName\] \}/);
