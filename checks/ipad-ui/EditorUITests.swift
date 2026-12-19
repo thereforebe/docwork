@@ -1374,7 +1374,11 @@ extension EditorUITests {
             XCTAssertGreaterThanOrEqual(pageCount(reopened) ?? 0, pages, "다시 연 문서의 쪽 수가 줄어듦")
             XCTAssertEqual(try XCTUnwrap(paragraphs(reopened)).first, "2027년 가람시 생활밀착형 공공데이터 개방 기본계획")
             let before = try saved(file)
-            typeIntoDocument(app, "검토")
+            // 선택기를 닫은 뒤 문서를 눌러도 글자가 들어가지 않았다(23차: changeSeq 0). 캐럿 표지를 눌러 초점을 되찾고 입력을 확인한다.
+            typeIntoDocument(app, "")
+            refocusAtCaret(app)
+            typeSlowly(app, "검토")
+            XCTAssertEqual(state(diagnosticsSummary(app))["dirty"] as? Bool, true, "다시 연 문서에 입력이 들어가지 않음")
             app.typeKey("s", modifierFlags: .command)
             XCTAssertNotNil(try waitForChange(app, file, from: before), "다시 연 문서 ⌘S: 원본이 바뀌지 않음")
             XCTAssertFalse(cancelExportPicker(app, timeout: 3), "다시 연 문서 ⌘S: 내보내기 선택기가 뜸")
