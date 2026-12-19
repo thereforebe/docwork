@@ -1146,13 +1146,12 @@ extension EditorUITests {
         return false
     }
 
-    /// 메뉴를 누르면 문서가 키보드 초점을 잃는다(2026-12-18 실기기). 문서 끝으로 가는 키(⌘End·⌘PageDown·⌃PageDown·⌘↓·End)는
-    /// 실기기에서 편집기에 닿지 않았다(2026-12-19 실기기 탐침: 화살표만 들음). 그래서 본문은 메뉴 대신 단축키로 써서 초점을 잃지 않고,
-    /// 메뉴를 쓴 뒤에는 캐럿 표지를 눌러 되찾고 아래·오른쪽 화살표로 문서 끝에 간다.
+    /// 메뉴를 누르면 문서가 키보드 초점을 잃는다(2026-12-18 실기기). 메뉴를 쓴 뒤에는 캐럿 표지를 눌러 되찾고 ⌘PageDown(문서 끝)으로 간다.
+    /// ⌘PageDown은 앱이 창에서 받아 편집기에 넘긴다(웹 화면이 넘기지 않았음, testForwardedHardwareKeys).
+    /// 아래 화살표 80번으로는 9쪽 문서 끝에 닿지 못해 이어 쓴 글이 문서 앞에 들어갔다(25차).
     private func refocusToEnd(_ app: XCUIApplication) {
         refocusAtCaret(app)
-        for _ in 0..<80 { app.typeKey(XCUIKeyboardKey.downArrow.rawValue, modifierFlags: []) }
-        for _ in 0..<40 { app.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: []) }
+        app.typeKey(XCUIKeyboardKey.pageDown.rawValue, modifierFlags: .command)
         sleep(1)
     }
 
