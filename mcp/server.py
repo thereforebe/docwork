@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import logging
 import os
+import re
 
 import httpx
 from pydantic import Field
@@ -21,6 +22,8 @@ KST = timezone(timedelta(hours=9))
 logging.getLogger("httpx").setLevel(logging.WARNING)  # request lines carry search words into the container log
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
 CLIENT_HASH = os.environ["MCP_CLIENT_TOKEN_HASH"]
+if not re.fullmatch(r"[0-9a-f]{64}", CLIENT_HASH):  # an uppercase or truncated hash would refuse every client
+    raise SystemExit("MCP_CLIENT_TOKEN_HASH는 SHA-256 16진수(소문자) 64자로 설정하세요")
 docwork = httpx.Client(base_url=os.environ["DOCWORK_URL"], timeout=httpx.Timeout(70, connect=5),
                        headers={"Authorization": "Bearer " + os.environ["DOCWORK_READ_TOKEN"]})
 mcp = MCPServer("docwork", instructions=(
