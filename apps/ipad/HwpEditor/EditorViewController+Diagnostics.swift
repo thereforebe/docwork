@@ -33,7 +33,7 @@ extension EditorViewController {
                     "WebGL2: \((web?["webgl2"] as? Bool).map { $0 ? "예" : "아니요" } ?? "?"), 렌더러: \((web?["renderer"] as? [String: Any])?["effectiveBackend"] ?? web?["renderer"] ?? "?")",
                     "웹 프로세스 종료: \(webContentTerminations)회",
                     "저장 위치: 파일 앱 › 나의 iPad › HwpEditor › diagnostics › \(url.lastPathComponent)",
-                ] + (Self.diagText ? ["원본 저장: \(lastInPlaceSave ?? [:])"] : []) + Self.paragraphLine(web)).joined(separator: "\n")
+                ] + (Self.diagText ? ["원본 저장: \(lastInPlaceSave ?? [:])", "입력 지연: \(web?["inputLatencyMs"] ?? "?")"] : []) + Self.paragraphLine(web)).joined(separator: "\n")
                 showAlert("진단 완료", summary)
             } catch {
                 showAlert("진단 기록 실패", "\(error)")
