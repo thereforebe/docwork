@@ -156,7 +156,8 @@ extension EditorViewController {
                 let bookmark = await Task.detached(priority: .userInitiated) { Self.bookmark(of: destination) }.value
                 // modified는 비워 둔다: 선택기 복사 뒤 공급자(iCloud 등)가 수정 시각을 늦게 바꾸면 첫 ⌘S가 '다른 곳에서 바뀐 파일'을 묻는다.
                 // shortcut: 저장 직후 첫 ⌘S는 바깥 변경을 확인하지 않음, 공급자가 시각을 안정되게 주는 것을 확인하면 읽은 시각을 넣는다.
-                let target = bookmark.map { InPlaceTarget(id: request, bookmark: $0, modified: nil) }
+                // 번호는 열기 번호(openRequest, 1부터)와 겹치지 않게 -seq. 겹치면 복구 기준이 아직 앞 파일일 때 ⌘S가 앞 파일에 썼다.
+                let target = bookmark.map { InPlaceTarget(id: -seq, bookmark: $0, modified: nil) }
                 let reply = try await webView.callAsyncJavaScript(
                     "return await window.hwpHost.__notifySaved(name, size, sha256, id)",
                     arguments: ["name": name, "size": file.size, "sha256": file.sha256, "id": target.map { $0.id as Any } ?? NSNull()],

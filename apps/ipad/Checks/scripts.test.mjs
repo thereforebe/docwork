@@ -235,6 +235,8 @@ test('내보내기 선택기로 저장한 파일은 번호가 있으면 다음 �
   assert.ok(mark, 'markSaved 본문');
   assert.match(mark, /__notifySaved\(name, size, sha256, id\)/);
   assert.match(mark, /lastLoaded = Doc\(name: name, b64: b64, target: target\)/);
+  // 저장한 파일의 번호가 열기 번호와 같으면, 앞 파일을 연 창에서 ⌘S가 그 앞 파일에 쓴다(saveInPlace는 번호만 맞춰 봄).
+  assert.match(mark, /InPlaceTarget\(id: -seq,/);
 });
 
 test('진단 파일의 웹 오류 문구는 지금 문서뿐 아니라 열다 실패한 문서·앞서 연 문서의 이름도 가린다', () => {
