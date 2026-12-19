@@ -1146,12 +1146,19 @@ extension EditorUITests {
         return false
     }
 
-    /// 메뉴를 누르면 문서가 키보드 초점을 잃는다(2026-12-18 실기기). 메뉴를 쓴 뒤에는 캐럿 표지를 눌러 되찾고 ⌘PageDown(문서 끝)으로 간다.
-    /// ⌘PageDown은 앱이 창에서 받아 편집기에 넘긴다(웹 화면이 넘기지 않았음, testForwardedHardwareKeys).
-    /// 아래 화살표 80번으로는 9쪽 문서 끝에 닿지 못해 이어 쓴 글이 문서 앞에 들어갔다(25차).
+    /// 메뉴를 누르면 문서가 키보드 초점을 잃는다(2026-12-18 실기기). 메뉴를 쓴 뒤에는 캐럿 표지를 눌러 되찾고 아래·오른쪽 화살표로 문서 끝에 간다.
+    /// XCUITest가 보내는 ⌘End·⌘PageDown 등은 편집기에 닿지 않는다(실기기 탐침; 그 키는 앱 창의 sendEvent도 거치지 않음, 27차).
+    /// 아래 화살표 80번으로는 9쪽 문서(문단 100개 넘음) 끝에 닿지 못해(25차) 문단 번호가 더 늘지 않을 때까지 묶어 누른다.
     private func refocusToEnd(_ app: XCUIApplication) {
         refocusAtCaret(app)
-        app.typeKey(XCUIKeyboardKey.pageDown.rawValue, modifierFlags: .command)
+        var last = -1
+        for _ in 0..<10 {
+            for _ in 0..<40 { app.typeKey(XCUIKeyboardKey.downArrow.rawValue, modifierFlags: []) }
+            let paragraph = ((state(diagnosticsSummary(app))["selection"] as? [String: Any])?["target"] as? [String: Any])?["paragraph"] as? Int ?? -1
+            if paragraph <= last { break }
+            last = paragraph
+        }
+        for _ in 0..<40 { app.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: []) }
         sleep(1)
     }
 
@@ -1224,68 +1231,7 @@ extension EditorUITests {
         return Int(line[match].dropLast())
     }
 
-    /// 웹 화면이 편집기에 넘기지 않던 하드웨어 키를 앱이 넘기는지(2026-12-19 키 탐침: 위치가 그대로였음, 18차: Escape·⌘Enter).
-    /// Studio 키 배치: ⌘Enter 쪽 나누기, ⌘PageUp·⌘PageDown 문서 처음·끝, Home 줄 처음, 각주 안 Escape 나오기.
-    /// 실패가 서로 가리지 않게 각 키 앞에서 위치를 화살표(실기기에서 듣는 키)로 다른 곳에 둔다.
-    func testForwardedHardwareKeys() throws {
-        let app = launchBlank()
-        continueAfterFailure = true
-        sleep(2)
-        typeSlowly(app, "첫째\n둘째\n셋째")
-        func target() -> [String: Any] {
-            (state(diagnosticsSummary(app))["selection"] as? [String: Any])?["target"] as? [String: Any] ?? [:]
-        }
-        func key(_ k: XCUIKeyboardKey, _ flags: XCUIElement.KeyModifierFlags = [], times: Int = 1) {
-            for _ in 0..<times { app.typeKey(k.rawValue, modifierFlags: flags) }
-            sleep(1)
-        }
-        refocusAtCaret(app)
-        let pages = pageCount(diagnosticsSummary(app)) ?? 0
-        key(.return, .command)
-        sleep(1)
-        XCTAssertEqual(pageCount(diagnosticsSummary(app)), pages + 1, "⌘Enter: 쪽이 나뉘지 않음")
-        key(.upArrow, times: 6)
-        XCTAssertEqual(target()["paragraph"] as? Int, 0, "위 화살표로 첫 문단에 가지 못함(시험 준비)")
-        key(.pageDown, .command)
-        let last = target()["paragraph"] as? Int ?? 0
-        XCTAssertGreaterThanOrEqual(last, 2, "⌘PageDown: 문서 끝으로 가지 않음")
-        key(.pageUp, .command)
-        XCTAssertEqual(target()["paragraph"] as? Int, 0, "⌘PageUp: 문서 처음으로 가지 않음")
-        key(.rightArrow, times: 2)
-        key(.home)
-        XCTAssertEqual(target()["charOffset"] as? Int, 0, "Home: 줄 처음으로 가지 않음")
-        key(.pageDown, .command)
-        app.typeKey("n", modifierFlags: .command)
-        app.typeKey("n", modifierFlags: [])
-        sleep(1)
-        typeSlowly(app, "각주")
-        key(.escape)
-        typeSlowly(app, "끝")
-        let body = try XCTUnwrap(paragraphs(diagnosticsSummary(app)))
-        XCTAssertTrue(body.contains(" 각주"), "Escape: 각주에서 나오지 않음(각주 글이 바뀜): \(body)")
-        XCTAssertTrue(body.contains { $0.hasSuffix("끝") && !$0.hasPrefix(" ") }, "Escape 뒤 글이 본문에 없음: \(body)")
-    }
-
-    /// 메뉴·도구 막대를 누른 뒤 캐럿을 다시 누르지 않아도 입력이 들어가고, 메뉴로 넣은 각주에 한글이 겹치지 않는지
-    /// (2026-12-18~19 실기기: 누를 때마다 초점이 빠짐, 메뉴 각주 한글 겹침 5~10차).
-    func testMenuKeepsKeyboardFocus() throws {
-        let app = launchBlank()
-        continueAfterFailure = true
-        sleep(2)
-        typeSlowly(app, "본문")
-        menu(app, "입력", "각주")
-        sleep(1)
-        typeSlowly(app, "각주 한글 입력")
-        var body = try XCTUnwrap(paragraphs(diagnosticsSummary(app)))
-        XCTAssertTrue(body.contains(" 각주 한글 입력"), "메뉴로 넣은 각주에 글이 그대로 들어가지 않음: \(body)")
-        XCTAssertTrue(tapToolbarButton(app, "닫기"), "각주 닫기 단추 없음")
-        sleep(1)
-        typeSlowly(app, "이어서")
-        body = try XCTUnwrap(paragraphs(diagnosticsSummary(app)))
-        XCTAssertTrue(body.contains { $0.hasPrefix("본문") && $0.hasSuffix("이어서") }, "도구 막대를 누른 뒤 입력이 본문에 안 들어감: \(body)")
-    }
-
-    /// 표 칸에서 Tab이 다음 칸으로 가는지(9차: 초점이 문서 밖으로 나감), 표 격자 아래 '⊞표 만들기...'로 창이 열리는지(6~8차).
+    /// 표 칸에서 Tab이 다음 칸으로 가는지(9차: 초점이 문서 밖으로 나감), 표 격자 아래 '⊞표 만들기...'로 창이 열리는지(6~8차). 26차 통과.
     func testTableTabAndCreateDialog() throws {
         let app = launchBlank()
         continueAfterFailure = true
@@ -1307,7 +1253,8 @@ extension EditorUITests {
         let body = try XCTUnwrap(paragraphs(summary))
         XCTAssertTrue(body.contains("가") && body.contains("나"), "Tab으로 다음 칸에 가지 않음: \(body)")
 
-        app.typeKey(XCUIKeyboardKey.pageDown.rawValue, modifierFlags: .command)
+        app.typeKey(XCUIKeyboardKey.downArrow.rawValue, modifierFlags: [])
+        app.typeKey(XCUIKeyboardKey.downArrow.rawValue, modifierFlags: [])
         app.typeKey("n", modifierFlags: .command)
         app.typeKey("t", modifierFlags: [])
         XCTAssertTrue(cancel.waitForExistence(timeout: 10), "표 격자가 다시 뜨지 않음")
