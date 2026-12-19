@@ -32,6 +32,8 @@ def test_document_in_index_is_rejected_without_printing_title(tmp_path):
     code, result = audit(root)
     assert code == 1 and result["forbidden_tracked"] == 1
     assert "sample.pdf" not in json.dumps(result)
+    hint = subprocess.run([sys.executable, str(AUDIT), "--repo", str(root)], capture_output=True, text=True, encoding="utf-8").stderr
+    assert "--show-paths" in hint and "git rm --cached" in hint and "sample.pdf" not in hint
 
 
 def test_private_markdown_is_rejected(tmp_path):

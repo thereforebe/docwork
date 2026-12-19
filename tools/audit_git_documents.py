@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
+import sys
 
 SUFFIXES = {".hwp", ".hwpx", ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx"}
 PRIVATE_DIRS = {"work", "input", "private", "output", "작업물", "[인프라]", "인프라", "mdphd"}
@@ -43,6 +44,11 @@ def main():
     if args.show_paths:
         result.update(forbidden_paths=blocked, ignored_paths=ignored, document_paths=documents)
     print(json.dumps(result, ensure_ascii=False, indent=2))
+    if blocked or ignored:
+        # CI 기록은 공개라 경로는 내지 않고 볼 명령과 고칠 방법만 알린다.
+        print("추적하면 안 되는 파일이 있다: python3 tools/audit_git_documents.py --show-paths 로 경로를 보고 "
+              "git rm --cached <경로> 로 추적에서 뺀다(파일은 input/·private/·output/ 등 Git 제외 폴더나 agent-memory projects/docwork/로 옮긴다). "
+              "합성 시험 자료만 ALLOWED에 더한다", file=sys.stderr)
     return 1 if blocked or ignored else 0
 
 
