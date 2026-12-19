@@ -105,13 +105,15 @@ extension EditorViewController: WKUIDelegate {
 }
 
 extension EditorViewController: UIDocumentPickerDelegate {
-    /// 선택기를 닫은 뒤 웹 화면이 키보드 초점을 되찾지 않아 문서를 눌러도 입력이 들어가지 않았다(2026-12-19 실기기 24차).
-    /// 닫힘 애니메이션이 끝난 뒤 웹 화면을 다시 첫 응답자로 만든다(그 사이 다른 창이 뜨면 두지 않음).
-    // shortcut: 0.5초 뒤 한 번, 닫힘이 늦어 초점이 안 돌아오는 기기가 보이면 선택기 dismiss 완료 처리로 바꾼다.
+    /// 선택기·공유 시트를 닫은 뒤 웹 화면이 키보드 초점을 되찾지 않아 입력이 들어가지 않았다(실기기 24차, 시뮬레이터 인쇄 시트).
+    /// 닫힘 애니메이션이 끝난 뒤 웹 화면을 첫 응답자로 만들고 Studio 편집 입력에 초점을 준다(첫 응답자만으로는 키가 오지 않았다).
+    // shortcut: 0.5초 뒤 한 번, 닫힘이 늦어 초점이 안 돌아오는 기기가 보이면 dismiss 완료 처리로 바꾼다.
     func restoreWebFocus() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             guard let self, self.presentedViewController == nil else { return }
             self.webView.becomeFirstResponder()
+            self.webView.evaluateJavaScript(
+                "document.querySelector('iframe[src*=\"studio/\"]')?.contentDocument?.querySelector('[aria-label=\"문서 편집 입력\"]')?.focus()")
         }
     }
 

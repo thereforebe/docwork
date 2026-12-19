@@ -42,7 +42,10 @@ extension EditorViewController {
             return
         }
         let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-        sheet.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: dir) }
+        sheet.completionWithItemsHandler = { [weak self] _, _, _, _ in
+            try? FileManager.default.removeItem(at: dir)
+            self?.restoreWebFocus()
+        }
         sheet.popoverPresentationController?.barButtonItem = navigationItem.rightBarButtonItems?.dropFirst().first
         sheet.popoverPresentationController?.sourceView = view
         (presentedViewController ?? self).present(sheet, animated: true)
