@@ -1224,8 +1224,9 @@ extension EditorUITests {
         return Int(line[match].dropLast())
     }
 
-    /// 웹 화면이 편집기에 넘기지 않던 하드웨어 키를 앱이 넘기는지(2026-12-19 키 탐침: 위치가 그대로였음).
-    /// Studio 키 배치: ⌘PageUp·⌘PageDown 문서 처음·끝, Home 줄 처음, 각주 안 Escape 나오기, ⌘Enter 쪽 나누기.
+    /// 웹 화면이 편집기에 넘기지 않던 하드웨어 키를 앱이 넘기는지(2026-12-19 키 탐침: 위치가 그대로였음, 18차: Escape·⌘Enter).
+    /// Studio 키 배치: ⌘Enter 쪽 나누기, ⌘PageUp·⌘PageDown 문서 처음·끝, Home 줄 처음, 각주 안 Escape 나오기.
+    /// 실패가 서로 가리지 않게 각 키 앞에서 위치를 화살표(실기기에서 듣는 키)로 다른 곳에 둔다.
     func testForwardedHardwareKeys() throws {
         let app = launchBlank()
         continueAfterFailure = true
@@ -1234,33 +1235,87 @@ extension EditorUITests {
         func target() -> [String: Any] {
             (state(diagnosticsSummary(app))["selection"] as? [String: Any])?["target"] as? [String: Any] ?? [:]
         }
+        func key(_ k: XCUIKeyboardKey, _ flags: XCUIElement.KeyModifierFlags = [], times: Int = 1) {
+            for _ in 0..<times { app.typeKey(k.rawValue, modifierFlags: flags) }
+            sleep(1)
+        }
         refocusAtCaret(app)
-        app.typeKey(XCUIKeyboardKey.pageUp.rawValue, modifierFlags: .command)
+        let pages = pageCount(diagnosticsSummary(app)) ?? 0
+        key(.return, .command)
         sleep(1)
+        XCTAssertEqual(pageCount(diagnosticsSummary(app)), pages + 1, "⌘Enter: 쪽이 나뉘지 않음")
+        key(.upArrow, times: 6)
+        XCTAssertEqual(target()["paragraph"] as? Int, 0, "위 화살표로 첫 문단에 가지 못함(시험 준비)")
+        key(.pageDown, .command)
+        let last = target()["paragraph"] as? Int ?? 0
+        XCTAssertGreaterThanOrEqual(last, 2, "⌘PageDown: 문서 끝으로 가지 않음")
+        key(.pageUp, .command)
         XCTAssertEqual(target()["paragraph"] as? Int, 0, "⌘PageUp: 문서 처음으로 가지 않음")
-        refocusAtCaret(app)
-        app.typeKey(XCUIKeyboardKey.pageDown.rawValue, modifierFlags: .command)
-        sleep(1)
-        XCTAssertEqual(target()["paragraph"] as? Int, 2, "⌘PageDown: 문서 끝으로 가지 않음")
-        refocusAtCaret(app)
-        app.typeKey(XCUIKeyboardKey.home.rawValue, modifierFlags: [])
-        sleep(1)
+        key(.rightArrow, times: 2)
+        key(.home)
         XCTAssertEqual(target()["charOffset"] as? Int, 0, "Home: 줄 처음으로 가지 않음")
-        app.typeKey(XCUIKeyboardKey.end.rawValue, modifierFlags: [])
+        key(.pageDown, .command)
         app.typeKey("n", modifierFlags: .command)
         app.typeKey("n", modifierFlags: [])
         sleep(1)
         typeSlowly(app, "각주")
-        let inNote = target()["kind"] as? String
-        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
-        sleep(1)
-        XCTAssertNotEqual(inNote, "body_paragraph", "⌘N,N 뒤 각주 안이 아님")
-        XCTAssertEqual(target()["kind"] as? String, "body_paragraph", "Escape: 각주에서 나오지 않음(각주 안: \(inNote ?? "?"))")
-        let pages = pageCount(diagnosticsSummary(app)) ?? 0
-        refocusAtCaret(app)
-        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: .command)
+        key(.escape)
+        typeSlowly(app, "끝")
+        let body = try XCTUnwrap(paragraphs(diagnosticsSummary(app)))
+        XCTAssertTrue(body.contains(" 각주"), "Escape: 각주에서 나오지 않음(각주 글이 바뀜): \(body)")
+        XCTAssertTrue(body.contains { $0.hasSuffix("끝") && !$0.hasPrefix(" ") }, "Escape 뒤 글이 본문에 없음: \(body)")
+    }
+
+    /// 메뉴·도구 막대를 누른 뒤 캐럿을 다시 누르지 않아도 입력이 들어가고, 메뉴로 넣은 각주에 한글이 겹치지 않는지
+    /// (2026-12-18~19 실기기: 누를 때마다 초점이 빠짐, 메뉴 각주 한글 겹침 5~10차).
+    func testMenuKeepsKeyboardFocus() throws {
+        let app = launchBlank()
+        continueAfterFailure = true
         sleep(2)
-        XCTAssertEqual(pageCount(diagnosticsSummary(app)), pages + 1, "⌘Enter: 쪽이 나뉘지 않음")
+        typeSlowly(app, "본문")
+        menu(app, "입력", "각주")
+        sleep(1)
+        typeSlowly(app, "각주 한글 입력")
+        var body = try XCTUnwrap(paragraphs(diagnosticsSummary(app)))
+        XCTAssertTrue(body.contains(" 각주 한글 입력"), "메뉴로 넣은 각주에 글이 그대로 들어가지 않음: \(body)")
+        XCTAssertTrue(tapToolbarButton(app, "닫기"), "각주 닫기 단추 없음")
+        sleep(1)
+        typeSlowly(app, "이어서")
+        body = try XCTUnwrap(paragraphs(diagnosticsSummary(app)))
+        XCTAssertTrue(body.contains { $0.hasPrefix("본문") && $0.hasSuffix("이어서") }, "도구 막대를 누른 뒤 입력이 본문에 안 들어감: \(body)")
+    }
+
+    /// 표 칸에서 Tab이 다음 칸으로 가는지(9차: 초점이 문서 밖으로 나감), 표 격자 아래 '⊞표 만들기...'로 창이 열리는지(6~8차).
+    func testTableTabAndCreateDialog() throws {
+        let app = launchBlank()
+        continueAfterFailure = true
+        sleep(2)
+        app.typeKey("n", modifierFlags: .command)
+        app.typeKey("t", modifierFlags: [])
+        let cancel = app.webViews.buttons["취소"].firstMatch
+        guard cancel.waitForExistence(timeout: 10) else { return XCTFail("표 격자가 뜨지 않음") }
+        cancel.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 18 + 8, dy: 34 + 18 + 8)).tap() // 2×2
+        sleep(2)
+        refocusAtCaret(app)
+        XCTAssertEqual(state(diagnosticsSummary(app))["inTable"] as? Bool, true, "표 안에 캐럿이 없음")
+        typeSlowly(app, "가")
+        app.typeKey(XCUIKeyboardKey.tab.rawValue, modifierFlags: [])
+        sleep(1)
+        typeSlowly(app, "나")
+        let summary = diagnosticsSummary(app)
+        XCTAssertEqual(state(summary)["inTable"] as? Bool, true, "Tab 뒤 표 밖")
+        let body = try XCTUnwrap(paragraphs(summary))
+        XCTAssertTrue(body.contains("가") && body.contains("나"), "Tab으로 다음 칸에 가지 않음: \(body)")
+
+        app.typeKey(XCUIKeyboardKey.pageDown.rawValue, modifierFlags: .command)
+        app.typeKey("n", modifierFlags: .command)
+        app.typeKey("t", modifierFlags: [])
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10), "표 격자가 다시 뜨지 않음")
+        let build = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "표 만들기...")).firstMatch
+        XCTAssertTrue(build.waitForExistence(timeout: 5), "'표 만들기...' 없음")
+        build.tap()
+        XCTAssertTrue(app.webViews.staticTexts["줄 개수"].firstMatch.waitForExistence(timeout: 5)
+            || app.webViews.buttons["만들기"].firstMatch.waitForExistence(timeout: 1), "'표 만들기...'로 창이 열리지 않음")
     }
 
     func testComposeTenPagePublicDocument() throws {
