@@ -287,3 +287,20 @@ test('원본 저장 시험 창구(save-host.py): 위치 파일 읽기·쓰기·�
     fs.rmSync(samples, { recursive: true });
   }
 });
+
+// 실기기 XCUITest의 typeKey는 앱 창(sendEvent)을 거치지 않고 웹 화면에 가는데, 이 키들은 편집기에 닿지 않았다(2026-12-19 25~27차).
+// 시험이 이 키에 기대면 앱 문제로 잘못 판정한다. 대신: 문서 끝은 refocusToEnd(화살표), 각주·꼬리말 나가기는 tapToolbarButton(app, "닫기"), 쪽 나누기는 ⌘J.
+export function unreachableKeys(source) {
+  return source.split('\n').map((line, i) => [i + 1, line]).filter(([, line]) =>
+    /typeKey\(XCUIKeyboardKey\.(pageUp|pageDown|home|escape)\b/.test(line)
+    || /typeKey\((XCUIKeyboardKey\.(end|enter|return)\.rawValue|"\\r")\s*,\s*modifierFlags:\s*[^)]*\.command/.test(line))
+    .map(([n, line]) => `checks/ipad-ui/EditorUITests.swift:${n}: ${line.trim()}`);
+}
+
+test('실기기 UI 시험은 편집기에 닿지 않는 키(⌘PageDown·⌘PageUp·Home·Escape·⌘End·⌘Enter)를 보내지 않는다', () => {
+  const past = '        app.typeKey(XCUIKeyboardKey.pageDown.rawValue, modifierFlags: .command)'; // 5b5e572 refocusToEnd
+  assert.equal(unreachableKeys(past).length, 1);
+  assert.equal(unreachableKeys('app.typeKey(XCUIKeyboardKey.end.rawValue, modifierFlags: [])').length, 0);
+  const tests = fs.readFileSync(new URL('../../../checks/ipad-ui/EditorUITests.swift', import.meta.url), 'utf8');
+  assert.deepEqual(unreachableKeys(tests), [], 'refocusToEnd·tapToolbarButton(app, "닫기")·⌘J를 쓴다');
+});
