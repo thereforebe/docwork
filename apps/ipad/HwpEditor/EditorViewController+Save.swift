@@ -154,6 +154,8 @@ extension EditorViewController {
             defer { Self.removeTemporary(source) }
             do {
                 let bookmark = await Task.detached(priority: .userInitiated) { Self.bookmark(of: destination) }.value
+                // 재실행 뒤에도 최근 문서로 다시 열어 ⌘S가 그 파일에 쓰게 한다(원본 연결 lastLoaded는 실행 안에서만 남음).
+                if let bookmark { rememberRecent(name: name, bookmark: bookmark) }
                 // modified는 비워 둔다: 선택기 복사 뒤 공급자(iCloud 등)가 수정 시각을 늦게 바꾸면 첫 ⌘S가 '다른 곳에서 바뀐 파일'을 묻는다.
                 // shortcut: 저장 직후 첫 ⌘S는 바깥 변경을 확인하지 않음, 공급자가 시각을 안정되게 주는 것을 확인하면 읽은 시각을 넣는다.
                 // 번호는 열기 번호(openRequest, 1부터)와 겹치지 않게 -seq. 겹치면 복구 기준이 아직 앞 파일일 때 ⌘S가 앞 파일에 썼다.
