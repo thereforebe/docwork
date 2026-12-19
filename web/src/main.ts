@@ -394,7 +394,7 @@ async function restoreDeleted(item: Deleted) {
   catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     if (confirm(`복원하지 못했습니다: ${reason}\n백업본을 내려받을까요?`)) {
-      const link = document.createElement('a'); link.href = `${backup}/content`; link.download = item.name; link.click();
+      download(`${backup}/content`, item.name);
     }
     await renderDeleted().catch(() => {/* list only */}); return;
   }
@@ -453,7 +453,7 @@ async function uploadFile(file: File) {
   return json(`/api/uploads?path=${encodeURIComponent(path)}`,{method:'POST',body:file,headers:{'Content-Type':'application/octet-stream'}});
 }
 async function uploadAll(files: File[]) {
-  const accepted = files.filter(file => /\.(hwp|hwpx|pdf)$/i.test(file.name));
+  const accepted = files.filter(file => openable(file.name));
   const failed: string[] = []; let indexed = 0;
   for (const file of accepted) {
     try {if ((await uploadFile(file)).indexed) indexed++;}
@@ -507,11 +507,7 @@ element('reopen').onclick=action(async () => {
 }, '문서 여는 중');
 function download(url: string, name = active?.doc?.name ?? '') {const link=document.createElement('a');link.href=url;link.download=name;link.click();}
 element('download').onclick=()=>{if(active?.doc) download(`/api/documents/${active.doc.id}/content`);};
-input('upload').onchange=()=>{void action(async () => {
-  const file=input('upload').files?.[0];if(!file)return;
-  const result=await uploadFile(file);
-  await browse();message(result.indexed?'업로드·색인 완료':'파일 업로드 완료·색인 갱신 실패');
-})().finally(()=>{input('upload').value='';});};
+input('upload').onchange=()=>{void action(() => uploadAll(Array.from(input('upload').files ?? [])))().finally(()=>{input('upload').value='';});};
 const aside = document.querySelector('aside')!;
 aside.addEventListener('dragover', event => {
   if (!event.dataTransfer?.types.includes('Files')) return;
