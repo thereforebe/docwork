@@ -123,11 +123,12 @@ function showError(e) {
 
 // 호스트가 저장을 확인한 뒤 알린다(macOS 다운로드 저장, iPad 저장 창). 알린 파일 바이트(크기·SHA-256)가 Studio가 만든 저장 바이트와
 // 같고 그 뒤 문서가 바뀌지 않았을 때만 Studio가 미저장 표시·복구본을 지운다. 돌려주는 값: { matched, clean, reason }.
-window.__hwpNotifySaved = async (name, size, sha256) => {
+// id: 앱이 저장한 파일에 다시 쓸 수 있으면 그 번호(iPad 내보내기 선택기). 맞을 때 그 파일이 문서에 붙어 다음 ⌘S가 saveFile로 온다.
+window.__hwpNotifySaved = async (name, size, sha256, id = null) => {
   const studio = await ready;
   const api = studio.element.contentWindow.rhwpStudio;
   if (!api || typeof api.notifySaved !== 'function') return { matched: false, clean: false, reason: 'no-studio' };
-  const r = await api.notifySaved(name, { size, sha256 });
+  const r = await api.notifySaved(name, { size, sha256 }, id == null ? null : fileHandle({ id, name }));
   return { matched: r.matched === true, clean: r.clean === true, reason: r.reason ?? null };
 };
 

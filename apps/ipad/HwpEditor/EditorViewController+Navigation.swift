@@ -109,7 +109,7 @@ extension EditorViewController: UIDocumentPickerDelegate {
         if let export = exportPicker, export.picker === controller {
             exportPicker = nil
             if let file = export.saved, let picked = urls.first {
-                markSaved(name: picked.lastPathComponent, file: file, source: export.url)
+                markSaved(name: picked.lastPathComponent, file: file, source: export.url, destination: picked)
             } else {
                 Self.removeTemporary(export.url)
             }

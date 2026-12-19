@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
-index 210e06ac..3c1b0eb0 100644
+index 49e2c2fb..d6e19492 100644
 --- a/rhwp-studio/src/command/commands/file.ts
 +++ b/rhwp-studio/src/command/commands/file.ts
-@@ -82,6 +82,16 @@ import { getHostRecentReopener, openRecentEntry } from '@/recent/recent-open';
+@@ -83,6 +83,16 @@ import { getHostRecentReopener, openRecentEntry } from '@/recent/recent-open';
  import { isDesktopFormat } from '@/desktop/desktop-host';
  
  import { t } from '../../i18n/index.ts';
@@ -19,7 +19,7 @@ index 210e06ac..3c1b0eb0 100644
  /**
   * 파일 열기 대화상자(File System Access picker, 미지원 시 숨김 input 폴백)를 열어
   * 문서를 로드한다. `file:open` 커맨드와 "최근 문서" 메타-only 항목 재열기가 공유한다.
-@@ -91,6 +101,10 @@ async function openFileViaPicker(services: CommandServices): Promise<void> {
+@@ -92,6 +102,10 @@ async function openFileViaPicker(services: CommandServices): Promise<void> {
      await services.desktopFiles.request('open');
      return;
    }
@@ -30,7 +30,7 @@ index 210e06ac..3c1b0eb0 100644
    await openDocumentViaPicker({
      pdfImportEnabled: services.wasm.hasPdfImportCapability?.() === true,
      canReplace: () => confirmSaveBeforeReplacingDocument(services),
-@@ -224,7 +238,7 @@ async function tryFileSystemSave(
+@@ -226,7 +240,7 @@ async function tryFileSystemSave(
        blob,
        suggestedName,
        currentHandle,
@@ -39,7 +39,7 @@ index 210e06ac..3c1b0eb0 100644
        forceSaveAs,
        saveFormat: format,
      });
-@@ -400,6 +414,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
+@@ -402,6 +416,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
          publishSaveProtection(services, password !== null, recoveryCipher, generation);
          // download 시작이 실패하면 현재 backing copy의 보호 의도를 유지한다 (#5986).
          services.wasm.fileName = downloadName;
@@ -48,10 +48,10 @@ index 210e06ac..3c1b0eb0 100644
            fileName: downloadName,
            sourceFormat: format,
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index e5fcbf4c..d884c557 100644
+index b52e2944..79bcaa86 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
-@@ -39,7 +39,7 @@ import { CommandDispatcher } from '@/command/dispatcher';
+@@ -40,7 +40,7 @@ import { CommandDispatcher } from '@/command/dispatcher';
  import type { EditorContext, CommandServices, EditorEditMode } from '@/command/types';
  import { defaultShortcuts, matchShortcut } from '@/command/shortcut-map';
  import { handleDocumentSelectAllShortcut, isTextEditingTarget } from '@/command/document-shortcut-guard';
@@ -60,7 +60,7 @@ index e5fcbf4c..d884c557 100644
  import { exportDocumentWithReportForFormat } from '@/command/save-document-format';
  import { editCommands } from '@/command/commands/edit';
  import { syncClipMenu, syncTextMarkMenu, syncToolboxMenu, viewCommands } from '@/command/commands/view';
-@@ -188,6 +188,7 @@ initStyleToolbarOverflow(document.getElementById('style-bar'));
+@@ -189,6 +189,7 @@ initStyleToolbarOverflow(document.getElementById('style-bar'));
   * 저장 뒤 변경이 있으면 이름만 반영하고 미저장 표시와 복구본은 남긴다(`clean: false`).
   */
  let hostCloseHandler: (() => unknown) | null = null;
@@ -68,15 +68,34 @@ index e5fcbf4c..d884c557 100644
  
  // 앱은 문서 닫기를 ⌘W(Ctrl+W)로 받는다(macOS 메뉴·iPad 키 명령). 메뉴의 한컴 단축키 표시(Ctrl+F4)도 그에 맞춘다.
  // 웹(NAS)은 브라우저가 Ctrl+W로 탭을 닫으므로 처리기가 없고 표시도 그대로다.
-@@ -216,6 +217,7 @@ async function completeHostSave(
+@@ -202,6 +203,7 @@ async function completeHostSave(
+   fileName?: string,
+   saved?: { size?: number; sha256?: string },
+   receiptVerified = false, // 암호 저장은 자체 영수증(exportId·세대)으로 이미 맞췄다
++  handle: typeof wasm.currentFileHandle = null, // [docwork] 호스트가 저장한 파일에 다시 쓸 수 있으면 그 핸들(iPad 내보내기 선택기)
+ ): Promise<{ ok: true; wasDirty: boolean; matched?: boolean; clean?: boolean; reason?: string }> {
+   const wasDirty = documentState.isDirty();
+   const confirmMode = new URLSearchParams(globalThis.location?.search ?? '').get('hostSave') === 'confirm';
+@@ -217,6 +219,8 @@ async function completeHostSave(
      return { ok: true, wasDirty, matched: false, clean: false, reason: 'document-changed' };
    }
    if (fileName) wasm.fileName = fileName;
-+  wasm.currentFileHandle = null; // 내려받은 파일은 앞 파일이 아니다. 다음 저장은 위치를 다시 묻는다
++  // 내려받은 파일은 앞 파일이 아니다. 호스트가 그 파일의 핸들을 주면 다음 저장은 그 파일에, 없으면 위치를 다시 묻는다
++  wasm.currentFileHandle = handle;
    if (!documentState.markCleanIf(snapshot, 'host-save')) {
      return { ok: true, wasDirty, matched: true, clean: false, reason: 'edited-after-save' };
    }
-@@ -234,6 +236,13 @@ async function completeHostSave(
+@@ -227,7 +231,8 @@ async function completeHostSave(
+ // 호스트 통합용 공개 API — 팝업/포크 등 SDK 없이 스튜디오 페이지 안에서 통합하는
+ // 호스트를 위해 프로덕션 빌드에도 항상 노출한다 (iframe 호스트는 embed RPC 사용).
+ (window as any).rhwpStudio = {
+-  notifySaved: (fileName?: string, saved?: { size?: number; sha256?: string }) => completeHostSave(fileName, saved),
++  notifySaved: (fileName?: string, saved?: { size?: number; sha256?: string }, handle: typeof wasm.currentFileHandle = null) =>
++    completeHostSave(fileName, saved, false, handle),
+   links: { setHandler: setLinkHostHandler },
+   forms: { setActionsEnabled: setFormActionsEnabled },
+   fonts: { setProvider: setHostFontProvider, getState: getHostFontState },
+@@ -235,6 +240,13 @@ async function completeHostSave(
    recent: { setReopener: setHostRecentReopener },
    // [docwork] 문서 닫기를 앱이 마무리한다(macOS는 창 닫기, iPad는 빈 화면). 등록하지 않으면 빈 새 문서만 남는다.
    close: { setHandler: setHostCloseHandler },
@@ -90,7 +109,7 @@ index e5fcbf4c..d884c557 100644
  };
  
  // E2E 테스트용 전역 노출 (개발 모드 전용)
-@@ -2572,11 +2581,13 @@ installEmbedRuntime({
+@@ -2572,11 +2584,13 @@ installEmbedRuntime({
        return true;
      },
      async loadFile(data, fileName, skipUnsavedGuard, suppressDialogs) {
@@ -107,10 +126,10 @@ index e5fcbf4c..d884c557 100644
      async getCommandErrorState() {
 diff --git a/rhwp-studio/tests/host-file-save.test.ts b/rhwp-studio/tests/host-file-save.test.ts
 new file mode 100644
-index 00000000..7f422ada
+index 00000000..a808148c
 --- /dev/null
 +++ b/rhwp-studio/tests/host-file-save.test.ts
-@@ -0,0 +1,20 @@
+@@ -0,0 +1,22 @@
 +import test from 'node:test';
 +import assert from 'node:assert/strict';
 +import { readFileSync } from 'node:fs';
@@ -129,5 +148,7 @@ index 00000000..7f422ada
 +test('다운로드로 저장하면 앞 파일의 핸들을 뗀다', () => {
 +  const mainSource = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
 +  assert.match(codeOnly(functionBodyFrom(fileSource, 'async function saveAsFormat')), /fileName = downloadName;\s*services\.wasm\.currentFileHandle = null;/);
-+  assert.match(codeOnly(mainSource), /currentFileHandle = null;\s*if \(!documentState\.markCleanIf/);
++  // 호스트가 핸들을 주지 않으면(기본값 null) 앞 파일의 핸들을 뗀다. 주면 그 파일에 다음 저장을 쓴다(iPad 내보내기 뒤 ⌘S).
++  assert.match(codeOnly(mainSource), /handle: typeof wasm\.currentFileHandle = null,/);
++  assert.match(codeOnly(mainSource), /currentFileHandle = handle;\s*if \(!documentState\.markCleanIf/);
 +});

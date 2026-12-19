@@ -132,8 +132,9 @@
     },
     // 사용자가 저장 창에서 실제로 저장한 파일 바이트(크기·SHA-256)를 Studio에 알린다. Studio는 그 바이트를 만든 순간의 문서·수정 세대와
     // 맞을 때만 미저장 표시·복구본을 지운다. 돌려주는 값: { matched, clean, reason }. 알 수 없는 저장이거나 다른 문서면 matched=false.
-    __notifySaved(name, size, sha256) {
-      return window.__hwpNotifySaved(name, size, sha256); // 공유 host.js가 정의한다
+    // id: 저장한 파일의 원본 번호(다음 ⌘S가 그 파일에 쓴다). 없으면 null.
+    __notifySaved(name, size, sha256, id) {
+      return window.__hwpNotifySaved(name, size, sha256, id); // 공유 host.js가 정의한다
     },
   };
 

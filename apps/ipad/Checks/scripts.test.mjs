@@ -227,6 +227,16 @@ test('host.js가 부르는 docwork 전용 Studio API는 Studio 패치가 추가�
   for (const name of calls) if (name !== 'setProvider') assert.match(added, new RegExp(`\\b${name}\\b`), name);
 });
 
+test('내보내기 선택기로 저장한 파일은 번호가 있으면 다음 ⌘S의 원본으로 Studio에 붙는다(18·21·23차: 선택기를 다시 띄움)', () => {
+  // 앱이 번호를 주면 host.js가 그 파일 핸들을 notifySaved에 넘기고(macOS는 번호 없이 불러 그대로), iPad 앱은 저장한 파일의 북마크로 번호를 만든다.
+  assert.match(hostJs, /__hwpNotifySaved = async \(name, size, sha256, id = null\)[\s\S]*?api\.notifySaved\(name, \{ size, sha256 \}, id == null \? null : fileHandle\(\{ id, name \}\)\)/);
+  assert.match(read('host-adapter.js'), /__notifySaved\(name, size, sha256, id\) \{\s*return window\.__hwpNotifySaved\(name, size, sha256, id\);/);
+  const mark = read('EditorViewController+Save.swift').match(/func markSaved\([\s\S]*?\n    }\n/)?.[0];
+  assert.ok(mark, 'markSaved 본문');
+  assert.match(mark, /__notifySaved\(name, size, sha256, id\)/);
+  assert.match(mark, /lastLoaded = Doc\(name: name, b64: b64, target: target\)/);
+});
+
 test('진단 파일의 웹 오류 문구는 지금 문서뿐 아니라 열다 실패한 문서·앞서 연 문서의 이름도 가린다', () => {
   // currentName은 웹의 제목 메시지로만 바뀌어, 열다 실패한 문서는 들어가지 않는다. 웹에 넘기기 전에 이름을 적어야 한다.
   assert.match(read('EditorViewController+WebMessages.swift'), /var namesToHide: \[String\] \{ shownNames \+ \[currentName\] \}/);
