@@ -453,7 +453,7 @@ async function uploadFile(file: File) {
   return json(`/api/uploads?path=${encodeURIComponent(path)}`,{method:'POST',body:file,headers:{'Content-Type':'application/octet-stream'}});
 }
 async function uploadAll(files: File[]) {
-  const accepted = files.filter(file => openable(file.name));
+  const accepted = files.filter(file => /\.(hwp|hwpx|pdf)$/i.test(file.name));  // not openable(): it also passes names without an extension
   const failed: string[] = []; let indexed = 0;
   for (const file of accepted) {
     try {if ((await uploadFile(file)).indexed) indexed++;}

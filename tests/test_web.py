@@ -706,6 +706,7 @@ def test_rejected_requests_do_not_hold_back_idle_work(client):
     client.app.state.idle["last"] = 0
     assert client.get("/api/folders?path=.").status_code == 401
     assert client.get("/api/search?q=a", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert client.post("/api/login", json={"password": "wrong"}).status_code == 401
     assert client.app.state.idle["last"] == 0  # only requests that passed the checks pause the nightly refresh
     login(client)
     assert client.app.state.idle["last"] > 0
