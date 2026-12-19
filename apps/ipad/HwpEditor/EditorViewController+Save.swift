@@ -4,8 +4,9 @@ import WebKit
 import os
 
 extension EditorViewController {
-    /// 파일 앱에서 제자리로 연 원본. id는 그 열기의 번호(웹이 ⌘S 때 돌려줌), modified는 마지막으로 읽거나 쓴 때의 수정 시각.
-    /// 지금 화면 문서의 원본은 lastLoaded?.target이다(다른 이름으로 저장한 뒤의 복구 기준에는 없음: Studio도 그때 원본을 뗀다).
+    /// 다음 ⌘S가 쓸 원본: 파일 앱에서 제자리로 연 파일(id = 열기 번호) 또는 선택기로 저장한 파일(id = -저장 순번). 웹이 ⌘S 때 id를 돌려준다.
+    /// modified는 마지막으로 읽거나 쓴 때의 수정 시각(선택기로 저장한 파일은 nil).
+    /// 지금 화면 문서의 원본은 lastLoaded?.target이다(선택기 저장 뒤에는 저장한 파일, 북마크를 못 만들면 없음).
     struct InPlaceTarget { let id: Int; let bookmark: Data; var modified: Date? }
 
     // MARK: - 저장
