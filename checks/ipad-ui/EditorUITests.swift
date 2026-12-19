@@ -605,9 +605,10 @@ final class EditorUITests: XCTestCase {
             sleep(1)
             tries += 1
             if tries % 3 == 0 {
+                // 이름 칸·화상 키보드가 화면 아래 절반을 덮을 때가 있어(세로 화면 저장 선택기, 17차) 위쪽에서 끈다.
                 let x = sidebar ? 0.18 : 0.65
-                app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.62))
-                    .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.42)))
+                app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.45))
+                    .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.25)))
             }
         }
         guard cell.exists else {
@@ -981,5 +982,406 @@ final class EditorUITests: XCTestCase {
     private func dismissRecovery(_ app: XCUIApplication) {
         let discard = app.webViews.buttons["삭제"]
         if discard.waitForExistence(timeout: 20) { discard.tap(); sleep(1) }
+    }
+}
+
+// MARK: - 실사용 작성(10쪽 내외 공공문서)
+// 가상의 시(가람시) 기본계획을 빈 문서에서 직접 쳐서 만든다. 표지·장마다 쪽 나누기·표 3개·각주·꼬리말 쪽 번호·제목 서식을 쓰고,
+// 새 문서 첫 ⌘S(내보내기 선택기로 위치에 저장) → 이어 쓰기 → 앱 전환 뒤 ⌘S → 다시 열기 순서로 실사용 흐름을 본다.
+// 데이터 손실(미저장 상태, 원본 미변경, 쪽·문단 손실)은 실패로, 서식 단계의 실패는 기록만 하고 이어 간다.
+// 실행: test-ui-save.sh에 위치를 주고 시험 이름 testComposeTenPagePublicDocument. 저장 파일(compose-*.hwp*)은 위치에 남겨 Mac에서 읽는다.
+extension EditorUITests {
+    private enum Block {
+        case heading(String)        // 굵게
+        case para(String)
+        case pageBreak
+        case table([[String]])
+        case footnote(String)       // 직전 문단 끝에 각주
+    }
+
+    private static let composeChapters: [[Block]] = [
+        [.para("2027년 가람시 생활밀착형 공공데이터 개방 기본계획"),
+         .para("2027. 1."), .para("가람시 정보통신담당관"), .pageBreak],
+        [.heading("Ⅰ. 계획 개요"),
+         .para("1. 수립 배경"),
+         .para("□ 시민 생활과 밀접한 행정정보를 누구나 쉽게 찾아 쓸 수 있도록 개방 범위를 넓히고 품질을 높일 필요가 있음"),
+         .para("○ 그동안 개방한 자료는 건수 위주로 늘어났으나 갱신 주기가 길고 형식이 제각각이어서 실제 활용으로 이어지지 못한 사례가 많았음"),
+         .para("○ 민간 서비스 개발자와 연구자는 실시간에 가까운 자료와 표준화된 형식을 요구하고 있음"),
+         .para("2. 법적 근거"),
+         .para("□ 공공데이터의 제공 및 이용 활성화에 관한 법률 제7조 및 같은 법 시행령에 따른 기본계획의 지역 시행계획"),
+         .footnote("이 문서는 조판 시험을 위해 만든 가상의 계획이며 실제 기관·법령의 해석과 관계없음."),
+         .para("□ 가람시 공공데이터 관리 조례 제5조(시행계획의 수립)"),
+         .para("3. 계획 범위"),
+         .para("○ 기간: 2027년 1월부터 2029년 12월까지(3개년)"),
+         .para("○ 대상: 본청, 직속기관, 사업소 및 출자·출연기관이 보유한 정형·비정형 자료"),
+         .para("○ 내용: 개방 확대, 품질 관리, 활용 지원, 추진 체계 정비"), .pageBreak],
+        [.heading("Ⅱ. 현황 및 여건 분석"),
+         .para("1. 개방 현황"),
+         .para("□ 2026년 말 기준 개방 자료는 412종이며 이 가운데 오픈 API로 제공하는 자료는 96종임"),
+         .table([["구분", "2023년", "2024년", "2025년", "2026년"],
+                 ["파일 자료", "221", "248", "281", "316"],
+                 ["오픈 API", "47", "61", "78", "96"],
+                 ["합계", "268", "309", "359", "412"]]),
+         .para("2. 문제점"),
+         .para("○ 갱신 주기가 1년 이상인 자료가 전체의 38%에 이르러 최신성이 떨어짐"),
+         .para("○ 같은 주제의 자료가 부서마다 다른 항목명과 단위를 써서 묶어 쓰기 어려움"),
+         .para("○ 이용자 문의에 답하는 창구가 부서별로 흩어져 처리 기간이 평균 9일 걸림"),
+         .para("3. 여건 변화"),
+         .para("○ 생성형 인공지능 확산으로 기계가 읽을 수 있는 고품질 자료의 수요가 빠르게 늘고 있음"),
+         .para("○ 인접 시군과 광역 단위의 공동 활용 요구가 커져 표준 항목 정비가 시급함"), .pageBreak],
+        [.heading("Ⅲ. 비전 및 추진 목표"),
+         .para("□ 비전: 시민이 함께 만들고 함께 쓰는 열린 데이터 도시 가람"),
+         .para("□ 목표"),
+         .para("○ 개방 자료 600종 달성(2029년), 오픈 API 비율 35% 이상"),
+         .para("○ 갱신 주기 6개월 이내 자료 비율 80% 이상"),
+         .para("○ 이용자 문의 처리 기간 3일 이내로 단축"),
+         .para("□ 추진 전략"),
+         .para("가. 수요 중심 개방: 시민 제안과 이용 통계를 바탕으로 개방 우선순위를 정함"),
+         .para("나. 품질 우선 관리: 표준 항목과 갱신 일정을 정하고 분기마다 점검함"),
+         .para("다. 활용 생태계 조성: 교육, 경진대회, 창업 지원을 하나로 묶어 운영함"),
+         .para("라. 협업 체계 강화: 부서 담당자와 민간 전문가가 함께하는 협의체를 둠"), .pageBreak],
+        [.heading("Ⅳ. 세부 추진과제"),
+         .para("1. 생활밀착형 자료 개방 확대"),
+         .para("가. 교통·안전 분야"),
+         .para("1) 시내버스 도착 정보와 공영주차장 주차 가능 대수를 1분 단위로 제공함"),
+         .para("2) 어린이 보호구역, 보안등, 무인 단속 장비 위치를 지도 형식으로 묶어 개방함"),
+         .para("나. 복지·생활 분야"),
+         .para("1) 경로당, 무더위 쉼터, 공공 와이파이 위치와 운영 시간을 통합 제공함"),
+         .para("2) 생활폐기물 배출 요일과 대형폐기물 수거 신청 현황을 동 단위로 개방함"),
+         .para("2. 자료 품질 관리 강화"),
+         .para("가. 표준 항목 적용"),
+         .para("1) 주소, 좌표, 날짜, 금액 항목은 공통 표준 형식으로 통일함"),
+         .para("2) 항목 설명서와 변경 이력을 자료와 함께 내려받을 수 있게 함"),
+         .para("나. 정기 점검"),
+         .para("1) 분기마다 누락, 중복, 형식 오류를 자동 검사하고 결과를 공개함"),
+         .para("2) 점검 결과가 낮은 자료는 담당 부서와 개선 계획을 세워 다음 분기에 다시 확인함"),
+         .para("3. 활용 지원"),
+         .para("가. 데이터 활용 교육을 연 4회 열고 초급과 실무 과정을 나누어 운영함"),
+         .para("나. 공공데이터 활용 경진대회를 열어 우수 서비스의 사업화를 지원함"),
+         .para("다. 이용자 문의를 한 곳에서 접수하고 처리 상황을 누리집에 공개함"), .pageBreak],
+        [.heading("Ⅴ. 추진 일정"),
+         .para("□ 연차별 추진 일정은 다음과 같음"),
+         .table([["과제", "2027년", "2028년", "2029년", "담당"],
+                 ["자료 개방 확대", "480종", "540종", "600종", "정보통신"],
+                 ["품질 점검", "분기 1회", "분기 1회", "상시", "정보통신"],
+                 ["활용 교육", "4회", "4회", "6회", "일자리"]]),
+         .para("○ 과제별 세부 일정은 매년 1월 시행계획에서 확정함"),
+         .para("○ 일정이 늦어지는 과제는 반기 점검 회의에서 조정함"), .pageBreak],
+        [.heading("Ⅵ. 소요 예산"),
+         .para("□ 총 사업비: 1,260백만 원(3개년, 시비)"),
+         .table([["구분", "2027년", "2028년", "2029년", "계"],
+                 ["개방 시스템 고도화", "180", "150", "120", "450"],
+                 ["품질 관리", "90", "100", "110", "300"],
+                 ["활용 지원", "130", "180", "200", "510"]]),
+         .para("○ 단위: 백만 원, 연도별 예산은 재정 여건에 따라 조정될 수 있음"),
+         .para("○ 국비 공모 사업에 선정되면 시비 부담분을 줄이고 사업 범위를 넓힘"), .pageBreak],
+        [.heading("Ⅶ. 기대 효과 및 향후 계획"),
+         .para("1. 기대 효과"),
+         .para("○ 시민은 생활 정보를 한 곳에서 빠르게 확인하고 민간 서비스로도 쉽게 이용함"),
+         .para("○ 기업과 연구자는 표준화된 최신 자료로 서비스 개발 기간과 비용을 줄임"),
+         .para("○ 행정은 자료 품질 점검 과정에서 업무 개선 과제를 찾아 정책 결정에 활용함"),
+         .para("2. 향후 계획"),
+         .para("○ 2027년 2월: 부서별 개방 대상 자료 조사 및 우선순위 확정"),
+         .para("○ 2027년 3월: 공공데이터 협의체 구성 및 첫 회의 개최"),
+         .para("○ 2027년 6월: 상반기 추진 실적 점검 및 하반기 계획 보완"), .pageBreak],
+        [.heading("붙임 1. 개방 대상 자료 목록(예시)"),
+         .para("1) 시내버스 노선별 정류장 및 도착 정보"),
+         .para("2) 공영주차장 위치 및 주차 가능 대수"),
+         .para("3) 경로당 및 무더위 쉼터 운영 현황"),
+         .para("4) 생활폐기물 배출 일정 및 수거 구역"),
+         .para("5) 공공 와이파이 설치 위치"),
+         .para("6) 어린이 보호구역 및 보안등 위치"),
+         .para("붙임 2. 공공데이터 협의체 운영 방안"),
+         .para("○ 구성: 위원장 1명을 포함한 15명 이내(공무원 5명, 민간 전문가 10명)"),
+         .para("○ 기능: 개방 우선순위 심의, 품질 점검 결과 검토, 활용 지원 사업 자문"),
+         .para("○ 운영: 반기 1회 정기 회의, 필요하면 임시 회의를 엶"),
+         .para("끝.")],
+    ]
+
+    /// 단계 하나를 기록하며 돈다. 서식 단계는 실패해도 이어 간다(continueAfterFailure). 끝날 때 화면을 남긴다.
+    private func composeStage(_ app: XCUIApplication, _ name: String, _ body: () throws -> Void) rethrows {
+        try XCTContext.runActivity(named: name) { activity in
+            defer {
+                let shot = XCTAttachment(screenshot: app.screenshot())
+                shot.name = name
+                shot.lifetime = .keepAlways
+                activity.add(shot)
+            }
+            try body()
+        }
+    }
+
+    /// 실사용 속도로 나눠 친다(한 번에 길게 치면 글자가 빠짐: testTouchZoomAndLineSelection 주석).
+    private func typeSlowly(_ app: XCUIApplication, _ text: String) {
+        var rest = Substring(text)
+        while !rest.isEmpty {
+            let chunk = rest.prefix(30)
+            app.typeText(String(chunk))
+            rest = rest.dropFirst(chunk.count)
+            usleep(200_000)
+        }
+    }
+
+    /// 보이는(누를 수 있는) 메뉴 항목을 누른다. 같은 이름이 하위 메뉴마다 있다(머리말·꼬리말의 '가운데 쪽 번호').
+    private func tapVisibleMenuItem(_ app: XCUIApplication, _ label: String) -> Bool {
+        let items = app.webViews.staticTexts.matching(NSPredicate(format: "label == %@", label))
+        let end = Date().addingTimeInterval(10)
+        while Date() < end {
+            if let item = items.allElementsBoundByIndex.first(where: { $0.isHittable }) { item.tap(); return true }
+            usleep(500_000)
+        }
+        return false
+    }
+
+    /// 도구 막대 단추는 staticText로 잡히지 않았다(19차). 단추 이름표는 아이콘 글자가 앞에 붙어 "× 닫기"다(탐침).
+    /// 꼬리말 편집 중에는 꼬리말 닫기가 각주 닫기보다 왼쪽에 있어 먼저 잡힌다.
+    private func tapToolbarButton(_ app: XCUIApplication, _ label: String) -> Bool {
+        // descendants(.any)는 큰 웹 화면에서 끝나지 않았다(20차, 각주에서 멈춤). 단추만 찾는다.
+        let items = app.webViews.buttons.matching(NSPredicate(format: "label ENDSWITH %@", label))
+        let end = Date().addingTimeInterval(10)
+        while Date() < end {
+            if let item = items.allElementsBoundByIndex.first(where: { $0.isHittable }) { item.tap(); return true }
+            usleep(500_000)
+        }
+        return false
+    }
+
+    /// 메뉴를 누르면 문서가 키보드 초점을 잃는다(2026-12-18 실기기). 문서 끝으로 가는 키(⌘End·⌘PageDown·⌃PageDown·⌘↓·End)는
+    /// 실기기에서 편집기에 닿지 않았다(2026-12-19 실기기 탐침: 화살표만 들음). 그래서 본문은 메뉴 대신 단축키로 써서 초점을 잃지 않고,
+    /// 메뉴를 쓴 뒤에는 캐럿 표지를 눌러 되찾고 아래·오른쪽 화살표로 문서 끝에 간다.
+    private func refocusToEnd(_ app: XCUIApplication) {
+        refocusAtCaret(app)
+        for _ in 0..<80 { app.typeKey(XCUIKeyboardKey.downArrow.rawValue, modifierFlags: []) }
+        for _ in 0..<40 { app.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: []) }
+        sleep(1)
+    }
+
+    /// 새로 만든 표의 첫 칸처럼 문서 끝이 아닌 캐럿 자리로 초점을 되찾는다(캐럿 표지를 누름).
+    private func refocusAtCaret(_ app: XCUIApplication) {
+        let summary = diagnosticsSummary(app)
+        let caret = app.webViews.images["시험 캐럿"]
+        XCTAssertTrue(caret.waitForExistence(timeout: 10), summary)
+        caret.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        sleep(1)
+    }
+
+    /// 서식을 먼저 켜고 줄을 친 뒤 새 문단에서 끈다(실기기에서 줄 두 번 누르기는 선택 대신 "ii"를 넣었고 Shift+Home은 선택하지 않음).
+    /// 키보드 사용자처럼 단축키를 쓴다: 진하게 ⌘B, 가운데 ⌘⇧C, 양쪽 ⌘⇧M(Studio는 ⌘를 Ctrl로 받음).
+    private func typeStyledLine(_ app: XCUIApplication, _ text: String, bold: Bool, center: Bool) {
+        if bold { app.typeKey("b", modifierFlags: .command) }
+        if center { app.typeKey("c", modifierFlags: [.command, .shift]) }
+        typeSlowly(app, text)
+        app.typeText("\n")
+        if bold { app.typeKey("b", modifierFlags: .command) }
+        if center { app.typeKey("m", modifierFlags: [.command, .shift]) }
+    }
+
+    private func insertTable(_ app: XCUIApplication, _ rows: [[String]]) {
+        // 표 뒤에 이어 쓸 빈 문단을 먼저 두고 위 문단에 표를 만든다. 다 채운 뒤 아래 화살표로 표 밖에 나간다.
+        app.typeText("\n")
+        app.typeKey(XCUIKeyboardKey.upArrow.rawValue, modifierFlags: [])
+        // ⌘N,T(Ctrl+N,T)는 줄·칸을 고르는 격자(10칸×8줄, 칸 16pt·간격 18pt)를 띄운다. 그 아래 '⊞표 만들기...' 이름표를 눌러도 창이 열리지 않았다
+        // (2026-12-18 실기기). 실사용자처럼 격자에서 크기를 고른다. 격자는 '취소' 단추 아래 34pt에서 시작한다.
+        XCTAssertEqual([rows.count, rows[0].count], [4, 5])
+        // 표가 문서 마지막이면 아래 화살표로 나갈 곳이 없어 뒤 글이 마지막 칸에 쓰였다(19차). 빈 문단을 하나 더 두고 그 앞에 만든다.
+        app.typeText("\n")
+        app.typeKey(XCUIKeyboardKey.upArrow.rawValue, modifierFlags: [])
+        app.typeKey("n", modifierFlags: .command)
+        app.typeKey("t", modifierFlags: [])
+        let cancel = app.webViews.buttons["취소"].firstMatch
+        guard cancel.waitForExistence(timeout: 10) else { return XCTFail("표 격자가 뜨지 않음") }
+        let col = rows[0].count - 1, row = rows.count - 1
+        cancel.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 18 * col + 8, dy: 34 + 18 * row + 8)).tap()
+        sleep(2)
+        refocusAtCaret(app)
+        XCTAssertEqual(state(diagnosticsSummary(app))["inTable"] as? Bool, true, "표 안에 캐럿이 없음")
+        let cells = rows.flatMap { $0 }
+        for (index, text) in cells.enumerated() {
+            typeSlowly(app, text)
+            // Tab은 실기기에서 키보드 초점을 문서 밖으로 보냈다(2026-12-18, 다음 입력 불가). 칸 끝에서 오른쪽 화살표로 다음 칸에 간다.
+            if index < cells.count - 1 { app.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: []) }
+        }
+        // 아래 화살표로 표 뒤에 둔 빈 문단(문서 끝)에 간다(탐침: 마지막 줄에서 한 번 더 누르면 표 밖).
+        var inTable = true
+        for _ in 0..<3 where inTable {
+            app.typeKey(XCUIKeyboardKey.downArrow.rawValue, modifierFlags: [])
+            sleep(1)
+            inTable = state(diagnosticsSummary(app))["inTable"] as? Bool ?? true
+        }
+        XCTAssertFalse(inTable, "아래 화살표로 표 밖에 못 나감")
+    }
+
+    /// 입력 지연은 여러 줄이라 '시험 상태' 줄 앞까지 한 줄로 모은다.
+    private func latency(_ summary: String) -> String {
+        guard let start = summary.range(of: "입력 지연: ") else { return "입력 지연 없음" }
+        let rest = summary[start.upperBound...]
+        let end = rest.range(of: "\n시험 상태")?.lowerBound ?? rest.endIndex
+        return rest[..<end].split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    private func pageCount(_ summary: String) -> Int? {
+        guard let line = summary.split(separator: "\n").first(where: { $0.hasPrefix("문서: ") }),
+              let match = line.range(of: #"(\d+)쪽"#, options: .regularExpression) else { return nil }
+        return Int(line[match].dropLast())
+    }
+
+    func testComposeTenPagePublicDocument() throws {
+        guard ProcessInfo.processInfo.environment["HWP_SAVE_PICKER"] != nil else {
+            throw XCTSkip("파일 앱 위치가 필요함: apps/ipad/scripts/test-ui-save.sh로 실행")
+        }
+        let picker = ProcessInfo.processInfo.environment["HWP_SAVE_PICKER"]!.split(separator: "/").map(String.init)
+        let app = launchBlank()
+        continueAfterFailure = true
+        let stem = "compose-\(UUID().uuidString.prefix(8))"
+        var latencies: [String] = []
+
+        composeStage(app, "한글 입력 확인") {
+            sleep(2)
+            app.typeText("가람")
+            sleep(2)
+            let typed = paragraphs(diagnosticsSummary(app))
+            XCTAssertEqual(typed, ["가람"], "typeText 한글이 그대로 들어가지 않음")
+            app.typeText(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue)
+            sleep(1)
+        }
+
+        for (index, chapter) in Self.composeChapters.enumerated() {
+            try composeStage(app, "장 \(index) 쓰기") {
+                for (position, block) in chapter.enumerated() {
+                    switch block {
+                    case .heading(let text):
+                        typeStyledLine(app, text, bold: true, center: false)
+                    case .para(let text):
+                        if index == 0, text.hasPrefix("2027년 가람시") {
+                            typeStyledLine(app, text, bold: true, center: true)
+                            continue
+                        }
+                        typeSlowly(app, text)
+                        // 각주는 문단 끝(Return 전)에 단다. End는 화면 줄 끝이라 위로 올라가 달면 문단 중간에 들어갔다.
+                        if position + 1 < chapter.count, case .footnote(let note) = chapter[position + 1] {
+                            app.typeKey("n", modifierFlags: .command)
+                            app.typeKey("n", modifierFlags: [])
+                            sleep(1)
+                            typeSlowly(app, note)
+                            // Escape는 실기기에서 편집기에 닿지 않아 각주에 남았다(18차). 주석 도구 막대의 '닫기'로 닫고 초점을 되찾는다.
+                            XCTAssertTrue(tapToolbarButton(app, "닫기"), "각주 닫기 단추 없음")
+                            sleep(1)
+                            refocusToEnd(app)
+                            let body = try XCTUnwrap(paragraphs(diagnosticsSummary(app))).joined()
+                            XCTAssertTrue(body.contains(note), "각주 글이 그대로 들어가지 않음(글자 겹침 등)")
+                        }
+                        app.typeText("\n")
+                    case .pageBreak:
+                        // 쪽 나누기: ⌘Enter는 실기기에서 듣지 않았다(18차). 한/글 Ctrl+J를 쓰고, 안 들으면 메뉴로 넣는다.
+                        let before = pageCount(diagnosticsSummary(app)) ?? 0
+                        app.typeKey("j", modifierFlags: .command)
+                        sleep(2)
+                        if (pageCount(diagnosticsSummary(app)) ?? 0) <= before {
+                            XCTFail("⌘J로 쪽이 나뉘지 않음(메뉴로 넣음)")
+                            menu(app, "쪽", "쪽 나누기")
+                            sleep(1)
+                            refocusToEnd(app)
+                        }
+                    case .table(let rows):
+                        insertTable(app, rows)
+                    case .footnote:
+                        break // 앞 문단에서 넣음
+                    }
+                }
+                sleep(3)
+                let summary = diagnosticsSummary(app)
+                latencies.append("장 \(index): \(pageCount(summary).map(String.init) ?? "?")쪽, \(latency(summary))")
+            }
+        }
+
+        composeStage(app, "꼬리말 가운데 쪽 번호") {
+            app.webViews.staticTexts["쪽"].firstMatch.tap()
+            for label in ["꼬리말", "양쪽", "가운데 쪽 번호"] {
+                XCTAssertTrue(tapVisibleMenuItem(app, label), "메뉴 항목을 누를 수 없음: \(label)")
+                sleep(1)
+            }
+            // Escape는 실기기에서 편집기에 닿지 않아 꼬리말 편집에 남았다(19차). 도구 막대 '닫기'로 나온다.
+            XCTAssertTrue(tapToolbarButton(app, "닫기"), "꼬리말 닫기 단추 없음")
+            sleep(2)
+        }
+
+        let written = diagnosticsSummary(app)
+        let pages = pageCount(written) ?? 0
+        let lengths = XCTAttachment(string: latencies.joined(separator: "\n"))
+        lengths.name = "쪽 수·입력 지연"
+        lengths.lifetime = .keepAlways
+        add(lengths)
+        XCTAssertGreaterThanOrEqual(pages, 9, "쪽 나누기 9번을 넣었는데 쪽 수가 모자람")
+        let head = try XCTUnwrap(paragraphs(written)).joined(separator: "\n")
+        XCTAssertTrue(head.contains("2027년 가람시 생활밀착형") && head.contains("Ⅰ. 계획 개요"), "앞부분 손실: \(head.prefix(300))")
+
+        // 새 문서 첫 ⌘S: 내보내기 선택기에서 위치·이름을 정해 저장한다.
+        var file = ""
+        try composeStage(app, "첫 저장(⌘S, 새 문서)") {
+            app.typeKey("s", modifierFlags: .command)
+            guard waitForExportPicker(app, timeout: 45) else { return XCTFail("새 문서 ⌘S: 내보내기 선택기가 뜨지 않음") }
+            // 도구 막대의 글자 크기 칸도 textField라 기본 이름(새 문서)이 든 칸을 고른다.
+            let name = app.textFields.matching(NSPredicate(format: "value CONTAINS %@", "새 문서")).firstMatch
+            if name.waitForExistence(timeout: 5) {
+                name.tap()
+                name.typeKey("a", modifierFlags: .command)
+                let ext = ((name.value as? String).map { ($0 as NSString).pathExtension } ?? "").lowercased()
+                name.typeText(stem + (ext == "hwpx" ? ".hwpx" : ""))
+            } else {
+                XCTFail("선택기 이름 칸 없음")
+            }
+            for (index, step) in picker.enumerated() { tapPickerItem(app, step, sidebar: index == 0) }
+            app.buttons.matching(NSPredicate(format: "label == %@ AND isEnabled == true", "저장")).firstMatch.tap()
+            let end = Date().addingTimeInterval(syncWait)
+            while file.isEmpty, Date() < end {
+                for candidate in [stem + ".hwp", stem + ".hwpx"] where try host("GET", "file/" + candidate) != nil { file = candidate }
+                sleep(1)
+            }
+            XCTAssertFalse(file.isEmpty, "첫 저장 파일이 위치에 없음: \(stem)")
+            XCTAssertEqual(state(diagnosticsSummary(app))["dirty"] as? Bool, false, "첫 저장 뒤에도 미저장")
+        }
+        guard !file.isEmpty else { return }
+
+        // 이어 쓰기 → 앱 전환 → ⌘S: 원본(방금 저장한 파일)에 바로 쓰는지, 선택기를 다시 띄우는지.
+        try composeStage(app, "이어 쓰기 뒤 앱 전환·⌘S") {
+            let before = try saved(file)
+            refocusToEnd(app)
+            app.typeText("\n")
+            typeSlowly(app, "※ 문의: 정보통신담당관 데이터정책팀(내선 1234)")
+            sleep(3)
+            XCUIDevice.shared.press(.home)
+            sleep(5)
+            app.activate()
+            XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
+            sleep(2)
+            app.typeKey("s", modifierFlags: .command)
+            if cancelExportPicker(app, timeout: 10) {
+                XCTFail("첫 저장 뒤 ⌘S가 원본에 쓰지 않고 내보내기 선택기를 다시 띄움")
+            } else {
+                XCTAssertNotNil(try waitForChange(app, file, from: before), "앱 전환 뒤 ⌘S: 원본이 바뀌지 않음")
+                XCTAssertEqual(state(diagnosticsSummary(app))["dirty"] as? Bool, false)
+            }
+        }
+
+        // 다시 열기: 선택기로 연 위치 파일의 쪽 수와 앞부분이 같고, 원본 저장도 된다.
+        try composeStage(app, "선택기로 다시 열어 비교·⌘S") {
+            openSample(app, "footnote-01.hwp")
+            let discard = app.webViews.buttons.matching(NSPredicate(format: "label IN %@", ["저장 안 함", "저장하지 않음", "버리기"])).firstMatch
+            if discard.waitForExistence(timeout: 10) { XCTFail("저장한 문서인데 미저장 확인이 뜸"); discard.tap() }
+            XCTAssertTrue(title(app, contains: "footnote-01.hwp").waitForExistence(timeout: 120))
+            openWithPicker(app, picker, file)
+            let reopened = diagnosticsSummary(app)
+            XCTAssertGreaterThanOrEqual(pageCount(reopened) ?? 0, pages, "다시 연 문서의 쪽 수가 줄어듦")
+            XCTAssertEqual(try XCTUnwrap(paragraphs(reopened)).first, "2027년 가람시 생활밀착형 공공데이터 개방 기본계획")
+            let before = try saved(file)
+            typeIntoDocument(app, "검토")
+            app.typeKey("s", modifierFlags: .command)
+            XCTAssertNotNil(try waitForChange(app, file, from: before), "다시 연 문서 ⌘S: 원본이 바뀌지 않음")
+            XCTAssertFalse(cancelExportPicker(app, timeout: 3), "다시 연 문서 ⌘S: 내보내기 선택기가 뜸")
+        }
+        let result = XCTAttachment(string: "저장 파일: \(file)\n작성 직후 \(pages)쪽\n" + latencies.joined(separator: "\n"))
+        result.name = "작성 결과"
+        result.lifetime = .keepAlways
+        add(result)
     }
 }
