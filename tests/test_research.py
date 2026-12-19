@@ -91,6 +91,8 @@ def test_stats_rows_evidence_and_checks(tmp_path):
     assert any("마지막 시점" in c for c in evidence["checks"])
     csv_text = stats.csv([a["id"], b["id"]])
     assert "'=SUM(A1)" in csv_text and ",-1.5," in csv_text and "자료: 가상기관" in csv_text
+    notes = [r for r in csv.reader(io.StringIO(csv_text)) if r and r[0].startswith(("자료", "확인"))]
+    assert notes and all(len(r) == 1 for r in notes), notes
     bad = stats.register("오류", "", "1", "DT_MISSING")
     with pytest.raises(RemoteError, match="필수요청변수"):
         stats.rows(bad["id"])

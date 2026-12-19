@@ -7,9 +7,7 @@ from ipaddress import ip_address, ip_network
 from pathlib import Path
 from uuid import uuid4
 from urllib.parse import quote, urlsplit
-import csv
 import hmac
-import io
 import json
 import logging
 import multiprocessing
@@ -315,10 +313,8 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
             notes.append(f"주의: 전체 {data['available']}건 중 {data['total']}건만 조회한 일부 결과입니다")
         if data["stale"]:
             notes.append("주의: 열린재정 연결 실패로 이전에 저장한 결과입니다")
-        footer = io.StringIO()
-        csv.writer(footer).writerows([note] for note in notes)
         return csv_response(to_csv(("field", "sector", "program", "unit", "project", "account", "kind", "basis", "proposed", "final"),
-                                   data["rows"]) + "\r\n" + footer.getvalue(), f"세출예산-{year}.csv")
+                                   data["rows"], notes), f"세출예산-{year}.csv")
 
     def stats_client() -> Stats:
         if stats is None:

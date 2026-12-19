@@ -19,7 +19,7 @@ const { hwpxTexts } = require('./hwpx-text.cjs');
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const MOD = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
-const VK = { F9: 120, ArrowLeft: 37, ArrowRight: 39, F4: 115, F5: 116, Tab: 9, Enter: 13, Escape: 27, Home: 36, End: 35, ArrowUp: 38, ArrowDown: 40 };
+const VK = { F9: 120, ArrowLeft: 37, ArrowRight: 39, F4: 115, F5: 116, Tab: 9, Enter: 13, Escape: 27, Home: 36, End: 35, ArrowUp: 38, ArrowDown: 40, Delete: 46, PageUp: 33, PageDown: 34, F8: 119, F10: 121 };
 
 app.whenReady().then(async () => {
   const { server, origin } = await listen(staticDir, 47963);
