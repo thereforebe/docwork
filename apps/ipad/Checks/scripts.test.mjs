@@ -304,3 +304,13 @@ test('실기기 UI 시험은 편집기에 닿지 않는 키(⌘PageDown·⌘Page
   const tests = fs.readFileSync(new URL('../../../checks/ipad-ui/EditorUITests.swift', import.meta.url), 'utf8');
   assert.deepEqual(unreachableKeys(tests), [], 'refocusToEnd·tapToolbarButton(app, "닫기")·⌘J를 쓴다');
 });
+
+test('실기기 시험이 잠금 때문에 시작하지 못하면 test-ui.sh가 잠금 해제·재실행을 알린다', () => {
+  const script = fs.readFileSync(new URL('../scripts/test-ui.sh', import.meta.url), 'utf8');
+  const pattern = new RegExp(script.match(/grep -qE '([^']+)' "\$result_dir\/xcodebuild\.log"/)[1]);
+  for (const line of [ // 2026-12-19 실기기 기록에서 그대로
+    'EditorUITests-Runner (72294) encountered an error (The test runner failed to initialize for UI testing. (Underlying Error: Timed out while enabling automation mode.))',
+    '{ platform:iOS, arch:arm64, error:패드 may need to be unlocked to recover from previously reported preparation errors }',
+  ]) assert.match(line, pattern);
+  assert.match(script, /iPad 잠금을 풀고/);
+});

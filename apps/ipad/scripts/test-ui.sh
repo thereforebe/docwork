@@ -15,4 +15,10 @@ echo "iPad UI 검사 결과: $result_dir"
 xcodebuild -quiet -project apps/ipad/HwpEditor.xcodeproj -scheme EditorUITests \
   "${destination[@]}" \
   -derivedDataPath output/ipad-ui/DerivedData -resultBundlePath "$result_dir/tests.xcresult" \
-  -parallel-testing-enabled NO test "$@"
+  -parallel-testing-enabled NO test "$@" 2>&1 | tee "$result_dir/xcodebuild.log" || {
+  # 실기기는 앱을 새로 설치한 뒤 첫 실행마다 iPad 암호를 받아야 자동화 모드가 켜진다(2026-12-19, 15회).
+  if grep -qE 'Timed out while enabling automation mode|may need to be unlocked' "$result_dir/xcodebuild.log"; then
+    echo "시험 시작 실패: iPad 잠금을 풀고 암호를 입력한 뒤 같은 명령을 다시 실행하세요. 시험 여러 개는 이름을 한 번에 넘겨 암호 입력을 한 번으로 줄입니다." >&2
+  fi
+  exit 1
+}
