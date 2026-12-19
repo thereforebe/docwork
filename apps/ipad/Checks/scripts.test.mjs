@@ -309,7 +309,7 @@ test('원본 저장 시험 창구(save-host.py): 위치 파일 읽기·쓰기·�
 });
 
 // 실기기 XCUITest의 typeKey는 앱 창(sendEvent)을 거치지 않고 웹 화면에 가는데, 이 키들은 편집기에 닿지 않았다(2026-12-19 25~27차).
-export function unreachableKeys(source) {
+function unreachableKeys(source) {
   return source.split('\n').map((line, i) => [i + 1, line]).filter(([, line]) =>
     /typeKey\(XCUIKeyboardKey\.(pageUp|pageDown|home|escape)\b/.test(line)
     || /typeKey\((XCUIKeyboardKey\.(end|enter|return)\.rawValue|"\\r")\s*,\s*modifierFlags:\s*[^)]*\.command/.test(line))

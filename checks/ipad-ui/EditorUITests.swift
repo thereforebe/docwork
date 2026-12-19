@@ -227,7 +227,6 @@ final class EditorUITests: XCTestCase {
     }
 
     /// iOS 입력 경로: Return 뒤 입력이 새 문단에 들어가고, 지운 글자가 되살아나지 않으며, 공백이 일반 공백인지.
-    /// 진단(-HWPDiagText)이 낸 문단을 시험 뒤 시뮬레이터 앱 컨테이너에서 확인한다(기대: ["abc", "dx", "가나 다"]).
     func testTypingAfterReturnAndDelete() throws {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "local.nightagain.hwpeditor2")
