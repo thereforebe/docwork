@@ -1225,6 +1225,45 @@ extension EditorUITests {
         return Int(line[match].dropLast())
     }
 
+    /// 웹 화면이 편집기에 넘기지 않던 하드웨어 키를 앱이 넘기는지(2026-12-19 키 탐침: 위치가 그대로였음).
+    /// Studio 키 배치: ⌘PageUp·⌘PageDown 문서 처음·끝, Home 줄 처음, 각주 안 Escape 나오기, ⌘Enter 쪽 나누기.
+    func testForwardedHardwareKeys() throws {
+        let app = launchBlank()
+        continueAfterFailure = true
+        sleep(2)
+        typeSlowly(app, "첫째\n둘째\n셋째")
+        func target() -> [String: Any] {
+            (state(diagnosticsSummary(app))["selection"] as? [String: Any])?["target"] as? [String: Any] ?? [:]
+        }
+        refocusAtCaret(app)
+        app.typeKey(XCUIKeyboardKey.pageUp.rawValue, modifierFlags: .command)
+        sleep(1)
+        XCTAssertEqual(target()["paragraph"] as? Int, 0, "⌘PageUp: 문서 처음으로 가지 않음")
+        refocusAtCaret(app)
+        app.typeKey(XCUIKeyboardKey.pageDown.rawValue, modifierFlags: .command)
+        sleep(1)
+        XCTAssertEqual(target()["paragraph"] as? Int, 2, "⌘PageDown: 문서 끝으로 가지 않음")
+        refocusAtCaret(app)
+        app.typeKey(XCUIKeyboardKey.home.rawValue, modifierFlags: [])
+        sleep(1)
+        XCTAssertEqual(target()["charOffset"] as? Int, 0, "Home: 줄 처음으로 가지 않음")
+        app.typeKey(XCUIKeyboardKey.end.rawValue, modifierFlags: [])
+        app.typeKey("n", modifierFlags: .command)
+        app.typeKey("n", modifierFlags: [])
+        sleep(1)
+        typeSlowly(app, "각주")
+        let inNote = target()["kind"] as? String
+        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        sleep(1)
+        XCTAssertNotEqual(inNote, "body_paragraph", "⌘N,N 뒤 각주 안이 아님")
+        XCTAssertEqual(target()["kind"] as? String, "body_paragraph", "Escape: 각주에서 나오지 않음(각주 안: \(inNote ?? "?"))")
+        let pages = pageCount(diagnosticsSummary(app)) ?? 0
+        refocusAtCaret(app)
+        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: .command)
+        sleep(2)
+        XCTAssertEqual(pageCount(diagnosticsSummary(app)), pages + 1, "⌘Enter: 쪽이 나뉘지 않음")
+    }
+
     func testComposeTenPagePublicDocument() throws {
         guard ProcessInfo.processInfo.environment["HWP_SAVE_PICKER"] != nil else {
             throw XCTSkip("파일 앱 위치가 필요함: apps/ipad/scripts/test-ui-save.sh로 실행")
