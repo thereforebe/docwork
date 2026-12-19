@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
-index 41c3f7ef..db01f905 100644
+index aad59eb7..ff9c4630 100644
 --- a/rhwp-studio/src/command/commands/file.ts
 +++ b/rhwp-studio/src/command/commands/file.ts
-@@ -148,7 +148,7 @@ export function flushDeferredPaginationBeforeExplicitOutput(
+@@ -150,7 +150,7 @@ export function flushDeferredPaginationBeforeExplicitOutput(
  async function chooseSaveAsFormat(services: CommandServices): Promise<SaveFormat | null> {
    const sourceFormat = services.wasm.getSourceFormat();
    if (sourceFormat === 'pdf') return showPdfSaveFormatDialog();
@@ -25,10 +25,10 @@ index 8e1c300b..787c37a4 100644
    return {
      format,
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 033c540c..3090c586 100644
+index 1ddeebbc..ea1185b7 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -748,6 +748,11 @@ export class WasmBridge {
+@@ -760,6 +760,11 @@ export class WasmBridge {
    }
  
    /** [docwork] `writePasswordInfo`로 받은 정보를 되돌려 놓는다(null은 해제). */
@@ -40,7 +40,7 @@ index 033c540c..3090c586 100644
    /** [Task #741 후속] 외부 file path 그림 영역 영역 dev 서버 영역 영역 fetch + inject. */
    private async populateExternalImagesFromDevServer(): Promise<void> {
      if (!this.doc) return;
-@@ -810,7 +815,7 @@ export class WasmBridge {
+@@ -822,7 +827,7 @@ export class WasmBridge {
      this.applyHostFontEnvironment(this.doc);
      const info = this.getDocumentInfo();
      this.ensureParagraphStableIds();
@@ -49,7 +49,7 @@ index 033c540c..3090c586 100644
      this._currentFileHandle = null;
      this.setRecoveryCipher(null);
      this._pdfImport = null;
-@@ -905,7 +910,7 @@ export class WasmBridge {
+@@ -917,7 +922,7 @@ export class WasmBridge {
    }
  
    get isNewDocument(): boolean {
@@ -114,10 +114,18 @@ index 6cb0ca9a..b7c5f254 100644
      const boundaryHandled = this.consumeRawTextMutationBeforeCursor();
      this._iosRequiresFullRefresh = this._iosRequiresFullRefresh || boundaryHandled;
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index 1b956147..a078a09c 100644
+index 1b956147..6ce0d0d9 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
-@@ -587,6 +587,7 @@ export class InputHandler {
+@@ -12,6 +12,7 @@ import { EventBus } from '@/core/event-bus';
+ import { CursorState } from './cursor';
+ import { CaretRenderer } from './caret-renderer';
+ import { bindTouchSelection } from './touch-selection';
++import { bindBarPress } from './ios-bar-press';
+ import { bindIosTrackpad, unpadInput, PAD_STYLE, type IosTrackpad } from './ios-trackpad';
+ import { lastHangulSyllable } from './ios-stale-syllable';
+ import { planTableAutofill } from './table-autofill';
+@@ -587,6 +588,7 @@ export class InputHandler {
    private _iosAnchor: DocumentPosition | null = null;
    private _iosBeforePageIndex: number | undefined = undefined;
    private _iosLength = 0;
@@ -125,7 +133,15 @@ index 1b956147..a078a09c 100644
    private _iosPrevText = '';
    private _iosInputTimer: any = null;
    private _iosRequiresFullRefresh = false;
-@@ -656,7 +657,7 @@ export class InputHandler {
+@@ -595,6 +597,7 @@ export class InputHandler {
+ 
+   private onClickBound: (e: MouseEvent) => void;
+   private touchCleanup?: () => void;
++  private barPressCleanup?: () => void;
+   private iosTrackpad?: IosTrackpad;
+   private onDblClickBound: (e: MouseEvent) => void;
+   private onKeyDownBound: (e: KeyboardEvent) => void;
+@@ -656,7 +659,7 @@ export class InputHandler {
        // 이동은 방향키로 바꿔 문서 캐럿에 반영하고, 입력 묶음은 채움을 뺀 값만 본다.
        this.iosTrackpad = bindIosTrackpad(div, {
          press: (key) => this.onKeyDown(Object.assign(new KeyboardEvent('keydown', { key }), { iosTrackpad: true })),
@@ -134,7 +150,15 @@ index 1b956147..a078a09c 100644
        });
        // textarea 인터페이스 호환을 위한 프록시
        Object.defineProperty(div, 'value', {
-@@ -3664,6 +3665,7 @@ export class InputHandler {
+@@ -722,6 +725,7 @@ export class InputHandler {
+     container.addEventListener('dblclick', this.onDblClickBound);
+     container.addEventListener('contextmenu', this.onContextMenuBound);
+     container.addEventListener('mousemove', this.onMouseMoveBound);
++    if (this._isIOS) this.barPressCleanup = bindBarPress(document, () => this.endIosInputSession(Boolean(this._iosAnchor)));
+     if (this._isIOS) this.touchCleanup = bindTouchSelection(container, () => this.active, () => {
+       const c = this.cursor;
+       if (c.isInPictureObjectSelection() || c.isInTableObjectSelection() || c.isInCellSelectionMode()) return;
+@@ -3664,6 +3668,7 @@ export class InputHandler {
  
    /** Undo 처리 */
    private handleUndo(): void {
@@ -142,7 +166,7 @@ index 1b956147..a078a09c 100644
      this.withCommandErrorBoundary('undo', () => {
        this.flushDeferredPaginationIfNeeded('before-undo', false);
        let newPos: DocumentPosition | null;
-@@ -3686,6 +3688,7 @@ export class InputHandler {
+@@ -3686,6 +3691,7 @@ export class InputHandler {
  
    /** Redo 처리 */
    private handleRedo(): void {
@@ -150,7 +174,7 @@ index 1b956147..a078a09c 100644
      this.withCommandErrorBoundary('redo', () => {
        this.flushDeferredPaginationIfNeeded('before-redo', false);
        let newPos: DocumentPosition | null;
-@@ -4254,6 +4257,7 @@ export class InputHandler {
+@@ -4254,6 +4260,7 @@ export class InputHandler {
      if (keyboardSyllable) this._iosStaleSyllable = this._isIOS ? lastHangulSyllable(this.textarea.value) : null;
      else if (this._iosAnchor) this._iosStaleSyllable = null;
      if (!this._iosAnchor) return;
@@ -158,6 +182,35 @@ index 1b956147..a078a09c 100644
      this._iosAnchor = null;
      this._iosLength = 0;
      this.textarea.value = '';
+@@ -5409,6 +5416,7 @@ export class InputHandler {
+     this.cancelPendingObjectCut?.();
+     this.cancelPendingObjectCut = null;
+     this.touchCleanup?.();
++    this.barPressCleanup?.();
+     this.iosTrackpad?.dispose();
+     this.flushDeferredPaginationIfNeeded('before-dispose', false);
+     if (this.isResizeDragging) {
+diff --git a/rhwp-studio/src/engine/ios-bar-press.ts b/rhwp-studio/src/engine/ios-bar-press.ts
+new file mode 100644
+index 00000000..bd0176b2
+--- /dev/null
++++ b/rhwp-studio/src/engine/ios-bar-press.ts
+@@ -0,0 +1,15 @@
++// [docwork] iPad: 메뉴·도구 막대를 눌러도 문서 편집 입력이 초점을 지키고, 명령 전에 iOS 입력 묶음을 끝낸다(⌘ 단축키와 같은 처리).
++// 초점이 빠지면 다음 입력이 안 들어가고, 묶음을 남긴 채 명령이 캐럿을 옮기면(각주 넣기) 다음 글자가 앞 묶음을 다시 쓴다(실기기 27차).
++const BARS = '#menu-bar, #icon-toolbar, #style-bar';
++const FIELDS = 'input, select, textarea, [contenteditable="true"]';
++
++export function bindBarPress(target: Pick<EventTarget, 'addEventListener' | 'removeEventListener'>, endInputSession: () => void): () => void {
++  const onDown = (e: Event) => {
++    const t = e.target as Element | null;
++    if (typeof t?.closest !== 'function' || !t.closest(BARS) || t.closest(FIELDS)) return;
++    endInputSession();
++    e.preventDefault();
++  };
++  target.addEventListener('mousedown', onDown, true);
++  return () => target.removeEventListener('mousedown', onDown, true);
++}
 diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
 index e8d41837..96038d9b 100644
 --- a/rhwp-studio/src/i18n/locales/en.ts
@@ -298,6 +351,39 @@ index 00000000..405de526
 +    assert.equal(result.status, 0, result.stdout + result.stderr);
 +  });
 +}
+diff --git a/rhwp-studio/tests/ios-bar-press.test.ts b/rhwp-studio/tests/ios-bar-press.test.ts
+new file mode 100644
+index 00000000..06ed2c70
+--- /dev/null
++++ b/rhwp-studio/tests/ios-bar-press.test.ts
+@@ -0,0 +1,27 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { bindBarPress } from '../src/engine/ios-bar-press.ts';
++
++function press(inBar: boolean, isField: boolean) {
++  let listener: ((e: Event) => void) | null = null;
++  const target = {
++    addEventListener: (_: string, fn: (e: Event) => void) => { listener = fn; },
++    removeEventListener: () => { listener = null; },
++  };
++  let ended = 0;
++  const cleanup = bindBarPress(target as unknown as EventTarget, () => { ended++; });
++  const el = { closest: (sel: string) => (sel.includes('#menu-bar') ? inBar : isField) ? el : null };
++  const e = { target: el, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
++  listener!(e as unknown as Event);
++  cleanup();
++  return { ended, prevented: e.defaultPrevented, removed: listener === null };
++}
++
++test('메뉴·도구 막대 단추를 누르면 입력 묶음을 끝내고 초점 이동을 막는다', () => {
++  assert.deepEqual(press(true, false), { ended: 1, prevented: true, removed: true });
++});
++
++test('막대 안의 입력란·목록 상자와 막대 밖은 그대로 둔다', () => {
++  assert.deepEqual(press(true, true), { ended: 0, prevented: false, removed: true });
++  assert.deepEqual(press(false, false), { ended: 0, prevented: false, removed: true });
++});
 diff --git a/rhwp-studio/tests/save-target.test.ts b/rhwp-studio/tests/save-target.test.ts
 index 7a7a6a40..ca5f3fcc 100644
 --- a/rhwp-studio/tests/save-target.test.ts
