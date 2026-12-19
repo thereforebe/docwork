@@ -1240,6 +1240,48 @@ extension EditorUITests {
         XCTAssertEqual(paragraphs(diagnosticsSummary(app)), ["앞뒤"], "공유 시트를 닫은 뒤 입력이 본문에 안 들어감")
     }
 
+    /// 메뉴로 머리말·미주를 넣어 글을 쓰고 닫은 뒤 본문에 이어 쓴다(작성 시험에 없던 편집 기능).
+    /// 머리말 닫기는 캐럿을 그 쪽 본문 첫 문단 시작으로 옮기므로(원본 동작) 머리말을 먼저 넣는다.
+    func testHeaderAndEndnoteByMenu() throws {
+        let app = launchBlank()
+        continueAfterFailure = true
+        sleep(2)
+        app.webViews.staticTexts["쪽"].firstMatch.tap()
+        for label in ["머리말", "양쪽", "빈 머리말"] {
+            XCTAssertTrue(tapVisibleMenuItem(app, label), "메뉴 항목을 누를 수 없음: \(label)")
+            sleep(1)
+        }
+        typeSlowly(app, "머리 글")
+        XCTAssertTrue(tapToolbarButton(app, "닫기"), "머리말 닫기 단추 없음")
+        sleep(1)
+        typeSlowly(app, "본문")
+        menu(app, "입력", "미주")
+        sleep(1)
+        typeSlowly(app, "미주 글")
+        XCTAssertTrue(tapToolbarButton(app, "닫기"), "미주 닫기 단추 없음")
+        sleep(1)
+        typeSlowly(app, "이어서")
+        let body = try XCTUnwrap(paragraphs(diagnosticsSummary(app)))
+        XCTAssertEqual(body.sorted(), [" 미주 글", "머리 글", "본문이어서"], "머리말·미주 글 또는 이어 쓴 본문이 어긋남")
+    }
+
+    /// 메뉴로 글상자를 그려 글을 쓴다.
+    func testTextboxByMenu() throws {
+        let app = launchBlank()
+        continueAfterFailure = true
+        sleep(2)
+        typeSlowly(app, "본문")
+        menu(app, "입력", "글상자")
+        sleep(1)
+        let page = app.webViews.firstMatch
+        page.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.45))
+            .press(forDuration: 0.3, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.55)))
+        sleep(1)
+        typeSlowly(app, "상자 글")
+        let body = try XCTUnwrap(paragraphs(diagnosticsSummary(app)))
+        XCTAssertTrue(body.contains { $0.contains("상자 글") } && body.contains { $0.hasPrefix("본문") }, "글상자에 글이 들어가지 않음: \(body)")
+    }
+
     func testTableTabAndCreateDialog() throws {
         let app = launchBlank()
         continueAfterFailure = true
