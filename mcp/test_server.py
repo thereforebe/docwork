@@ -34,7 +34,7 @@ def docwork(request: httpx.Request) -> httpx.Response:
 @pytest.fixture(autouse=True)
 def mock_docwork(monkeypatch):
     seen.clear()
-    monkeypatch.setattr(server, "docwork", httpx.Client(base_url="http://docwork.test", headers={"Authorization": "Bearer read"},
+    monkeypatch.setattr(server, "docwork", httpx.Client(base_url="http://docwork.test", headers=server.docwork.headers,
                                                         transport=httpx.MockTransport(docwork)))
 
 

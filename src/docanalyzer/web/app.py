@@ -113,6 +113,11 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
     # The idle queue (the nightly full pass, then queued large files) runs only after IDLE_SECONDS without user requests
     # and yields to the next one.
     idle = {"last": time.time(), "background": False, "stop": threading.Event()}
+
+    def user_active():
+        idle["last"] = time.time()
+        if idle["background"]:
+            cancel.set()
     window = auto_index_window(settings.auto_index_window)
 
     @asynccontextmanager
@@ -378,11 +383,6 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
             if origin and urlsplit(origin).netloc != request.headers.get("host"):
                 return JSONResponse({"detail": "다른 출처의 요청은 허용하지 않습니다"}, status_code=403)
         if path.startswith(("/api/", "/rhwp/", "/hancom-fonts/")):
-            # Progress polling is not user work; everything else pauses the idle queue.
-            if not (request.method == "GET" and path.startswith("/api/index/")):
-                idle["last"] = time.time()
-                if idle["background"]:
-                    cancel.set()
             authorization = request.headers.get("authorization")
             if authorization is not None:
                 # A token request never falls through to the cookie session: every failure ends here.
@@ -397,6 +397,10 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
                 if request.method not in {"GET", "HEAD", "OPTIONS"} and not hmac.compare_digest(
                         request.headers.get("x-csrf-token", ""), csrf):
                     return JSONResponse({"detail": "CSRF 검사에 실패했습니다"}, status_code=403)
+            # Requests that passed the checks above pause the idle queue, except progress polling (not user work)
+            # and the login, which counts only once the password is right.
+            if path != "/api/login" and not (request.method == "GET" and path.startswith("/api/index/")):
+                user_active()
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"
@@ -433,6 +437,7 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
         if not isinstance(password, str) or not await run_in_threadpool(check_password, password, settings.password_hash):
             raise StorageError("비밀번호가 올바르지 않습니다", 401)
         queue.clear()
+        user_active()
         token, csrf = await run_in_threadpool(sessions.create)
         response = JSONResponse({"csrf": csrf})
         response.set_cookie("docwork_session", token, max_age=86400, httponly=True,

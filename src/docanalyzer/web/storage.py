@@ -15,7 +15,7 @@ from ..parsers.pdf import parse_pdf
 from ..parsers.registry import DOCUMENT_EXTENSIONS, parse_document, supported_extensions
 import xml.etree.ElementTree as ET
 
-from .index import Index, MAX_BYTES, PARSE_TIMEOUT, SKIP_DIRS, ParseTimeout, TimedParser, document_id
+from .index import EMPTY_PDF_NOTE, Index, MAX_BYTES, PARSE_TIMEOUT, SKIP_DIRS, ParseTimeout, TimedParser, document_id
 
 
 # Backups kept per document (each is a full copy).
@@ -333,7 +333,7 @@ class Storage:
                 try:
                     self.index.upsert(relative, digest, len(data), text,
                                       "ready" if text.strip() else "empty",
-                                      "" if text.strip() or path.suffix.lower() != ".pdf" else "추출 본문 없음·OCR 확인 필요", db=db,
+                                      "" if text.strip() or path.suffix.lower() != ".pdf" else EMPTY_PDF_NOTE, db=db,
                                       mtime=path.stat().st_mtime)
                 except Exception:
                     # File commit already succeeded; report it separately from indexing.
@@ -366,6 +366,8 @@ class Storage:
         versions(), version() and a restore with If-None-Match: * that recreates the file."""
         path, record = self.path_for_id(id)
         relative = record["path"]
+        if path.suffix.lower() not in DOCUMENT_EXTENSIONS:  # save() could not restore the backup: xlsx·docx… stay read-only
+            raise StorageError("HWP·HWPX·PDF 파일만 삭제할 수 있습니다")
         with self.index.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             old, current = self.read_path(relative)
