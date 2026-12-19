@@ -232,8 +232,7 @@ async function renderPapers(pane: HTMLElement, id: number, filters = {decision: 
 
 export function paperCard(paper: Paper, recount: (from: string, to: string) => void) {
   const card = el('section', '', `paper decision-${paper.decision || 'none'}`);
-  const title = el('a', paper.title, 'paper-title');
-  title.href = paper.url; title.target = '_blank'; title.rel = 'noopener noreferrer';
+  const title = link(paper.title, paper.url); title.className = 'paper-title';
   const meta = [paper.authors, paper.journal, paper.year, paper.source, paper.doi && `DOI ${paper.doi}`,
     paper.cited_by != null && paper.cited_by !== '' ? `피인용 ${paper.cited_by}` : '', paper.open_access,
     paper.author_countries && `저자국가 ${paper.author_countries}`].filter(Boolean).join(' · ');
