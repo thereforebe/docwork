@@ -353,6 +353,15 @@ def test_docx_paragraphs_and_table_rows(tmp_path: Path):
     assert parse_document(_zip(tmp_path / "a.docx", {"word/document.xml": body})).text == "제목 문단\n구분\t금액\n가\t10"
 
 
+def test_docx_reads_content_controls_and_custom_xml(tmp_path: Path):
+    """Word keeps a table of contents, a cover page and form fields in w:sdt blocks right under w:body."""
+    body = (f'<w:document {W}><w:body><w:p><w:r><w:t>바깥</w:t></w:r></w:p>'
+            '<w:sdt><w:sdtPr/><w:sdtContent><w:p><w:r><w:t>목차</w:t></w:r></w:p>'
+            '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>입력란</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:sdtContent></w:sdt>'
+            '<w:customXml><w:p><w:r><w:t>양식</w:t></w:r></w:p></w:customXml></w:body></w:document>')
+    assert parse_document(_zip(tmp_path / "a.docx", {"word/document.xml": body})).text == "바깥\n목차\n입력란\n양식"
+
+
 def test_pptx_slides_in_number_order(tmp_path: Path):
     slide = lambda text: f'<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" {A}><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:sld>'
     path = _zip(tmp_path / "a.pptx", {"ppt/slides/slide10.xml": slide("열"), "ppt/slides/slide2.xml": slide("둘")})
