@@ -4,7 +4,7 @@
 다시 만들기(저장소 루트, `.gitignore` 경로 제외):
 
 ```bash
-git grep --no-index --exclude-standard -nE '(#|//|/[*]) ?(shortcut|ponytail):'
+git grep --no-index --exclude-standard -nE '(#|//!?|/[*]|^[+]?[[:space:]]*[*]|[.][[:space:]]) ?(shortcut|ponytail):'
 ```
 
 파일마다 표시 수가 이 장부와 같은지 `editor/tests/repo-rules.test.mjs`가 본다. 줄 번호는 적지 않고, 한 파일에 둘 이상이면 파일 이름 뒤에 `N곳`을 적는다. 2026-12-03 장부(67개)에 있던 한/글 일치·편집 엔진 패치의 표시 대부분은 공개 저장소 시작본(334fb05)에 이미 없다(옛 장부: `git show c01b2c9:docs/shortcut-debt.md`).
@@ -47,9 +47,20 @@ git grep --no-index --exclude-standard -nE '(#|//|/[*]) ?(shortcut|ponytail):'
 - `apps/ipad/HwpEditor/EditorViewController+Navigation.swift`, 선택기를 닫고 0.5초 뒤 한 번 웹 화면 초점을 되돌림. 트리거: 닫힘이 늦어 초점이 안 돌아오는 기기가 보이면 dismiss 완료 처리로.
 - `packages/native-host/host.js`, `modal-overlay` class에 기댐. 트리거: Studio가 열림 이벤트를 주면.
 
-## P3 — 기능 범위·근거 대기(트리거 없음, `no-trigger` 7개)
+편집 기능 패치·CI:
+- `editor/patches/wasm/rhwp-edit-line-numbers.patch`, 앞 쪽 줄 수를 쪽 나눔 결과로 셈(렌더 때 다시 짠 줄 수와 다르면 쪽 경계에서 번호가 어긋날 수 있음). 트리거: 그런 어긋남이 보이면.
+- `.github/workflows/ci.yml`, 실행기 디스크를 빌드 앞에서 비우고 끝나기를 기다리지 않음. 트리거: 디스크 부족 실패가 나오면.
+- `editor/tests/repo-rules.test.mjs`, tsc의 CommonJS 출력만 알아봄. 트리거: 다른 생성 파일이 패치에 섞이면.
+
+## P3 — 기능 범위·근거 대기(트리거 없음, `no-trigger` 15개)
 
 - `editor/patches/studio/rhwp-canvaskit-keep-fonts-studio.patch` = `rhwp-typing-render-studio.patch`, 캐럿에서 먼 쪽 새 글꼴은 다시 열 때까지 대체 글꼴.
 - `editor/patches/studio/rhwp-edit-doc-info-studio.patch` = `rhwp-edit-table-tools-studio.patch`, 크기 고정·개체 보호 표 거절, 셀 테두리 방향 뒤집기, 표 안 표 없음.
 - `editor/patches/wasm/rhwp-edit-table-tools.patch` = `rhwp-edit-text-convert.patch`, 글상자 안은 보지 않음.
+- `editor/patches/studio/rhwp-edit-fields-studio.patch`, 사용자 정의 탭 없음, 글자·셀 모양 복사 안 함.
+- `editor/patches/studio/rhwp-edit-inline-marks-studio.patch` = `rhwp-edit-memo-studio.patch`, 숨은 설명은 한컴의 별도 편집 화면 대신 여러 줄 입력란(글자 모양 없음).
+- `editor/patches/studio/rhwp-edit-navigation-studio.patch`, 줄 찾기 없음.
+- `editor/patches/studio/rhwp-edit-table-tools-studio.patch` = `rhwp-edit-text-convert-studio.patch`, 글자처럼 취급한 개체가 든 문단은 거절.
+- `editor/patches/studio/rhwp-edit-text-convert-studio.patch`, 셀 안 문단·중첩 표 정렬 없음.
+- `editor/patches/wasm/rhwp-edit-mail-merge.patch`, 메일 머지 필드가 아닌 `{{…}}` 글자만 맞춤, 출력은 화면(새 문서)만.
 - `tools/hft_convert.py`, 고유 HFT 힌팅 미포함(`hft_hint`로 대체).

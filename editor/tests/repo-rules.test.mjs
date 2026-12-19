@@ -253,7 +253,7 @@ test('비공개 작업노트 참조는 있는 파일·절을 가리킨다', (t) 
 function ledgerCounts(md) {
   const out = {};
   for (const line of md.slice(md.indexOf('\n## P2')).split('\n').filter((l) => l.startsWith('- '))) {
-    for (const [, path, n] of line.matchAll(/`([\w./+@-]+\.(?:py|rs|sh|mjs|js|ts|swift|patch))`(?: (\d+)곳)?/g)) {
+    for (const [, path, n] of line.matchAll(/`([\w./+@-]+\.(?:py|rs|sh|mjs|js|ts|swift|patch|yml))`(?: (\d+)곳)?/g)) {
       const name = path.split('/').pop();
       out[name] = (out[name] ?? 0) + Number(n ?? 1);
     }
@@ -268,8 +268,8 @@ function markerCounts(grepLines) {
 
 test('지름길 장부는 코드의 shortcut 표시와 파일별 개수가 같다', () => {
   assert.deepEqual(ledgerCounts('`z.py`\n## P2\n- `a/b.rs` 2곳. x\n  - y\n- `c.js` = `d.js`, z'), { 'b.rs': 2, 'c.js': 1, 'd.js': 1 });
-  assert.deepEqual(markerCounts(['tools/b.rs:3:// shortcut: x', 'tools/b.rs:9:// shortcut: y']), { 'b.rs': 2 });
-  const marks = execFileSync('git', ['grep', ...cached, '-nE', '(#|//|/[*]) ?(shortcut|ponytail):', '--', ':!*.md', ':!editor/tests/repo-rules.test.mjs'], { cwd: root }).toString().split('\n').filter(Boolean);
+  assert.deepEqual(markerCounts(['tools/b.rs:3:x', 'tools/b.rs:9:y']), { 'b.rs': 2 });
+  const marks = execFileSync('git', ['grep', ...cached, '-nE', '(#|//!?|/[*]|^[+]?[[:space:]]*[*]|[.][[:space:]]) ?(shortcut|ponytail):', '--', ':!*.md'], { cwd: root }).toString().split('\n').filter(Boolean);
   assert.deepEqual(ledgerCounts(read('docs/shortcut-debt.md')), markerCounts(marks),
     'shortcut 주석을 더하거나 뺐으면 docs/shortcut-debt.md의 그 파일 항목(`파일` N곳)도 고친다');
 });
