@@ -366,6 +366,15 @@ def test_delete_backs_up_then_removes(storage, client):
     assert backup.read_bytes() == hwpx("지울 본문")
 
 
+def test_search_only_files_cannot_be_deleted(storage):
+    # save() refuses xlsx·docx·txt… so a deleted one could never be restored from its backup.
+    (storage.root / "notes.txt").write_bytes("검색 전용".encode())
+    refresh(str(storage.root), str(storage.data_dir), "txt")
+    with pytest.raises(StorageError) as refused:
+        storage.delete(document_id("notes.txt"), sha256((storage.root / "notes.txt").read_bytes()).hexdigest())
+    assert refused.value.status == 400 and (storage.root / "notes.txt").is_file()
+
+
 def test_new_file_created_outside_during_save_is_a_conflict(storage, monkeypatch):
     real_link = os.link
     def external_creator(source, target):
@@ -691,6 +700,15 @@ def test_full_refresh_records_its_last_run(storage, monkeypatch):
         client.app.state.idle["last"] = 0
         client.get("/api/index/problems")
         assert client.app.state.idle["last"] == 0  # checking the index is not activity that holds back idle work
+
+
+def test_rejected_requests_do_not_hold_back_idle_work(client):
+    client.app.state.idle["last"] = 0
+    assert client.get("/api/folders?path=.").status_code == 401
+    assert client.get("/api/search?q=a", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert client.app.state.idle["last"] == 0  # only requests that passed the checks pause the nightly refresh
+    login(client)
+    assert client.app.state.idle["last"] > 0
 
 
 def test_signature_decides_format_and_errors_name_reason(storage):

@@ -378,11 +378,6 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
             if origin and urlsplit(origin).netloc != request.headers.get("host"):
                 return JSONResponse({"detail": "다른 출처의 요청은 허용하지 않습니다"}, status_code=403)
         if path.startswith(("/api/", "/rhwp/", "/hancom-fonts/")):
-            # Progress polling is not user work; everything else pauses the idle queue.
-            if not (request.method == "GET" and path.startswith("/api/index/")):
-                idle["last"] = time.time()
-                if idle["background"]:
-                    cancel.set()
             authorization = request.headers.get("authorization")
             if authorization is not None:
                 # A token request never falls through to the cookie session: every failure ends here.
@@ -397,6 +392,11 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
                 if request.method not in {"GET", "HEAD", "OPTIONS"} and not hmac.compare_digest(
                         request.headers.get("x-csrf-token", ""), csrf):
                     return JSONResponse({"detail": "CSRF 검사에 실패했습니다"}, status_code=403)
+            # Progress polling is not user work; every other request that passed the checks above pauses the idle queue.
+            if not (request.method == "GET" and path.startswith("/api/index/")):
+                idle["last"] = time.time()
+                if idle["background"]:
+                    cancel.set()
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"

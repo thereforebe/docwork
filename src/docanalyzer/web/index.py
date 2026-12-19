@@ -22,6 +22,7 @@ LARGE_BYTES = 50 * 1024 * 1024
 DEFERRED_BYTES = 1024 * 1024 * 1024
 DEFERRED_TIMEOUT = 1800
 DEFERRED_NOTE = "대용량·장시간 문서: 서버 유휴 시 색인 예정"
+EMPTY_PDF_NOTE = "추출 본문 없음(스캔 이미지 문서일 수 있음)·OCR 확인 필요"
 # An unchanged file in one of these states is not parsed again.
 SETTLED = frozenset({"ready", "empty", "error", "deferred"})
 MAX_RESULTS = 200
@@ -499,7 +500,7 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
                 else:
                     index.upsert(relative, digest, size, text,
                                  "ready" if text.strip() else "empty",
-                                 "" if text.strip() or not relative.lower().endswith(".pdf") else "추출 본문 없음(스캔 이미지 문서일 수 있음)·OCR 확인 필요", db=db, mtime=mtime)
+                                 "" if text.strip() or not relative.lower().endswith(".pdf") else EMPTY_PDF_NOTE, db=db, mtime=mtime)
                     progress["updated"] += 1
         except ParseTimeout:
             # Keep the hash so the unchanged file is not parsed again by the next full refresh.
