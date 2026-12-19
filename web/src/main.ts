@@ -305,7 +305,7 @@ function renderCrumbs() {
       const current = document.createElement('span'); current.className = 'cur'; current.textContent = part.name; current.setAttribute('aria-current', 'page'); nav.append(current);
     } else {
       const button = document.createElement('button'); button.type = 'button'; button.textContent = part.name;
-      button.onclick = action(async () => {folder = part.path; await browse(); await search();}); nav.append(button);
+      button.onclick = action(async () => {folder = part.path; await reload();}); nav.append(button);
     }
   });
   element('drop-folder').textContent = parts[parts.length - 1].name;
@@ -316,10 +316,12 @@ async function browse() {
   element('folders').replaceChildren();
   for (const item of data.folders) {
     const button = docRow('', item.name, []);
-    button.onclick = action(async () => {folder=item.path; await browse(); await search();}); element('folders').append(button);
+    button.onclick = action(async () => {folder=item.path; await reload();}); element('folders').append(button);
   }
   if (!input('query').value.trim()) {results(data.documents, false); element('list-count').textContent = `폴더 ${data.folders.length} · 문서 ${data.documents.length}`;}
 }
+// An empty search box already lists the folder in browse(): search() would fetch it a second time.
+async function reload() {await browse(); if (input('query').value.trim()) await search();}
 function results(docs: Doc[], showPath: boolean, append = false) {
   if (!append) {element('results').replaceChildren(); element('more-results').hidden = true;}
   // Jump to the words of the search on screen: "더 보기" may run after the box or the options have changed.
@@ -562,7 +564,7 @@ element('index-problems').onclick = action(async () => {
 });
 async function watchIndex(){
   try{const state=await json(`/api/index/${job}`);const label: Record<string,string>={running:'갱신 중',completed:'완료',failed:'실패',cancelled:'중단',interrupted:'중단됨'};element('index-status').textContent=`${state.kind==='deferred'?'대용량 ':''}색인 ${label[state.state]??state.state} · 처리 ${state.processed} · 변경 ${state.updated} · 건너뜀 ${state.skipped} · 오류 ${state.errors}${state.deferred ? ` · 대기열 ${state.deferred}` : ''}${state.state==='failed'&&state.message ? ` · ${state.message}` : ''}`;
-    if(state.state==='running'){setTimeout(()=>void watchIndex(),1500);}else{element('cancel').hidden=true;job='';await browse();await search();await renderIndexSummary(false).catch(() => {/* the job result stays on the status line */});}
+    if(state.state==='running'){setTimeout(()=>void watchIndex(),1500);}else{element('cancel').hidden=true;job='';await reload();await renderIndexSummary(false).catch(() => {/* the job result stays on the status line */});}
   }catch(error){message(String(error));element('cancel').hidden=true;}
 }
 element('refresh').onclick=action(async()=>{job=(await json('/api/index',{method:'POST'})).id;element('cancel').hidden=false;void watchIndex();});
