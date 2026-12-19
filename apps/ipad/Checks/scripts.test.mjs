@@ -289,7 +289,6 @@ test('원본 저장 시험 창구(save-host.py): 위치 파일 읽기·쓰기·�
 });
 
 // 실기기 XCUITest의 typeKey는 앱 창(sendEvent)을 거치지 않고 웹 화면에 가는데, 이 키들은 편집기에 닿지 않았다(2026-12-19 25~27차).
-// 시험이 이 키에 기대면 앱 문제로 잘못 판정한다. 대신: 문서 끝은 refocusToEnd(화살표), 각주·꼬리말 나가기는 tapToolbarButton(app, "닫기"), 쪽 나누기는 ⌘J.
 export function unreachableKeys(source) {
   return source.split('\n').map((line, i) => [i + 1, line]).filter(([, line]) =>
     /typeKey\(XCUIKeyboardKey\.(pageUp|pageDown|home|escape)\b/.test(line)
@@ -298,7 +297,7 @@ export function unreachableKeys(source) {
 }
 
 test('실기기 UI 시험은 편집기에 닿지 않는 키(⌘PageDown·⌘PageUp·Home·Escape·⌘End·⌘Enter)를 보내지 않는다', () => {
-  const past = '        app.typeKey(XCUIKeyboardKey.pageDown.rawValue, modifierFlags: .command)'; // 5b5e572 refocusToEnd
+  const past = '        app.typeKey(XCUIKeyboardKey.pageDown.rawValue, modifierFlags: .command)';
   assert.equal(unreachableKeys(past).length, 1);
   assert.equal(unreachableKeys('app.typeKey(XCUIKeyboardKey.end.rawValue, modifierFlags: [])').length, 0);
   const tests = fs.readFileSync(new URL('../../../checks/ipad-ui/EditorUITests.swift', import.meta.url), 'utf8');
@@ -308,7 +307,7 @@ test('실기기 UI 시험은 편집기에 닿지 않는 키(⌘PageDown·⌘Page
 test('실기기 시험이 잠금 때문에 시작하지 못하면 test-ui.sh가 잠금 해제·재실행을 알린다', () => {
   const script = fs.readFileSync(new URL('../scripts/test-ui.sh', import.meta.url), 'utf8');
   const pattern = new RegExp(script.match(/grep -qE '([^']+)' "\$result_dir\/xcodebuild\.log"/)[1]);
-  for (const line of [ // 2026-12-19 실기기 기록에서 그대로
+  for (const line of [
     'EditorUITests-Runner (72294) encountered an error (The test runner failed to initialize for UI testing. (Underlying Error: Timed out while enabling automation mode.))',
     '{ platform:iOS, arch:arm64, error:패드 may need to be unlocked to recover from previously reported preparation errors }',
   ]) assert.match(line, pattern);

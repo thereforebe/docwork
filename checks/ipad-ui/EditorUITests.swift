@@ -115,8 +115,6 @@ final class EditorUITests: XCTestCase {
         XCTAssertTrue(after.contains("웹 프로세스 종료: 0회"), after)
     }
 
-    /// 큰 문서(77쪽)에서 입력 직후 앱을 전환해도 친 글자가 모두 문서에 들어간다(2026-12-17 실기기에서 끝 글자가 사라짐).
-    /// 먼저 전환 없이 쳐서 입력 자체가 늦게라도 다 들어가는지 보고, 이어 1초 뒤 전환한다.
     func testLargeDocumentTypingSurvivesAppSwitch() throws {
         #if targetEnvironment(simulator) && arch(x86_64)
         throw XCTSkip("x86_64 시뮬레이터에서는 JavaScriptCore JIT 결함으로 큰 문서가 늘 실패함: arm64·실기기에서 실행")
@@ -145,7 +143,6 @@ final class EditorUITests: XCTestCase {
         #endif
     }
 
-    /// Studio 상태줄의 "파일 로딩 N%"가 사라질 때까지(큰 문서는 제목이 먼저 바뀌고 입력은 불러오기가 끝나야 받는다).
     private func waitForDocumentLoaded(_ app: XCUIApplication, timeout: TimeInterval = 180) {
         let loading = app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '파일 로딩'")).firstMatch
         let end = Date().addingTimeInterval(timeout)
@@ -789,8 +786,6 @@ final class EditorUITests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(paragraphs(diagnosticsSummary(app))).joined().contains("secret"))
     }
 
-    /// 항목 5: SMB가 끊긴 채 ⌘S면 멈추지 않고(원본 조정 15초 제한) 내보내기 창으로 넘어가고, 다시 이어지면 ⌘S가 원본에 쓴다.
-    /// 실사용처럼 iPad Wi-Fi를 Control Center에서 끈다(창구도 끊기므로 다시 켠 뒤 확인). SMB 위치에서만 돈다.
     func testSaveInPlaceWhileLocationUnreachable() throws {
         let app = launchBlank()
         let (file, picker) = try placeInLocation(app)
@@ -811,8 +806,8 @@ final class EditorUITests: XCTestCase {
         let offline = diagnosticsSummary(app)
         XCTAssertEqual(state(offline)["dirty"] as? Bool, true, "내보내기 취소 뒤에는 미저장이어야 함")
         setWiFi(on: true)
-        XCTAssertEqual(try saved(file), before, "끊긴 동안 원본이 바뀜(\(waited)초)") // 창구가 다시 닿을 때까지 기다린다
-        sleep(10) // SMB 다시 연결
+        XCTAssertEqual(try saved(file), before, "끊긴 동안 원본이 바뀜(\(waited)초)")
+        sleep(10)
         app.typeKey("s", modifierFlags: .command)
         XCTAssertNotNil(try waitForChange(app, file, from: before), "다시 이어진 뒤 ⌘S: 원본이 바뀌지 않음(\(offline))")
         XCTAssertFalse(cancelExportPicker(app, timeout: 3), "다시 이어진 뒤 ⌘S: 내보내기 창이 뜸")
@@ -834,13 +829,12 @@ final class EditorUITests: XCTestCase {
         }
         wifi.tap()
         sleep(2)
-        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap() // Control Center 닫기
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap()
         let end = Date().addingTimeInterval(on ? 60 : 15) // 켤 때는 같은 망에 다시 붙을 때까지
         while reachable() != on, Date() < end { sleep(2) }
         XCTAssertEqual(reachable(), on, "Wi-Fi \(on ? "켜기" : "끄기") 실패")
     }
 
-    /// 창구에 3초 안에 닿는지(재시도·허용 알림 처리 없이).
     private func reachable() -> Bool {
         guard let base = ProcessInfo.processInfo.environment["HWP_SAVE_HOST"], let url = URL(string: base + "/sample/biz_plan.hwp") else { return false }
         var ok = false
@@ -985,18 +979,13 @@ final class EditorUITests: XCTestCase {
     }
 }
 
-// MARK: - 실사용 작성(10쪽 내외 공공문서)
-// 가상의 시(가람시) 기본계획을 빈 문서에서 직접 쳐서 만든다. 표지·장마다 쪽 나누기·표 3개·각주·꼬리말 쪽 번호·제목 서식을 쓰고,
-// 새 문서 첫 ⌘S(내보내기 선택기로 위치에 저장) → 이어 쓰기 → 앱 전환 뒤 ⌘S → 다시 열기 순서로 실사용 흐름을 본다.
-// 데이터 손실(미저장 상태, 원본 미변경, 쪽·문단 손실)은 실패로, 서식 단계의 실패는 기록만 하고 이어 간다.
-// 실행: test-ui-save.sh에 위치를 주고 시험 이름 testComposeTenPagePublicDocument. 저장 파일(compose-*.hwp*)은 위치에 남겨 Mac에서 읽는다.
 extension EditorUITests {
     private enum Block {
-        case heading(String)        // 굵게
+        case heading(String)
         case para(String)
         case pageBreak
         case table([[String]])
-        case footnote(String)       // 직전 문단 끝에 각주
+        case footnote(String)
     }
 
     private static let composeChapters: [[Block]] = [
@@ -1098,7 +1087,6 @@ extension EditorUITests {
          .para("끝.")],
     ]
 
-    /// 단계 하나를 기록하며 돈다. 서식 단계는 실패해도 이어 간다(continueAfterFailure). 끝날 때 화면을 남긴다.
     private func composeStage(_ app: XCUIApplication, _ name: String, _ body: () throws -> Void) rethrows {
         try XCTContext.runActivity(named: name) { activity in
             defer {
@@ -1111,7 +1099,6 @@ extension EditorUITests {
         }
     }
 
-    /// 실사용 속도로 나눠 친다(한 번에 길게 치면 글자가 빠짐: testTouchZoomAndLineSelection 주석).
     private func typeSlowly(_ app: XCUIApplication, _ text: String) {
         var rest = Substring(text)
         while !rest.isEmpty {
@@ -1122,7 +1109,6 @@ extension EditorUITests {
         }
     }
 
-    /// 보이는(누를 수 있는) 메뉴 항목을 누른다. 같은 이름이 하위 메뉴마다 있다(머리말·꼬리말의 '가운데 쪽 번호').
     private func tapVisibleMenuItem(_ app: XCUIApplication, _ label: String) -> Bool {
         let items = app.webViews.staticTexts.matching(NSPredicate(format: "label == %@", label))
         let end = Date().addingTimeInterval(10)
@@ -1133,8 +1119,6 @@ extension EditorUITests {
         return false
     }
 
-    /// 도구 막대 단추는 staticText로 잡히지 않았다(19차). 단추 이름표는 아이콘 글자가 앞에 붙어 "× 닫기"다(탐침).
-    /// 꼬리말 편집 중에는 꼬리말 닫기가 각주 닫기보다 왼쪽에 있어 먼저 잡힌다.
     private func tapToolbarButton(_ app: XCUIApplication, _ label: String) -> Bool {
         // descendants(.any)는 큰 웹 화면에서 끝나지 않았다(20차, 각주에서 멈춤). 단추만 찾는다.
         let items = app.webViews.buttons.matching(NSPredicate(format: "label ENDSWITH %@", label))
@@ -1146,9 +1130,7 @@ extension EditorUITests {
         return false
     }
 
-    /// 메뉴를 누르면 문서가 키보드 초점을 잃는다(2026-12-18 실기기). 메뉴를 쓴 뒤에는 캐럿 표지를 눌러 되찾고 아래·오른쪽 화살표로 문서 끝에 간다.
     /// XCUITest가 보내는 ⌘End·⌘PageDown 등은 편집기에 닿지 않는다(실기기 탐침; 그 키는 앱 창의 sendEvent도 거치지 않음, 27차).
-    /// 아래 화살표 80번으로는 9쪽 문서(문단 100개 넘음) 끝에 닿지 못해(25차) 문단 번호가 더 늘지 않을 때까지 묶어 누른다.
     private func refocusToEnd(_ app: XCUIApplication) {
         refocusAtCaret(app)
         var last = -1
@@ -1162,7 +1144,6 @@ extension EditorUITests {
         sleep(1)
     }
 
-    /// 새로 만든 표의 첫 칸처럼 문서 끝이 아닌 캐럿 자리로 초점을 되찾는다(캐럿 표지를 누름).
     private func refocusAtCaret(_ app: XCUIApplication) {
         let summary = diagnosticsSummary(app)
         let caret = app.webViews.images["시험 캐럿"]
@@ -1171,8 +1152,6 @@ extension EditorUITests {
         sleep(1)
     }
 
-    /// 서식을 먼저 켜고 줄을 친 뒤 새 문단에서 끈다(실기기에서 줄 두 번 누르기는 선택 대신 "ii"를 넣었고 Shift+Home은 선택하지 않음).
-    /// 키보드 사용자처럼 단축키를 쓴다: 진하게 ⌘B, 가운데 ⌘⇧C, 양쪽 ⌘⇧M(Studio는 ⌘를 Ctrl로 받음).
     private func typeStyledLine(_ app: XCUIApplication, _ text: String, bold: Bool, center: Bool) {
         if bold { app.typeKey("b", modifierFlags: .command) }
         if center { app.typeKey("c", modifierFlags: [.command, .shift]) }
@@ -1183,13 +1162,9 @@ extension EditorUITests {
     }
 
     private func insertTable(_ app: XCUIApplication, _ rows: [[String]]) {
-        // 표 뒤에 이어 쓸 빈 문단을 먼저 두고 위 문단에 표를 만든다. 다 채운 뒤 아래 화살표로 표 밖에 나간다.
         app.typeText("\n")
         app.typeKey(XCUIKeyboardKey.upArrow.rawValue, modifierFlags: [])
-        // ⌘N,T(Ctrl+N,T)는 줄·칸을 고르는 격자(10칸×8줄, 칸 16pt·간격 18pt)를 띄운다. 그 아래 '⊞표 만들기...' 이름표를 눌러도 창이 열리지 않았다
-        // (2026-12-18 실기기). 실사용자처럼 격자에서 크기를 고른다. 격자는 '취소' 단추 아래 34pt에서 시작한다.
         XCTAssertEqual([rows.count, rows[0].count], [4, 5])
-        // 표가 문서 마지막이면 아래 화살표로 나갈 곳이 없어 뒤 글이 마지막 칸에 쓰였다(19차). 빈 문단을 하나 더 두고 그 앞에 만든다.
         app.typeText("\n")
         app.typeKey(XCUIKeyboardKey.upArrow.rawValue, modifierFlags: [])
         app.typeKey("n", modifierFlags: .command)
@@ -1204,10 +1179,8 @@ extension EditorUITests {
         let cells = rows.flatMap { $0 }
         for (index, text) in cells.enumerated() {
             typeSlowly(app, text)
-            // Tab은 실기기에서 키보드 초점을 문서 밖으로 보냈다(2026-12-18, 다음 입력 불가). 칸 끝에서 오른쪽 화살표로 다음 칸에 간다.
             if index < cells.count - 1 { app.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: []) }
         }
-        // 아래 화살표로 표 뒤에 둔 빈 문단(문서 끝)에 간다(탐침: 마지막 줄에서 한 번 더 누르면 표 밖).
         var inTable = true
         for _ in 0..<3 where inTable {
             app.typeKey(XCUIKeyboardKey.downArrow.rawValue, modifierFlags: [])
@@ -1217,7 +1190,6 @@ extension EditorUITests {
         XCTAssertFalse(inTable, "아래 화살표로 표 밖에 못 나감")
     }
 
-    /// 입력 지연은 여러 줄이라 '시험 상태' 줄 앞까지 한 줄로 모은다.
     private func latency(_ summary: String) -> String {
         guard let start = summary.range(of: "입력 지연: ") else { return "입력 지연 없음" }
         let rest = summary[start.upperBound...]
@@ -1231,7 +1203,6 @@ extension EditorUITests {
         return Int(line[match].dropLast())
     }
 
-    /// 표 칸에서 Tab이 다음 칸으로 가는지(9차: 초점이 문서 밖으로 나감), 표 격자 아래 '⊞표 만들기...'로 창이 열리는지(6~8차). 26차 통과.
     func testTableTabAndCreateDialog() throws {
         let app = launchBlank()
         continueAfterFailure = true
@@ -1240,7 +1211,7 @@ extension EditorUITests {
         app.typeKey("t", modifierFlags: [])
         let cancel = app.webViews.buttons["취소"].firstMatch
         guard cancel.waitForExistence(timeout: 10) else { return XCTFail("표 격자가 뜨지 않음") }
-        cancel.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 18 + 8, dy: 34 + 18 + 8)).tap() // 2×2
+        cancel.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 18 + 8, dy: 34 + 18 + 8)).tap()
         sleep(2)
         refocusAtCaret(app)
         XCTAssertEqual(state(diagnosticsSummary(app))["inTable"] as? Bool, true, "표 안에 캐럿이 없음")
@@ -1297,7 +1268,6 @@ extension EditorUITests {
                             continue
                         }
                         typeSlowly(app, text)
-                        // 각주는 문단 끝(Return 전)에 단다. End는 화면 줄 끝이라 위로 올라가 달면 문단 중간에 들어갔다.
                         if position + 1 < chapter.count, case .footnote(let note) = chapter[position + 1] {
                             app.typeKey("n", modifierFlags: .command)
                             app.typeKey("n", modifierFlags: [])
@@ -1325,7 +1295,7 @@ extension EditorUITests {
                     case .table(let rows):
                         insertTable(app, rows)
                     case .footnote:
-                        break // 앞 문단에서 넣음
+                        break
                     }
                 }
                 sleep(3)
@@ -1355,12 +1325,10 @@ extension EditorUITests {
         let head = try XCTUnwrap(paragraphs(written)).joined(separator: "\n")
         XCTAssertTrue(head.contains("2027년 가람시 생활밀착형") && head.contains("Ⅰ. 계획 개요"), "앞부분 손실: \(head.prefix(300))")
 
-        // 새 문서 첫 ⌘S: 내보내기 선택기에서 위치·이름을 정해 저장한다.
         var file = ""
         try composeStage(app, "첫 저장(⌘S, 새 문서)") {
             app.typeKey("s", modifierFlags: .command)
             guard waitForExportPicker(app, timeout: 45) else { return XCTFail("새 문서 ⌘S: 내보내기 선택기가 뜨지 않음") }
-            // 도구 막대의 글자 크기 칸도 textField라 기본 이름(새 문서)이 든 칸을 고른다.
             let name = app.textFields.matching(NSPredicate(format: "value CONTAINS %@", "새 문서")).firstMatch
             if name.waitForExistence(timeout: 5) {
                 name.tap()
@@ -1382,7 +1350,6 @@ extension EditorUITests {
         }
         guard !file.isEmpty else { return }
 
-        // 이어 쓰기 → 앱 전환 → ⌘S: 원본(방금 저장한 파일)에 바로 쓰는지, 선택기를 다시 띄우는지.
         try composeStage(app, "이어 쓰기 뒤 앱 전환·⌘S") {
             let before = try saved(file)
             refocusToEnd(app)
@@ -1403,7 +1370,6 @@ extension EditorUITests {
             }
         }
 
-        // 다시 열기: 선택기로 연 위치 파일의 쪽 수와 앞부분이 같고, 원본 저장도 된다.
         try composeStage(app, "선택기로 다시 열어 비교·⌘S") {
             openSample(app, "footnote-01.hwp")
             let discard = app.webViews.buttons.matching(NSPredicate(format: "label IN %@", ["저장 안 함", "저장하지 않음", "버리기"])).firstMatch
@@ -1414,7 +1380,6 @@ extension EditorUITests {
             XCTAssertGreaterThanOrEqual(pageCount(reopened) ?? 0, pages, "다시 연 문서의 쪽 수가 줄어듦")
             XCTAssertEqual(try XCTUnwrap(paragraphs(reopened)).first, "2027년 가람시 생활밀착형 공공데이터 개방 기본계획")
             let before = try saved(file)
-            // 선택기를 닫은 뒤 문서를 눌러도 글자가 들어가지 않았다(23차: changeSeq 0). 캐럿 표지를 눌러 초점을 되찾고 입력을 확인한다.
             typeIntoDocument(app, "")
             refocusAtCaret(app)
             typeSlowly(app, "검토")
