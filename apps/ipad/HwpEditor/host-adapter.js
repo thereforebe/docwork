@@ -27,7 +27,7 @@
 
   // 공유 host.js의 열기 콜백은 실제 열기가 끝나면 이행, 실패·미저장 확인 취소면 거부되는 Promise를 돌려준다.
   const OPEN_CANCELLED = '문서 열기가 취소되었습니다.'; // rhwp-studio embed loadFile의 취소 문구(host.js와 같음)
-  // id: 파일 앱에서 제자리로 연 파일의 번호. 있으면 host.js가 Studio 문서에 그 파일을 붙여 ⌘S가 saveFile로 온다.
+  // id: 제자리로 연 파일의 번호, 또는 선택기로 저장한 뒤 다시 연 파일(복구)의 -저장 순번. 있으면 host.js가 Studio 문서에 그 파일을 붙여 ⌘S가 saveFile로 온다.
   const settle = (name, bytes, id) => Promise.resolve().then(() => loadFile(name, bytes, id ?? undefined));
 
   window.hwpHost = {

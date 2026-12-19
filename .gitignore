@@ -6,7 +6,6 @@ venv/
 dist/
 build/
 .pytest_cache/
-.env
 .env.*
 *.env
 .DS_Store

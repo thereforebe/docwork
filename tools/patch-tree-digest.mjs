@@ -28,7 +28,7 @@ function git(cwd, ...gitArgs) {
   return result.stdout;
 }
 
-// 원본은 커밋별로 한 번만 받아 output/patch-tree/에 둔다(Git 제외 폴더). 받는 범위는 pipeline.mjs checkout과 같다.
+// 원본은 커밋별로 한 번만 받아 output/patch-tree/에 둔다(Git 제외 폴더). pipeline.mjs와 같이 mydocs·pdf·samples를 빼되, 표본은 hml/aligns.hml 하나만 받는다.
 const cache = join(repo, 'output', 'patch-tree', 'source-' + lock.rhwpCommit.slice(0, 12));
 if (!existsSync(join(cache, '.git'))) {
   mkdirSync(cache, {recursive: true});

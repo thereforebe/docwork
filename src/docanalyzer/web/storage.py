@@ -129,8 +129,6 @@ class Storage:
 
     @staticmethod
     def validate(path: Path):
-        if path.suffix.lower() not in supported_extensions():
-            raise StorageError("HWP·HWPX·PDF 파일만 지원합니다")
         if path.suffix.lower() not in DOCUMENT_EXTENSIONS:  # search-only formats: xlsx·docx·pptx·txt·md
             try:
                 return parse_document(path)

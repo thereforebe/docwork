@@ -123,7 +123,7 @@ function createServer(root) {
 }
 
 // 고정 포트를 쓴다: origin이 같아야 Studio의 자동 저장 복구본(IndexedDB)·설정이 다음 실행에도 남는다.
-// ponytail: 47823~47832가 모두 사용 중이면 실패. 그때는 범위를 넓힌다.
+// shortcut: 47823~47832가 모두 사용 중이면 실패. 그때는 범위를 넓힌다.
 function listen(root, firstPort = 47823, tries = 10) {
   return new Promise((resolve, reject) => {
     const attempt = (port, left) => {

@@ -7,7 +7,7 @@ final class LoopbackServer {
     static let shared = LoopbackServer()
 
     /// 고정 포트를 쓴다: origin이 같아야 Studio의 자동 저장 복구본(IndexedDB)이 다음 실행에도 남는다.
-    /// ponytail: 47823~47832가 모두 사용 중이면 실패. 그때는 범위를 넓힌다.
+    /// shortcut: 47823~47832가 모두 사용 중이면 실패. 그때는 범위를 넓힌다.
     private(set) var port: UInt16 = 0
     private var preferredPort: UInt16
     private var listener: NWListener?

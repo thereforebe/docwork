@@ -15,7 +15,7 @@ import unicodedata
 from ..parsers.registry import supported_extensions
 
 MAX_BYTES = 100 * 1024 * 1024
-# ponytail: one fixed limit for every file; make it configurable if large legitimate files time out on the NAS.
+# shortcut: one fixed limit for every file; make it configurable if large legitimate files time out on the NAS.
 PARSE_TIMEOUT = 120
 # Large or slow files wait in a queue that runs only while nobody is using the server.
 LARGE_BYTES = 50 * 1024 * 1024
