@@ -3,6 +3,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { DOC_EXT } = require('./app-state');
 const execFile = require('node:util').promisify(require('node:child_process').execFile);
 
 // 메뉴에서 고른 명령을 창 화면에서 실행한다. 메뉴 클릭은 실제 사용자 동작이므로 그 활성화를 화면에 이어 준다(userGesture=true).
@@ -23,15 +24,13 @@ async function runCommandInWindow(win, id, { isAppUrl = null, waitMs = 15000 } =
   }
 }
 
-const DOCUMENT_FILE = /\.(hwp|hwpx|hml)$/i;
-
 // Studio가 파일 시스템 API를 못 쓸 때 문서를 다운로드로 내보낸다(?hostSave=confirm이라 Studio는 저장 바이트의 크기·SHA-256만 기억하고
 // 미저장 표시는 그대로 둔다). 앱 창의 문서 다운로드가 실제로 끝났을 때만 저장된 파일의 바이트를 Studio에 알린다.
 // 저장 대화상자는 Electron 기본(사용자가 위치를 고른다). 취소·중단이면 알리지 않아 미저장 상태와 복구본이 남는다.
 // savePathFor·beforeNotify는 점검용: 대화상자 대신 경로를 정하고(null이면 취소), 알리기 전에 끼어든다.
 function attachDownloadSave(ses, { isAppContents, savePathFor, beforeNotify } = {}) {
   ses.on('will-download', (_event, item, contents) => {
-    if (!isAppContents(contents) || !DOCUMENT_FILE.test(item.getFilename())) return;
+    if (!isAppContents(contents) || !DOC_EXT.test(item.getFilename())) return;
     if (savePathFor) {
       const target = savePathFor(item);
       if (target) item.setSavePath(target);
