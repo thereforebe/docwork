@@ -88,13 +88,26 @@ def _paragraph(node) -> str:
     return " ".join("".join(t.text or "" for t in node.iter() if _local(t) == "t").split())
 
 
+# Word wraps body-level paragraphs and tables in content controls (table of contents, cover page, form fields).
+_WRAPPERS = {"sdt", "sdtContent", "customXml", "smartTag"}
+
+
+def _blocks(parent):
+    """Body-level paragraphs and tables, also inside content controls (w:sdt) and custom XML."""
+    for node in parent:
+        if _local(node) in _WRAPPERS:
+            yield from _blocks(node)
+        else:
+            yield node
+
+
 def _docx(archive: _Archive) -> str:
     root = archive.xml("word/document.xml")
     if root is None:
         raise ParseError("word/document.xml is missing")
     body = next((n for n in root if _local(n) == "body"), root)
     lines = []
-    for block in body:
+    for block in _blocks(body):
         if _local(block) == "p":
             lines.append(_paragraph(block))
         elif _local(block) == "tbl":  # one table row per line, cells separated by tabs
