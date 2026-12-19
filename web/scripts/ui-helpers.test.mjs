@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {badgeOf, crumbParts, DRAFT_MAX_AGE_MS, expiredDraftKeys, indexSummaryText, jumpTerms, lawWatchLine, periodStart, rangeLabel, rememberRecent, shortTime} from '../src/ui-helpers.mjs';
+import {badgeOf, openable, crumbParts, DRAFT_MAX_AGE_MS, expiredDraftKeys, indexSummaryText, jumpTerms, lawWatchLine, periodStart, rangeLabel, rememberRecent, shortTime} from '../src/ui-helpers.mjs';
 
 test('crumbParts splits a folder into clickable cumulative paths', () => {
   assert.deepEqual(crumbParts('.'), [{name: '전체', path: '.'}]);
@@ -12,6 +12,12 @@ test('badgeOf maps extensions case-insensitively and defaults to HWPX', () => {
   assert.equal(badgeOf('보고서.PDF'), 'PDF');
   assert.equal(badgeOf('a.hwp'), 'HWP');
   assert.equal(badgeOf('a.hwpx'), 'HWPX');
+  assert.equal(badgeOf('표.xlsx'), 'XLSX');
+});
+
+test('openable keeps search-only formats out of the editor', () => {
+  assert.ok(openable('a.HWP') && openable('a.hwpx') && openable('a.pdf'));
+  assert.ok(!openable('a.xlsx') && !openable('a.md') && !openable('a.hwp.txt'));
 });
 
 test('expiredDraftKeys drops drafts older than seven days and ones without a time', () => {
