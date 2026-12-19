@@ -143,7 +143,9 @@ extension EditorViewController {
     /// 사용자가 선택기에서 실제로 저장한 뒤에만 Studio에 알린다(내보낸 바이트만으로는 하지 않음). 취소하면 아무것도 하지 않아
     /// 미저장 상태·복구본이 남는다. Studio가 그 바이트를 만든 순간의 문서와 맞다고 답하면 저장한 파일을 이 문서의 새 복구 기준
     /// (웹 화면이 죽었을 때 다시 여는 원본)으로 삼는다. 다른 문서를 연 뒤였거나 알 수 없는 저장이면 복구 기준을 바꾸지 않는다.
-    func markSaved(name: String, file: SavedFile, source: URL) {
+    /// 저장한 파일(destination)의 북마크를 만들 수 있으면 그 파일을 다음 ⌘S의 원본으로 Studio에 붙인다(macOS의 저장 대화상자와 같게).
+    /// 못 만들면 다음 ⌘S도 선택기로 간다.
+    func markSaved(name: String, file: SavedFile, source: URL, destination: URL) {
         let request = openRequest
         rememberName(name)
         saveCount += 1
@@ -151,9 +153,14 @@ extension EditorViewController {
         Task { @MainActor in
             defer { Self.removeTemporary(source) }
             do {
+                let bookmark = await Task.detached(priority: .userInitiated) { Self.bookmark(of: destination) }.value
+                // modified는 비워 둔다: 선택기 복사 뒤 공급자(iCloud 등)가 수정 시각을 늦게 바꾸면 첫 ⌘S가 '다른 곳에서 바뀐 파일'을 묻는다.
+                // shortcut: 저장 직후 첫 ⌘S는 바깥 변경을 확인하지 않음, 공급자가 시각을 안정되게 주는 것을 확인하면 읽은 시각을 넣는다.
+                // 번호는 열기 번호(openRequest, 1부터)와 겹치지 않게 -seq. 겹치면 복구 기준이 아직 앞 파일일 때 ⌘S가 앞 파일에 썼다.
+                let target = bookmark.map { InPlaceTarget(id: -seq, bookmark: $0, modified: nil) }
                 let reply = try await webView.callAsyncJavaScript(
-                    "return await window.hwpHost.__notifySaved(name, size, sha256)",
-                    arguments: ["name": name, "size": file.size, "sha256": file.sha256],
+                    "return await window.hwpHost.__notifySaved(name, size, sha256, id)",
+                    arguments: ["name": name, "size": file.size, "sha256": file.sha256, "id": target.map { $0.id as Any } ?? NSNull()],
                     contentWorld: .page) as? [String: Any]
                 guard SaveRules.adoptsAsRecoveryBaseline(reply: reply) else {
                     log.info("save not applied: \(reply?["reason"] as? String ?? "?", privacy: .public)")
@@ -164,10 +171,17 @@ extension EditorViewController {
                 guard request == openRequest, delivering == 0, pending == nil else { return log.info("save baseline skipped: another document opened") }
                 guard seq > adoptedSave else { return log.info("save baseline skipped: a later save already applied") }
                 adoptedSave = seq
-                lastLoaded = Doc(name: name, b64: b64)
+                lastLoaded = Doc(name: name, b64: b64, target: target)
             } catch {
                 log.error("notifySaved failed: \(String(describing: error), privacy: .private)")
             }
         }
+    }
+
+    /// 내보내기 선택기가 저장한 파일의 북마크(보안 범위 안에서 만든다). 백그라운드에서 부른다.
+    nonisolated static func bookmark(of url: URL) -> Data? {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        return try? url.bookmarkData()
     }
 }

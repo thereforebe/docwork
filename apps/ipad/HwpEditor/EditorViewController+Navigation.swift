@@ -105,11 +105,22 @@ extension EditorViewController: WKUIDelegate {
 }
 
 extension EditorViewController: UIDocumentPickerDelegate {
+    /// 선택기를 닫은 뒤 웹 화면이 키보드 초점을 되찾지 않아 문서를 눌러도 입력이 들어가지 않았다(2026-12-19 실기기 24차).
+    /// 닫힘 애니메이션이 끝난 뒤 웹 화면을 다시 첫 응답자로 만든다(그 사이 다른 창이 뜨면 두지 않음).
+    // shortcut: 0.5초 뒤 한 번, 닫힘이 늦어 초점이 안 돌아오는 기기가 보이면 선택기 dismiss 완료 처리로 바꾼다.
+    func restoreWebFocus() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, self.presentedViewController == nil else { return }
+            self.webView.becomeFirstResponder()
+        }
+    }
+
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        defer { restoreWebFocus() }
         if let export = exportPicker, export.picker === controller {
             exportPicker = nil
             if let file = export.saved, let picked = urls.first {
-                markSaved(name: picked.lastPathComponent, file: file, source: export.url)
+                markSaved(name: picked.lastPathComponent, file: file, source: export.url, destination: picked)
             } else {
                 Self.removeTemporary(export.url)
             }
@@ -119,6 +130,7 @@ extension EditorViewController: UIDocumentPickerDelegate {
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        defer { restoreWebFocus() }
         // 취소: Studio에 알리지 않아 미저장 상태·복구본·복구 기준이 그대로 남는다.
         if let export = exportPicker, export.picker === controller {
             exportPicker = nil

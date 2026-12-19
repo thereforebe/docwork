@@ -1,5 +1,5 @@
 diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
-index 7e697d96..e2c0053c 100644
+index d6e19492..57202cb0 100644
 --- a/rhwp-studio/src/command/commands/file.ts
 +++ b/rhwp-studio/src/command/commands/file.ts
 @@ -25,9 +25,11 @@ import { showUnsavedChangesDialog } from '@/ui/unsaved-changes-dialog';
@@ -93,7 +93,7 @@ index 787c37a4..9a41cdc3 100644
    const normalized = fileName.trim().toLowerCase();
    if (normalized.endsWith('.hml')) return 'hml';
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index b5627a16..b459600e 100644
+index 2d9b8ab6..d724830d 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
 @@ -57,7 +57,7 @@ import {
@@ -105,7 +105,7 @@ index b5627a16..b459600e 100644
  import { ContextMenu } from '@/ui/context-menu';
  import { CommandPalette } from '@/ui/command-palette';
  import { MODAL_DIALOG_CLOSED_EVENT } from '@/ui/dialog';
-@@ -227,7 +227,10 @@ async function completeHostSave(
+@@ -228,7 +228,10 @@ async function completeHostSave(
    if (snapshot.epoch !== documentState.snapshot().epoch) {
      return { ok: true, wasDirty, matched: false, clean: false, reason: 'document-changed' };
    }
@@ -114,9 +114,9 @@ index b5627a16..b459600e 100644
 +    wasm.fileName = fileName;
 +    rememberSavedFileName(wasm.documentGeneration, fileName);
 +  }
-   wasm.currentFileHandle = null; // 내려받은 파일은 앞 파일이 아니다. 다음 저장은 위치를 다시 묻는다
+   // 내려받은 파일은 앞 파일이 아니다. 호스트가 그 파일의 핸들을 주면 다음 저장은 그 파일에, 없으면 위치를 다시 묻는다
+   wasm.currentFileHandle = handle;
    if (!documentState.markCleanIf(snapshot, 'host-save')) {
-     return { ok: true, wasDirty, matched: true, clean: false, reason: 'edited-after-save' };
 diff --git a/rhwp-studio/tests/save-target.test.ts b/rhwp-studio/tests/save-target.test.ts
 index ca5f3fcc..21f1757b 100644
 --- a/rhwp-studio/tests/save-target.test.ts

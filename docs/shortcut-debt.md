@@ -41,7 +41,10 @@ git grep --no-index --exclude-standard -nE '(#|//|/[*]) ?(shortcut|ponytail):'
 - `apps/ipad/HwpEditor/LoopbackServer.swift` = `apps/macos/server.js`, 포트 47823~47832. 트리거: 모두 사용 중 실패가 보이면.
 - `apps/ipad/HwpEditor/EditorViewController+Open.swift`, 메인 스레드 해석 30개. 트리거: 느린 파일 공급자.
 - `checks/ipad-ui/EditorUITests.swift`, 실기기 로컬 네트워크 허용을 시험 앱을 앞으로 불러 받는 커뮤니티 우회. 트리거: 허용 창이 안 뜨면 창구를 devicectl 파일 복사로 바꿈.
-- `apps/ipad/HwpEditor/EditorViewController+Save.swift`, 원본 저장 조정 15초 고정. 트리거: 진단 `lastInPlaceSave`가 느린 SMB의 정상 저장에서 timeout.
+- `apps/ipad/HwpEditor/EditorViewController+Save.swift` 2곳.
+  - 원본 저장 조정 15초 고정. 트리거: 진단 `lastInPlaceSave`가 느린 SMB의 정상 저장에서 timeout.
+  - 선택기로 저장한 직후 첫 ⌘S는 바깥 변경을 확인하지 않음. 트리거: 공급자(iCloud·SMB)가 복사 뒤 수정 시각을 안정되게 주는 것을 확인하면.
+- `apps/ipad/HwpEditor/EditorViewController+Navigation.swift`, 선택기를 닫고 0.5초 뒤 한 번 웹 화면 초점을 되돌림. 트리거: 닫힘이 늦어 초점이 안 돌아오는 기기가 보이면 dismiss 완료 처리로.
 - `packages/native-host/host.js`, `modal-overlay` class에 기댐. 트리거: Studio가 열림 이벤트를 주면.
 
 ## P3 — 기능 범위·근거 대기(트리거 없음, `no-trigger` 7개)
