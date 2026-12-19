@@ -1221,6 +1221,67 @@ extension EditorUITests {
         XCTAssertTrue(body.contains { $0.hasPrefix("본문") && $0.hasSuffix("이어서") }, "도구 막대를 누른 뒤 입력이 본문에 안 들어감: \(body)")
     }
 
+    /// 인쇄(PDF 공유 시트)를 닫은 뒤에도 입력이 본문에 이어진다. 알림창(진단)은 다른 시험들이 닫은 뒤 이어 쓴다.
+    func testPrintSheetKeepsKeyboardFocus() throws {
+        let app = launchBlank()
+        continueAfterFailure = true
+        sleep(2)
+        typeSlowly(app, "앞")
+        menu(app, "파일", "PDF로 저장…") // ⌘P는 시뮬레이터에서 수식 키가 빠져 p로 들어가기도 했다
+        let open = app.webViews.buttons["인쇄 창 열기"]
+        if open.waitForExistence(timeout: 10) { open.tap() } // 안내를 끈 뒤에는 창 없이 바로 만든다
+        XCTAssertTrue(app.collectionViews.firstMatch.waitForExistence(timeout: 60), "공유 시트가 뜨지 않음: \(app.debugDescription)")
+        app.navigationBars.firstMatch.staticTexts.firstMatch.tap() // 시트(팝오버) 바깥
+        let end = Date().addingTimeInterval(10)
+        while app.collectionViews.firstMatch.exists && Date() < end { usleep(300_000) }
+        XCTAssertFalse(app.collectionViews.firstMatch.exists, "공유 시트가 닫히지 않음")
+        sleep(1)
+        typeSlowly(app, "뒤")
+        XCTAssertEqual(paragraphs(diagnosticsSummary(app)), ["앞뒤"], "공유 시트를 닫은 뒤 입력이 본문에 안 들어감")
+    }
+
+    /// 메뉴로 머리말·미주를 넣어 글을 쓰고 닫은 뒤 본문에 이어 쓴다(작성 시험에 없던 편집 기능).
+    /// 머리말 닫기는 캐럿을 그 쪽 본문 첫 문단 시작으로 옮기므로(원본 동작) 머리말을 먼저 넣는다.
+    func testHeaderAndEndnoteByMenu() throws {
+        let app = launchBlank()
+        continueAfterFailure = true
+        sleep(2)
+        app.webViews.staticTexts["쪽"].firstMatch.tap()
+        for label in ["머리말", "양쪽", "빈 머리말"] {
+            XCTAssertTrue(tapVisibleMenuItem(app, label), "메뉴 항목을 누를 수 없음: \(label)")
+            sleep(1)
+        }
+        typeSlowly(app, "머리 글")
+        XCTAssertTrue(tapToolbarButton(app, "닫기"), "머리말 닫기 단추 없음")
+        sleep(1)
+        typeSlowly(app, "본문")
+        menu(app, "입력", "미주")
+        sleep(1)
+        typeSlowly(app, "미주 글")
+        XCTAssertTrue(tapToolbarButton(app, "닫기"), "미주 닫기 단추 없음")
+        sleep(1)
+        typeSlowly(app, "이어서")
+        let body = try XCTUnwrap(paragraphs(diagnosticsSummary(app)))
+        XCTAssertEqual(body.sorted(), [" 미주 글", "머리 글", "본문이어서"], "머리말·미주 글 또는 이어 쓴 본문이 어긋남")
+    }
+
+    /// 메뉴로 글상자를 그려 글을 쓴다.
+    func testTextboxByMenu() throws {
+        let app = launchBlank()
+        continueAfterFailure = true
+        sleep(2)
+        typeSlowly(app, "본문")
+        menu(app, "입력", "글상자")
+        sleep(1)
+        let page = app.webViews.firstMatch
+        page.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.45))
+            .press(forDuration: 0.3, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.55)))
+        sleep(1)
+        typeSlowly(app, "상자 글")
+        let body = try XCTUnwrap(paragraphs(diagnosticsSummary(app)))
+        XCTAssertTrue(body.contains { $0.contains("상자 글") } && body.contains { $0.hasPrefix("본문") }, "글상자에 글이 들어가지 않음: \(body)")
+    }
+
     func testTableTabAndCreateDialog() throws {
         let app = launchBlank()
         continueAfterFailure = true
