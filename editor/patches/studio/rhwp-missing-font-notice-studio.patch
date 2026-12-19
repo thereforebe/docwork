@@ -25,18 +25,18 @@ index c591c3cb..48a19a60 100644
    "dialog.toolbar.btnOther.text": "다른 색...",
    "dialog.toolbar.empty.text": "표시할 글꼴이 없습니다.",
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index a1c106cd..9b6d97ec 100644
+index a43daf68..a8b912ca 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
-@@ -61,6 +61,7 @@ import { ContextMenu } from '@/ui/context-menu';
- import { CommandPalette } from '@/ui/command-palette';
+@@ -63,6 +63,7 @@ import { CommandPalette } from '@/ui/command-palette';
+ import { markConvertedHmlSaveHandle, markConvertedPdfSaveHandle } from '@/command/save-target'; // [docwork] 호스트 저장 핸들
  import { MODAL_DIALOG_CLOSED_EVENT } from '@/ui/dialog';
  import { showHmlImportWarning } from '@/ui/hml-import-warning';
 +import { showMissingFontNotice } from '@/ui/missing-font-notice';
  import { showToast } from '@/ui/toast';
  import { addRecentDoc, listRecentDocs } from '@/recent/recent-store';
  import { setHostRecentReopener } from '@/recent/recent-open';
-@@ -1724,6 +1725,11 @@ async function initializeDocument(
+@@ -1737,6 +1738,11 @@ async function initializeDocument(
      } catch (e) {
        console.warn('[validation] 감지 실패 (치명적이지 않음):', e);
      }

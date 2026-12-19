@@ -48,7 +48,7 @@ index 49e2c2fb..d6e19492 100644
            fileName: downloadName,
            sourceFormat: format,
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index b52e2944..79bcaa86 100644
+index b52e2944..3bad9167 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
 @@ -40,7 +40,7 @@ import { CommandDispatcher } from '@/command/dispatcher';
@@ -60,7 +60,15 @@ index b52e2944..79bcaa86 100644
  import { exportDocumentWithReportForFormat } from '@/command/save-document-format';
  import { editCommands } from '@/command/commands/edit';
  import { syncClipMenu, syncTextMarkMenu, syncToolboxMenu, viewCommands } from '@/command/commands/view';
-@@ -189,6 +189,7 @@ initStyleToolbarOverflow(document.getElementById('style-bar'));
+@@ -59,6 +59,7 @@ import {
+ import { forgetConvertedHmlSaveHandle, forgetConvertedPdfSaveHandle } from '@/command/save-target';
+ import { ContextMenu } from '@/ui/context-menu';
+ import { CommandPalette } from '@/ui/command-palette';
++import { markConvertedHmlSaveHandle, markConvertedPdfSaveHandle } from '@/command/save-target'; // [docwork] 호스트 저장 핸들
+ import { MODAL_DIALOG_CLOSED_EVENT } from '@/ui/dialog';
+ import { showHmlImportWarning } from '@/ui/hml-import-warning';
+ import { showToast } from '@/ui/toast';
+@@ -189,6 +190,7 @@ initStyleToolbarOverflow(document.getElementById('style-bar'));
   * 저장 뒤 변경이 있으면 이름만 반영하고 미저장 표시와 복구본은 남긴다(`clean: false`).
   */
  let hostCloseHandler: (() => unknown) | null = null;
@@ -68,7 +76,7 @@ index b52e2944..79bcaa86 100644
  
  // 앱은 문서 닫기를 ⌘W(Ctrl+W)로 받는다(macOS 메뉴·iPad 키 명령). 메뉴의 한컴 단축키 표시(Ctrl+F4)도 그에 맞춘다.
  // 웹(NAS)은 브라우저가 Ctrl+W로 탭을 닫으므로 처리기가 없고 표시도 그대로다.
-@@ -202,6 +203,7 @@ async function completeHostSave(
+@@ -202,6 +204,7 @@ async function completeHostSave(
    fileName?: string,
    saved?: { size?: number; sha256?: string },
    receiptVerified = false, // 암호 저장은 자체 영수증(exportId·세대)으로 이미 맞췄다
@@ -76,16 +84,19 @@ index b52e2944..79bcaa86 100644
  ): Promise<{ ok: true; wasDirty: boolean; matched?: boolean; clean?: boolean; reason?: string }> {
    const wasDirty = documentState.isDirty();
    const confirmMode = new URLSearchParams(globalThis.location?.search ?? '').get('hostSave') === 'confirm';
-@@ -217,6 +219,8 @@ async function completeHostSave(
+@@ -217,6 +220,11 @@ async function completeHostSave(
      return { ok: true, wasDirty, matched: false, clean: false, reason: 'document-changed' };
    }
    if (fileName) wasm.fileName = fileName;
 +  // 내려받은 파일은 앞 파일이 아니다. 호스트가 그 파일의 핸들을 주면 다음 저장은 그 파일에, 없으면 위치를 다시 묻는다
 +  wasm.currentFileHandle = handle;
++  // HML·PDF 원본은 표식 없는 핸들이면 다음 ⌘S가 다시 다른 이름으로 저장을 묻는다(resolveSaveTarget). 선택기 저장(completeHandleSave)과 같게 붙인다
++  if (wasm.getSourceFormat() === 'hml') markConvertedHmlSaveHandle(handle);
++  if (wasm.getSourceFormat() === 'pdf') markConvertedPdfSaveHandle(handle);
    if (!documentState.markCleanIf(snapshot, 'host-save')) {
      return { ok: true, wasDirty, matched: true, clean: false, reason: 'edited-after-save' };
    }
-@@ -227,7 +231,8 @@ async function completeHostSave(
+@@ -227,7 +235,8 @@ async function completeHostSave(
  // 호스트 통합용 공개 API — 팝업/포크 등 SDK 없이 스튜디오 페이지 안에서 통합하는
  // 호스트를 위해 프로덕션 빌드에도 항상 노출한다 (iframe 호스트는 embed RPC 사용).
  (window as any).rhwpStudio = {
@@ -95,7 +106,7 @@ index b52e2944..79bcaa86 100644
    links: { setHandler: setLinkHostHandler },
    forms: { setActionsEnabled: setFormActionsEnabled },
    fonts: { setProvider: setHostFontProvider, getState: getHostFontState },
-@@ -235,6 +240,13 @@ async function completeHostSave(
+@@ -235,6 +244,13 @@ async function completeHostSave(
    recent: { setReopener: setHostRecentReopener },
    // [docwork] 문서 닫기를 앱이 마무리한다(macOS는 창 닫기, iPad는 빈 화면). 등록하지 않으면 빈 새 문서만 남는다.
    close: { setHandler: setHostCloseHandler },
@@ -109,7 +120,7 @@ index b52e2944..79bcaa86 100644
  };
  
  // E2E 테스트용 전역 노출 (개발 모드 전용)
-@@ -2572,11 +2584,13 @@ installEmbedRuntime({
+@@ -2572,11 +2588,13 @@ installEmbedRuntime({
        return true;
      },
      async loadFile(data, fileName, skipUnsavedGuard, suppressDialogs) {
@@ -126,7 +137,7 @@ index b52e2944..79bcaa86 100644
      async getCommandErrorState() {
 diff --git a/rhwp-studio/tests/host-file-save.test.ts b/rhwp-studio/tests/host-file-save.test.ts
 new file mode 100644
-index 00000000..a808148c
+index 00000000..1d004dba
 --- /dev/null
 +++ b/rhwp-studio/tests/host-file-save.test.ts
 @@ -0,0 +1,22 @@
@@ -150,5 +161,5 @@ index 00000000..a808148c
 +  assert.match(codeOnly(functionBodyFrom(fileSource, 'async function saveAsFormat')), /fileName = downloadName;\s*services\.wasm\.currentFileHandle = null;/);
 +  // 호스트가 핸들을 주지 않으면(기본값 null) 앞 파일의 핸들을 뗀다. 주면 그 파일에 다음 저장을 쓴다(iPad 내보내기 뒤 ⌘S).
 +  assert.match(codeOnly(mainSource), /handle: typeof wasm\.currentFileHandle = null,/);
-+  assert.match(codeOnly(mainSource), /currentFileHandle = handle;\s*if \(!documentState\.markCleanIf/);
++  assert.match(codeOnly(mainSource), /currentFileHandle = handle;\s*if \(wasm\.getSourceFormat\(\) === 'hml'\) markConvertedHmlSaveHandle\(handle\);\s*if \(wasm\.getSourceFormat\(\) === 'pdf'\) markConvertedPdfSaveHandle\(handle\);\s*if \(!documentState\.markCleanIf/);
 +});
