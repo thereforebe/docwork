@@ -15,7 +15,7 @@ final class EditorUITests: XCTestCase {
     private func launchBlank() -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "local.nightagain.hwpeditor2")
-        app.launchArguments = ["-HWPDiagText"]
+        app.launchArguments = ["-HWPDiagText", "-HWPNoAnimations"]
         app.launch()
         dismissRecovery(app)
         XCTAssertTrue(app.buttons["진단"].waitForExistence(timeout: 90))
@@ -602,9 +602,10 @@ final class EditorUITests: XCTestCase {
             tries += 1
             if tries % 3 == 0 {
                 // 이름 칸·화상 키보드가 화면 아래 절반을 덮을 때가 있어(세로 화면 저장 선택기, 17차) 위쪽에서 끈다.
-                let x = sidebar ? 0.18 : 0.65
-                app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.45))
-                    .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.25)))
+                // 목록이 이미 아래로 내려가 있으면 찾는 칸은 위에 있다(실기기 38차). 열 번씩 방향을 바꾼다.
+                let x = sidebar ? 0.18 : 0.65, (from, to) = (tries / 3 / 10) % 2 == 0 ? (0.45, 0.25) : (0.25, 0.45)
+                app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: from))
+                    .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: to)))
             }
         }
         guard cell.exists else {
@@ -687,6 +688,19 @@ final class EditorUITests: XCTestCase {
         sleep(2)
         let file = try saveNewDocument(app, location.split(separator: "/").map(String.init), "restart-\(UUID().uuidString.prefix(8))")
         guard !file.isEmpty else { return }
+        XCTAssertEqual(state(diagnosticsSummary(app))["dirty"] as? Bool, false, "선택기 저장이 확인되지 않음")
+        // 앱을 끄기 전: 이어 쓰고 앱을 전환한 뒤 ⌘S가 묻지 않고 같은 파일에 쓴다
+        let first = try saved(file)
+        typeIntoDocument(app, "restartmiddle")
+        sleep(3)
+        XCUIDevice.shared.press(.home)
+        sleep(5)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
+        sleep(2)
+        app.typeKey("s", modifierFlags: .command)
+        XCTAssertFalse(cancelExportPicker(app, timeout: 10), "앱 전환 뒤 ⌘S: 내보내기 선택기가 뜸")
+        XCTAssertNotNil(try waitForChange(app, file, from: first), "앱 전환 뒤 ⌘S: 파일이 바뀌지 않음")
         let before = try saved(file)
         // 저장 확인(미저장 표시가 꺼짐)이 Studio에 닿은 뒤 끈다. SMB는 파일이 바로 보여, 확인 전에 끄면 최근 문서에 안 남았다(35차).
         XCTAssertEqual(state(diagnosticsSummary(app))["dirty"] as? Bool, false, "선택기 저장이 확인되지 않음")

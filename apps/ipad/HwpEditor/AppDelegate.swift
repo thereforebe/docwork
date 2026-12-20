@@ -6,6 +6,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         // 실기기 시험이 동기화 대기(수 분) 중에 자동 잠금되지 않게 한다.
         if EditorViewController.diagText { application.isIdleTimerDisabled = true }
+        // UI 시험(-HWPNoAnimations): XCUITest가 키마다 앱 애니메이션이 끝나기를 120초씩 기다리며 멈췄다(실기기 28~37차, 그때 돌던 것은 캐럿 깜박임·빛 효과뿐).
+        if ProcessInfo.processInfo.arguments.contains("-HWPNoAnimations") { UIView.setAnimationsEnabled(false) }
         return true
     }
 
