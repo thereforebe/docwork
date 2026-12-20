@@ -1202,6 +1202,24 @@ extension EditorUITests {
         return Int(line[match].dropLast())
     }
 
+    /// 메뉴·도구 막대를 누른 뒤에도 입력이 이어지고, 메뉴로 넣은 각주에 앞 글이 다시 들어가지 않는다(실기기 매회·27차).
+    func testMenuKeepsKeyboardFocus() throws {
+        let app = launchBlank()
+        continueAfterFailure = true
+        sleep(2)
+        typeSlowly(app, "본문")
+        menu(app, "입력", "각주")
+        sleep(1)
+        typeSlowly(app, "각주 한글 입력")
+        var body = try XCTUnwrap(paragraphs(diagnosticsSummary(app)))
+        XCTAssertTrue(body.contains(" 각주 한글 입력"), "메뉴로 넣은 각주에 글이 그대로 들어가지 않음: \(body)")
+        XCTAssertTrue(tapToolbarButton(app, "닫기"), "각주 닫기 단추 없음")
+        sleep(1)
+        typeSlowly(app, "이어서")
+        body = try XCTUnwrap(paragraphs(diagnosticsSummary(app)))
+        XCTAssertTrue(body.contains { $0.hasPrefix("본문") && $0.hasSuffix("이어서") }, "도구 막대를 누른 뒤 입력이 본문에 안 들어감: \(body)")
+    }
+
     func testTableTabAndCreateDialog() throws {
         let app = launchBlank()
         continueAfterFailure = true
