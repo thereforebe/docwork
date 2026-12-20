@@ -1,4 +1,7 @@
-"""독립 컨테이너·가상 문서로 Python 실행 이미지의 로그인/저장/복원을 확인한다."""
+"""독립 컨테이너·가상 문서로 Python 실행 이미지의 로그인/저장/복원을 확인한다.
+
+--compose를 붙이면 브라우저(Electron)로 새 문서를 10쪽 써서 저장하는 시험도 돈다(Mac에서만).
+"""
 from io import BytesIO
 from hashlib import scrypt
 from http.cookiejar import CookieJar
@@ -77,7 +80,14 @@ def main():
         restored = json.load(request(f"/api/documents/{created['id']}/versions/{versions[0]['id']}/restore", b"", "POST", restore_headers))
         assert restored["saved"] and request(f"/api/documents/{created['id']}/content").read() == original
         assert request("/rhwp/").status == 200
-        print(json.dumps({"ok": True, "checks": ["health", "login", "editor", "save", "etag-conflict", "restore"], "container": name, "volumes": volumes}, ensure_ascii=False))
+        checks = ["health", "login", "editor", "save", "etag-conflict", "restore"]
+        if "--compose" in sys.argv:
+            # 브라우저로 새 문서를 10쪽 쓰고 저장한다(Electron이 있는 Mac에서만, apps/macos/scripts/nas-compose-check.cjs).
+            macos = os.path.join(os.path.dirname(__file__), "..", "apps", "macos")
+            subprocess.run(["npx", "electron", "scripts/nas-compose-check.cjs", url], cwd=macos, check=True,
+                           env={**os.environ, "DOCWORK_TEST_PASSWORD": password})
+            checks.append("compose")
+        print(json.dumps({"ok": True, "checks": checks, "container": name, "volumes": volumes}, ensure_ascii=False))
     except BaseException:
         print(docker("logs", name), file=sys.stderr)
         raise

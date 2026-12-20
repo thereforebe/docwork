@@ -9,6 +9,7 @@ export const APP_CHECKS={
   app:[
     'apps/macos/scripts/window-check.cjs','apps/macos/scripts/menu-save-check.cjs','apps/macos/scripts/file-dialog-check.cjs',
     'apps/macos/scripts/memo-check.cjs','apps/macos/scripts/error-panel-check.cjs','apps/macos/scripts/edit-check.cjs',
+    'apps/macos/scripts/compose-check.cjs',
     'apps/ipad/Checks/harness-electron.cjs','apps/ipad/Checks/save-contract-electron.cjs',
   ],
   long:['apps/ipad/Checks/ios-input-electron.cjs','apps/macos/scripts/hwpx-text.cjs','apps/macos/scripts/hancom2022-check.cjs'],
@@ -24,6 +25,7 @@ export const MANUAL_CHECKS={
   'apps/macos/scripts/hancom2022-fixtures.cjs':'Windows 한/글 검증용 표본을 새로 만들 때만 돈다',
   'apps/macos/scripts/ime-check.cjs':'실제 입력기를 쓰므로 실행 중 키보드·마우스를 쓸 수 없다',
   'apps/macos/scripts/typing-check.cjs':'기기 속도를 재므로 통과 기준이 없다',
+  'apps/macos/scripts/nas-compose-check.cjs':'NAS 실행 이미지가 필요하다(checks/nas-smoke.py <이미지> --compose)',
 };
 
 /** 점검이 통과했다고 볼 수 없는 까닭. 통과면 null. */
