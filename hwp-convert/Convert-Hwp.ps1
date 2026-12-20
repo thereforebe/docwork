@@ -133,7 +133,6 @@ $ErrorActionPreference = 'Stop'
 $started = Get-Date
 $script:Stats = [ordered]@{ Total = 0; Converted = 0; DeletedSource = 0; SkippedExists = 0; SkippedEncrypted = 0; SkippedExt = 0; SkippedDeclined = 0; Errors = 0 }
 $script:Failures = [System.Collections.Generic.List[string]]::new()
-$script:ResolvedLogPath = $null
 $script:LogWriter = $null
 
 function Exit-WithError {
@@ -425,7 +424,6 @@ if ($requestedLog -and -not $WhatIfPreference -and $PSCmdlet.ShouldProcess($requ
     try {
         [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName($requestedLog))
         $script:LogWriter = Open-SafeLogWriter -Path $requestedLog -Sources @($plan | ForEach-Object { $_.Source })
-        $script:ResolvedLogPath = $requestedLog
     }
     catch { Exit-WithError (Get-FriendlyIoErrorMessage $_.Exception) }
 }

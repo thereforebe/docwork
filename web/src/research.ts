@@ -38,8 +38,8 @@ const select = (options: [string, string][], value = '') => {
 const post = (body: unknown, method = 'POST'): RequestInit => ({method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
 const DECISIONS: [string, string][] = [['include', '포함'], ['maybe', '보류'], ['exclude', '제외']];
 const STAGES: [string, string][] = [['초록검토', '초록 검토'], ['원문검토', '원문 검토'], ['완료', '완료']];
-// 외부 연결 실패로 보관해 둔 응답을 다시 쓴 경우(서버 stale) 결과 안내 뒤에 붙인다.
 const copyText = (text: string) => navigator.clipboard.writeText(text).then(() => deps.message('출처 문구를 복사했습니다'), () => deps.message('복사하지 못했습니다. 문구를 직접 선택해 복사하세요', true));
+// 외부 연결 실패로 보관해 둔 응답을 다시 쓴 경우(서버 stale) 결과 안내 뒤에 붙인다.
 const STALE_NOTE = ' · 일부는 연결 실패로 이전에 저장한 결과입니다';
 const EXTRACT: [string, string][] = [['country', '국가'], ['population', '연구대상'], ['design', '설계'], ['outcome', '결과'], ['limitation', '한계']];
 

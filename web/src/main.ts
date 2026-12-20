@@ -15,7 +15,7 @@ type Tab = {doc: Doc | null; law: LawRef | null; view: ResearchView | null; etag
 const tabName = (tab: Tab) => tab.doc?.name ?? tab.view?.name ?? (tab.law ? `${tab.law.name} (${ymd(tab.law.effective)})` : '새 문서');
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const input = (id: string) => element<HTMLInputElement>(id);
-// ponytail: fixed cap because every editor tab holds its own WASM instance; raise it if client devices have memory to spare.
+// shortcut: fixed cap because every editor tab holds its own WASM instance; raise it if client devices have memory to spare.
 const MAX_TABS = 8;
 const TABS_KEY = 'docwork.tabs', SIDEBAR_KEY = 'docwork.sidebar', SEARCH_KEY = 'docwork.search', RECENT_KEY = 'docwork.recent';
 const OPTIONS = ['content', 'regex', 'word', 'case', 'path'] as const;
