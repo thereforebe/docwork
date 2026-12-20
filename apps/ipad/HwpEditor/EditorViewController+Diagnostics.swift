@@ -33,7 +33,7 @@ extension EditorViewController {
                     "WebGL2: \((web?["webgl2"] as? Bool).map { $0 ? "예" : "아니요" } ?? "?"), 렌더러: \((web?["renderer"] as? [String: Any])?["effectiveBackend"] ?? web?["renderer"] ?? "?")",
                     "웹 프로세스 종료: \(webContentTerminations)회",
                     "저장 위치: 파일 앱 › 나의 iPad › HwpEditor › diagnostics › \(url.lastPathComponent)",
-                ] + (Self.diagText ? ["원본 저장: \(lastInPlaceSave ?? [:])", "입력 지연: \(web?["inputLatencyMs"] ?? "?")"] : []) + Self.paragraphLine(web)).joined(separator: "\n")
+                ] + (Self.diagText ? ["원본 저장: \(lastInPlaceSave ?? [:])", "입력 지연: \(web?["inputLatencyMs"] ?? "?")", "애니메이션: \(Self.runningAnimations())"] : []) + Self.paragraphLine(web)).joined(separator: "\n")
                 showAlert("진단 완료", summary)
             } catch {
                 showAlert("진단 기록 실패", "\(error)")
@@ -165,7 +165,25 @@ extension EditorViewController {
             "serverOrigin": server.origin,
             "documentHash": Self.documentHash(currentName), // 문서 이름은 알림에만 보이고 파일에는 해시로 남긴다
             "time": ISO8601DateFormatter().string(from: Date()),
+            "animations": Self.runningAnimations(),
         ]
+    }
+
+    /// 지금 돌고 있는 Core Animation(누가·무슨 키). XCUITest가 "App animations complete notification not received"로
+    /// 키마다 2분씩 기다릴 때 끝나지 않는 애니메이션을 찾는다(실기기 28·29·32·33차).
+    static func runningAnimations() -> [String] {
+        var out: [String] = []
+        func walk(_ layer: CALayer) {
+            if let keys = layer.animationKeys(), !keys.isEmpty {
+                let owner = layer.delegate.map { String(describing: type(of: $0)) } ?? String(describing: type(of: layer))
+                out.append("\(owner): \(keys.joined(separator: ","))")
+            }
+            layer.sublayers?.forEach(walk)
+        }
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            scene.windows.forEach { walk($0.layer) }
+        }
+        return Array(out.prefix(30))
     }
 
     /// 진단 파일에 적는 문서 식별: 이름(NFC)의 SHA-256 앞 16자리. 파일을 보내도 문서 이름은 드러나지 않고,
