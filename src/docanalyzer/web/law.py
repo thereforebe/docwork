@@ -54,11 +54,12 @@ class LawClient:
     def fetch(self, value):
         self.cache.fetch = value
 
-    def _get(self, service: str, params: dict, ttl: float | None) -> dict:
+    def _get(self, service: str, params: dict, ttl: float | None, expect: str | None = None) -> dict:
         params = {"target": params.pop("target"), "type": "JSON", **params}
         return self.cache.get(service + "?" + urlencode(sorted(params.items())),
                               BASE + service + "?" + urlencode({"OC": self.oc, **params}), ttl,
-                              failure="법령 API에 연결하지 못했습니다. NAS 인터넷 연결과 OPEN API 신청 상태를 확인하세요")
+                              failure="법령 API에 연결하지 못했습니다. NAS 인터넷 연결과 OPEN API 신청 상태를 확인하세요",
+                              expect=expect)
 
     def search(self, query: str) -> dict:
         body = self._get("lawSearch.do", {"target": "eflaw", "query": query, "nw": "1,2,3", "display": "100"}, DAY)
@@ -151,7 +152,7 @@ class LawClient:
 
     def text(self, mst: str, effective: str) -> dict:
         # A numbered version (MST) at a given effective date never changes, so it is kept without expiry.
-        body = self._get("lawService.do", {"target": "eflaw", "MST": mst, "efYd": effective}, None).get("법령")
+        body = self._get("lawService.do", {"target": "eflaw", "MST": mst, "efYd": effective}, None, "법령").get("법령")
         if not body:
             raise LawError("법령 본문이 없습니다", 404)
         info = body.get("기본정보", {})
@@ -193,7 +194,7 @@ class LawClient:
         return {"articles": by_article, "stale": body.get("_stale", False)}
 
     def compare(self, mst: str) -> dict:
-        body = self._get("lawService.do", {"target": "thdCmp", "MST": mst, "knd": "2"}, None)
+        body = self._get("lawService.do", {"target": "thdCmp", "MST": mst, "knd": "2"}, None, "LspttnThdCmpLawXService")
         root = body.get("LspttnThdCmpLawXService", {})
         rows = []
         for article in as_list(root.get("위임조문삼단비교", {}).get("법률조문")):
@@ -216,7 +217,7 @@ class LawClient:
 
     def admrul_text(self, serial: str) -> dict:
         # A serial number identifies one issued version, so it is kept without expiry.
-        body = self._get("lawService.do", {"target": "admrul", "ID": serial}, None).get("AdmRulService")
+        body = self._get("lawService.do", {"target": "admrul", "ID": serial}, None, "AdmRulService").get("AdmRulService")
         if not body:
             raise LawError("행정규칙 본문이 없습니다", 404)
         info = body.get("행정규칙기본정보", {})

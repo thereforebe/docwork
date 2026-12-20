@@ -56,6 +56,7 @@ async def test_search_maps_parameters_and_cuts_to_limit():
     async with Client(server.mcp) as client:
         names = await client.call_tool("docwork_search", {"query": "예산", "in_text": False, "offset": 10, "limit": 5})
     assert "content" not in seen[1].url.params and names.structured_content["next_offset"] is None
+    assert "path" not in seen[0].url.params and seen[1].url.params["path"] == "true"
 
 
 @pytest.mark.anyio
