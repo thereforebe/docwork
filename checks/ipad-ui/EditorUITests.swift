@@ -688,6 +688,8 @@ final class EditorUITests: XCTestCase {
         let file = try saveNewDocument(app, location.split(separator: "/").map(String.init), "restart-\(UUID().uuidString.prefix(8))")
         guard !file.isEmpty else { return }
         let before = try saved(file)
+        // 저장 확인(미저장 표시가 꺼짐)이 Studio에 닿은 뒤 끈다. SMB는 파일이 바로 보여, 확인 전에 끄면 최근 문서에 안 남았다(35차).
+        XCTAssertEqual(state(diagnosticsSummary(app))["dirty"] as? Bool, false, "선택기 저장이 확인되지 않음")
         app.terminate()
         app.launch()
         dismissRecovery(app)
