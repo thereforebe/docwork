@@ -73,6 +73,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     // 백그라운드에서는 로컬 서버를 멈추고, 돌아오면 같은 포트로 다시 연다.
     func sceneDidEnterBackground(_ scene: UIScene) {
         LoopbackServer.shared.stop()
+        // 처음 여는 중이었으면 받던 파일(WASM 30MB)이 끊겨 빈 화면에 남는다. 돌아와 서버가 뜨면 다시 불러온다(실기기 31차).
+        if editor?.pageReady == false { editor?.reloadDeferred = true }
     }
 
     func sceneWillEnterForeground(_ scene: UIScene) {

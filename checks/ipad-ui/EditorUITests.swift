@@ -971,6 +971,23 @@ final class EditorUITests: XCTestCase {
         return text
     }
 
+    /// 처음 여는 중에 앱을 떠났다 돌아와도 편집기가 뜬다. 실기기 31차: 시작 직후 백그라운드로 가 로컬 서버가 멈추자
+    /// WASM(30MB)을 82%까지만 받아 "WASM 초기화 실패"가 남았다.
+    func testLeaveDuringFirstLoadStillStartsEditor() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "local.nightagain.hwpeditor2")
+        app.launchArguments = ["-HWPDiagText"]
+        app.launch()
+        XCUIDevice.shared.press(.home)
+        sleep(5)
+        app.activate()
+        dismissRecovery(app)
+        XCTAssertTrue(app.buttons["진단"].waitForExistence(timeout: 90))
+        XCTAssertFalse(app.webViews.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "WASM 초기화 실패")).firstMatch.waitForExistence(timeout: 5),
+                       "돌아온 뒤 WASM 초기화 실패")
+        XCTAssertEqual(paragraphs(diagnosticsSummary(app)), [""])
+    }
+
     /// 느린 파일 읽기(첫 열기를 15초 늦춤) 중에도 UI가 반응하고, 늦게 끝난 첫 문서가 나중에 고른 문서를 덮지 않는다.
     func testSlowOpenKeepsUIResponsiveAndLatestDocument() throws {
         continueAfterFailure = false
