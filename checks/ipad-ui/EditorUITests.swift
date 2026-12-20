@@ -649,6 +649,56 @@ final class EditorUITests: XCTestCase {
         entry.tap()
     }
 
+    /// 새 문서를 ⌘S → 내보내기 선택기로 위치에 stem 이름으로 저장하고, 위치에 생긴 파일 이름을 돌려준다(없으면 "").
+    private func saveNewDocument(_ app: XCUIApplication, _ picker: [String], _ stem: String) throws -> String {
+        app.typeKey("s", modifierFlags: .command)
+        guard waitForExportPicker(app, timeout: 45) else { XCTFail("새 문서 ⌘S: 내보내기 선택기가 뜨지 않음"); return "" }
+        let name = app.textFields.matching(NSPredicate(format: "value CONTAINS %@", "새 문서")).firstMatch
+        if name.waitForExistence(timeout: 5) {
+            name.tap()
+            name.typeKey("a", modifierFlags: .command)
+            let ext = ((name.value as? String).map { ($0 as NSString).pathExtension } ?? "").lowercased()
+            name.typeText(stem + (ext == "hwpx" ? ".hwpx" : ""))
+        } else {
+            XCTFail("선택기 이름 칸 없음")
+        }
+        for (index, step) in picker.enumerated() { tapPickerItem(app, step, sidebar: index == 0) }
+        app.buttons.matching(NSPredicate(format: "label == %@ AND isEnabled == true", "저장")).firstMatch.tap()
+        var file = ""
+        let end = Date().addingTimeInterval(syncWait)
+        while file.isEmpty, Date() < end {
+            for candidate in [stem + ".hwp", stem + ".hwpx"] where try host("GET", "file/" + candidate) != nil { file = candidate }
+            sleep(1)
+        }
+        XCTAssertFalse(file.isEmpty, "첫 저장 파일이 위치에 없음: \(stem)")
+        return file
+    }
+
+    /// 선택기로 저장한 새 문서를 앱을 다시 실행한 뒤 최근 문서로 열면 ⌘S가 묻지 않고 그 파일에 쓴다.
+    func testPickerSavedFileSavesAfterRestart() throws {
+        guard let location = ProcessInfo.processInfo.environment["HWP_SAVE_PICKER"] else {
+            throw XCTSkip("파일 앱 위치가 필요함: apps/ipad/scripts/test-ui-save.sh로 실행")
+        }
+        let app = launchBlank()
+        app.typeText("restartfirst")
+        sleep(2)
+        let file = try saveNewDocument(app, location.split(separator: "/").map(String.init), "restart-\(UUID().uuidString.prefix(8))")
+        guard !file.isEmpty else { return }
+        let before = try saved(file)
+        app.terminate()
+        app.launch()
+        dismissRecovery(app)
+        XCTAssertTrue(app.buttons["진단"].waitForExistence(timeout: 90))
+        openRecent(app, file)
+        XCTAssertTrue(title(app, contains: file).waitForExistence(timeout: 120), app.debugDescription)
+        sleep(2)
+        typeIntoDocument(app, "restartsecond")
+        app.typeKey("s", modifierFlags: .command)
+        XCTAssertFalse(cancelExportPicker(app, timeout: 10), "재실행 뒤 ⌘S: 내보내기 선택기가 뜸")
+        XCTAssertNotNil(try waitForChange(app, file, from: before), "재실행 뒤 ⌘S: 파일이 바뀌지 않음")
+        XCTAssertEqual(state(diagnosticsSummary(app))["dirty"] as? Bool, false)
+    }
+
     /// 파일이 before와 다른 바이트가 될 때까지 기다린다(원본 저장이 끝났다는 증거).
     /// 바뀌지 않으면 진단(마지막 원본 저장 결과가 든 알림)을 첨부해 앱 쪽 실패인지 동기화 지연인지 가른다.
     private func waitForChange(_ app: XCUIApplication, _ file: String, from before: Data) throws -> Data? {
@@ -1220,6 +1270,83 @@ extension EditorUITests {
         XCTAssertTrue(body.contains { $0.hasPrefix("본문") && $0.hasSuffix("이어서") }, "도구 막대를 누른 뒤 입력이 본문에 안 들어감: \(body)")
     }
 
+    /// 인쇄(PDF 공유 시트)를 닫은 뒤에도 입력이 본문에 이어진다. 알림창(진단)은 다른 시험들이 닫은 뒤 이어 쓴다.
+    func testPrintSheetKeepsKeyboardFocus() throws {
+        let app = launchBlank()
+        continueAfterFailure = true
+        sleep(2)
+        typeSlowly(app, "앞")
+        menu(app, "파일", "PDF로 저장…") // ⌘P는 시뮬레이터에서 수식 키가 빠져 p로 들어가기도 했다
+        let open = app.webViews.buttons["인쇄 창 열기"]
+        if open.waitForExistence(timeout: 10) { open.tap() } // 안내를 끈 뒤에는 창 없이 바로 만든다
+        XCTAssertTrue(app.collectionViews.firstMatch.waitForExistence(timeout: 60), "공유 시트가 뜨지 않음: \(app.debugDescription)")
+        app.navigationBars.firstMatch.staticTexts.firstMatch.tap() // 시트(팝오버) 바깥
+        let end = Date().addingTimeInterval(10)
+        while app.collectionViews.firstMatch.exists && Date() < end { usleep(300_000) }
+        XCTAssertFalse(app.collectionViews.firstMatch.exists, "공유 시트가 닫히지 않음")
+        sleep(1)
+        typeSlowly(app, "뒤")
+        XCTAssertEqual(paragraphs(diagnosticsSummary(app)), ["앞뒤"], "공유 시트를 닫은 뒤 입력이 본문에 안 들어감")
+    }
+
+    /// 메뉴로 머리말·미주를 넣어 글을 쓰고 닫은 뒤 본문에 이어 쓴다(작성 시험에 없던 편집 기능).
+    /// 머리말 닫기는 캐럿을 그 쪽 본문 첫 문단 시작으로 옮기므로(원본 동작) 머리말을 먼저 넣는다.
+    func testHeaderAndEndnoteByMenu() throws {
+        let app = launchBlank()
+        continueAfterFailure = true
+        sleep(2)
+        app.webViews.staticTexts["쪽"].firstMatch.tap()
+        for label in ["머리말", "양쪽", "빈 머리말"] {
+            XCTAssertTrue(tapVisibleMenuItem(app, label), "메뉴 항목을 누를 수 없음: \(label)")
+            sleep(1)
+        }
+        typeSlowly(app, "머리 글")
+        XCTAssertTrue(tapToolbarButton(app, "닫기"), "머리말 닫기 단추 없음")
+        sleep(1)
+        typeSlowly(app, "본문")
+        menu(app, "입력", "미주")
+        sleep(1)
+        typeSlowly(app, "미주 글")
+        XCTAssertTrue(tapToolbarButton(app, "닫기"), "미주 닫기 단추 없음")
+        sleep(1)
+        typeSlowly(app, "이어서")
+        let body = try XCTUnwrap(paragraphs(diagnosticsSummary(app)))
+        XCTAssertEqual(body.sorted(), [" 미주 글", "머리 글", "본문이어서"], "머리말·미주 글 또는 이어 쓴 본문이 어긋남")
+    }
+
+    /// 메뉴로 글상자를 그려 글을 쓴다.
+    func testTextboxByMenu() throws {
+        let app = launchBlank()
+        continueAfterFailure = true
+        sleep(2)
+        typeSlowly(app, "본문")
+        menu(app, "입력", "글상자")
+        sleep(1)
+        let page = app.webViews.firstMatch
+        page.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.45))
+            .press(forDuration: 0.3, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.55)))
+        sleep(1)
+        typeSlowly(app, "상자 글")
+        let body = try XCTUnwrap(paragraphs(diagnosticsSummary(app)))
+        XCTAssertTrue(body.contains { $0.contains("상자 글") } && body.contains { $0.hasPrefix("본문") }, "글상자에 글이 들어가지 않음: \(body)")
+    }
+
+    /// 각주를 닫은 뒤 문서 끝에서 아래 화살표를 거듭 눌러도 앱이 바로 쉰다(XCUITest는 앱이 쉴 때까지 다음 키를 미룬다. 실기기 29차에서 키마다 120초).
+    func testDownArrowAtDocumentEndStaysIdle() throws {
+        let app = launchBlank()
+        app.typeText("첫 줄\n둘째 줄\n셋째 줄")
+        menu(app, "입력", "각주")
+        sleep(1)
+        typeSlowly(app, "각주")
+        XCTAssertTrue(tapToolbarButton(app, "닫기"), "각주 닫기 단추 없음")
+        sleep(1)
+        let started = Date()
+        for _ in 0..<30 { app.typeKey(XCUIKeyboardKey.downArrow.rawValue, modifierFlags: []) }
+        let elapsed = Date().timeIntervalSince(started)
+        XCTAssertLessThan(elapsed, 60, "아래 화살표 30번에 \(Int(elapsed))초")
+        XCTAssertEqual(paragraphs(diagnosticsSummary(app))?.first, "첫 줄")
+    }
+
     func testTableTabAndCreateDialog() throws {
         let app = launchBlank()
         continueAfterFailure = true
@@ -1344,25 +1471,7 @@ extension EditorUITests {
 
         var file = ""
         try composeStage(app, "첫 저장(⌘S, 새 문서)") {
-            app.typeKey("s", modifierFlags: .command)
-            guard waitForExportPicker(app, timeout: 45) else { return XCTFail("새 문서 ⌘S: 내보내기 선택기가 뜨지 않음") }
-            let name = app.textFields.matching(NSPredicate(format: "value CONTAINS %@", "새 문서")).firstMatch
-            if name.waitForExistence(timeout: 5) {
-                name.tap()
-                name.typeKey("a", modifierFlags: .command)
-                let ext = ((name.value as? String).map { ($0 as NSString).pathExtension } ?? "").lowercased()
-                name.typeText(stem + (ext == "hwpx" ? ".hwpx" : ""))
-            } else {
-                XCTFail("선택기 이름 칸 없음")
-            }
-            for (index, step) in picker.enumerated() { tapPickerItem(app, step, sidebar: index == 0) }
-            app.buttons.matching(NSPredicate(format: "label == %@ AND isEnabled == true", "저장")).firstMatch.tap()
-            let end = Date().addingTimeInterval(syncWait)
-            while file.isEmpty, Date() < end {
-                for candidate in [stem + ".hwp", stem + ".hwpx"] where try host("GET", "file/" + candidate) != nil { file = candidate }
-                sleep(1)
-            }
-            XCTAssertFalse(file.isEmpty, "첫 저장 파일이 위치에 없음: \(stem)")
+            file = try saveNewDocument(app, picker, stem)
             XCTAssertEqual(state(diagnosticsSummary(app))["dirty"] as? Bool, false, "첫 저장 뒤에도 미저장")
         }
         guard !file.isEmpty else { return }

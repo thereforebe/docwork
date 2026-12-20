@@ -44,7 +44,7 @@ git grep --no-index --exclude-standard -nE '(#|//!?|/[*]|^[+]?[[:space:]]*[*]|[.
 - `apps/ipad/HwpEditor/EditorViewController+Save.swift` 2곳.
   - 원본 저장 조정 15초 고정. 트리거: 진단 `lastInPlaceSave`가 느린 SMB의 정상 저장에서 timeout.
   - 선택기로 저장한 직후 첫 ⌘S는 바깥 변경을 확인하지 않음. 트리거: 공급자(iCloud·SMB)가 복사 뒤 수정 시각을 안정되게 주는 것을 확인하면.
-- `apps/ipad/HwpEditor/EditorViewController+Navigation.swift`, 선택기를 닫고 0.5초 뒤 한 번 웹 화면 초점을 되돌림. 트리거: 닫힘이 늦어 초점이 안 돌아오는 기기가 보이면 dismiss 완료 처리로.
+- `apps/ipad/HwpEditor/EditorViewController+Navigation.swift`, 선택기·공유 시트를 닫고 0.5초 뒤 한 번 웹 화면 초점을 되돌림. 트리거: 닫힘이 늦어 초점이 안 돌아오는 기기가 보이면 dismiss 완료 처리로.
 - `packages/native-host/host.js`, `modal-overlay` class에 기댐. 트리거: Studio가 열림 이벤트를 주면.
 
 편집 기능 패치·CI:

@@ -237,6 +237,8 @@ test('내보내기 선택기로 저장한 파일은 번호가 있으면 다음 �
   assert.match(mark, /lastLoaded = Doc\(name: name, b64: b64, target: target\)/);
   // 저장한 파일의 번호가 열기 번호와 같으면, 앞 파일을 연 창에서 ⌘S가 그 앞 파일에 쓴다(saveInPlace는 번호만 맞춰 봄).
   assert.match(mark, /InPlaceTarget\(id: -seq,/);
+  // 재실행하면 lastLoaded가 사라지므로 최근 문서로 다시 열 수 있어야 그 파일에 ⌘S로 쓴다.
+  assert.match(mark, /if let bookmark \{ rememberRecent\(name: name, bookmark: bookmark\) \}/);
 });
 
 test('문서 선택기를 닫으면(고름·취소) 웹 화면 초점을 되돌린다(24차: 닫은 뒤 입력이 안 들어감)', () => {
@@ -245,6 +247,9 @@ test('문서 선택기를 닫으면(고름·취소) 웹 화면 초점을 되돌�
     assert.match(nav, new RegExp(name + '\\s*defer \\{ restoreWebFocus\\(\\) \\}'), name);
   }
   assert.match(nav, /func restoreWebFocus\(\)[\s\S]*?webView\.becomeFirstResponder\(\)/);
+  // 첫 응답자만으로는 키가 오지 않았다(시뮬레이터 인쇄 시트). Studio 편집 입력에도 초점을 준다.
+  assert.match(nav, /func restoreWebFocus\(\)[\s\S]*?aria-label=\\"문서 편집 입력\\"\]'\)\?\.focus\(\)/);
+  assert.match(read('EditorViewController+Print.swift'), /completionWithItemsHandler = \{[\s\S]*?restoreWebFocus\(\)/);
 });
 
 test('진단 파일의 웹 오류 문구는 지금 문서뿐 아니라 열다 실패한 문서·앞서 연 문서의 이름도 가린다', () => {
