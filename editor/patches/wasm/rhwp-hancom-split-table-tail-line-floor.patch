@@ -1,0 +1,143 @@
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index f78fdbb6..14bc3ab7 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -14600,6 +14600,14 @@ impl LayoutEngine {
+                             PageItem::Table {
+                                 para_index: pi,
+                                 control_index,
++                            }
++                            // 쪽을 넘긴 표의 끝 조각 아래 글줄도 같은 하한을 쓴다. 남은 앞 간격이 바깥
++                            // 아래 여백을 담지 않은 문서에서 글줄이 그만큼 위로 올라갔다.
++                            | PageItem::PartialTable {
++                                para_index: pi,
++                                control_index,
++                                is_continuation: true,
++                                ..
+                             } if *pi == *para_index => ctx
+                                 .paragraph_float_placements
+                                 .get(&(*para_index, *control_index))
+diff --git a/tests/cases/docwork_split_table_tail_line.rs b/tests/cases/docwork_split_table_tail_line.rs
+new file mode 100644
+index 00000000..faed08fb
+--- /dev/null
++++ b/tests/cases/docwork_split_table_tail_line.rs
+@@ -0,0 +1,118 @@
++//! 쪽을 넘긴 자리차지 표의 끝 조각 아래 host 글줄은 표 바깥 상자(아래 여백 포함) 밑에서 시작한다.
++//!
++//! 공개 문서 9e1c32d6 5쪽 꼴: 한 문단에 48줄 표(글자처럼 취급 안 함, 바깥 여백 283)와 글 한 줄이 있고,
++//! 한/글 2022 저장 줄 위치는 끝 조각의 바깥 상자 아래끝이다. 원본은 통째 표에만 이 하한을 두어 끝 조각
++//! 뒤에서는 글줄이 아래 여백만큼 올라갔다.
++#![cfg(not(target_arch = "wasm32"))]
++
++use rhwp::document_core::DocumentCore;
++use rhwp::model::control::Control;
++use rhwp::model::paragraph::LineSeg;
++use rhwp::model::shape::{HorzRelTo, TextWrap, VertRelTo};
++use rhwp::model::table::TablePageBreak;
++use rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
++
++const MARGIN: i16 = 283;
++const ROW: u32 = 1700;
++const ROWS: u16 = 48;
++
++fn px(hu: i32) -> f64 {
++    hu as f64 * 96.0 / 7200.0
++}
++
++fn walk<'a>(node: &'a RenderNode, out: &mut Vec<&'a RenderNode>) {
++    out.push(node);
++    for c in &node.children {
++        walk(c, out);
++    }
++}
++
++fn line(vpos: i32) -> LineSeg {
++    LineSeg {
++        vertical_pos: vpos,
++        line_height: 1400,
++        text_height: 1400,
++        baseline_distance: 1190,
++        line_spacing: 840,
++        segment_width: 42520,
++        tag: 0x0006_0000,
++        ..Default::default()
++    }
++}
++
++/// host 글줄의 저장 위치를 `vpos` 로 둔 HWP 를 저장하고 다시 연다.
++fn build(vpos: i32) -> DocumentCore {
++    let mut core = DocumentCore::new_empty();
++    core.create_blank_document_native().expect("빈 문서");
++    core.create_table_native(0, 0, 0, ROWS, 1).expect("표");
++    let host = core.document().sections[0]
++        .paragraphs
++        .iter()
++        .position(|p| p.controls.iter().any(|c| matches!(c, Control::Table(_))))
++        .expect("표 문단");
++    let end = core.document().sections[0].paragraphs[host].text.chars().count();
++    core.insert_text_native(0, host, end, "host").expect("host 글");
++    let mut doc = core.document().clone();
++    let para = &mut doc.sections[0].paragraphs[host];
++    para.line_segs = vec![line(vpos)];
++    let Some(Control::Table(t)) = para.controls.iter_mut().find(|c| matches!(c, Control::Table(_))) else {
++        unreachable!()
++    };
++    t.common.treat_as_char = false;
++    t.common.text_wrap = TextWrap::TopAndBottom;
++    t.common.vert_rel_to = VertRelTo::Para;
++    t.common.height = ROW * u32::from(ROWS);
++    // 공개 문서의 개체 속성(자리차지·문단 기준)과 쪽 나눔(글줄 단위). 만든 표의 원본 바이트는 옛 속성이라 비운다.
++    t.common.attr = 0x082A_2310;
++    t.attr = t.common.attr;
++    t.raw_ctrl_data.clear();
++    t.page_break = TablePageBreak::RowBreak;
++    t.raw_table_record_attr = 6;
++    for m in [&mut t.outer_margin_left, &mut t.outer_margin_right, &mut t.outer_margin_top, &mut t.outer_margin_bottom] {
++        *m = MARGIN;
++    }
++    // 제목 줄 반복 표의 끝 조각이 바깥 상자를 기록하는 갈래다(공개 문서와 같음).
++    t.repeat_header = true;
++    t.common.horz_rel_to = HorzRelTo::Column;
++    for cell in &mut t.cells {
++        cell.height = ROW;
++        cell.set_header(cell.row == 0);
++    }
++    doc.sections[0].raw_stream = None;
++    core.set_document(doc);
++    DocumentCore::from_bytes(&core.export_hwp_with_adapter().expect("HWP 저장")).expect("HWP 열기")
++}
++
++/// 둘째 쪽의 (단 위끝, 끝 조각 표 아래끝, host 글줄 위끝).
++fn second_page(core: &DocumentCore) -> (f64, f64, f64) {
++    assert_eq!(core.page_count(), 2, "표가 두 쪽에 걸친다");
++    let tree = core.build_page_render_tree(1).expect("둘째 쪽");
++    let mut nodes = Vec::new();
++    walk(&tree.root, &mut nodes);
++    let column = nodes.iter().find(|n| matches!(n.node_type, RenderNodeType::Column(_))).expect("단").bbox.y;
++    let table = nodes.iter().find(|n| matches!(n.node_type, RenderNodeType::Table(_))).expect("끝 조각");
++    let text = nodes
++        .iter()
++        .rfind(|n| {
++            let mut inside = Vec::new();
++            walk(n, &mut inside);
++            matches!(n.node_type, RenderNodeType::TextLine(_))
++                && inside.iter().any(|c| matches!(&c.node_type, RenderNodeType::TextRun(r) if r.text.contains("host")))
++        })
++        .expect("host 글줄");
++    let out = (column, table.bbox.y + table.bbox.height, text.bbox.y);
++    eprintln!("끝 조각 {out:?} 저장 {:?}", core.document().sections[0].paragraphs[0].line_segs);
++    out
++}
++
++#[test]
++fn split_table_host_line_clears_outer_bottom_margin() {
++    let (column, bottom, _) = second_page(&build(10_000));
++    let stored = ((bottom - column) * 75.0).round() as i32 + i32::from(MARGIN);
++    let (_, bottom, text) = second_page(&build(stored));
++    assert!(
++        text - bottom >= px(i32::from(MARGIN)) - 0.5,
++        "글줄 {text:.2}, 표 아래끝 {bottom:.2}: 바깥 아래 여백 {:.2}px 이 빠졌다",
++        px(i32::from(MARGIN))
++    );
++}

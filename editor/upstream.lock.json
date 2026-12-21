@@ -104,7 +104,8 @@
     "wasm/rhwp-hancom-tac-host-lead-rows.patch",
     "wasm/rhwp-hancom-square-wrap-hosts.patch",
     "wasm/rhwp-hancom-negative-tac-rows.patch",
-    "wasm/rhwp-hancom-headline-latin-width.patch"
+    "wasm/rhwp-hancom-headline-latin-width.patch",
+    "wasm/rhwp-hancom-split-table-tail-line-floor.patch"
   ],
   "sdkPatches": [
     "sdk/rhwp-docwork-sdk.patch"
