@@ -26,6 +26,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      hwp: ${{ steps.diff.outputs.hwp }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -38,13 +39,16 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           case "$EVENT" in pull_request) base=$PR_BASE ;; push) base=$BEFORE ;; *) base= ;; esac
-          code=true
+          code=true; hwp=true
           if [ -n "$base" ] && ! echo "$base" | grep -qE '^0+$' && git cat-file -e "$base^{commit}" 2>/dev/null; then
             files=$(git diff --no-renames --name-only "$base...$GITHUB_SHA")
             printf '%s\n' "$files"
             if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '(\.md$|^LICENSE$|^docs/)'; then code=false; fi
+            # 변환 회귀(hwp-convert 작업)는 변환 스크립트나 이 파일이 바뀐 때만 돈다.
+            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qE '^(hwp-convert/|\.github/workflows/ci\.yml$)'; then hwp=false; fi
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+          echo "hwp=$hwp" | tee -a "$GITHUB_OUTPUT"
 
   # 저장소 규칙(개인정보·문서 추적·CLAUDE.md)은 문서만 바뀐 PR에서도 돈다. 무거운 단계만 CODE로 건너뛴다.
   # changes가 실패하면 출력이 비어 모두 실행한다(건너뛴 필수 검사가 통과로 보고되지 않게).
@@ -132,6 +136,34 @@ jobs:
               data = pathlib.Path(f).read_bytes()
               assert data.startswith(b'\xef\xbb\xbf') or all(b < 128 for b in data), f + ': 한글이 든 .ps1은 UTF-8 BOM으로 저장한다. BOM이 없으면 PowerShell 5.1이 한글을 깨뜨린다'
           PY
+
+  # 변환 스크립트의 COM 대역 회귀(Regression 39·ExpandedRegression 38)를 Windows PowerShell 5.1과 7에서 돌린다. 한/글은 필요 없다.
+  # 작업은 늘 돌고 단계만 건너뛴다: 작업 단위 if로 건너뛰면 거의 모든 main push 실행에 건너뛴 작업이 생긴다(머리 주석의 nas-deployer).
+  hwp-convert:
+    needs: changes
+    if: ${{ !cancelled() }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        if: needs.changes.outputs.hwp != 'false'
+      - name: Convert-Hwp COM 대역 회귀(PowerShell 5.1·7)
+        if: needs.changes.outputs.hwp != 'false'
+        shell: pwsh
+        run: |
+          # 종료 코드 대신 결과 줄로 판정한다: 회귀 스크립트는 마지막 시험이 실행한 변환의 종료 코드(1)를 남긴다.
+          # Regression은 첫 실패에서 멈춰 PASSED 줄이 없고, ExpandedRegression은 끝에 FAILED 건수를 적는다.
+          $source = Join-Path $PWD 'hwp-convert\Convert-Hwp.ps1'
+          $fail = $false
+          foreach ($engine in 'powershell', 'pwsh') {
+            foreach ($check in @{File = 'Regression.ps1'; Pass = 'PASSED=\d+'}, @{File = 'ExpandedRegression.ps1'; Pass = 'FAILED=0\b'}) {
+              $out = & $engine -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PWD "hwp-convert\verification\$($check.File)") -SourceScript $source 2>&1 | Out-String
+              "== $engine $($check.File)"; $out
+              if ($out -notmatch $check.Pass) { $fail = $true }
+            }
+          }
+          $global:LASTEXITCODE = 0
+          if ($fail) { exit 1 }
 
   # Rust 회귀(lib·통합)는 Dockerfile `rhwp-source`(패치 적용 원본)에서 갈라져 `test`의 WASM release 빌드를 기다리지 않는다.
   rust:
