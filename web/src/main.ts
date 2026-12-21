@@ -558,6 +558,13 @@ element('index-problems').onclick = action(async () => {
   }
   element('list-count').textContent = `미색인 ${data.total}건${data.total > data.items.length ? ` · 처음 ${data.items.length}건 표시` : ''}`;
 });
+// Copies of one file kept in several folders: rows of a group come together, deleted one by one with a backup each.
+element('duplicates').onclick = action(async () => {
+  const data = await json('/api/index/duplicates');
+  input('query').value = '';
+  results(data.items, true);
+  element('list-count').textContent = `중복 ${data.groups}묶음 · 문서 ${data.total}건 · 마지막 색인 기준${data.total > data.items.length ? ` · 처음 ${data.items.length}건 표시` : ''}`;
+});
 async function watchIndex(){
   try{const state=await json(`/api/index/${job}`);const label: Record<string,string>={running:'갱신 중',completed:'완료',failed:'실패',cancelled:'중단',interrupted:'중단됨'};element('index-status').textContent=`${state.kind==='deferred'?'대용량 ':''}색인 ${label[state.state]??state.state} · 처리 ${state.processed} · 변경 ${state.updated} · 건너뜀 ${state.skipped} · 오류 ${state.errors}${state.deferred ? ` · 대기열 ${state.deferred}` : ''}${state.state==='failed'&&state.message ? ` · ${state.message}` : ''}`;
     if(state.state==='running'){setTimeout(()=>void watchIndex(),1500);}else{element('cancel').hidden=true;job='';await reload();await renderIndexSummary(false).catch(() => {/* the job result stays on the status line */});}

@@ -583,6 +583,10 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
     def index_problems():
         return storage.index.problems()
 
+    @app.get("/api/index/duplicates")
+    def index_duplicates():
+        return storage.index.duplicates()
+
     @app.get("/api/index/{job}")
     def index_status(job: str):
         record = storage.index.job(job)

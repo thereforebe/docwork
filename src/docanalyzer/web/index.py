@@ -85,6 +85,8 @@ class Index:
                 db.execute("DELETE FROM document_fts WHERE rowid NOT IN (SELECT fts_rowid FROM documents WHERE fts_rowid IS NOT NULL)")
             # Counting by status otherwise reads every row with its text (about 69 MB for 25,000 NAS documents).
             db.execute("CREATE INDEX IF NOT EXISTS documents_status ON documents(status)")
+            # Grouping by hash for duplicates() would otherwise read every row the same way.
+            db.execute("CREATE INDEX IF NOT EXISTS documents_hash ON documents(hash)")
             # Older versions marked slow files 'timeout'; they now wait in the idle queue.
             db.execute(f"UPDATE documents SET status='deferred', error='{DEFERRED_NOTE}' WHERE status='timeout'")
 
@@ -374,6 +376,17 @@ class Index:
             rows = db.execute("SELECT id,path,name,status,error,size,mtime FROM documents WHERE status!='ready' "
                               "ORDER BY status, path LIMIT 500").fetchall()
         return {"total": total, "items": [dict(row) for row in rows]}
+
+    def duplicates(self) -> dict:
+        """Documents whose original has the same SHA-256 as another, as of their last indexing, one group after another.
+        Rows without a hash (queued, never read) are left out."""
+        # shortcut: the first 500 only, like problems().
+        with self.connection() as db:
+            groups, total = db.execute("SELECT count(*), coalesce(sum(n), 0) FROM (SELECT count(*) n FROM documents "
+                                       "WHERE hash!='' GROUP BY hash HAVING n>1)").fetchone()
+            rows = db.execute("SELECT id,path,name,size,mtime,hash FROM documents WHERE hash IN (SELECT hash FROM documents "
+                              "WHERE hash!='' GROUP BY hash HAVING count(*)>1) ORDER BY hash, path LIMIT 500").fetchall()
+        return {"groups": groups, "total": total, "items": [dict(row) for row in rows]}
 
     def job(self, id: str) -> dict | None:
         with self.connection() as db:
