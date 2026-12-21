@@ -326,6 +326,12 @@ async function browse() {
   }
   if (!input('query').value.trim()) {results(data.documents, false); element('list-count').textContent = `폴더 ${data.folders.length} · 문서 ${data.documents.length}`;}
 }
+element('new-folder').onclick = action(async () => {
+  const name = prompt('새 폴더 이름')?.trim();
+  if (!name) return;
+  const made = await json(`/api/folders?path=${encodeURIComponent(folder)}&name=${encodeURIComponent(name)}`, {method: 'POST'});
+  folder = made.path; await reload();  // inside the new folder, ready for an upload
+});
 // An empty search box already lists the folder in browse(): search() would fetch it a second time.
 async function reload() {await browse(); if (input('query').value.trim()) await search();}
 function results(docs: Doc[], showPath: boolean, append = false) {

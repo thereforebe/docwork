@@ -36,7 +36,7 @@
 <nav class="crumbs" id="crumbs" aria-label="폴더 경로"></nav>
 <div class="listhead"><span id="list-count"></span><span class="sort"><select id="sort" aria-label="정렬 기준"><option value="name">이름</option><option value="path">경로</option><option value="mtime">수정일</option><option value="size">크기</option></select><select id="sort-dir" aria-label="정렬 방향"><option value="asc">오름차순</option><option value="desc">내림차순</option></select><select id="filter-ext" aria-label="형식"><option value="">모든 형식</option><option value="hwp">HWP</option><option value="hwpx">HWPX</option><option value="pdf">PDF</option></select><select id="filter-period" aria-label="수정일(마지막 색인 기준)" title="마지막 색인 기준 수정일"><option value="">모든 기간</option><option value="1">최근 1개월</option><option value="3">최근 3개월</option><option value="6">최근 6개월</option><option value="12">최근 12개월</option></select></span></div>
 </form>
-<div id="folders"></div><div id="results" aria-live="polite"></div><button type="button" id="more-results" hidden>결과 더 보기</button>
+<div id="folders"></div><button type="button" id="new-folder" class="link">새 폴더</button><div id="results" aria-live="polite"></div><button type="button" id="more-results" hidden>결과 더 보기</button>
 <p class="drop-hint">파일을 여기로 끌어 놓으면 <b id="drop-folder">전체</b> 폴더에 올라갑니다</p>
 </div>
 <div id="law-panel" hidden><form id="law-form"><div class="pair"><label for="law-query">이름</label><select id="law-kind" aria-label="검색 대상"><option value="law">법령</option><option value="admrul">행정규칙(훈령·고시·예규)</option></select></div><div class="search"><input id="law-query" type="search" placeholder="예: 보건의료기술 진흥법" required><button>검색</button></div>

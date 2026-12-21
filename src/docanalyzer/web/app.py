@@ -465,6 +465,10 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
     def folders(path: str = ".", sort: str = "name", desc: bool = False):
         return storage.folder(path, sort, desc)
 
+    @app.post("/api/folders")
+    def make_folder(path: str, name: str):
+        return storage.make_folder(path, name)
+
     @app.get("/api/search")
     def search(q: str, folder: str = ".", regex: bool = False, word: bool = False, case: bool = False,
                path: bool = False, sort: str = "name", desc: bool = False, content: bool = False, offset: int = 0,

@@ -852,6 +852,24 @@ def test_folder_sort_and_api_errors(storage, client):
     assert client.get("/api/search?q=x&sort=bad").status_code == 400
 
 
+def test_make_folder_inside_an_existing_one(storage, client):
+    assert client.post("/api/folders?path=.&name=a").status_code == 401
+    headers = login(client)
+    import unicodedata
+    made = client.post("/api/folders", params={"path": ".", "name": "새 폴더"}, headers=headers)
+    assert made.status_code == 200 and made.json() == {"path": "새 폴더"} and (storage.root / "새 폴더").is_dir()
+    decomposed = unicodedata.normalize("NFD", "보고")
+    assert storage.make_folder("새 폴더", decomposed) == {"path": "새 폴더/보고"}  # the new name is stored NFC
+    assert client.post("/api/folders", params={"path": ".", "name": "새 폴더"}, headers=headers).status_code == 409
+    for name in ["", " ", ".hidden", "a.", "a ", "a/b", "a\\b", "a:b", 'a"b', "a?b", "#recycle", "@eaDir", "x" * 256]:
+        assert client.post("/api/folders", params={"path": ".", "name": name}, headers=headers).status_code in (400, 403), name
+    assert client.post("/api/folders?path=missing&name=a", headers=headers).status_code == 404
+    assert client.post("/api/folders?path=..&name=a", headers=headers).status_code == 403
+    (storage.root / ".private").mkdir()
+    assert client.post("/api/folders?path=.private&name=a", headers=headers).status_code == 403
+    assert sorted(p.name for p in storage.root.iterdir()) == [".private", "새 폴더"]
+
+
 def test_whole_word_uses_body_and_keeps_raw_paths(storage):
     storage.index.upsert("a.hwpx", "a", 1, "ŞUBAT Plan 계획")
     storage.index.upsert("b.hwpx", "b", 1, "사업계획 PLANNING")
