@@ -48,6 +48,12 @@ def login(client):
     return {"X-CSRF-Token": response.json()["csrf"]}
 
 
+
+def test_health_reports_the_built_revision(client, monkeypatch):
+    assert client.get("/health").json() == {"status": "ok", "revision": ""}
+    monkeypatch.setenv("DOCWORK_REVISION", "0123abc")
+    assert client.get("/health").json()["revision"] == "0123abc"
+
 def test_search_and_incremental_refresh(storage):
     for folder in ["a", "b"]:
         (storage.root / folder).mkdir()
