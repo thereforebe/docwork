@@ -201,7 +201,7 @@ class Storage:
             raise StorageError('폴더 이름을 확인하세요(앞의 점, 끝의 공백·점, / \\ < > : " | ? * 제외)')
         self.resolve(parent, directory=True)
         if any(part.startswith(".") for part in PurePosixPath(parent).parts):
-            raise StorageError("숨김 폴더는 목록에서 제외합니다", 403)
+            raise StorageError("숨김 폴더 안에는 만들 수 없습니다", 403)
         path = self.resolve((PurePosixPath(parent) / name).as_posix())
         try:
             path.mkdir()
@@ -209,6 +209,8 @@ class Storage:
             raise StorageError("같은 이름의 폴더나 파일이 있습니다", 409) from None
         except PermissionError:
             raise StorageError("이 폴더에 새 폴더를 만들 권한이 없습니다", 403) from None
+        # No fsync of the parent: an empty folder lost to a power cut costs nothing, a failed sync after mkdir would
+        # report an error for a folder that exists.
         return {"path": path.relative_to(self.root).as_posix()}
 
     def _backup(self, relative: str, data: bytes, digest: str) -> str:
