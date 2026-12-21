@@ -76,6 +76,31 @@ export function lawWatchLine(row) {
  * somewhere unrelated). The index matches word by word on normalised text, so the editor tries one word at a time.
  * Regex searches and file-name-only hits (no context lines) jump nowhere.
  */
+/** Text split into plain, marked, plain, … pieces around the search terms (longest first wins), for <mark>. */
+export function markPieces(text, terms, caseSensitive = false) {
+  const fold = value => caseSensitive ? value : value.toLowerCase();
+  const hay = fold(text), needles = terms.map(fold);
+  // Positions would not line up if lowercasing changed a length.
+  if (hay.length !== text.length || needles.some((needle, i) => needle.length !== terms[i].length)) return [text];
+  const pieces = []; let at = 0;
+  for (;;) {
+    let start = -1, size = 0;
+    for (const needle of needles) {
+      if (!needle) continue;
+      const found = hay.indexOf(needle, at);
+      if (found >= 0 && (start < 0 || found < start || (found === start && needle.length > size))) {start = found; size = needle.length;}
+    }
+    if (start < 0) break;
+    pieces.push(text.slice(at, start), text.slice(start, start + size)); at = start + size;
+  }
+  pieces.push(text.slice(at));
+  return pieces;
+}
+/** The folder that holds a document path ('.' at the top). */
+export function parentFolder(path) {
+  const slash = path.lastIndexOf('/');
+  return slash < 0 ? '.' : path.slice(0, slash);
+}
 export function jumpTerms(query, options, contexts) {
   if (options.regex || !contexts?.length) return null;
   const terms = [...new Set(query.normalize('NFC').split(/\s+/).filter(Boolean).map(term => term.slice(0, 200)))]

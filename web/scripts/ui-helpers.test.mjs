@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {badgeOf, openable, crumbParts, DRAFT_MAX_AGE_MS, expiredDraftKeys, indexSummaryText, jumpTerms, lawWatchLine, periodStart, rangeLabel, rememberRecent, shortTime} from '../src/ui-helpers.mjs';
+import {badgeOf, openable, crumbParts, DRAFT_MAX_AGE_MS, expiredDraftKeys, indexSummaryText, jumpTerms, lawWatchLine, markPieces, parentFolder, periodStart, rangeLabel, rememberRecent, shortTime} from '../src/ui-helpers.mjs';
 
 test('crumbParts splits a folder into clickable cumulative paths', () => {
   assert.deepEqual(crumbParts('.'), [{name: '전체', path: '.'}]);
@@ -74,4 +74,18 @@ test('jumpTerms tries the longest words of a body-text search and skips regex an
   assert.equal(jumpTerms('보고서', {regex: false, case: false}, []), null);
   assert.equal(jumpTerms('   ', {regex: false, case: false}, ['…']), null);
   assert.deepEqual(jumpTerms('\u1100\u1161', {regex: false, case: false}, ['…'])?.terms, ['\uac00']);  // NFD 가 → NFC
+});
+
+test('markPieces marks every search word in a context line, the longer word winning where both start', () => {
+  assert.deepEqual(markPieces('…연구 의사과학자 연구…', ['의사과학자', '연구']), ['…', '연구', ' ', '의사과학자', ' ', '연구', '…']);
+  assert.deepEqual(markPieces('ab abc', ['ab', 'abc']), ['', 'ab', ' ', 'abc', '']);
+  assert.deepEqual(markPieces('Budget budget', ['budget']), ['', 'Budget', ' ', 'budget', '']);
+  assert.deepEqual(markPieces('Budget budget', ['budget'], true), ['Budget ', 'budget', '']);
+  assert.deepEqual(markPieces('없음', ['연구']), ['없음']);
+  assert.deepEqual(markPieces('İstanbul', ['istanbul']), ['İstanbul']);  // lowercasing changes the length: no marks
+});
+
+test('parentFolder is the folder that holds a document', () => {
+  assert.equal(parentFolder('정책/2026/예산.hwpx'), '정책/2026');
+  assert.equal(parentFolder('예산.hwpx'), '.');
 });
