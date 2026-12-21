@@ -424,6 +424,8 @@ def test_deleted_documents_list_only_files_now_missing(storage, client):
     assert gone["id"] == saved["id"] and gone["version"] == deleted["backup"] and gone["name"] == "gone.hwpx"
     assert gone["size"] == len(hwpx("둘째 본문")) and gone["deleted_at"] > 0
     assert listed["items"][0]["id"] == outside["id"]
+    deleted_size = len(hwpx("첫 본문")) + len(hwpx("둘째 본문")) + len(hwpx("앱 밖"))  # kept.hwpx has no backup yet
+    assert listed["deleted_bytes"] == listed["backup_bytes"] == deleted_size
 
 
 def test_deleted_documents_leave_the_list_once_the_file_is_back(storage, client):
@@ -435,7 +437,10 @@ def test_deleted_documents_leave_the_list_once_the_file_is_back(storage, client)
     restored = client.post(f"/api/documents/{item['id']}/versions/{item['version']}/restore", headers={**headers, "If-None-Match": "*"})
     assert restored.status_code == 200
     (storage.root / "b.hwpx").write_bytes(hwpx("밖에서 다시 만듦"))  # recreated outside the app, not indexed yet
-    assert client.get("/api/deleted-documents").json() == {"total": 0, "items": []}
+    listed = client.get("/api/deleted-documents").json()
+    assert listed["total"] == 0 and listed["items"] == []
+    # Backups of documents that are back still count in the total; none is a deleted document's any more.
+    assert listed["deleted_bytes"] == 0 and listed["backup_bytes"] >= len(hwpx("a.hwpx")) + len(hwpx("b.hwpx"))
 
 
 def test_deleted_pdf_restores_from_the_list(storage, client):
