@@ -62,7 +62,6 @@ body.resizing iframe{pointer-events:none}
 .link{border:0;background:none;color:var(--accent);display:inline-flex;align-items:center;gap:4px;padding:4px 6px;font-size:12.5px;white-space:nowrap}
 #refresh{margin-left:auto}
 .crumbs{display:flex;align-items:center;flex-wrap:wrap;gap:2px;margin:10px 0 4px -4px;font-size:13px}
-.crumbline{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .crumbs button{border:0;background:none;color:var(--accent);padding:2px 4px;border-radius:4px}
 .crumbs .sep{color:var(--muted)}
 .crumbs .cur{font-weight:600;padding:2px 4px}
