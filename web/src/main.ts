@@ -537,6 +537,15 @@ element('versions').onclick=action(async()=>{
   }
   if(!versions.length)element('version-list').textContent='이전 버전 없음';
 });
+// Copies of one file kept in several folders: rows of a group come together, deleted one by one with a backup each.
+element('duplicates').onclick = action(async () => {
+  const data = await json('/api/index/duplicates');
+  input('query').value = '';
+  searchUrl = '';  // an earlier search's words must not become the jump target of these rows' contexts
+  // The start of the hash on each row shows which rows are copies of one another.
+  results(data.items.map((item: Doc & {hash: string}) => ({...item, contexts: [`같은 내용 ${item.hash.slice(0, 8)}`]})), true);
+  element('list-count').textContent = `중복 ${data.groups}묶음 · 문서 ${data.total}건 · 마지막 색인 기준${data.total > data.items.length ? ` · 처음 ${data.items.length}건 표시` : ''}`;
+});
 // Between refreshes the status line sums up the index; documents not searchable by content are one tap away.
 let indexReasons: {error: string; count: number}[] = [];
 let autoIndex = '';  // the nightly window, "2-6"; empty when it is off
@@ -557,15 +566,6 @@ element('index-problems').onclick = action(async () => {
     element('results').prepend(reasons);
   }
   element('list-count').textContent = `미색인 ${data.total}건${data.total > data.items.length ? ` · 처음 ${data.items.length}건 표시` : ''}`;
-});
-// Copies of one file kept in several folders: rows of a group come together, deleted one by one with a backup each.
-element('duplicates').onclick = action(async () => {
-  const data = await json('/api/index/duplicates');
-  input('query').value = '';
-  searchUrl = '';  // an earlier search's words must not become the jump target of these rows' contexts
-  // The start of the hash on each row shows which rows are copies of one another.
-  results(data.items.map((item: Doc & {hash: string}) => ({...item, contexts: [`같은 내용 ${item.hash.slice(0, 8)}`]})), true);
-  element('list-count').textContent = `중복 ${data.groups}묶음 · 문서 ${data.total}건 · 마지막 색인 기준${data.total > data.items.length ? ` · 처음 ${data.items.length}건 표시` : ''}`;
 });
 async function watchIndex(){
   try{const state=await json(`/api/index/${job}`);const label: Record<string,string>={running:'갱신 중',completed:'완료',failed:'실패',cancelled:'중단',interrupted:'중단됨'};element('index-status').textContent=`${state.kind==='deferred'?'대용량 ':''}색인 ${label[state.state]??state.state} · 처리 ${state.processed} · 변경 ${state.updated} · 건너뜀 ${state.skipped} · 오류 ${state.errors}${state.deferred ? ` · 대기열 ${state.deferred}` : ''}${state.state==='failed'&&state.message ? ` · ${state.message}` : ''}`;
