@@ -691,7 +691,7 @@ def test_duplicates_group_documents_with_the_same_original(storage, client):
     data = client.get("/api/index/duplicates").json()  # not taken for a job id by GET /api/index/{job}
     assert data["groups"] == 2 and data["total"] == 4
     assert [item["path"] for item in data["items"]] == ["a.hwpx", "b/copy.hwpx", "d.pdf", "e.pdf"]
-    assert {"id", "name", "size", "mtime", "hash"} == set(data["items"][0])
+    assert {"id", "path", "name", "size", "mtime", "hash"} == set(data["items"][0])
 
 
 def test_full_refresh_records_its_last_run(storage, monkeypatch):

@@ -562,7 +562,8 @@ element('index-problems').onclick = action(async () => {
 element('duplicates').onclick = action(async () => {
   const data = await json('/api/index/duplicates');
   input('query').value = '';
-  results(data.items, true);
+  // The start of the hash on each row shows which rows are copies of one another.
+  results(data.items.map((item: Doc & {hash: string}) => ({...item, contexts: [`같은 내용 ${item.hash.slice(0, 8)}`]})), true);
   element('list-count').textContent = `중복 ${data.groups}묶음 · 문서 ${data.total}건 · 마지막 색인 기준${data.total > data.items.length ? ` · 처음 ${data.items.length}건 표시` : ''}`;
 });
 async function watchIndex(){
