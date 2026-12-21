@@ -693,6 +693,19 @@ def test_index_summary_counts_reasons_and_lists_problems(storage, client):
     assert problems["items"][-1]["path"] == "h.hwpx" and {"id", "name", "error", "size", "mtime"} <= set(problems["items"][0])
 
 
+def test_duplicates_group_documents_with_the_same_original(storage, client):
+    for name, digest in [("b/copy.hwpx", "same"), ("a.hwpx", "same"), ("c.hwpx", "other"), ("d.pdf", "x"), ("e.pdf", "x")]:
+        storage.index.upsert(name, digest, 1, "본문", "ready", "")
+    storage.index.register("f.hwpx")  # never read: no hash, never a duplicate of another unread file
+    storage.index.register("g.hwpx")
+    assert client.get("/api/index/duplicates").status_code == 401
+    login(client)
+    data = client.get("/api/index/duplicates").json()  # not taken for a job id by GET /api/index/{job}
+    assert data["groups"] == 2 and data["total"] == 4
+    assert [item["path"] for item in data["items"]] == ["a.hwpx", "b/copy.hwpx", "d.pdf", "e.pdf"]
+    assert {"id", "path", "name", "size", "mtime", "hash"} == set(data["items"][0])
+
+
 def test_full_refresh_records_its_last_run(storage, monkeypatch):
     import threading
     (storage.root / "a.hwpx").write_bytes(hwpx())

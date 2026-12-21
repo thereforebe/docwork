@@ -552,6 +552,15 @@ element('versions').onclick=action(async()=>{
   }
   if(!versions.length)element('version-list').textContent='이전 버전 없음';
 });
+// Copies of one file kept in several folders: rows of a group come together, deleted one by one with a backup each.
+element('duplicates').onclick = action(async () => {
+  const data = await json('/api/index/duplicates');
+  input('query').value = '';
+  searchUrl = '';  // an earlier search's words must not become the jump target of these rows' contexts
+  // The start of the hash on each row shows which rows are copies of one another.
+  results(data.items.map((item: Doc & {hash: string}) => ({...item, contexts: [`같은 내용 ${item.hash.slice(0, 8)}`]})), true);
+  element('list-count').textContent = `중복 ${data.groups}묶음 · 문서 ${data.total}건 · 마지막 색인 기준${data.total > data.items.length ? ` · 처음 ${data.items.length}건 표시` : ''}`;
+});
 // Between refreshes the status line sums up the index; documents not searchable by content are one tap away.
 let indexReasons: {error: string; count: number}[] = [];
 let autoIndex = '';  // the nightly window, "2-6"; empty when it is off
