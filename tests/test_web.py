@@ -594,6 +594,23 @@ def test_idle_queue_starts_only_when_idle(client, storage):
     assert storage.index.get(document_id("slow.hwpx"))["status"] == "ready"
 
 
+def test_idle_queue_reads_files_a_folder_listing_found(client, storage):
+    login(client)
+    (storage.root / "new.hwpx").write_bytes(hwpx("낮에 넣은 파일"))  # copied in over SMB after the nightly pass
+    client.get("/api/folders")
+    assert storage.index.get(document_id("new.hwpx"))["status"] == "pending"
+    client.app.state.idle["last"] = 0
+    job = client.app.state.idle_tick()
+    assert job
+    for _ in range(120):
+        if storage.index.job(job)["state"] != "running":
+            break
+        time.sleep(0.5)
+    assert storage.index.job(job)["state"] == "completed"
+    assert storage.index.get(document_id("new.hwpx"))["status"] == "ready"
+    assert storage.index.search("낮에 넣은")["results"][0]["name"] == "new.hwpx"
+
+
 def test_auto_index_window_parses_and_wraps_past_midnight():
     from datetime import datetime
     from docanalyzer.web.app import auto_index_window, window_start

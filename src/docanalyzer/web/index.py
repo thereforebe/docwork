@@ -539,7 +539,9 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
                     db.execute("DELETE FROM documents WHERE id=?", (row["id"],))
         if deferred:
             with index.connection() as db:
-                queued = [row["path"] for row in db.execute("SELECT path FROM documents WHERE status='deferred' ORDER BY size")]
+                # Also files a folder listing registered as 'pending' since the last full pass.
+                queued = [row["path"] for row in db.execute(
+                    "SELECT path FROM documents WHERE status IN ('deferred','pending') ORDER BY size")]
             for relative in queued:
                 if cancel is not None and cancel.is_set():
                     raise Cancelled
