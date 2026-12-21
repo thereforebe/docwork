@@ -531,11 +531,11 @@ element('versions').onclick=action(async()=>{
     const same=`"${version.hash}"`===tab.etag;
     const label=document.createElement('span');label.textContent=`${new Date(version.created_at*1000).toLocaleString('ko-KR')} · ${version.size}바이트${same?' · 지금 연 원본과 같음':''}`;row.append(label);
     const get=document.createElement('button');get.textContent='다운로드';get.onclick=()=>download(`/api/documents/${tab.doc!.id}/versions/${version.id}/content`);row.append(get);
-    const restore=document.createElement('button');restore.textContent='복원';restore.onclick=action(async()=>{
+    const restore=document.createElement('button');restore.textContent='복원';restore.hidden=same;restore.onclick=action(async()=>{
       if((await refreshDirty(tab) && !confirm('미저장 변경을 버리고 진행할까요?'))||!confirm('현재 원본을 백업하고 이 버전으로 복원할까요?'))return;
       const result=await json(`/api/documents/${tab.doc!.id}/versions/${version.id}/restore`,{method:'POST',headers:{'If-Match':tab.etag}});
       tab.doc=result;await load(tab);await activate(tab);await browse();message(result.indexed?'복원 완료':'파일 복원 완료·색인 갱신 실패');
-    });if(!same)row.append(restore);element('version-list').append(row);
+    });row.append(restore);element('version-list').append(row);
   }
   if(!versions.length)element('version-list').textContent='이전 버전 없음';
 });
