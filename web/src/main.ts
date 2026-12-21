@@ -3,7 +3,7 @@ import {createEditor, type RhwpEditor} from '@rhwp/editor';
 import './style.css';
 import {listWatchedLaws, renderLaw, setupLaw, ymd, type LawRef} from './law';
 import {initResearch, renderView, setupResearch, type ResearchView} from './research';
-import {badgeOf, openable, crumbParts, expiredDraftKeys, indexSummaryText, jumpTerms, periodStart, rangeLabel, rememberRecent, shortTime} from './ui-helpers.mjs';
+import {badgeOf, openable, crumbParts, expiredDraftKeys, indexSummaryText, jumpTerms, markPieces, parentFolder, periodStart, rangeLabel, rememberRecent, shortTime} from './ui-helpers.mjs';
 import {clearDrafts, deleteDraft, getDraft, listDrafts, putDraft, type Draft} from './drafts';
 
 type Doc = {id: string; path: string; name: string; size?: number; mtime?: number; status?: string; error?: string; contexts?: string[]};
@@ -285,14 +285,20 @@ const queryHint = () => {input('query').placeholder = input('opt-content').check
 queryHint();
 const formatSize = (bytes: number) => bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(bytes / 1024))}KB`;
 const FOLDER_ICON = '<svg class="i" aria-hidden="true"><use href="#i-folder"/></svg>';
-/** One list row: format badge (or folder icon), name, then small lines. Text goes through textContent only. */
-function docRow(badge: string, name: string, lines: string[]) {
+/** One list row: format badge (or folder icon), name, then small lines. Text goes through textContent only.
+ * marked: more lines as markPieces() pieces, odd pieces in <mark>. */
+function docRow(badge: string, name: string, lines: string[], marked: string[][] = []) {
   const button = document.createElement('button'); button.type = 'button'; button.className = 'doc-row';
   const icon = document.createElement('span'); icon.className = `ico ${badge ? badge.toLowerCase() : 'dir'}`;
   if (badge) icon.textContent = badge; else icon.innerHTML = FOLDER_ICON;
   const text = document.createElement('span'); text.className = 't';
   const title = document.createElement('b'); title.textContent = name; text.append(title);
   for (const line of lines) {const small = document.createElement('small'); small.textContent = line; text.append(small);}
+  for (const pieces of marked) {
+    const small = document.createElement('small');
+    pieces.forEach((piece, i) => {if (i % 2) {const mark = document.createElement('mark'); mark.textContent = piece; small.append(mark);} else small.append(piece);});
+    text.append(small);
+  }
   button.append(icon, text);
   return button;
 }
@@ -332,13 +338,19 @@ function results(docs: Doc[], showPath: boolean, append = false) {
     if (showPath) lines.push(doc.path);
     if (doc.mtime) lines.push(`${shortTime(doc.mtime * 1000)} · ${formatSize(doc.size ?? 0)}`);
     if (doc.status && doc.status !== 'ready') lines.push(doc.error || ({pending:'색인 대기',deferred:'유휴 시 색인',empty:'본문 없음',error:'읽기 오류'}[doc.status] ?? doc.status));
-    lines.push(...doc.contexts ?? []);
-    const button = docRow(badgeOf(doc.name), doc.name, lines); button.dataset.id = doc.id;
     const jump = jumpTerms(shown.get('q') ?? '', {regex: shown.get('regex') === 'true', case: shown.get('case') === 'true'}, doc.contexts ?? []);
+    const contexts = (doc.contexts ?? []).map(line => jump ? markPieces(line, jump.terms, jump.caseSensitive) : [line]);
+    const button = docRow(badgeOf(doc.name), doc.name, lines, contexts); button.dataset.id = doc.id;
     // Search-only formats (xlsx·docx·pptx·txt·md) are not opened in a tab: the original file downloads.
     button.onclick = openable(doc.name) ? action(async () => open(doc, jump), '문서 여는 중')
       : () => download(`/api/documents/${doc.id}/content`, doc.name);
     element('results').append(button);
+    if (showPath) {  // a found document's attachments and earlier versions usually sit beside it
+      const toFolder = document.createElement('button'); toFolder.type = 'button'; toFolder.className = 'row-folder';
+      toFolder.textContent = '이 문서의 폴더로'; toFolder.setAttribute('aria-label', `${doc.name}의 폴더로`);
+      toFolder.onclick = action(async () => {folder = parentFolder(doc.path); input('query').value = ''; await reload();});
+      element('results').append(toFolder);
+    }
   }
   updateControls();
 }
