@@ -385,7 +385,7 @@ class Storage:
         if len(id) != 64 or any(c not in "0123456789abcdef" for c in id):
             raise StorageError("문서를 찾을 수 없습니다", 404)
         directory = self.data_dir / "versions" / id
-        if not self.index.get(id) and not directory.is_dir():
+        if not directory.is_dir() and not self.index.get(id):  # the directory first: get() reads the row with its text
             raise StorageError("문서를 찾을 수 없습니다", 404)
         results = []
         for metadata in directory.glob("*/metadata.json"):
@@ -397,20 +397,24 @@ class Storage:
     def deleted(self, limit: int = 200) -> dict:
         """Documents with backups and no file at their path now (deleted in the app or outside it), newest first.
         Each item names its newest backup, which a restore with If-None-Match: * recreates."""
-        items = []
+        items, backup_bytes, deleted_bytes = [], 0, 0
         top = self.data_dir / "versions"
         for directory in top.iterdir() if top.is_dir() else []:
             try:
                 records = self.versions(directory.name)
+                size = sum(record["size"] for record in records)
+                backup_bytes += size
                 if not records or self.resolve(records[0]["path"]).exists():
                     continue
             except (StorageError, OSError, ValueError, KeyError):
                 continue  # One unreadable backup must not hide the others.
+            deleted_bytes += size
             record = records[0]
             items.append({"id": directory.name, "path": record["path"], "name": PurePosixPath(record["path"]).name,
                           "version": record["id"], "deleted_at": record["created_at"], "size": record["size"]})
         items.sort(key=lambda item: item["deleted_at"], reverse=True)
-        return {"total": len(items), "items": items[:limit]}
+        # The sizes show whether deleted documents' backups, which no save prunes, need clearing by hand.
+        return {"total": len(items), "items": items[:limit], "backup_bytes": backup_bytes, "deleted_bytes": deleted_bytes}
 
     def version(self, id: str, version: str) -> tuple[bytes, dict]:
         if len(version) != 32 or any(c not in "0123456789abcdef" for c in version):

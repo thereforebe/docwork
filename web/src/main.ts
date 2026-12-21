@@ -387,7 +387,7 @@ function renderRecent() {
 // Documents whose file is gone but whose server backup remains, shown next to the recent list.
 type Deleted = {id: string; path: string; name: string; version: string; deleted_at: number; size: number};
 async function renderDeleted() {
-  const data: {total: number; items: Deleted[]} = await json('/api/deleted-documents');
+  const data: {total: number; items: Deleted[]; backup_bytes: number; deleted_bytes: number} = await json('/api/deleted-documents');
   for (const section of Array.from(document.querySelectorAll<HTMLElement>('.deleted-sec'))) {
     section.hidden = !data.total;
     const box = section.querySelector('.deleted-list')!; box.replaceChildren();
@@ -396,6 +396,9 @@ async function renderDeleted() {
       button.onclick = action(async () => restoreDeleted(item), '복원 중'); box.append(button);
     }
     if (data.total > 10) {const more = document.createElement('p'); more.className = 'hint'; more.textContent = `외 ${data.total - 10}건`; box.append(more);}
+    // Deleted documents' backups are never pruned by a save: their size tells whether to clear them on the NAS.
+    const usage = document.createElement('p'); usage.className = 'hint';
+    usage.textContent = `삭제 문서 백업 약 ${formatSize(data.deleted_bytes)} · 전체 백업 약 ${formatSize(data.backup_bytes)}`; box.append(usage);
   }
 }
 async function restoreDeleted(item: Deleted) {
