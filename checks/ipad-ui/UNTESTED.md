@@ -9,6 +9,11 @@
 
 ## 키보드
 
+- rhwp v0.9.3 이관(2026-12-22)으로 iPad 한글 입력 처리가 원본 새 구조로 바뀌었다. 코드와 Studio 시험으로만 봤다.
+  - ⌘Z가 한글을 음절 단위로 되돌리고 ⇧⌘Z가 같은 단위로 다시 넣는지(이관 전에는 단어 단위였다).
+  - 조합 중인 음절을 둔 채 메뉴·도구 막대·단축키를 쓰거나 다른 곳에 초점을 옮겼다 돌아온 뒤, 이어 친 글에 앞 음절이 겹치거나 빠지지 않는지.
+  - 한글을 친 직후 스페이스 막대를 길게 눌러 끌 때(트랙패드 이동) 끌기가 끊기지 않고 확정한 글자가 남는지.
+  - 한글 조합 중 Return이 음절을 확정한 뒤 문단을 한 번만 나누는지.
 - 실제 키보드(Magic Keyboard)에서 ⌘↑↓·Home·⌘End·⌘PageUp/PageDown·⌃PageUp/PageDown·Escape(각주에서 나오기)·⌘Enter(쪽 나누기)가 편집기에 닿는지. XCUITest가 보내는 이 키들은 편집기에 닿지 않았지만, 그 키 입력은 앱 창(`EditorWindow.sendEvent`)도 거치지 않아(27차, 입력한 글은 들어갔는데 창이 받은 키 기록이 비어 있음) 실제 키보드와 같은지 알 수 없다. 확인 방법: 실제 키보드로 그 키를 누르고 문서 위치가 바뀌는지 본다. 안 되면 ⌘A·⌘S처럼 창에서 받아 넘기는 수정(로컬 브랜치 `backup/ipad-keyboard-forwarding`)을 실제 키보드로 시험한다.
 - 화상 키보드만으로 작성. 시험은 하드웨어 키 입력(XCUITest `typeKey`·`typeText`)으로만 했다. 시뮬레이터의 화면 자판 시험(`testKoreanSoftwareKeyboard`)은 Simulator 앱 I/O → Keyboard에서 Connect Hardware Keyboard를 꺼야 돈다(설정 파일만 바꿔서는 자판이 올라오지 않았다).
 - 공유 시트·알림창 말고 다른 창(Studio 안 대화상자는 닫을 때 편집 입력으로 초점을 돌림)을 닫은 뒤의 초점. 인쇄 공유 시트(`testPrintSheetKeepsKeyboardFocus`)와 메뉴·도구 막대(`testMenuKeepsKeyboardFocus`)는 실기기 30차에서 통과했다.
