@@ -591,6 +591,10 @@ async function restoreTabs() {
 }
 async function signedIn(){
   element('login').hidden=true;element('app').hidden=false;
+  // A link like /?doc=<id> (from a note or a search elsewhere) opens that document. The address is cleaned first, so a
+  // later reload or a phone back step does not open it again; a phone keeps one document, so restored tabs wait.
+  const linked = new URLSearchParams(location.search).get('doc');
+  if (linked !== null) history.replaceState(history.state, '', location.pathname);
   try {
     const state = await json('/api/session');
     autoIndex = state.auto_index ?? '';
@@ -603,10 +607,6 @@ async function signedIn(){
   await renderIndexSummary().catch(() => {/* status line only */});
   for (const key of expiredDraftKeys(await listDrafts(), Date.now())) await deleteDraft(key);
   await renderDrafts();
-  // A link like /?doc=<id> (from a note or a search elsewhere) opens that document. The address is cleaned first, so a
-  // later reload or a phone back step does not open it again; a phone keeps one document, so restored tabs wait.
-  const linked = new URLSearchParams(location.search).get('doc');
-  if (linked !== null) history.replaceState(history.state, '', location.pathname);
   if (!(linked && PHONE.matches)) await action(restoreTabs)();
   if (linked !== null) await action(async () => {
     if (!/^[0-9a-f]{64}$/.test(linked)) throw new Error('문서 주소가 올바르지 않습니다');
