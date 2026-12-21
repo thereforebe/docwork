@@ -178,7 +178,7 @@ export async function renderLaw(pane: HTMLElement, law: LawRef) {
       // Cited-law groups name several laws, so only single-law chips search directly.
       chip.disabled = item.law.includes(' · ');
       chip.onclick = deps.run(async () => {
-        document.getElementById('mode-law')!.click();
+        document.querySelector<HTMLElement>('#home-modes [data-mode=law]')!.click();  // phones also move to the list
         await searchLaw(item.law);
       }, '법령 검색 중');
       meta.append(chip);

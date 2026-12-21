@@ -400,7 +400,7 @@ async function restoreDeleted(item: Deleted) {
     }
     await renderDeleted().catch(() => {/* list only */}); return;
   }
-  await browse(); await renderDeleted().catch(() => {/* list only */});
+  await reload().catch(() => {/* list only */}); await renderDeleted().catch(() => {/* list only */});
   await open(restored);
   message(`${restored.path} 복원 완료`);
 }
@@ -440,7 +440,7 @@ async function persist(path: string, original: boolean) {
     try {await editor.notifySaved(saved.name); tab.dirty=false;}
     catch {throw new Error('NAS 저장 완료·편집기 미저장 표시 해제 실패. 다시 열기로 확인하세요');}
     element<HTMLDialogElement>('save-dialog').close();
-    await browse();
+    await reload().catch(() => {/* list only */});
     message(saved.warning ?? (saved.indexed ? 'NAS 저장 완료' : '파일 저장 완료·색인 갱신 실패. 새로고침하세요'));
     if (closeAfter && PHONE.matches && active === tab) {closing = true; history.back();}
   } finally {tab.pane.inert=false;}
@@ -461,10 +461,10 @@ async function uploadAll(files: File[]) {
     try {if ((await uploadFile(file)).indexed) indexed++;}
     catch (error) {failed.push(`${file.name}: ${error instanceof Error ? error.message : error}`);}
   }
-  await browse();
+  await reload().catch(() => {/* list only */});
   const skipped = files.length - accepted.length;
   message([`업로드 ${accepted.length - failed.length}건(색인 ${indexed}건)`, skipped ? `HWP·HWPX·PDF가 아닌 ${skipped}건 건너뜀` : '',
-    ...failed].filter(Boolean).join(' · '));
+    ...failed].filter(Boolean).join(' · '), failed.length + skipped > 0);
 }
 
 element('search-form').onsubmit = event => {event.preventDefault(); void action(search, '검색 중')();};
@@ -499,7 +499,7 @@ element('delete').onclick=action(async () => {
   await json(`/api/documents/${tab.doc.id}`, {method: 'DELETE', headers: {'If-Match': tab.etag}});
   await dropDraft(tab);
   const path = tab.doc.path;
-  await closeTab(tab, true); await browse(); await renderDeleted().catch(() => {/* list only */});
+  await closeTab(tab, true); await reload().catch(() => {/* list only */}); await renderDeleted().catch(() => {/* list only */});
   message(`${path} 삭제 완료`);
 }, '삭제 중');
 element('reopen').onclick=action(async () => {
@@ -532,7 +532,7 @@ element('versions').onclick=action(async()=>{
     const restore=document.createElement('button');restore.textContent='복원';restore.onclick=action(async()=>{
       if((await refreshDirty(tab) && !confirm('미저장 변경을 버리고 진행할까요?'))||!confirm('현재 원본을 백업하고 이 버전으로 복원할까요?'))return;
       const result=await json(`/api/documents/${tab.doc!.id}/versions/${version.id}/restore`,{method:'POST',headers:{'If-Match':tab.etag}});
-      tab.doc=result;await load(tab);await activate(tab);await browse();message(result.indexed?'복원 완료':'파일 복원 완료·색인 갱신 실패');
+      tab.doc=result;await load(tab);await activate(tab);await reload().catch(()=>{/* list only */});message(result.indexed?'복원 완료':'파일 복원 완료·색인 갱신 실패');
     });row.append(restore);element('version-list').append(row);
   }
   if(!versions.length)element('version-list').textContent='이전 버전 없음';
@@ -558,17 +558,18 @@ element('index-problems').onclick = action(async () => {
   }
   element('list-count').textContent = `미색인 ${data.total}건${data.total > data.items.length ? ` · 처음 ${data.items.length}건 표시` : ''}`;
 });
-async function watchIndex(){
-  try{const state=await json(`/api/index/${job}`);const label: Record<string,string>={running:'갱신 중',completed:'완료',failed:'실패',cancelled:'중단',interrupted:'중단됨'};element('index-status').textContent=`${state.kind==='deferred'?'대용량 ':''}색인 ${label[state.state]??state.state} · 처리 ${state.processed} · 변경 ${state.updated} · 건너뜀 ${state.skipped} · 오류 ${state.errors}${state.deferred ? ` · 대기열 ${state.deferred}` : ''}${state.state==='failed'&&state.message ? ` · ${state.message}` : ''}`;
-    if(state.state==='running'){setTimeout(()=>void watchIndex(),1500);}else{element('cancel').hidden=true;job='';await reload();await renderIndexSummary(false).catch(() => {/* the job result stays on the status line */});}
-  }catch(error){message(String(error));element('cancel').hidden=true;}
+async function watchIndex(id=job){
+  if(!id||id!==job)return;  // the job finished, was left by logout or was replaced: another poll owns the new one
+  try{const state=await json(`/api/index/${id}`);const label: Record<string,string>={running:'갱신 중',completed:'완료',failed:'실패',cancelled:'중단',interrupted:'중단됨'};element('index-status').textContent=`${state.kind==='deferred'?'대용량 ':''}색인 ${label[state.state]??state.state} · 처리 ${state.processed} · 변경 ${state.updated} · 건너뜀 ${state.skipped} · 오류 ${state.errors}${state.deferred ? ` · 대기열 ${state.deferred}` : ''}${state.state==='failed'&&state.message ? ` · ${state.message}` : ''}`;
+    if(state.state==='running'){setTimeout(()=>void watchIndex(id),1500);}else{element('cancel').hidden=true;job='';await reload();await renderIndexSummary(false).catch(() => {/* the job result stays on the status line */});}
+  }catch(error){message(String(error));setTimeout(()=>void watchIndex(id),5000);}  // a dropped connection or re-login resumes
 }
 element('refresh').onclick=action(async()=>{job=(await json('/api/index',{method:'POST'})).id;element('cancel').hidden=false;void watchIndex();});
 element('cancel').onclick=action(async()=>{if(job)await json(`/api/index/${job}/cancel`,{method:'POST'});});
 element('logout').onclick=action(async()=>{
   for (const tab of tabs) await refreshDirty(tab);
   if (tabs.some(tab => tab.dirty) && !confirm('미저장 탭이 있습니다. 변경을 버리고 로그아웃할까요?')) return;
-  await json('/api/logout',{method:'POST'});
+  await json('/api/logout',{method:'POST'}); job=''; element('cancel').hidden=true;
   for (const tab of [...tabs]) await closeTab(tab, true);
   try {sessionStorage.removeItem(TABS_KEY); localStorage.removeItem(RECENT_KEY);} catch {/* ignore */}
   await clearDrafts(); renderRecent(); await renderDrafts();
