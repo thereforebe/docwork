@@ -26,7 +26,7 @@
 ## 2. 공통 원칙
 
 - **업무자료와 도구 분리.** 입력·결과는 사용자 지정 폴더나 Git 제외 `input/`·`private/`·`output/`·`work/`·`local/`에 둔다. 한컴 글꼴·변환 글꼴·업무 문서는 Git에 넣지 않는다. `tools/audit_git_documents.py`가 커밋 전(`.githooks/pre-commit`)과 CI에서 추적 문서를 검사한다(허용 픽스처 1개).
-- **경로 계산.** 설치 위치를 하드코딩하지 않는다(PowerShell `$PSScriptRoot`, Python `__file__`). 한글이 든 `.ps1`은 UTF-8 BOM으로 저장하고 PowerShell 5.1·7에서 검사한다(CI는 pwsh 구문 분석과 BOM 확인, 5.1은 수동).
+- **경로 계산.** 설치 위치를 하드코딩하지 않는다(PowerShell `$PSScriptRoot`, Python `__file__`). 한글이 든 `.ps1`은 UTF-8 BOM으로 저장하고 PowerShell 5.1·7에서 검사한다(CI는 pwsh 구문 분석과 BOM 확인, `hwp-convert/`가 바뀌면 Windows에서 5.1·7로 COM 대역 회귀).
 - **정답은 한/글 2022 실측.** 조판·글꼴·저장 판정은 Windows 한/글 2022(12.0.0.4605)에서 만든 저장본·PDF·COM 값과 대조한다. Mac은 입력 생성기·해시를 담은 요청 묶음을 만들고, Windows 세션이 결과 묶음을 돌려준다. 정적 계산값이나 구현 결과로 기대값을 정하지 않는다. REA(한컴 바이너리 분석)는 보조 근거로만 쓰고 파생 사실만 기록한다(5.35). REA 확정사실과 설계서가 어긋나면 확정사실을 따른다(사용자 2026-11-10, 5.61). 확정사실이 '확인되지 않음'으로 둔 것은 실측 근거를 유지하되 그 한정을 함께 적는다.
 - **원본은 고치지 않고 패치로 얹는다.** 편집기 엔진 원본은 `editor/upstream.lock.json`의 rhwp `rhwpCommit`으로 고정하고 lock 순서의 패치로만 바꾼다. 생성물(`.generated/`, 앱의 `static`·`web`)은 직접 고치지 않는다.
 - **배포는 병합으로 일어난다.** `main`은 PR로만 바뀐다(ruleset). 병합 → CI → `nas-deployer`가 Mac에서 이미지를 빌드해 NAS에 교체한다. 그래서 제품 코드 push는 검증 뒤 사용자 승인으로 한다.

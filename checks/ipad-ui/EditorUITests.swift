@@ -15,7 +15,7 @@ final class EditorUITests: XCTestCase {
     private func launchBlank() -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "local.nightagain.hwpeditor2")
-        app.launchArguments = ["-HWPDiagText"]
+        app.launchArguments = ["-HWPDiagText", "-HWPNoAnimations"]
         app.launch()
         dismissRecovery(app)
         XCTAssertTrue(app.buttons["진단"].waitForExistence(timeout: 90))
@@ -602,9 +602,10 @@ final class EditorUITests: XCTestCase {
             tries += 1
             if tries % 3 == 0 {
                 // 이름 칸·화상 키보드가 화면 아래 절반을 덮을 때가 있어(세로 화면 저장 선택기, 17차) 위쪽에서 끈다.
-                let x = sidebar ? 0.18 : 0.65
-                app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.45))
-                    .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.25)))
+                // 목록이 이미 아래로 내려가 있으면 찾는 칸은 위에 있다(실기기 38차). 열 번씩 방향을 바꾼다.
+                let x = sidebar ? 0.18 : 0.65, (from, to) = (tries / 3 / 10) % 2 == 0 ? (0.45, 0.25) : (0.25, 0.45)
+                app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: from))
+                    .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: to)))
             }
         }
         guard cell.exists else {
@@ -662,7 +663,10 @@ final class EditorUITests: XCTestCase {
         } else {
             XCTFail("선택기 이름 칸 없음")
         }
-        for (index, step) in picker.enumerated() { tapPickerItem(app, step, sidebar: index == 0) }
+        // 선택기가 이미 시험 폴더에서 열렸으면 위치를 다시 누르지 않는다(실기기 30차: 위치를 누르다 다른 폴더에 저장).
+        sleep(3)
+        let inFolder = picker.last.map { app.navigationBars[$0].exists } ?? false
+        if !inFolder { for (index, step) in picker.enumerated() { tapPickerItem(app, step, sidebar: index == 0) } }
         app.buttons.matching(NSPredicate(format: "label == %@ AND isEnabled == true", "저장")).firstMatch.tap()
         var file = ""
         let end = Date().addingTimeInterval(syncWait)
@@ -684,7 +688,22 @@ final class EditorUITests: XCTestCase {
         sleep(2)
         let file = try saveNewDocument(app, location.split(separator: "/").map(String.init), "restart-\(UUID().uuidString.prefix(8))")
         guard !file.isEmpty else { return }
+        XCTAssertEqual(state(diagnosticsSummary(app))["dirty"] as? Bool, false, "선택기 저장이 확인되지 않음")
+        // 앱을 끄기 전: 이어 쓰고 앱을 전환한 뒤 ⌘S가 묻지 않고 같은 파일에 쓴다
+        let first = try saved(file)
+        typeIntoDocument(app, "restartmiddle")
+        sleep(3)
+        XCUIDevice.shared.press(.home)
+        sleep(5)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
+        sleep(2)
+        app.typeKey("s", modifierFlags: .command)
+        XCTAssertFalse(cancelExportPicker(app, timeout: 10), "앱 전환 뒤 ⌘S: 내보내기 선택기가 뜸")
+        XCTAssertNotNil(try waitForChange(app, file, from: first), "앱 전환 뒤 ⌘S: 파일이 바뀌지 않음")
         let before = try saved(file)
+        // 저장 확인(미저장 표시가 꺼짐)이 Studio에 닿은 뒤 끈다. SMB는 파일이 바로 보여, 확인 전에 끄면 최근 문서에 안 남았다(35차).
+        XCTAssertEqual(state(diagnosticsSummary(app))["dirty"] as? Bool, false, "선택기 저장이 확인되지 않음")
         app.terminate()
         app.launch()
         dismissRecovery(app)
@@ -966,6 +985,23 @@ final class EditorUITests: XCTestCase {
         return text
     }
 
+    /// 처음 여는 중에 앱을 떠났다 돌아와도 편집기가 뜬다. 실기기 31차: 시작 직후 백그라운드로 가 로컬 서버가 멈추자
+    /// WASM(30MB)을 82%까지만 받아 "WASM 초기화 실패"가 남았다.
+    func testLeaveDuringFirstLoadStillStartsEditor() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "local.nightagain.hwpeditor2")
+        app.launchArguments = ["-HWPDiagText"]
+        app.launch()
+        XCUIDevice.shared.press(.home)
+        sleep(5)
+        app.activate()
+        dismissRecovery(app)
+        XCTAssertTrue(app.buttons["진단"].waitForExistence(timeout: 90))
+        XCTAssertFalse(app.webViews.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "WASM 초기화 실패")).firstMatch.waitForExistence(timeout: 5),
+                       "돌아온 뒤 WASM 초기화 실패")
+        XCTAssertEqual(paragraphs(diagnosticsSummary(app)), [""])
+    }
+
     /// 느린 파일 읽기(첫 열기를 15초 늦춤) 중에도 UI가 반응하고, 늦게 끝난 첫 문서가 나중에 고른 문서를 덮지 않는다.
     func testSlowOpenKeepsUIResponsiveAndLatestDocument() throws {
         continueAfterFailure = false
@@ -1152,7 +1188,9 @@ extension EditorUITests {
         var rest = Substring(text)
         while !rest.isEmpty {
             let chunk = rest.prefix(30)
+            let started = Date()
             app.typeText(String(chunk))
+            failIfSlow(app, since: started)
             rest = rest.dropFirst(chunk.count)
             usleep(200_000)
         }
@@ -1181,23 +1219,51 @@ extension EditorUITests {
 
     /// XCUITest가 보내는 ⌘End·⌘PageDown 등은 편집기에 닿지 않는다(실기기 탐침; 그 키는 앱 창의 sendEvent도 거치지 않음, 27차).
     private func refocusToEnd(_ app: XCUIApplication) {
-        refocusAtCaret(app)
+        // 캐럿이 아니라 보이는 문서 가운데를 누른다. 캐럿이 화면 위로 잘려 있으면 그 자리는 서식 막대라
+        // 글자 크기 칸에 초점이 가고 화살표가 그 칸으로 들어갔다(실기기 32차, 꼬리말을 닫아 캐럿이 1쪽 앞으로 간 뒤).
+        app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        sleep(1)
         var last = -1
         for _ in 0..<10 {
-            for _ in 0..<40 { app.typeKey(XCUIKeyboardKey.downArrow.rawValue, modifierFlags: []) }
+            for _ in 0..<40 { key(app, XCUIKeyboardKey.downArrow.rawValue) }
             let paragraph = ((state(diagnosticsSummary(app))["selection"] as? [String: Any])?["target"] as? [String: Any])?["paragraph"] as? Int ?? -1
             if paragraph <= last { break }
             last = paragraph
         }
-        for _ in 0..<40 { app.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: []) }
+        for _ in 0..<40 { key(app, XCUIKeyboardKey.rightArrow.rawValue) }
         sleep(1)
+    }
+
+    /// 키 하나가 30초를 넘으면 그때 화면과 구조를 남기고 시험을 끝낸다. XCUITest는 앱 애니메이션이 끝나기를 키마다 60초씩 두 번
+    /// 기다려, 실기기 28·29차 작성 시험이 키마다 120초로 몇 시간 이어졌다("App animations complete notification not received").
+    private func key(_ app: XCUIApplication, _ key: String, _ modifiers: XCUIElement.KeyModifierFlags = []) {
+        let started = Date()
+        app.typeKey(key, modifierFlags: modifiers)
+        failIfSlow(app, since: started)
+    }
+
+    /// 키·글자 하나가 30초를 넘으면 앱이 쉬지 않는 것이다. 그때의 화면과 돌고 있는 애니메이션(진단)을 남기고 멈춘다.
+    private func failIfSlow(_ app: XCUIApplication, since started: Date) {
+        guard Date().timeIntervalSince(started) > 30 else { return }
+        _ = diagnosticsSummary(app)
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "느린 키"
+        shot.lifetime = .keepAlways
+        add(shot)
+        let tree = XCTAttachment(string: app.debugDescription)
+        tree.name = "느린 키 화면 구조"
+        tree.lifetime = .keepAlways
+        add(tree)
+        continueAfterFailure = false
+        XCTFail("키 하나에 \(Int(Date().timeIntervalSince(started)))초: 앱이 쉬지 않음")
     }
 
     private func refocusAtCaret(_ app: XCUIApplication) {
         let summary = diagnosticsSummary(app)
         let caret = app.webViews.images["시험 캐럿"]
         XCTAssertTrue(caret.waitForExistence(timeout: 10), summary)
-        caret.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        // 캐럿 위쪽을 누른다. 가운데는 표 첫 줄 칸의 아래 경계를 넘어 둘째 줄 칸에 떨어졌다(실기기 33차, 표가 한 줄 밀림).
+        caret.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
         sleep(1)
     }
 
@@ -1228,7 +1294,7 @@ extension EditorUITests {
         let cells = rows.flatMap { $0 }
         for (index, text) in cells.enumerated() {
             typeSlowly(app, text)
-            if index < cells.count - 1 { app.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: []) }
+            if index < cells.count - 1 { key(app, XCUIKeyboardKey.rightArrow.rawValue) }
         }
         var inTable = true
         for _ in 0..<3 where inTable {
@@ -1428,7 +1494,7 @@ extension EditorUITests {
                     case .pageBreak:
                         // 쪽 나누기: ⌘Enter는 실기기에서 듣지 않았다(18차). 한/글 Ctrl+J를 쓰고, 안 들으면 메뉴로 넣는다.
                         let before = pageCount(diagnosticsSummary(app)) ?? 0
-                        app.typeKey("j", modifierFlags: .command)
+                        key(app, "j", .command)
                         sleep(2)
                         if (pageCount(diagnosticsSummary(app)) ?? 0) <= before {
                             XCTFail("⌘J로 쪽이 나뉘지 않음(메뉴로 넣음)")
