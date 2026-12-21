@@ -52,9 +52,10 @@ def docwork_search(query: Annotated[str, Field(min_length=1, max_length=200)], i
                    offset: Annotated[int, Field(ge=0, le=100_000)] = 0,
                    limit: Annotated[int, Field(ge=1, le=30)] = 10) -> dict[str, Any]:
     """docwork 색인에서 문서를 찾는다. in_text=true면 본문, false면 파일·폴더 이름에서 찾는다.
+    결과는 최근 수정 순(수정일 없는 문서는 맨 뒤).
     folder는 문서 폴더 기준 상대 경로, 날짜는 YYYY-MM-DD(한국 시각). snippets는 소문자·공백을 정리한 본문에서
     자른 검색어 주변이므로 원문 그대로의 구절은 docwork_read(id)로 확인한다. next_offset을 offset에 넣으면 다음 쪽."""
-    params = {"q": query, "folder": folder, "offset": offset}
+    params = {"q": query, "folder": folder, "offset": offset, "sort": "mtime", "desc": "true"}
     if in_text:
         params["content"] = "true"
     if ext:

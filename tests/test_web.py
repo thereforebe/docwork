@@ -861,6 +861,7 @@ def test_mobile_static_rules():
     parser.feed(html)
     upload = next(attrs for tag, attrs in tags if tag == "input" and attrs.get("id") == "upload")
     assert "accept" not in upload  # iOS greys out .hwp/.hwpx when the picker filters by extension
+    assert "multiple" in upload  # the picker takes several files like drag and drop does
     viewport = next(attrs for tag, attrs in tags if tag == "meta" and attrs.get("name") == "viewport")["content"]
     assert "user-scalable=no" not in viewport and "maximum-scale" not in viewport
     assert "@media(pointer:coarse){input,select,textarea{font-size:16px}" in css and "dvh" in css

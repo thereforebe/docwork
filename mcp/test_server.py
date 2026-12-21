@@ -50,6 +50,7 @@ async def test_search_maps_parameters_and_cuts_to_limit():
                                                            "offset": 0, "limit": 5})
     params = seen[0].url.params
     assert (params["q"], params["content"], params["ext"], params["modified_from"], params["offset"]) == ("예산", "true", "hwp,pdf", "2026-12-01", "0")
+    assert (params["sort"], params["desc"]) == ("mtime", "true")
     body = result.structured_content
     assert len(body["results"]) == 5 and body["next_offset"] == 5 and body["total"] == 12
     assert body["results"][0]["snippets"] == ["가", "나"] and body["results"][0]["modified"] == "2025-12-17"
