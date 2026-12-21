@@ -19,7 +19,7 @@ index cf5fc0ab..05d1d477 100644
      if (saved.epoch !== this.epoch || saved.generation !== this.generation) return false;
 diff --git a/rhwp-studio/tests/char-shape-pattern-none.test.ts b/rhwp-studio/tests/char-shape-pattern-none.test.ts
 new file mode 100644
-index 00000000..f47c58f5
+index 00000000..a1cc138a
 --- /dev/null
 +++ b/rhwp-studio/tests/char-shape-pattern-none.test.ts
 @@ -0,0 +1,117 @@
@@ -67,7 +67,7 @@ index 00000000..f47c58f5
 +  const p = { fontSize: 1000, shadowOffsetX: 10, shadowOffsetY: 10, fillType: 'solid', fillColor: '#ffffff',
 +    patternColor: '#000000', patternType, borderFillId: 42 };
 +  Object.assign(target, { props: structuredClone(p), initialProps: structuredClone(p), attrBtns: {}, alignBtns: { justify: control() },
-+    currentLang: 0, shadowRadios: [control()], firstLineRadios: [control(), control(), control()],
++    currentLang: 0, changedFonts: Array(7).fill(null), shadowRadios: [control()], firstLineRadios: [control(), control(), control()],
 +    headTypeRadios: [Object.assign(control(), { value: 'None' })], borderStates: {}, bdSideToggles: {},
 +    tabState: { currentTabStops: [], deletedTabStops: [] }, tabResult: controls(), borderResult: controls(),
 +    saveLangFields: noop, updateLangFields: noop, updateBorderPreview: noop, updatePreview: noop, hide: noop });

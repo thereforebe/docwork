@@ -1,10 +1,10 @@
 diff --git a/src/renderer/layout_frame.rs b/src/renderer/layout_frame.rs
-index 8f1e00b6..d66b856d 100644
+index 3c90cf58..2a607dc8 100644
 --- a/src/renderer/layout_frame.rs
 +++ b/src/renderer/layout_frame.rs
-@@ -30,6 +30,16 @@ const MINIMUM_USABLE_INTERVAL_HWP: i32 = 1_440;
- ///
- pub(crate) const COLUMN_WIDTH_QUANTUM_HWP: i32 = 4;
+@@ -37,6 +37,16 @@ pub(crate) fn solver_column_width_hwp(column_width_hwp: i32) -> i32 {
+     snap_base_right(column_width_hwp, COLUMN_WIDTH_QUANTUM_HWP)
+ }
  
 +fn box_px_to_hwpunit(px: f64, dpi: f64) -> i32 {
 +    let hwp = px * crate::renderer::HWPUNIT_PER_INCH / dpi;
@@ -19,7 +19,7 @@ index 8f1e00b6..d66b856d 100644
  /// Snap a base edge down to `pitch`.
  ///
  /// `pitch <= 0` is the identity, which is what §2.5's gated arm produces.
-@@ -252,7 +262,7 @@ impl ParagraphBox {
+@@ -257,7 +267,7 @@ impl ParagraphBox {
      pub fn content_width_px(width_px: f64, dpi: f64) -> Self {
          Self::content(
              0..snap_base_right(
@@ -28,7 +28,7 @@ index 8f1e00b6..d66b856d 100644
                  COLUMN_WIDTH_QUANTUM_HWP,
              ),
          )
-@@ -291,11 +301,11 @@ impl ParagraphBox {
+@@ -296,11 +306,11 @@ impl ParagraphBox {
          let margin_right = style.map(|s| s.margin_right).unwrap_or(0.0);
          let head_type = style.map(|s| s.head_type).unwrap_or(HeadType::None);
          let width_hwp = snap_base_right(
@@ -43,7 +43,7 @@ index 8f1e00b6..d66b856d 100644
          Self::content(margin_left_hwp..width_hwp.saturating_sub(margin_right_hwp))
              .with_derivable_origin(matches!(head_type, HeadType::None | HeadType::Outline))
      }
-@@ -1168,6 +1178,15 @@ impl LayoutFrame {
+@@ -1184,6 +1194,15 @@ impl LayoutFrame {
  mod tests {
      use super::*;
  

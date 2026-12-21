@@ -1,8 +1,8 @@
 diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
-index a297cf7e..6ee101bf 100644
+index aa2c74e6..825cb92e 100644
 --- a/src/renderer/float_placement.rs
 +++ b/src/renderer/float_placement.rs
-@@ -8834,6 +8834,9 @@ pub struct InlineBoxPlacement {
+@@ -9862,6 +9862,9 @@ pub struct InlineBoxPlacement {
      pub stored_horizontal_pen: Option<f64>,
      /// 수용한 저장 TAC 줄의 기준값과 단 앵커. 뒤 글줄도 같은 쌍을 소비한다.
      pub stored_column_frame: Option<StoredColumnFrame>,
@@ -12,7 +12,7 @@ index a297cf7e..6ee101bf 100644
  }
  crate::storage::clone_copy!(InlineBoxPlacement);
  
-@@ -8907,6 +8910,7 @@ pub(crate) fn place_inline_box(
+@@ -9935,6 +9938,7 @@ pub(crate) fn place_inline_box(
          resolved_x: true,
          advance_end: None,
          stored_horizontal_pen: None,
@@ -21,10 +21,10 @@ index a297cf7e..6ee101bf 100644
      })
  }
 diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
-index 02b2a223..8d97baba 100644
+index 316443c2..00d11ca8 100644
 --- a/src/renderer/layout.rs
 +++ b/src/renderer/layout.rs
-@@ -11895,7 +11895,8 @@ impl LayoutEngine {
+@@ -12942,7 +12942,8 @@ impl LayoutEngine {
                      .contains(&(*para_index, *control_index))
                      || col_content
                          .inline_placements
@@ -34,7 +34,7 @@ index 02b2a223..8d97baba 100644
                  {
                      let content_bottom = self.last_item_content_bottom.get();
                      if content_bottom.is_finite() {
-@@ -17549,7 +17550,11 @@ impl LayoutEngine {
+@@ -18933,7 +18934,11 @@ impl LayoutEngine {
                  } else {
                      None
                  };
@@ -46,7 +46,7 @@ index 02b2a223..8d97baba 100644
                      .or_else(|| para.line_segs.get(control_index))
                      .or_else(|| {
                          if only_invisible_before_tac {
-@@ -17679,6 +17684,11 @@ impl LayoutEngine {
+@@ -19089,6 +19094,11 @@ impl LayoutEngine {
                          } else {
                              tac_table_y_before + advance
                          };
@@ -59,10 +59,10 @@ index 02b2a223..8d97baba 100644
                  } else if crate::renderer::para_has_no_stored_line_segs(para) {
                      // [#5788] 저장 lineseg 가 없는(기계생성) 문서는 앵커 줄의 trailing
 diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
-index e4f92de5..0aa512da 100644
+index 3e347ed3..d45d8dcb 100644
 --- a/src/renderer/mod.rs
 +++ b/src/renderer/mod.rs
-@@ -2149,6 +2149,82 @@ pub(crate) fn para_has_composed_object_rows(p: &crate::model::paragraph::Paragra
+@@ -2320,6 +2320,82 @@ pub(crate) fn para_has_composed_object_rows(p: &crate::model::paragraph::Paragra
      p.text.is_empty() && p.line_segs.len() >= 2 && para_has_no_stored_line_segs(p)
  }
  
@@ -146,10 +146,10 @@ index e4f92de5..0aa512da 100644
  ///
  /// 쪽 번호 감추기 같은 컨트롤만 남은 줄도 한/글은 줄 상자(높이+간격)를 쌓는다.
 diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
-index c2e5b365..2c2d1991 100755
+index 2a2f2214..b34b7a8b 100755
 --- a/src/renderer/typeset.rs
 +++ b/src/renderer/typeset.rs
-@@ -4972,6 +4972,7 @@ impl TypesetEngine {
+@@ -5315,6 +5315,7 @@ impl TypesetEngine {
                          y: column.y + origin,
                          clearance: 0.0,
                          resolved_x: false,
@@ -157,7 +157,7 @@ index c2e5b365..2c2d1991 100755
                          stored_column_frame: None,
                          stored_horizontal_pen: None,
                          advance_end: None,
-@@ -5144,6 +5145,7 @@ impl TypesetEngine {
+@@ -5526,6 +5527,7 @@ impl TypesetEngine {
                      resolved_x: true,
                      advance_end: None,
                      stored_horizontal_pen: None,
@@ -165,7 +165,7 @@ index c2e5b365..2c2d1991 100755
                      stored_column_frame: None,
                  }));
              }
-@@ -5220,6 +5222,7 @@ impl TypesetEngine {
+@@ -5602,6 +5604,7 @@ impl TypesetEngine {
                      clearance: 0.0,
                      advance_end: owns_vertical_frame.then_some(st.current_height + table_height),
                      stored_horizontal_pen: Some(row.horizontal_pen),
@@ -173,7 +173,7 @@ index c2e5b365..2c2d1991 100755
                      stored_column_frame: None,
                  },
              );
-@@ -5239,6 +5242,7 @@ impl TypesetEngine {
+@@ -5621,6 +5624,7 @@ impl TypesetEngine {
                      resolved_x: false,
                      advance_end: Some(st.current_height + table_height),
                      stored_horizontal_pen: None,
@@ -181,7 +181,7 @@ index c2e5b365..2c2d1991 100755
                      stored_column_frame: None,
                  },
              );
-@@ -5660,6 +5664,7 @@ impl TypesetEngine {
+@@ -6047,6 +6051,7 @@ impl TypesetEngine {
                      resolved_x: false,
                      advance_end: Some(end),
                      stored_horizontal_pen: None,
@@ -189,7 +189,7 @@ index c2e5b365..2c2d1991 100755
                      stored_column_frame: None,
                  },
              );
-@@ -6877,8 +6882,14 @@ impl TypesetEngine {
+@@ -7387,8 +7392,14 @@ impl TypesetEngine {
              && !composed_tail_owns_spacing;
          if restore_terminal_tac_spacing {
              let occupied_end = st.current_height;
@@ -205,7 +205,7 @@ index c2e5b365..2c2d1991 100755
              );
              // 같은 줄의 확정 끝에도 복원한 간격을 반영해 뒤 상한이 되감지 않게 한다.
              // [#8418] 저장 pen이 소유한 끝은 1HU 이내의 환산 잡음까지 같은 끝으로 본다.
-@@ -6932,6 +6943,7 @@ impl TypesetEngine {
+@@ -7442,6 +7453,7 @@ impl TypesetEngine {
                              resolved_x: false,
                              advance_end: None,
                              stored_horizontal_pen: None,
@@ -213,7 +213,7 @@ index c2e5b365..2c2d1991 100755
                              stored_column_frame: None,
                          });
                      placement.advance_end = Some(st.current_height);
-@@ -6999,6 +7011,7 @@ impl TypesetEngine {
+@@ -7509,6 +7521,7 @@ impl TypesetEngine {
                      resolved_x: false,
                      advance_end: Some(st.current_height),
                      stored_horizontal_pen: None,
@@ -222,10 +222,10 @@ index c2e5b365..2c2d1991 100755
                  },
              );
 diff --git a/src/renderer/typeset/controls.rs b/src/renderer/typeset/controls.rs
-index 738a90b9..0dad9540 100644
+index ebaf3159..195db70b 100644
 --- a/src/renderer/typeset/controls.rs
 +++ b/src/renderer/typeset/controls.rs
-@@ -868,7 +868,12 @@ pub(super) fn try_place_stored_tac_paragraph(
+@@ -1025,7 +1025,12 @@ pub(super) fn try_place_stored_tac_paragraph(
      }
      break computed;
      };
@@ -239,7 +239,7 @@ index 738a90b9..0dad9540 100644
          // 합성 표 줄의 간격은 확정 끝에 이미 포함된다. 같은 끝점에서 좌표축을
          // 연결해 다음 문단의 lazy 역산이 그 간격을 다시 더하지 않게 한다.
          let rebase_line_origin = placement.rebase_line_origin;
-@@ -1000,7 +1005,12 @@ pub(super) fn try_place_stored_tac_paragraph(
+@@ -1128,7 +1133,12 @@ pub(super) fn try_place_stored_tac_paragraph(
      break plan;
      };
      for line in &plan.lines {
@@ -254,10 +254,10 @@ index 738a90b9..0dad9540 100644
      }
      if let Some(frame) = plan.source_frame {
 diff --git a/src/renderer/typeset/controls/mixed_host_line.rs b/src/renderer/typeset/controls/mixed_host_line.rs
-index cab81f53..842dc353 100644
+index bae0d1a6..304d7dc6 100644
 --- a/src/renderer/typeset/controls/mixed_host_line.rs
 +++ b/src/renderer/typeset/controls/mixed_host_line.rs
-@@ -216,6 +216,7 @@ pub(in crate::renderer::typeset) fn prepare(
+@@ -227,6 +227,7 @@ pub(in crate::renderer::typeset) fn prepare(
              resolved_x: true,
              advance_end: Some(table_flow_end),
              stored_horizontal_pen: None,
@@ -266,7 +266,7 @@ index cab81f53..842dc353 100644
          },
          table_end,
 diff --git a/src/renderer/typeset/controls/physical_tac.rs b/src/renderer/typeset/controls/physical_tac.rs
-index 84d259b9..e3c2b55b 100644
+index fd3badb6..ee8a06a2 100644
 --- a/src/renderer/typeset/controls/physical_tac.rs
 +++ b/src/renderer/typeset/controls/physical_tac.rs
 @@ -105,6 +105,7 @@ pub(in crate::renderer::typeset) fn prepare(
@@ -278,10 +278,10 @@ index 84d259b9..e3c2b55b 100644
                  .filter(|frame| frame.accepts_line_origin(seg.vertical_pos, origin, dpi)),
          },
 diff --git a/src/renderer/typeset/controls/stored_tac.rs b/src/renderer/typeset/controls/stored_tac.rs
-index acffbd9e..92339d7a 100644
+index 36404702..d293d1a4 100644
 --- a/src/renderer/typeset/controls/stored_tac.rs
 +++ b/src/renderer/typeset/controls/stored_tac.rs
-@@ -337,6 +337,7 @@ pub(super) fn prepare_coanchored_first_line(
+@@ -340,6 +340,7 @@ pub(super) fn prepare_coanchored_first_line(
              resolved_x: false,
              advance_end: Some(end),
              stored_horizontal_pen: None,
@@ -289,7 +289,7 @@ index acffbd9e..92339d7a 100644
              stored_column_frame: source_frame,
          },
          end,
-@@ -613,6 +614,7 @@ pub(super) fn prepare_computed(
+@@ -627,6 +628,7 @@ pub(super) fn prepare_computed(
              resolved_x: false,
              advance_end: Some(end),
              stored_horizontal_pen: None,
@@ -297,19 +297,19 @@ index acffbd9e..92339d7a 100644
              stored_column_frame: source_frame.filter(|frame| {
                  closed_stored_line && frame.accepts_line_origin(seg.vertical_pos, origin, dpi)
              }),
-@@ -1174,6 +1176,7 @@ impl StoredTacPlan {
-                 resolved_x: false,
-                 advance_end: Some(end),
-                 stored_horizontal_pen: None,
+@@ -1279,6 +1281,7 @@ impl StoredTacPlan {
+                     .iter()
+                     .find(|(control, _)| *control == line.control)
+                     .map(|(_, pen)| *pen),
 +                w88_ladder_closed_overlap: false,
                  stored_column_frame: self.source_frame,
              },
              end,
 diff --git a/src/renderer/typeset/controls/tac_reconcile.rs b/src/renderer/typeset/controls/tac_reconcile.rs
-index 3198f149..e223042f 100644
+index 88324460..8ed4eb1c 100644
 --- a/src/renderer/typeset/controls/tac_reconcile.rs
 +++ b/src/renderer/typeset/controls/tac_reconcile.rs
-@@ -574,6 +574,14 @@ pub(super) fn measure(
+@@ -680,6 +680,14 @@ pub(super) fn measure(
      // 일치). 이때 cap 을 fmt.total 로 올리고 ladder 를 dirty 로 표시해
      // 후속 스냅이 성장분을 압축 anchor 로 되감지 못하게 한다. 스텝이
      // fmt.total 과 일치(±1px)하는 정상 생성기 ladder 는 불변.

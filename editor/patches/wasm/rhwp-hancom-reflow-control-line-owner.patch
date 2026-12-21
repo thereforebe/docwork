@@ -1,17 +1,12 @@
 diff --git a/src/renderer/composer/frame_geometry.rs b/src/renderer/composer/frame_geometry.rs
-index 06114cbb..9727ae63 100644
+index aec1fae9..dd124c31 100644
 --- a/src/renderer/composer/frame_geometry.rs
 +++ b/src/renderer/composer/frame_geometry.rs
-@@ -105,8 +105,24 @@ impl ComposedParagraph {
+@@ -105,8 +105,19 @@ impl ComposedParagraph {
              // (`try_identify_inline_controls`). 그 값을 그대로 쓰면 둘째 줄의 표도 첫 줄
              // 글자 뒤 펜을 받아 쪽 밖으로 밀린다. 개체의 글자 위치가 시작한 마지막 줄이 소유자다.
              let positions = para.control_text_positions();
-+            let slot_axis = !self.lines.is_empty()
-+                && para.line_segs.len() == self.lines.len()
-+                && para
-+                    .line_segs
-+                    .iter()
-+                    .all(|seg| seg.tag & crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0);
++            let slot_axis = self.synthetic_lines_own_slot_axis(para);
              (0..para.controls.len())
                  .map(|index| {
 +                    self.inline_controls
@@ -27,3 +22,47 @@ index 06114cbb..9727ae63 100644
                      let position = *positions.get(index)?;
                      self.inline_control_line_at(index, position)
                  })
+@@ -116,6 +127,17 @@ impl ComposedParagraph {
+         }
+     }
+ 
++    /// 합성 줄이 조합 줄과 1:1이면 줄 소속은 원시 제어문 슬롯 축으로 정한다. 글자 없는 문단은
++    /// 조합 줄 시작이 모두 0이라 글자 축으로는 모든 개체가 마지막 줄로 간다.
++    fn synthetic_lines_own_slot_axis(&self, para: &Paragraph) -> bool {
++        !self.lines.is_empty()
++            && para.line_segs.len() == self.lines.len()
++            && para
++                .line_segs
++                .iter()
++                .all(|seg| seg.tag & crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0)
++    }
++
+     /// 개체마다의 줄 소속. [`Self::control_line_indices`]가 모든 개체의 소속을 정하면
+     /// 그 값을 쓴다. 합성 줄 문단에서 글줄 폭을 차지하지 않는 자리차지 개체 앵커는
+     /// 조합기의 인라인 목록에 없으므로, 같은 규칙(글자 위치가 시작한 마지막 줄)으로
+@@ -129,6 +151,7 @@ impl ComposedParagraph {
+             .as_ref()
+             .is_none_or(|frame| frame.stored_partition)
+             && crate::renderer::para_has_no_stored_line_segs(para);
++        let slot_axis = self.synthetic_lines_own_slot_axis(para);
+         let positions = para.control_text_positions();
+         para.controls
+             .iter()
+@@ -146,7 +169,16 @@ impl ComposedParagraph {
+                     crate::model::control::Control::Shape(shape) => !shape.common().treat_as_char,
+                     _ => false,
+                 };
+-                if floating_anchor {
++                if slot_axis
++                    && (floating_anchor
++                        || self.inline_controls.iter().any(|owner| owner.control_index == index))
++                {
++                    super::control_slot_line_index_with_starts(
++                        para,
++                        index,
++                        (0..para.line_segs.len()).map(|line| para.line_seg_text_start(line)),
++                    )
++                } else if floating_anchor {
+                     self.lines
+                         .iter()
+                         .rposition(|line| line.char_start <= position)

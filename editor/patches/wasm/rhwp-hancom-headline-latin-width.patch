@@ -1,0 +1,51 @@
+diff --git a/src/renderer/font_metrics_technical_symbols.rs b/src/renderer/font_metrics_technical_symbols.rs
+index 63701dd3..b335303a 100644
+--- a/src/renderer/font_metrics_technical_symbols.rs
++++ b/src/renderer/font_metrics_technical_symbols.rs
+@@ -322,21 +322,6 @@ pub(crate) fn verified_program_glyph_width(metric: &FontMetric, ch: char) -> Opt
+         // 공식 H2GTRM.TTF: SHA 0b18f81f9d463f6c498853af3bdad577e9c881a5b59dc7ef4c43287588d696d5.
+         // 원본 한컴 Print와 같은 periodcentered·곡선 따옴표의 실제 hmtx다.
+         ("HYGothic-Medium", 1024, false, false, 8220 | 8221) => Some(1024),
+-        // H2hdrM의 한컴 2020·2024 PDF에 공통으로 실린 1024-em 프로그램의 hmtx.
+-        // 기존 폭 표와 다른, 두 프로그램에서 모두 확인된 글자만 보정한다.
+-        // KTX 목차의 마침표는 기존 폭에서 독립 인쇄의 첫 점 위치와 맞는다.
+-        ("HYHeadLine-Medium", 1024, false, false, 0x29) => Some(301),
+-        ("HYHeadLine-Medium", 1024, false, false, 0x2C) => Some(244),
+-        ("HYHeadLine-Medium", 1024, false, false, 0x2D) => Some(515),
+-        ("HYHeadLine-Medium", 1024, false, false, 0x3A) => Some(271),
+-        ("HYHeadLine-Medium", 1024, false, false, 0x46) => Some(498),
+-        ("HYHeadLine-Medium", 1024, false, false, 0x49) => Some(297),
+-        ("HYHeadLine-Medium", 1024, false, false, 0x4E) => Some(629),
+-        ("HYHeadLine-Medium", 1024, false, false, 0x4F) => Some(636),
+-        ("HYHeadLine-Medium", 1024, false, false, 0x53) => Some(606),
+-        ("HYHeadLine-Medium", 1024, false, false, 0x54) => Some(532),
+-        ("HYHeadLine-Medium", 1024, false, false, 0x5B) => Some(331),
+-        ("HYHeadLine-Medium", 1024, false, false, 0x5D) => Some(330),
+         _ => None,
+     }
+ }
+diff --git a/src/renderer/layout/tests.rs b/src/renderer/layout/tests.rs
+index 0a2be4fe..1b7f5a43 100644
+--- a/src/renderer/layout/tests.rs
++++ b/src/renderer/layout/tests.rs
+@@ -3592,3 +3592,20 @@ fn source_fragment_tab_record_boundaries_preserve_dynamic_stop() {
+         }),
+     );
+ }
++
++/// 한/글 2022 PDF(공개 문서 779건)의 HY헤드라인M 전진: `-` 0.58, `I` 0.25, `O` 0.59em.
++/// 원본 v0.9.3의 한컴 2020·2024 폭(0.503·0.290·0.621)은 여기에 맞지 않는다.
++#[test]
++fn headline_latin_advances_follow_hancom_2022() {
++    let style = TextStyle {
++        font_family: "HY헤드라인M".to_owned(),
++        font_size: 100.0,
++        font_metric_trusted: true,
++        source_font_is_ttf: true,
++        ..Default::default()
++    };
++    for (glyph, expected) in [("-", 58.0), ("I", 25.0), ("O", 59.0)] {
++        let advance = EmbeddedTextMeasurer.compute_char_positions(glyph, &style)[1];
++        assert!((advance - expected).abs() < 1.5, "{glyph}: {advance}");
++    }
++}

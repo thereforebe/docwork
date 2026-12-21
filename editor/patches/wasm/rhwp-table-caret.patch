@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/foreign_paste.rs b/src/document_core/commands/foreign_paste.rs
-index eeefe224..3669baf1 100755
+index f89cfd5c..c072a603 100755
 --- a/src/document_core/commands/foreign_paste.rs
 +++ b/src/document_core/commands/foreign_paste.rs
-@@ -224,8 +224,14 @@ impl crate::document_core::DocumentCore {
+@@ -225,8 +225,14 @@ impl crate::document_core::DocumentCore {
          }
  
          let last_para_idx = insert_idx - 1;
@@ -19,10 +19,10 @@ index eeefe224..3669baf1 100755
          for i in para_idx..=last_para_idx {
              self.reflow_paragraph(section_idx, i);
 diff --git a/src/document_core/queries/cursor_rect.rs b/src/document_core/queries/cursor_rect.rs
-index 19e19900..1e821082 100644
+index 1fe10a62..2c4877ad 100644
 --- a/src/document_core/queries/cursor_rect.rs
 +++ b/src/document_core/queries/cursor_rect.rs
-@@ -711,6 +711,15 @@ impl DocumentCore {
+@@ -772,6 +772,15 @@ impl DocumentCore {
              }
          }
  
@@ -38,7 +38,7 @@ index 19e19900..1e821082 100644
          fn find_inline_flow_cursor_hit(
              tree: &crate::renderer::render_tree::PageRenderTree,
              sec: usize,
-@@ -718,6 +727,7 @@ impl DocumentCore {
+@@ -779,6 +788,7 @@ impl DocumentCore {
              para: &Paragraph,
              offset: usize,
              page_index: u32,
@@ -46,7 +46,7 @@ index 19e19900..1e821082 100644
          ) -> Option<CursorHit> {
              if !para.controls.iter().any(is_inline_cursor_control) {
                  return None;
-@@ -737,6 +747,8 @@ impl DocumentCore {
+@@ -798,6 +808,8 @@ impl DocumentCore {
  
              let mut control_bboxes = std::collections::HashMap::new();
              collect_inline_control_bboxes(&tree.root, sec, para_idx, &mut control_bboxes);
@@ -55,7 +55,7 @@ index 19e19900..1e821082 100644
              let ctrl_positions = find_logical_control_positions(para);
              let raw_ctrl_positions = para.control_text_positions();
              let mut inline_controls = Vec::new();
-@@ -782,10 +794,19 @@ impl DocumentCore {
+@@ -843,10 +855,19 @@ impl DocumentCore {
                          height: line_metrics.1,
                      },
                  );
@@ -77,11 +77,11 @@ index 19e19900..1e821082 100644
                      height: line_metrics.1,
                  });
              }
-@@ -1151,6 +1172,7 @@ impl DocumentCore {
+@@ -1212,6 +1233,7 @@ impl DocumentCore {
                              para,
                              char_offset,
                              page_num,
 +                            self.dpi,
                          ) {
-                             return Ok(format!(
-                                 "{{\"pageIndex\":{},\"x\":{:.1},\"y\":{:.1},\"height\":{:.1}}}",
+                             return Ok(Some(hit));
+                         }

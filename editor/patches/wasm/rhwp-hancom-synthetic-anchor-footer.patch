@@ -1,8 +1,8 @@
 diff --git a/src/renderer/typeset/table/block/entry.rs b/src/renderer/typeset/table/block/entry.rs
-index e431de4b..65cc4c17 100644
+index 0bfc49fc..fb1dfaca 100644
 --- a/src/renderer/typeset/table/block/entry.rs
 +++ b/src/renderer/typeset/table/block/entry.rs
-@@ -949,16 +949,37 @@ impl TypesetEngine {
+@@ -1036,16 +1036,37 @@ impl TypesetEngine {
                  });
                  // 저장 줄 없이 합성한 줄도 그리는 표 높이를 담는다(#8507). 그 문단이 있는 쪽도
                  // 같은 흐름 좌표로 판정한다.
@@ -47,9 +47,9 @@ index e431de4b..65cc4c17 100644
                      // 현재 쪽 하단에 배치 — 본문 흐름은 vpos 동기 위치까지만 전진.
                      st.align_flow_to(sync_h);
                  } else if !st.current_items.is_empty() {
-@@ -3585,3 +3606,48 @@ fn stored_successor_proves_paragraph_top_offset(
-     let from_line_top = first + box_hu;
-     (successor - from_para_top).abs() <= 2 && (successor - from_line_top).abs() > 2
+@@ -3948,3 +3969,48 @@ fn stored_successor_at_float_bottom(
+     }
+     placement
  }
 +
 +fn fits_in_whole_hwpunits(available_px: f64, used_px: f64, dpi: f64) -> bool {

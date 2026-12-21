@@ -1,5 +1,5 @@
 diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
-index 4bba8d52..06a0c636 100644
+index 7f6c86e5..7e6a590d 100644
 --- a/rhwp-studio/index.html
 +++ b/rhwp-studio/index.html
 @@ -126,6 +126,7 @@
@@ -10,7 +10,7 @@ index 4bba8d52..06a0c636 100644
            <div class="md-item" data-cmd="view:toggle-clip"><span class="md-icon"></span><span class="md-label" data-i18n="command.view.toggleClip.label">잘림 보기</span></div>
            <details class="md-sub md-memo-sub">
              <summary>
-@@ -403,6 +404,14 @@
+@@ -401,6 +402,14 @@
            </div>
            <div class="md-item disabled" data-cmd="page:page-number"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.pageNumber.label">쪽 번호 매기기...</span><span class="md-shortcut">Ctrl+N,P</span></div>
            <div class="md-item disabled" data-cmd="page:new-page-num"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.newPageNum.label">새 번호로 시작</span></div>
@@ -26,18 +26,18 @@ index 4bba8d52..06a0c636 100644
            <div class="md-item disabled" data-cmd="page:paste-page"><span class="md-icon"></span><span class="md-label">쪽 붙이기</span></div>
            <div class="md-item disabled" data-cmd="page:delete-page"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.deletePage.label">쪽 지우기</span></div>
 diff --git a/rhwp-studio/src/command/commands/page.ts b/rhwp-studio/src/command/commands/page.ts
-index 6d788370..78071978 100644
+index 1d7eda4b..5d383b24 100644
 --- a/rhwp-studio/src/command/commands/page.ts
 +++ b/rhwp-studio/src/command/commands/page.ts
-@@ -8,6 +8,8 @@ import { SectionSettingsDialog } from '@/ui/section-settings-dialog';
- import { ColumnSettingsDialog } from '@/ui/column-settings-dialog';
+@@ -9,6 +9,8 @@ import { ColumnSettingsDialog } from '@/ui/column-settings-dialog';
  import { NewNumberDialog } from '@/ui/new-number-dialog';
+ import { InsertFieldInHeaderFooterCommand, cellParagraphPosition, cellPathForEdit } from '@/engine/command';
  import { PageNumberDialog } from '@/ui/page-number-dialog';
 +import { LineNumberDialog, type LineNumberSetting } from '@/ui/line-number-dialog';
 +import type { CommandServices } from '../types';
- import { InsertFieldInHeaderFooterCommand } from '@/engine/command';
  import { emitHeaderFooterModeChanged } from '@/engine/header-footer-mode';
  
+ import { t } from '../../i18n/index.ts';
 @@ -221,7 +223,60 @@ function applyHfTemplate(
    setTimeout(() => textarea?.focus(), 50);
  }
@@ -138,10 +138,10 @@ index 322f678a..c97cd0f5 100644
      i: cmd('file:document-info'), d: cmd('file:document-info'), b: action('link-back'), r: action('link-forward'),
      ...Object.fromEntries([...'1234567890'].map(d => [d, action(`quick-goto:${d}`)])) },
 diff --git a/rhwp-studio/src/core/types.ts b/rhwp-studio/src/core/types.ts
-index 8c56a887..8eabf8c9 100644
+index 4f7a0ef1..a3e5f74a 100644
 --- a/rhwp-studio/src/core/types.ts
 +++ b/rhwp-studio/src/core/types.ts
-@@ -433,6 +433,7 @@ export interface ParaProperties {
+@@ -434,6 +434,7 @@ export interface ParaProperties {
    autoSpaceKrEn?: boolean;
    autoSpaceKrNum?: boolean;
    verticalAlign?: number;    // 0=글꼴기준, 1=위, 2=가운데, 3=아래
@@ -150,10 +150,10 @@ index 8c56a887..8eabf8c9 100644
    koreanBreakUnit?: number;  // 0=어절, 1=글자
    // 탭 설정 탭 속성
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 30d1e0cb..b1bf07d5 100644
+index 79a378e4..5f00d0e4 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -3400,6 +3400,16 @@ export class WasmBridge {
+@@ -3585,6 +3585,16 @@ export class WasmBridge {
      return (this.doc as any).mailMerge(JSON.stringify(records));
    }
  
@@ -171,10 +171,10 @@ index 30d1e0cb..b1bf07d5 100644
    documentFromHtml(html: string): Uint8Array {
      const doc = HwpDocument.createEmpty();
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index 3668148f..0424c2bd 100644
+index b1f39562..3dd9bb02 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
-@@ -6986,6 +6986,10 @@ export class InputHandler {
+@@ -7124,6 +7124,10 @@ export class InputHandler {
      this.applyParaFormat({ alignment: align });
    }
  
@@ -231,16 +231,16 @@ index 00000000..04996bc2
 +  }
 +}
 diff --git a/rhwp-studio/src/view/canvas-view.ts b/rhwp-studio/src/view/canvas-view.ts
-index f7e6284d..11a1d374 100644
+index 8858cf55..11eaaf0c 100644
 --- a/rhwp-studio/src/view/canvas-view.ts
 +++ b/rhwp-studio/src/view/canvas-view.ts
 @@ -1,4 +1,5 @@
  import { WasmBridge } from '@/core/wasm-bridge';
 +import { pageOutlineEnabled, setPageOutlineEnabled } from './page-outline';
  import { CanvasMetricRecovery } from '@/core/canvas-metric-recovery';
+ import { mergeFocusedPagePatches } from '@/core/local-text-replace-result';
  import { EventBus } from '@/core/event-bus';
- import type { PageInfo } from '@/core/types';
-@@ -229,8 +230,13 @@ export class CanvasView {
+@@ -258,8 +259,13 @@ export class CanvasView {
          this.setPageViewSettings(payload);
        }),
        eventBus.on('headerFooterModeChanged', (payload) => {
@@ -254,7 +254,7 @@ index f7e6284d..11a1d374 100644
        eventBus.on('document-page-invalidated', (payload) => {
          void this.refreshInvalidatedPageForMutation(payload);
        }),
-@@ -595,6 +601,12 @@ export class CanvasView {
+@@ -690,6 +696,12 @@ export class CanvasView {
    private recalcLayout(): void {
      const zoom = this.viewportManager.getZoom();
      const viewport = this.viewportManager.getViewportSize();
@@ -267,7 +267,7 @@ index f7e6284d..11a1d374 100644
      this.virtualScroll.setPageDimensions(
        this.pages,
        zoom,
-@@ -628,6 +640,13 @@ export class CanvasView {
+@@ -723,6 +735,13 @@ export class CanvasView {
    /** 페이지 요소(캔버스·오버레이)에 현재 레이아웃 좌표를 적용하는 단일 관문. */
    private positionPageElement(element: HTMLElement, pageIdx: number): void {
      element.style.top = `${this.virtualScroll.getPageOffset(pageIdx)}px`;
@@ -281,7 +281,7 @@ index f7e6284d..11a1d374 100644
  
      // 그리드/광폭 팬: 고정 left 좌표, 단일 열: CSS 중앙 정렬
      const pageLeft = this.virtualScroll.getPageLeft(pageIdx);
-@@ -642,6 +661,17 @@ export class CanvasView {
+@@ -737,6 +756,17 @@ export class CanvasView {
      this.applyCanvasRasterFilter(element, pageIdx, this.viewportManager.getZoom());
    }
  
@@ -299,7 +299,7 @@ index f7e6284d..11a1d374 100644
    /** [#3377] 이미 렌더된 페이지의 캔버스와 오버레이를 현재 레이아웃 좌표로 재배치한다. */
    private repositionActivePages(): void {
      const zoom = this.viewportManager.getZoom();
-@@ -2516,7 +2546,7 @@ export class CanvasView {
+@@ -2690,7 +2720,7 @@ export class CanvasView {
          this.virtualScroll.getPageLeft(pageIndex) - this.virtualScroll.getPageGap(),
        ));
      } else {
@@ -418,7 +418,7 @@ index 82fe6a6e..e0635fd2 100644
        this.rowTops[row] = top === Infinity ? 0 : top;
        this.rowBottoms[row] = bottom === -Infinity ? 0 : bottom;
 diff --git a/rhwp-studio/tests/canvas-view-surface-cache.test.ts b/rhwp-studio/tests/canvas-view-surface-cache.test.ts
-index 491b22f4..17ca764b 100644
+index d8d39f0c..fc573a1b 100644
 --- a/rhwp-studio/tests/canvas-view-surface-cache.test.ts
 +++ b/rhwp-studio/tests/canvas-view-surface-cache.test.ts
 @@ -95,7 +95,7 @@ test('CanvasView는 장치 표본을 보존하고 축소 예산·줌 미리보

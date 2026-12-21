@@ -1,16 +1,16 @@
 diff --git a/rhwp-studio/src/engine/input-handler-mouse.ts b/rhwp-studio/src/engine/input-handler-mouse.ts
-index 1200a3c2..aab74486 100644
+index 63772ae5..469f7000 100644
 --- a/rhwp-studio/src/engine/input-handler-mouse.ts
 +++ b/rhwp-studio/src/engine/input-handler-mouse.ts
-@@ -15,6 +15,7 @@ import { emitHeaderFooterModeChanged } from './header-footer-mode';
- import { cacheTableCellBboxes, ensureTableCellBboxCache } from './table-bbox-cache';
- import { isNestedCellDescendantOfControl } from './picture-hit-policy';
- import { shouldStartPersistentTableResize } from './table-resize-updates';
+@@ -25,6 +25,7 @@ import {
+   tableHandleTargetSize,
+   type TableSizeHandle,
+ } from './table-handle-resize';
 +import { isPointNearCellsCorner } from './table-border-hit';
  
  /** 묶음 안쪽 글상자로 적중한 경우에도 테두리는 개체 선택에 남긴다. */
  function isGroupTextHit(
-@@ -863,6 +864,11 @@ export function onClick(this: any, e: MouseEvent): void {
+@@ -1017,6 +1018,11 @@ export function onClick(this: any, e: MouseEvent): void {
    // 표 경계선 클릭 → 리사이즈 드래그 시작
    if (shouldStartPersistentTableResize(e.button, e.shiftKey) && this.tableResizeRenderer) {
      const resizeHit = resolveTableResizeHit(this, pageIdx, pageX, pageY);

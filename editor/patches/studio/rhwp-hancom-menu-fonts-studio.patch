@@ -12,23 +12,23 @@ index eb0c5f88..0d256b3f 100644
          }
          ih.applyCharPropsToRange(savedSel.start, savedSel.end, mods);
 diff --git a/rhwp-studio/src/core/mutation-method-registry.ts b/rhwp-studio/src/core/mutation-method-registry.ts
-index 3dcc8968..77d83fdf 100755
+index 0af083ac..d3746d95 100755
 --- a/rhwp-studio/src/core/mutation-method-registry.ts
 +++ b/rhwp-studio/src/core/mutation-method-registry.ts
-@@ -72,7 +72,7 @@ export const MUTATING_METHODS: readonly string[] = [
+@@ -75,7 +75,7 @@ export const MUTATING_METHODS: readonly string[] = [
    // 스타일/번호 정의 (DocInfo 변이 포함)
    'setLineNumberSetting', 'beginMasterPageEdit', 'endMasterPageEdit', 'deleteMasterPage', 'replaceMasterPageFromSection', 'updateStyle', 'updateStyleShapes', 'createStyle', 'deleteStyle', 'applyStyle',
-   'applyCellStyle', 'createNumbering', 'ensureDefaultNumbering', 'ensureDefaultBullet',
+   'applyCellStyle', 'applyCellStyleByPath', 'createNumbering', 'ensureDefaultNumbering', 'ensureDefaultBullet',
 -  'findOrCreateFontId', 'findOrCreateFontIds', 'findOrCreateFontIdForLang',
 +  'findOrCreateFontId', 'findOrCreateFontIds', 'findOrCreateMenuFontIds', 'findOrCreateFontIdForLang',
    // 머리말/꼬리말
    'createHeaderFooter', 'deleteHeaderFooter', 'toggleHideHeaderFooter',
    'insertTextInHeaderFooter', 'deleteTextInHeaderFooter', 'replaceRangeInHeaderFooter',
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 3090c586..8fafb292 100644
+index eb17071c..cd7d3715 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -4208,6 +4208,12 @@ export class WasmBridge {
+@@ -4384,6 +4384,12 @@ export class WasmBridge {
      return Array.from((this.doc as any).findOrCreateFontIds(name) as Uint16Array);
    }
  
@@ -42,10 +42,10 @@ index 3090c586..8fafb292 100644
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
      return (this.doc as any).findOrCreateFontIdForLang(lang, name) as number;
 diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
-index b310eaeb..268a5a51 100755
+index 7ee6db3b..f2fea29a 100755
 --- a/rhwp-studio/src/engine/input-handler-keyboard.ts
 +++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
-@@ -2909,7 +2909,7 @@ function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
+@@ -2991,7 +2991,7 @@ function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
      if (!fonts.length) return;
      const index = Math.max(0, fonts.indexOf(this.getCharProperties().fontFamily ?? ''));
      const name = fonts[(index + (action === 'next-font' ? 1 : fonts.length - 1)) % fonts.length];
@@ -77,19 +77,18 @@ index 030d0946..246e08a5 100644
          }
          this.charModsJson = JSON.stringify(mods);
 diff --git a/rhwp-studio/src/ui/toolbar.ts b/rhwp-studio/src/ui/toolbar.ts
-index d2380799..79bf19ad 100644
+index 24ad1866..884b9a35 100644
 --- a/rhwp-studio/src/ui/toolbar.ts
 +++ b/rhwp-studio/src/ui/toolbar.ts
-@@ -286,8 +286,7 @@ export class Toolbar {
+@@ -286,7 +286,7 @@ export class Toolbar {
  
        const langVal = this.fontLang.value;
        if (langVal === 'all') {
--        // 전체 언어 일괄 적용
 -        this.eventBus.emit('format-char', { fontIds: this.wasm.findOrCreateFontIds(name) } as CharProperties);
 +        this.eventBus.emit('format-char', { fontIds: this.wasm.findOrCreateMenuFontIds(name) } as CharProperties);
-       } else {
-         // 특정 언어만 적용 (fontIds 배열)
-         const langIdx = parseInt(langVal, 10);
+         return;
+       }
+       const families = Array.from({ length: 7 }, (_, slot) => slot === Number(langVal) ? name : null);
 diff --git a/rhwp-studio/tests/docwork-menu-font-paths.test.ts b/rhwp-studio/tests/docwork-menu-font-paths.test.ts
 new file mode 100644
 index 00000000..944a89e8

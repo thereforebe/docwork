@@ -1,8 +1,17 @@
 diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
-index a5881d8c..5694d660 100755
+index 4595b8db..128f83f3 100755
 --- a/rhwp-studio/src/engine/input-handler-keyboard.ts
 +++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
-@@ -786,11 +786,10 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -775,7 +775,7 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+     const modified = e.ctrlKey || e.metaKey || e.altKey;
+     // iOS의 한글 Backspace는 마지막 음절을 분해하는 입력 쌍을 보낸다.
+     // 폴백 조합이 남아 있으면 키보드에 맡기고, 확정 문자를 지우는 경우에만 본문 삭제로 전환한다.
+-    if (e.key === 'Backspace' && !modified && this._iosLength > 0) return;
++    if (e.key === 'Backspace' && !modified && this._iosLength > 0 && !this.cursor.hasSelection?.()) return;
+     // 이름 있는 키(Return 포함)는 아래 [iOS] 갈래가 묶음을 끝낸다. 여기서 먼저 비우면 iOS 키보드가 Return을 조합 확정으로 처리하지 못한다.
+     if (modified) this.finishIOSInput();
+   }
+@@ -807,11 +807,10 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
      return;
    }
  
@@ -17,10 +26,10 @@ index a5881d8c..5694d660 100755
    }
  
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index b7b31717..84cff6a6 100644
+index 2d0151b1..d8abd8f2 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
-@@ -11,6 +11,7 @@ import type { DeferredFocusedPagePatch } from '@/core/wasm-bridge';
+@@ -11,6 +11,7 @@ import { isCharFormatError, CharFormatRecoveryError } from '@/core/char-format-e
  import { EventBus } from '@/core/event-bus';
  import { CursorState } from './cursor';
  import { CaretRenderer } from './caret-renderer';
@@ -28,7 +37,7 @@ index b7b31717..84cff6a6 100644
  import { resolveGlyphStartRect, isCompositionBoxRepresentable } from './line-start-affinity';
  import { FieldMarkerRenderer } from './field-marker-renderer';
  import { SelectionRenderer } from './selection-renderer';
-@@ -578,6 +579,7 @@ export class InputHandler {
+@@ -596,6 +597,7 @@ export class InputHandler {
      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
  
    private onClickBound: (e: MouseEvent) => void;
@@ -36,10 +45,10 @@ index b7b31717..84cff6a6 100644
    private onDblClickBound: (e: MouseEvent) => void;
    private onKeyDownBound: (e: KeyboardEvent) => void;
    private onKeyUpBound: (e: KeyboardEvent) => void;
-@@ -698,6 +700,20 @@ export class InputHandler {
-     container.addEventListener('dblclick', this.onDblClickBound);
+@@ -719,6 +721,20 @@ export class InputHandler {
      container.addEventListener('contextmenu', this.onContextMenuBound);
      container.addEventListener('mousemove', this.onMouseMoveBound);
+     this.pointerHover = _mouse.watchPointerHover(this);
 +    if (this._isIOS) this.touchCleanup = bindTouchSelection(container, () => this.active, () => {
 +      const c = this.cursor;
 +      if (c.isInPictureObjectSelection() || c.isInTableObjectSelection() || c.isInCellSelectionMode()) return;
@@ -57,7 +66,7 @@ index b7b31717..84cff6a6 100644
      this.textarea.addEventListener('keydown', this.onKeyDownBound);
      // Capture keyup even when a replayed Tab/Escape moves focus away from the textarea.
      document.addEventListener('keyup', this.onKeyUpBound, true);
-@@ -4775,6 +4791,7 @@ export class InputHandler {
+@@ -4913,6 +4929,7 @@ export class InputHandler {
    dispose(): void {
      this.cancelPendingObjectCut?.();
      this.cancelPendingObjectCut = null;

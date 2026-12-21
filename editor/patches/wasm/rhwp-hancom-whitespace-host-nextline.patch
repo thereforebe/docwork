@@ -1,8 +1,8 @@
 diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
-index 0eee631c..1e5c003b 100644
+index d6fd2e22..d8e9b117 100644
 --- a/src/renderer/float_placement.rs
 +++ b/src/renderer/float_placement.rs
-@@ -8092,19 +8092,90 @@ impl ParagraphFloatPlacement {
+@@ -9079,28 +9079,97 @@ impl ParagraphFloatPlacement {
          text_origin: f64,
          lines: &[ParagraphHostLine],
          table_height: f64,
@@ -27,12 +27,28 @@ index 0eee631c..1e5c003b 100644
 +            return None;
 +        }
          let char_pos = *para.control_text_positions().get(control_index)?;
--        Self::from_computed_host_at(char_pos, para, table, text_origin, lines, table_height, dpi)
+-        Self::from_computed_host_at(
+-            char_pos,
+-            control_index,
+-            para,
+-            table,
+-            text_origin,
+-            lines,
+-            table_height,
+-            dpi,
+-        )
 +        para.line_segs
 +            .is_empty()
 +            .then(|| {
 +                Self::from_computed_host_at(
-+                    char_pos, para, table, text_origin, lines, table_height, dpi,
++                    char_pos,
++                    control_index,
++                    para,
++                    table,
++                    text_origin,
++                    lines,
++                    table_height,
++                    dpi,
 +                )
 +            })
 +            .flatten()
@@ -94,8 +110,8 @@ index 0eee631c..1e5c003b 100644
 +        })
      }
  
-     fn from_computed_host_at(
-@@ -13195,4 +13266,77 @@ mod tests {
+     #[allow(clippy::too_many_arguments)]
+@@ -14511,4 +14580,77 @@ mod tests {
              Some(&next),
          ));
      }
@@ -174,10 +190,10 @@ index 0eee631c..1e5c003b 100644
 +    }
  }
 diff --git a/src/renderer/typeset/table/block/entry.rs b/src/renderer/typeset/table/block/entry.rs
-index 65cc4c17..2015a0ea 100644
+index fb1dfaca..e0c3d869 100644
 --- a/src/renderer/typeset/table/block/entry.rs
 +++ b/src/renderer/typeset/table/block/entry.rs
-@@ -2769,6 +2769,8 @@ impl TypesetEngine {
+@@ -2980,6 +2980,8 @@ impl TypesetEngine {
                  text_origin,
                  lines,
                  ft.effective_height,

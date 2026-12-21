@@ -40,7 +40,7 @@ index 905a7aa2..98c23498 100644
          </div>
        </div>
 diff --git a/rhwp-studio/src/command/commands/edit.ts b/rhwp-studio/src/command/commands/edit.ts
-index 35b2dbde..5770f548 100644
+index 151fff7f..07fa128d 100644
 --- a/rhwp-studio/src/command/commands/edit.ts
 +++ b/rhwp-studio/src/command/commands/edit.ts
 @@ -29,15 +29,18 @@ let compareDialogInstance: CompareDialog | null = null;
@@ -375,10 +375,10 @@ index 0d2b8c4c..d448ba2f 100644
      id: 'view:toggle-clip',
      label: t('command.view.toggleClip.label'),
 diff --git a/rhwp-studio/src/core/memo-editor.ts b/rhwp-studio/src/core/memo-editor.ts
-index 971ed37c..b64ff82c 100644
+index 8992a192..90781cb3 100644
 --- a/rhwp-studio/src/core/memo-editor.ts
 +++ b/rhwp-studio/src/core/memo-editor.ts
-@@ -19,11 +19,17 @@ export interface MemoComposeRequest {
+@@ -19,7 +19,7 @@ export interface MemoComposeRequest {
    restoreFocus: () => void;
    author: string;
    text: string;
@@ -387,6 +387,9 @@ index 971ed37c..b64ff82c 100644
  }
  
  export class MemoEditError extends Error {}
+@@ -33,6 +33,12 @@ export function formatMemoDate(value: string | null): string {
+   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+ }
  
 +export function commitMemoDraft(bus: { emit(event: string, value?: unknown): void }, keepWriting = true): void {
 +  const request = { keepWriting, failed: false };
@@ -397,7 +400,7 @@ index 971ed37c..b64ff82c 100644
  const memoWordBreak = /[ \t\r\n\u3000]/u;
  
  /** 웹한글의 커서 메모는 공백 사이 낱말과 양끝 경계를 사용한다.
-@@ -45,6 +51,14 @@ export function memoRangeAtCaret(text: string, caret: number): { start: number;
+@@ -54,6 +60,14 @@ export function memoRangeAtCaret(text: string, caret: number): { start: number;
  }
  
  /** WASM은 실패를 JSON으로 반환하기도 하므로 snapshot을 성공 처리하지 않는다. */
@@ -437,10 +440,10 @@ index 26c3fb67..0c9e3553 100644
 +  return i < 0 ? 0 : a[i] - b[i];
 +}
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 39048871..3ed6ca34 100644
+index ce31ebb4..70844e6b 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -18,7 +18,7 @@ import { requireCharShapeRunsDocument, parseCharShapeRuns, validateCharShapeRuns
+@@ -19,7 +19,7 @@ import { requireCharShapeRunsDocument, parseCharShapeRuns, validateCharShapeRuns
  import type { CharShapeRun } from './types';
  import type { HyperlinkTarget, HyperlinkContext } from './hyperlink';
  import { memoAnchorMatchesTarget, type MemoAnchor } from './memo';
@@ -449,7 +452,7 @@ index 39048871..3ed6ca34 100644
  import * as wasmExports from '@wasm/rhwp.js';
  import { inspectFontSymbols } from './wasm-font-symbol-coverage';
  import { hasPdfImportCapability } from './pdf-import-capability';
-@@ -279,6 +279,18 @@ interface DocumentFontEnvironmentApi {
+@@ -283,6 +283,18 @@ interface DocumentFontEnvironmentApi {
    setFontEnvironment(environment?: string): boolean;
  }
  
@@ -468,7 +471,7 @@ index 39048871..3ed6ca34 100644
  export class WasmBridge {
    private doc: HwpDocument | null = null;
    private canvasMetrics = new CanvasMetricSession();
-@@ -4688,6 +4700,11 @@ export class WasmBridge {
+@@ -4910,6 +4922,11 @@ export class WasmBridge {
      return JSON.parse(this.doc.getMemoList());
    }
  
@@ -480,7 +483,7 @@ index 39048871..3ed6ca34 100644
    getMemos(): MemoInfo[] {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
      return JSON.parse(this.doc.getMemoList());
-@@ -4735,7 +4752,8 @@ export class WasmBridge {
+@@ -4957,7 +4974,8 @@ export class WasmBridge {
  
    insertMemoReply(parentId: number, author: string, text: string): void {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
@@ -490,7 +493,7 @@ index 39048871..3ed6ca34 100644
    }
  
    getMemoDisplayPage(memo: MemoInfo): number | null {
-@@ -4746,9 +4764,10 @@ export class WasmBridge {
+@@ -4968,9 +4986,10 @@ export class WasmBridge {
    insertMemo(target: HyperlinkTarget, start: number, end: number, author: string, text: string): void {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
      const payload = JSON.stringify({ author, text });
@@ -504,7 +507,7 @@ index 39048871..3ed6ca34 100644
      // 범용 경로 API는 묶음 안 글상자처럼 메모 목록에서 관리할 수 없는 개체도 편집할 수 있다.
      // 목록에서 같은 위치를 확인할 수 없으면 snapshot의 실패 경로로 삽입을 되돌린다.
      const inserted = this.getMemos().find(memo => memo.id === id);
-@@ -4760,12 +4779,14 @@ export class WasmBridge {
+@@ -4982,12 +5001,14 @@ export class WasmBridge {
  
    updateMemo(id: number, text: string): void {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
@@ -522,7 +525,7 @@ index 39048871..3ed6ca34 100644
  
    insertHyperlink(target: HyperlinkTarget, start: number, end: number, uri: string): number {
 diff --git a/rhwp-studio/src/engine/command.ts b/rhwp-studio/src/engine/command.ts
-index 957faae9..082208fe 100644
+index 34e6a544..517cb036 100644
 --- a/rhwp-studio/src/engine/command.ts
 +++ b/rhwp-studio/src/engine/command.ts
 @@ -364,7 +364,7 @@ function bodyTextOffset(wasm: WasmBridge, sec: number, para: number, logical: nu
@@ -535,7 +538,7 @@ index 957faae9..082208fe 100644
    const startText = bodyTextOffset(wasm, sec, start.paragraphIndex, start.charOffset);
    const endText = bodyTextOffset(wasm, sec, end.paragraphIndex, end.charOffset);
 diff --git a/rhwp-studio/src/engine/cursor.ts b/rhwp-studio/src/engine/cursor.ts
-index 959f75f3..55bf8223 100644
+index 2374c732..d1f18e57 100644
 --- a/rhwp-studio/src/engine/cursor.ts
 +++ b/rhwp-studio/src/engine/cursor.ts
 @@ -113,6 +113,7 @@ export class CursorState {
@@ -562,7 +565,7 @@ index 959f75f3..55bf8223 100644
      this.fnAnchor = null;
      this.hfAnchor = null;
    }
-@@ -1716,12 +1719,15 @@ export class CursorState {
+@@ -1778,12 +1781,15 @@ export class CursorState {
    // ─── F5 본문 블록 선택 (#220) ──────────────────────
    isInBlockSelectionMode(): boolean { return this._blockSelectionMode; }
  
@@ -580,10 +583,10 @@ index 959f75f3..55bf8223 100644
      this._blockSelectionMode = false;
      this._expandPhase = 0;
 diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
-index ed2e3266..8fe8f934 100755
+index 5f95c83e..57e16705 100755
 --- a/rhwp-studio/src/engine/input-handler-keyboard.ts
 +++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
-@@ -1260,6 +1260,14 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -1305,6 +1305,14 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
      return;
    }
  
@@ -598,7 +601,7 @@ index ed2e3266..8fe8f934 100755
    // ─── F3 선택 영역 확장 (#220) ──────────────────────────
    // Ctrl·⌘+F3은 상용구 목록 단축키라 아래 단축키 처리로 넘긴다.
    if (e.key === 'F3' && !e.ctrlKey && !e.metaKey) {
-@@ -1612,6 +1620,7 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -1663,6 +1671,7 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
        e.preventDefault();
        if (this.isFormMode?.()) return;
        if (this.cursor.hasSelection()) this.deleteSelection();
@@ -606,7 +609,7 @@ index ed2e3266..8fe8f934 100755
        if (e.shiftKey) {
          // Shift+Enter: 강제 줄바꿈 (문단 유지, 줄만 바꿈)
          this.executeOperation({ kind: 'command', command: new InsertLineBreakCommand(this.cursor.getPosition()) });
-@@ -1636,6 +1645,7 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -1687,6 +1696,7 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
      case 'ArrowUp':
      case 'ArrowDown': {
        e.preventDefault();
@@ -614,7 +617,7 @@ index ed2e3266..8fe8f934 100755
        const vertical = this.cursor.isInVerticalCell();
        // 세로쓰기 셀: ↑↓=글자이동(horizontal), ←→=줄이동(vertical)
        // 가로쓰기:    ←→=글자이동(horizontal), ↑↓=줄이동(vertical)
-@@ -1650,31 +1660,31 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -1701,24 +1711,24 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
        } else { // ArrowDown
          if (vertical) moveH = 1; else moveV = 1;
        }
@@ -644,6 +647,7 @@ index ed2e3266..8fe8f934 100755
          this.updateCaret();
          break;
        }
+@@ -1730,7 +1740,7 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
        if (moveH !== null) this.cursor.moveHorizontal(moveH);
        if (moveV !== null) this.cursor.moveVertical(moveV);
        this.updateCaret();
@@ -652,7 +656,7 @@ index ed2e3266..8fe8f934 100755
        break;
      }
      case 'Home': {
-@@ -2001,6 +2011,16 @@ export function onCopy(this: any, e: ClipboardEvent): boolean {
+@@ -2078,6 +2088,16 @@ export function onCopy(this: any, e: ClipboardEvent): boolean {
    e.preventDefault();
    if (!e.clipboardData) return false;
  
@@ -669,7 +673,7 @@ index ed2e3266..8fe8f934 100755
    const sel = this.cursor.getSelectionOrdered();
    if (!sel) return false;
    const { start, end } = sel;
-@@ -2238,6 +2258,7 @@ export function onPaste(this: any, e: ClipboardEvent): void {
+@@ -2318,6 +2338,7 @@ export function onPaste(this: any, e: ClipboardEvent): void {
      // 한글은 그림을 HTML 에 file:/// 로만 적고 실제 픽셀은 같은 클립보드의
      // text/rtf 안에 둔다. 그 경우에만 RTF 에서 그림을 꺼내 data URI 로 채운 뒤 붙여넣는다.
      if (needsRtfImageInlining(html, rtf)) {
@@ -677,7 +681,7 @@ index ed2e3266..8fe8f934 100755
        void (async () => {
          let merged = html;
          try {
-@@ -2245,6 +2266,7 @@ export function onPaste(this: any, e: ClipboardEvent): void {
+@@ -2325,6 +2346,7 @@ export function onPaste(this: any, e: ClipboardEvent): void {
          } catch (error) {
            console.warn('[paste] RTF 그림 삽입 실패 — 그림 없이 붙여넣기:', error);
          }
@@ -686,10 +690,10 @@ index ed2e3266..8fe8f934 100755
        })();
        return;
 diff --git a/rhwp-studio/src/engine/input-handler-mouse.ts b/rhwp-studio/src/engine/input-handler-mouse.ts
-index aab74486..0d2b6408 100644
+index 469f7000..b621fadf 100644
 --- a/rhwp-studio/src/engine/input-handler-mouse.ts
 +++ b/rhwp-studio/src/engine/input-handler-mouse.ts
-@@ -1376,6 +1376,7 @@ export function onClick(this: any, e: MouseEvent): void {
+@@ -1524,6 +1524,7 @@ export function onClick(this: any, e: MouseEvent): void {
      this.cursor.resetPreferredX();
      this.prepareClickHerePointerEntry?.(pageX);
      this.cursor.setAnchor(); // 드래그 시작점(anchor) 설정
@@ -698,22 +702,22 @@ index aab74486..0d2b6408 100644
      if (
        e.button === 0 &&
 diff --git a/rhwp-studio/src/engine/input-handler-text.ts b/rhwp-studio/src/engine/input-handler-text.ts
-index 93474c4b..6cb0ca9a 100644
+index e0e0bead..1a2b3507 100644
 --- a/rhwp-studio/src/engine/input-handler-text.ts
 +++ b/rhwp-studio/src/engine/input-handler-text.ts
-@@ -761,7 +761,10 @@ export function onInput(this: any, e?: InputEvent): void {
+@@ -892,7 +892,10 @@ export function onInput(this: any, e?: InputEvent, committed?: string): void {
        afterPageIndex,
      }, requiresFullRefresh);
      // 공백 뒤에는 한글 조합이 이어지지 않는다. 묶음을 끝내 글자마다 다시 쓰는 범위를 한 단어로 묶는다.
--    if (/\s$/.test(text)) this.endIosInputSession();
+-    if (/\s$/.test(text)) this.endIosInputSession?.();
 +    if (/\s$/.test(text)) {
-+      this.endIosInputSession();
++      this.endIosInputSession?.();
 +      if (/ $/.test(text)) this.applyQuickCorrect?.({ ...iosAfterPos, charOffset: iosAfterPos.charOffset - 1 });
 +    }
      this.textarea.focus();
      return;
    }
-@@ -853,6 +856,7 @@ export function onInput(this: any, e?: InputEvent): void {
+@@ -984,6 +987,7 @@ export function onInput(this: any, e?: InputEvent, committed?: string): void {
      kind: 'command',
      command: new InsertTextCommand(insertPos, text, undefined, this.getPendingCharShape?.(), replaced),
    });
@@ -722,7 +726,7 @@ index 93474c4b..6cb0ca9a 100644
      this.refreshClickHereAfterFirstInput?.();
    }
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index e82b3304..ecc9eade 100644
+index fbb0967c..01aad835 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
 @@ -22,7 +22,7 @@ import { resolveGlyphStartRect, isCompositionBoxRepresentable } from './line-sta
@@ -740,9 +744,9 @@ index e82b3304..ecc9eade 100644
  import * as _text from './input-handler-text';
 +import { quickCorrectEnabled, quickCorrection, userQuickCorrections } from './quick-correct';
  import * as _picture from './input-handler-picture';
- import { computeHangingIndentPx } from './hanging-indent';
- import { paragraphLengthFromPx } from '@/core/paragraph-spacing';
-@@ -3513,6 +3514,20 @@ export class InputHandler {
+ import { computeHangingIndentFormat } from './hanging-indent';
+ import { isPageLocalTextEditCommand, type PageLocalTextEditOptions } from './input-edit-invalidation';
+@@ -3582,6 +3583,20 @@ export class InputHandler {
      if (!sel) return;
      if (!this.canDeleteSelectionInFormMode()) return;
  
@@ -763,7 +767,7 @@ index e82b3304..ecc9eade 100644
      // [Task #3416] F3 블록이면 확장 단계도 함께 기록한다 — 한컴은 undo 뒤 단계까지 되돌린다.
      const cmd = new DeleteSelectionCommand(sel.start, sel.end, this.cursor.blockSelectionPhase());
      this.cursor.clearSelection();
-@@ -3533,6 +3548,33 @@ export class InputHandler {
+@@ -3602,6 +3617,33 @@ export class InputHandler {
      }
    }
  
@@ -796,8 +800,8 @@ index e82b3304..ecc9eade 100644
 +
    /** Undo 처리 */
    private handleUndo(): void {
-     this.withCommandErrorBoundary('undo', () => {
-@@ -4078,6 +4120,30 @@ export class InputHandler {
+     this.finishIOSInput();
+@@ -4158,6 +4200,30 @@ export class InputHandler {
    }
  
    /** 위치에서 텍스트를 읽는다 (본문/셀 자동 분기) */
@@ -828,7 +832,7 @@ index e82b3304..ecc9eade 100644
    private getTextAt(pos: DocumentPosition, count: number): string {
      return _text.getTextAt.call(this, pos, count);
    }
-@@ -4783,6 +4849,17 @@ export class InputHandler {
+@@ -4912,6 +4978,17 @@ export class InputHandler {
      const { start, end } = sel;
      const zoom = this.viewportManager.getZoom();
  
@@ -934,7 +938,7 @@ index 00000000..fd1e86f4
 +  return { start: [...before].length - [...word].length, length, replacement };
 +}
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index 7f92c3d3..ca026ebf 100644
+index 97d8dabf..60dc2924 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
 @@ -1,4 +1,5 @@
@@ -943,7 +947,7 @@ index 7f92c3d3..ca026ebf 100644
  import { DocumentOpenSession } from './core/document-open-session';
  import { setLinkHostHandler } from './core/link-navigation';
  import { RecoveryCipher, sameRecoveryDraft } from './recovery/recovery-crypto';
-@@ -2261,6 +2262,7 @@ eventBus.on('equation-edit-request', () => {
+@@ -2358,6 +2359,7 @@ eventBus.on('equation-edit-request', () => {
    dispatcher.dispatch('insert:equation-edit');
  });
  
@@ -951,7 +955,7 @@ index 7f92c3d3..ca026ebf 100644
  // [#4694] 차트 더블클릭 → 차트 데이터 편집 대화상자
  eventBus.on('chart-data-edit-request', () => {
    dispatcher.dispatch('insert:chart-data-edit');
-@@ -2611,14 +2613,17 @@ installEmbedRuntime({
+@@ -2708,14 +2710,17 @@ installEmbedRuntime({
      },
      async exportHwp() {
        await initPromise;
@@ -969,7 +973,7 @@ index 7f92c3d3..ca026ebf 100644
        return wasm.exportHml();
      },
      async getHmlSaveState() {
-@@ -2640,6 +2645,7 @@ installEmbedRuntime({
+@@ -2737,6 +2742,7 @@ installEmbedRuntime({
        },
        async export(request) {
          await initPromise;
@@ -1157,13 +1161,14 @@ index 8f617091..453508e5 100644
    protected createBody(): HTMLElement {
      const body = document.createElement('div');
 diff --git a/rhwp-studio/src/ui/memo-margin.ts b/rhwp-studio/src/ui/memo-margin.ts
-index 58f95d05..770d1842 100644
+index c6b28f63..8723a076 100644
 --- a/rhwp-studio/src/ui/memo-margin.ts
 +++ b/rhwp-studio/src/ui/memo-margin.ts
-@@ -1,14 +1,15 @@
+@@ -1,15 +1,16 @@
  import type { EventBus } from '@/core/event-bus';
 -import type { MemoActionRequest, MemoComposeRequest, MemoInfo } from '@/core/memo-editor';
 +import type { MemoActionRequest, MemoComposeRequest, MemoInfo, MemoShape } from '@/core/memo-editor';
+ import { formatMemoDate } from '@/core/memo-editor';
  import { userSettings } from '@/core/user-settings';
  import { t } from '../i18n/index.ts';
  import { LocalContextMenu } from './local-context-menu';
@@ -1178,7 +1183,7 @@ index 58f95d05..770d1842 100644
  }
  
  export interface LocatedMemo extends LocatedAnchor {
-@@ -18,6 +19,13 @@ export interface LocatedMemo extends LocatedAnchor {
+@@ -19,6 +20,13 @@ export interface LocatedMemo extends LocatedAnchor {
  
  export type MemoAction = (id: number, action?: 'update' | 'reply' | 'remove') => void;
  
@@ -1192,7 +1197,7 @@ index 58f95d05..770d1842 100644
  const SVG_NS = 'http://www.w3.org/2000/svg';
  
  function action(label: string, invoke: () => void, className = ''): HTMLButtonElement {
-@@ -30,70 +38,69 @@ function action(label: string, invoke: () => void, className = ''): HTMLButtonEl
+@@ -31,70 +39,68 @@ function action(label: string, invoke: () => void, className = ''): HTMLButtonEl
  }
  
  interface MemoComposer {
@@ -1207,7 +1212,6 @@ index 58f95d05..770d1842 100644
  }
  
 +const DEFAULT_AUTHOR = '사용자';
-+const localNow = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString();
 +const BOX_GAP = 4;
 +
  export class MemoMargin {
@@ -1299,7 +1303,7 @@ index 58f95d05..770d1842 100644
      });
      bus.on('memo-view-toggle', option => {
        if (option === 'visibility') this.setVisible(!this.visible);
-@@ -106,28 +113,19 @@ export class MemoMargin {
+@@ -107,28 +113,19 @@ export class MemoMargin {
      this.syncVisibility();
    }
  
@@ -1332,7 +1336,7 @@ index 58f95d05..770d1842 100644
    }
  
    private syncVisibility(): void {
-@@ -143,6 +141,14 @@ export class MemoMargin {
+@@ -144,6 +141,14 @@ export class MemoMargin {
    }
  
    private setupDocumentClick(): void {
@@ -1347,7 +1351,7 @@ index 58f95d05..770d1842 100644
      let press: { x: number; y: number } | null = null;
      this.container.addEventListener('pointerdown', event => {
        press = event.isPrimary && event.button === 0 ? { x: event.clientX, y: event.clientY } : null;
-@@ -160,192 +166,162 @@ export class MemoMargin {
+@@ -161,192 +166,162 @@ export class MemoMargin {
        press = null;
        if (!start || event.button !== 0 || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey
          || Math.hypot(event.clientX - start.x, event.clientY - start.y) >= 3
@@ -1503,7 +1507,7 @@ index 58f95d05..770d1842 100644
 +    form.className = 'memo-inline-editor';
 +    form.append(textarea, error);
 +    const header = request.kind === 'update' ? null
-+      : this.renderMemoHeader({ author: request.author || DEFAULT_AUTHOR, date: localNow() });
++      : this.renderMemoHeader({ author: request.author || DEFAULT_AUTHOR, date: new Date().toISOString() });
 +    let root: HTMLElement = form;
 +    if (request.kind === 'update' && card) {
 +      const body = card.querySelector('[data-memo-text="' + request.memoId + '"]')!;
@@ -1656,12 +1660,12 @@ index 58f95d05..770d1842 100644
      const header = document.createElement('header');
      const author = document.createElement('strong');
      author.textContent = memo.author || t('dialog.memo.noAuthor');
-@@ -353,84 +329,71 @@ export class MemoMargin {
+@@ -354,84 +329,71 @@ export class MemoMargin {
      if (memo.date) {
        const date = document.createElement('time');
        date.dateTime = memo.date;
--      date.textContent = memo.date.replace('T', ' ').slice(0, 16);
-+      date.textContent = memo.date.slice(0, 16).replace('T', ' ').replaceAll('-', '/');
+-      date.textContent = formatMemoDate(memo.date);
++      date.textContent = formatMemoDate(memo.date).replaceAll('-', '/');
        header.append(date);
      }
      return header;

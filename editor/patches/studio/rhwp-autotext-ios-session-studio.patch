@@ -1,8 +1,17 @@
 diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
-index 782c577d..48b1296c 100755
+index a7ecdd87..da31fa5f 100755
 --- a/rhwp-studio/src/engine/input-handler-keyboard.ts
 +++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
-@@ -800,6 +800,13 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -783,7 +783,7 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+     // 폴백 조합이 남아 있으면 키보드에 맡기고, 확정 문자를 지우는 경우에만 본문 삭제로 전환한다.
+     if (e.key === 'Backspace' && !modified && this._iosLength > 0 && !this.cursor.hasSelection?.()) return;
+     // 이름 있는 키(Return 포함)는 아래 [iOS] 갈래가 묶음을 끝낸다. 여기서 먼저 비우면 iOS 키보드가 Return을 조합 확정으로 처리하지 못한다.
+-    if (modified) this.finishIOSInput();
++    if (modified && !IOS_SESSION_KEEP_KEYS.has(e.key)) this.finishIOSInput();
+   }
+   if (['Delete', 'Backspace', 'Enter', 'Tab'].includes(e.key)
+     && !(e.key === 'Tab' && this.isFormMode?.())
+@@ -820,6 +820,13 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
      return;
    }
  
@@ -16,7 +25,7 @@ index 782c577d..48b1296c 100755
    // [iOS] 이름 있는 편집·이동 키는 아래에서 문서·캐럿을 직접 바꾼다. 글자 키(조합 중 229·Unidentified)와
    // 수식 키는 iOS 입력 묶음을 이어 간다.
    if (this._isIOS && e.key.length > 1 && !(e.isComposing || e.keyCode === 229)
-@@ -2136,9 +2143,12 @@ export function onPaste(this: any, e: ClipboardEvent): void {
+@@ -2216,9 +2223,12 @@ export function onPaste(this: any, e: ClipboardEvent): void {
      this.wasm.clipboardHasControl?.() === true &&
      !!internalClipboardText &&
      text === internalClipboardText;
@@ -31,10 +40,10 @@ index 782c577d..48b1296c 100755
    // 내부 복사 marker가 있으면 내부 클립보드를 사용한다.
    // 이미지 컨트롤은 브라우저가 marker 없는 plain text만 paste 이벤트에 넘기는 경우가 있어
 diff --git a/rhwp-studio/src/engine/input-handler-text.ts b/rhwp-studio/src/engine/input-handler-text.ts
-index 3c93a6d8..e9252966 100644
+index df198ab8..53905daf 100644
 --- a/rhwp-studio/src/engine/input-handler-text.ts
 +++ b/rhwp-studio/src/engine/input-handler-text.ts
-@@ -28,6 +28,7 @@ import type { DocumentPosition } from '@/core/types';
+@@ -31,6 +31,7 @@ import type { DocumentPosition } from '@/core/types';
  import { showConfirm } from '@/ui/confirm-dialog';
  import { tryConfirmDeleteHyperlink } from './input-handler-hyperlink-delete';
  import { tryDeleteInlineObjectAtCursor } from './inline-object-delete';
@@ -42,27 +51,19 @@ index 3c93a6d8..e9252966 100644
  import type { NavigationKeyInput } from './navigation-keymap';
  
  /**
-@@ -584,7 +585,7 @@ export function onInput(this: any, e?: InputEvent): void {
-   }
- 
-   // [iOS] 입력 요소가 contentEditable이라 끝에 친 공백이 U+00A0으로 들어온다. 그대로 넣으면 한/글에서 묶음 빈칸이 된다.
--  const text = normalizeTextNewlines(this._isIOS ? this.textarea.value.replace(/\u00a0/g, ' ') : this.textarea.value);
-+  let text = normalizeTextNewlines(this._isIOS ? this.textarea.value.replace(/\u00a0/g, ' ') : this.textarea.value);
-   // const inputType = e?.inputType ?? 'unknown';
-   // const inputData = e?.data ?? '';
-   // const isComp = e?.isComposing ?? false;
-@@ -697,6 +698,9 @@ export function onInput(this: any, e?: InputEvent): void {
-   // 주의: afterEdit() 호출 시 document-changed 이벤트가 Canvas를 재렌더링하면서
-   // div의 focus/textContent를 교란하므로, 렌더링은 디바운스하여 마지막에 한 번만 수행.
+@@ -806,7 +807,9 @@ export function onInput(this: any, e?: InputEvent, committed?: string): void {
+   // 두 문자소로 바꾼다. 확정 앞부분과 마지막 조합만 분리해 역연산으로 기록한다.
    if (this._isIOS && !this.isComposing) {
-+    const stripped = stripIosStaleSyllable(text, this._iosStaleSyllable);
-+    if (text && stripped === text && (!this._iosAnchor || this._iosLength === 0)) this._iosStaleSyllable = null;
-+    text = stripped;
-     // 앵커 설정 (첫 입력 시)
+     // contentEditable의 줄 끝 공백은 다음 입력까지 NBSP로 표현된다.
+-    const value = normalizeTextNewlines(this.textarea.value).replace(/\u00a0/g, ' ');
++    const raw = normalizeTextNewlines(this.textarea.value).replace(/\u00a0/g, ' ');
++    const value = stripIosStaleSyllable(raw, this._iosStaleSyllable);
++    if (raw && value === raw && (!this._iosAnchor || this._iosLength === 0)) this._iosStaleSyllable = null;
      if (!this._iosAnchor) {
+       if (!value) return;
        this._iosRequiresFullRefresh = false;
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index 5d4a51b9..a9346b37 100644
+index c133dad4..5e15fb34 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
 @@ -13,6 +13,7 @@ import { CursorState } from './cursor';
@@ -73,7 +74,7 @@ index 5d4a51b9..a9346b37 100644
  import { resolveGlyphStartRect, isCompositionBoxRepresentable } from './line-start-affinity';
  import { FieldMarkerRenderer } from './field-marker-renderer';
  import { SelectionRenderer } from './selection-renderer';
-@@ -573,6 +574,8 @@ export class InputHandler {
+@@ -589,6 +590,8 @@ export class InputHandler {
    private _cellBlockLetterImeGuard = new CellBlockLetterImeGuard();
    // iOS 폴백: composition 이벤트 없이 input만으로 한글 조합 처리
    private _iosComposing = false;
@@ -82,7 +83,35 @@ index 5d4a51b9..a9346b37 100644
    private _iosAnchor: DocumentPosition | null = null;
    private _iosBeforePageIndex: number | undefined = undefined;
    private _iosLength = 0;
-@@ -3661,9 +3664,15 @@ export class InputHandler {
+@@ -948,7 +951,7 @@ export class InputHandler {
+ 
+   /** 클릭 이벤트 처리 — hitTest로 커서 배치 */
+   private onClick(e: MouseEvent): void {
+-    this.finishIOSInput();
++    this.endIosInputSession();
+     _mouse.onClick.call(this, e);
+   }
+ 
+@@ -2217,7 +2220,7 @@ export class InputHandler {
+ 
+   /** 붙여넣기 이벤트 처리 */
+   private onPaste(e: ClipboardEvent): void {
+-    this.finishIOSInput();
++    this.endIosInputSession();
+     _keyboard.onPaste.call(this, e);
+   }
+ 
+@@ -3712,7 +3715,8 @@ export class InputHandler {
+ 
+   /** iOS 폴백 조합 확정 */
+   finishIOSInput(): void {
+-    _text.finishIOSInput.call(this);
++    // [docwork] 명령·단축키·포커스 이동으로 끝낸 묶음은 자판이 마지막 음절을 계속 쥔다.
++    if (this._iosAnchor) this.endIosInputSession(true);
+   }
+ 
+   /** IME 조합 시작 */
+@@ -3740,9 +3744,17 @@ export class InputHandler {
     * iOS 입력 묶음을 끝낸다. iOS 폴백은 묶음 기준점부터 textarea 값 전체를 다시 쓰므로, Studio가
     * 문서·캐럿을 직접 바꾼 뒤(Enter·Backspace·방향키·탭)에도 묶음이 이어지면 다음 글자가 옛 기준점에
     * 이전 묶음+새 글자를 다시 써 앞 줄로 돌아가거나 지운 글자가 되살아난다. textarea도 비워 iOS
@@ -95,28 +124,30 @@ index 5d4a51b9..a9346b37 100644
     */
 -  private endIosInputSession(): void {
 +  endIosInputSession(keyboardSyllable = false): void {
-+    if (keyboardSyllable) this._iosStaleSyllable = this._isIOS ? lastHangulSyllable(this.textarea.value) : null;
-+    else if (this._iosAnchor) this._iosStaleSyllable = null;
-     if (!this._iosAnchor) return;
-     this._iosAnchor = null;
-     this._iosLength = 0;
-@@ -4785,6 +4794,7 @@ export class InputHandler {
-     this._iosAnchor = null;
-     this._iosBeforePageIndex = undefined;
-     this._iosComposing = false;
-+    this._iosStaleSyllable = null;
-     this._iosLength = 0;
-     this._iosPrevText = '';
-     this._iosRequiresFullRefresh = false;
-@@ -4849,6 +4859,7 @@ export class InputHandler {
++    if (keyboardSyllable) {
++      // 원본 finishIOSInput이 먼저 비웠으면 그때 기억한 음절을 남긴다.
++      if (this._isIOS && this.textarea.value) this._iosStaleSyllable = lastHangulSyllable(this.textarea.value);
++    } else if (this._iosAnchor) this._iosStaleSyllable = null;
+     _text.finishIOSInput.call(this);
+   }
+ 
+@@ -4921,6 +4933,7 @@ export class InputHandler {
      this._iosAnchor = null;
      this._iosBeforePageIndex = undefined;
      this._iosComposing = false;
 +    this._iosStaleSyllable = null;
      this._iosLength = 0;
      this._iosPrevText = '';
-     this._iosRequiresFullRefresh = false;
-@@ -5878,6 +5889,10 @@ export class InputHandler {
+     this._iosCommittedText = '';
+@@ -4985,6 +4998,7 @@ export class InputHandler {
+     this._iosAnchor = null;
+     this._iosBeforePageIndex = undefined;
+     this._iosComposing = false;
++    this._iosStaleSyllable = null;
+     this._iosLength = 0;
+     this._iosPrevText = '';
+     this._iosCommittedText = '';
+@@ -6016,6 +6030,10 @@ export class InputHandler {
        });
        return;
      }
@@ -127,7 +158,7 @@ index 5d4a51b9..a9346b37 100644
      // 텍스트 선택 → textarea 포커스 후 execCommand
      this.focusTextarea();
      document.execCommand('copy');
-@@ -5941,6 +5956,26 @@ export class InputHandler {
+@@ -6079,6 +6097,26 @@ export class InputHandler {
      return false;
    }
  
@@ -154,7 +185,7 @@ index 5d4a51b9..a9346b37 100644
    /** 붙이기 (커맨드 시스템용 — 컨텍스트 메뉴/도구 상자에서 호출) */
    performPaste(): boolean {
      if (this.editMode === 'form') return false;
-@@ -5957,6 +5992,10 @@ export class InputHandler {
+@@ -6095,6 +6133,10 @@ export class InputHandler {
        });
        return;
      }

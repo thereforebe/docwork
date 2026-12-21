@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "rhwpCommit": "c5208776a4d6c53eb228ad240a5253f79934eb19",
-  "rhwpVersion": "0.9.2",
+  "rhwpCommit": "d29161a12171a8dab4982089752b25414fd2bd4f",
+  "rhwpVersion": "0.9.3",
   "toolchain": {
     "nodeImage": "node:24.21.0-bookworm@sha256:3d27e5c11e5786e309ec3e03f93ae536eb36e6e5eb3714d5eb3300a36157add0",
     "node": "24.21.0",
@@ -103,7 +103,8 @@
     "wasm/rhwp-nested-cell-line-keys.patch",
     "wasm/rhwp-hancom-tac-host-lead-rows.patch",
     "wasm/rhwp-hancom-square-wrap-hosts.patch",
-    "wasm/rhwp-hancom-negative-tac-rows.patch"
+    "wasm/rhwp-hancom-negative-tac-rows.patch",
+    "wasm/rhwp-hancom-headline-latin-width.patch"
   ],
   "sdkPatches": [
     "sdk/rhwp-docwork-sdk.patch"

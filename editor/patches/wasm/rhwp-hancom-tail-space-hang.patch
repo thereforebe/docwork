@@ -1,5 +1,5 @@
 diff --git a/src/renderer/inline_flow.rs b/src/renderer/inline_flow.rs
-index 624c76f3..17bf8fb9 100644
+index b24c5cdc..6bf7c9dd 100644
 --- a/src/renderer/inline_flow.rs
 +++ b/src/renderer/inline_flow.rs
 @@ -505,10 +505,6 @@ pub(crate) fn plan_with_storage<S: crate::storage::Storage>(
@@ -43,10 +43,10 @@ index bde3f227..d49e54dc 100644
      /// 뒤에 부동 앵커(글앞·글뒤 표·도형 등 폭 없는 개체)만 남은 문단 끝 공백.
      /// 한/글은 이 공백이 넘치면 일반 글줄과 같은 공백 걸기(#7168·#8639)를 쓴다:
 diff --git a/src/renderer/inline_flow/tests.rs b/src/renderer/inline_flow/tests.rs
-index 84b91a48..6109ce55 100644
+index 739f6a7c..f7fc7247 100644
 --- a/src/renderer/inline_flow/tests.rs
 +++ b/src/renderer/inline_flow/tests.rs
-@@ -322,3 +322,80 @@ fn percent_table_row_gap_uses_its_row_char_shapes() {
+@@ -325,3 +325,82 @@ fn percent_table_row_gap_uses_its_row_char_shapes() {
          "표 줄 간격은 그 줄 글자 모양(300 HU)으로 잰다: gap {gap} (기대 −4px)"
      );
  }
@@ -88,6 +88,7 @@ index 84b91a48..6109ce55 100644
 +        baseline_declared_row_heights: Vec::new(),
 +        row_frame_heights: None,
 +        fragment_block_frames: Vec::new(),
++        nested_row_trims: Vec::new(),
 +        unwrapped_table_depth: 0,
 +        caption_height: 0.0,
 +        cell_spacing: 0.0,
@@ -111,6 +112,7 @@ index 84b91a48..6109ce55 100644
 +        body: &column,
 +        paper: &column,
 +        paragraph_y: 0.0,
++        page_number: 0,
 +        alignment: Alignment::Left,
 +        dpi: DPI,
 +    };

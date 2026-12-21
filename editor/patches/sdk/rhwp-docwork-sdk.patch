@@ -1,5 +1,5 @@
 diff --git a/npm/editor/index.d.ts b/npm/editor/index.d.ts
-index 44313315..510649ca 100644
+index 87c47e4c..6628c841 100644
 --- a/npm/editor/index.d.ts
 +++ b/npm/editor/index.d.ts
 @@ -354,11 +354,20 @@ export interface HostSaveResult {
@@ -165,10 +165,10 @@ index 6361c4ab..afd3d4a1 100644
      }
      const result = await routeEmbedRequest(method, params, handlers, true);
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index b0079fb7..21ca8cfb 100644
+index 14ac5265..a3052fcc 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
-@@ -2095,7 +2095,7 @@ async function restoreAutosaveDraft(draft: AutosaveDraft): Promise<void> {
+@@ -2189,7 +2189,7 @@ async function restoreAutosaveDraft(draft: AutosaveDraft): Promise<void> {
  }
  
  
@@ -177,15 +177,15 @@ index b0079fb7..21ca8cfb 100644
    const signal = beginDocumentOpen();
    cancelPdfImport();
    const msg = sbMessage();
-@@ -2119,6 +2119,7 @@ async function createNewDocument(): Promise<void> {
+@@ -2214,6 +2214,7 @@ async function createNewDocument(): Promise<void> {
      if (signal.aborted) return;
      msg.textContent = `새 문서 생성 실패: ${error}`;
      console.error('[main] 새 문서 생성 실패:', error);
 +    if (propagateError) throw error;
    } finally {
-     documentOpenSession.finish(signal);
+     finishDocumentOpen(signal);
    }
-@@ -2486,6 +2487,20 @@ installEmbedRuntime({
+@@ -2583,6 +2584,20 @@ installEmbedRuntime({
        await initPromise;
        return inputHandler?.getCommandErrorState() ?? null;
      },

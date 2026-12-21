@@ -1,17 +1,16 @@
 diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
-index bb459648..782c577d 100755
+index 804c9a4f..a7ecdd87 100755
 --- a/rhwp-studio/src/engine/input-handler-keyboard.ts
 +++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
-@@ -777,6 +777,8 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -776,6 +776,7 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+   this._autotextAfterIme?.();
    this._hancomAfterIme?.();
    if (hancomEnabled() && handleHancomKey.call(this, e)) return;
- 
 +  if (this._isIOS && !(e as any).iosTrackpad) this.iosTrackpad?.settle();
-+
-   if (['Delete', 'Backspace', 'Enter', 'Tab'].includes(e.key)
-     && !(e.key === 'Tab' && this.isFormMode?.())
-     && this.cursor.hasSelection()
-@@ -801,7 +803,7 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+   if (this._iosAnchor) {
+     const modified = e.ctrlKey || e.metaKey || e.altKey;
+     // iOS의 한글 Backspace는 마지막 음절을 분해하는 입력 쌍을 보낸다.
+@@ -822,7 +823,7 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
    // [iOS] 이름 있는 편집·이동 키는 아래에서 문서·캐럿을 직접 바꾼다. 글자 키(조합 중 229·Unidentified)와
    // 수식 키는 iOS 입력 묶음을 이어 간다.
    if (this._isIOS && e.key.length > 1 && !(e.isComposing || e.keyCode === 229)
@@ -20,8 +19,31 @@ index bb459648..782c577d 100755
      this.endIosInputSession();
    }
  
+diff --git a/rhwp-studio/src/engine/input-handler-text.ts b/rhwp-studio/src/engine/input-handler-text.ts
+index a0fce023..9e66da82 100644
+--- a/rhwp-studio/src/engine/input-handler-text.ts
++++ b/rhwp-studio/src/engine/input-handler-text.ts
+@@ -622,7 +622,7 @@ function iosInsertCommand(this: any, anchor: DocumentPosition, text: string, req
+ }
+ 
+ /** 마지막 조합을 기록하고 WebKit 입력 버퍼를 새 편집 위치와 분리한다. */
+-export function finishIOSInput(this: any): void {
++export function finishIOSInput(this: any, keepBuffer = false): void {
+   const anchor = this._iosAnchor;
+   if (!anchor) return;
+   const text = this._iosPrevText;
+@@ -634,7 +634,8 @@ export function finishIOSInput(this: any): void {
+   this._iosCommittedText = '';
+   this._iosBeforePageIndex = undefined;
+   this._iosRequiresFullRefresh = false;
+-  this.textarea.value = '';
++  // [docwork] 스페이스 트랙패드로 캐럿을 끄는 동안 입력 요소를 바꾸면 iOS가 끌기를 끊는다. 비우기는 settle이 한다.
++  if (!keepBuffer) this.textarea.value = '';
+   if (text) this.executeOperation({ kind: 'record', command: iosInsertCommand.call(this, anchor, text, requestedOffset) });
+ }
+ 
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index 263eae32..5d4a51b9 100644
+index 0217cfc1..c133dad4 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
 @@ -12,6 +12,7 @@ import { EventBus } from '@/core/event-bus';
@@ -32,7 +54,7 @@ index 263eae32..5d4a51b9 100644
  import { resolveGlyphStartRect, isCompositionBoxRepresentable } from './line-start-affinity';
  import { FieldMarkerRenderer } from './field-marker-renderer';
  import { SelectionRenderer } from './selection-renderer';
-@@ -583,6 +584,7 @@ export class InputHandler {
+@@ -601,6 +602,7 @@ export class InputHandler {
  
    private onClickBound: (e: MouseEvent) => void;
    private touchCleanup?: () => void;
@@ -40,7 +62,7 @@ index 263eae32..5d4a51b9 100644
    private onDblClickBound: (e: MouseEvent) => void;
    private onKeyDownBound: (e: KeyboardEvent) => void;
    private onKeyUpBound: (e: KeyboardEvent) => void;
-@@ -628,9 +630,9 @@ export class InputHandler {
+@@ -646,9 +648,9 @@ export class InputHandler {
        const div = document.createElement('div');
        div.contentEditable = 'true';
        div.style.cssText =
@@ -52,7 +74,7 @@ index 263eae32..5d4a51b9 100644
          'z-index:10;font-size:16px;padding:0;margin:0;';
        div.setAttribute('autocomplete', 'off');
        div.setAttribute('autocorrect', 'off');
-@@ -639,10 +641,16 @@ export class InputHandler {
+@@ -657,10 +659,16 @@ export class InputHandler {
        div.setAttribute('inputmode', 'text');
        div.setAttribute('aria-label', '문서 편집 입력');
        inputHost.appendChild(div);
@@ -60,7 +82,7 @@ index 263eae32..5d4a51b9 100644
 +      // 이동은 방향키로 바꿔 문서 캐럿에 반영하고, 입력 묶음은 채움을 뺀 값만 본다.
 +      this.iosTrackpad = bindIosTrackpad(div, {
 +        press: (key) => this.onKeyDown(Object.assign(new KeyboardEvent('keydown', { key }), { iosTrackpad: true })),
-+        endBatch: () => { this._iosAnchor = null; this._iosLength = 0; },
++        endBatch: () => _text.finishIOSInput.call(this, true),
 +      });
        // textarea 인터페이스 호환을 위한 프록시
        Object.defineProperty(div, 'value', {
@@ -71,7 +93,7 @@ index 263eae32..5d4a51b9 100644
        });
        // Return은 keydown에서 막지 않고(onKeyDown 참고) iOS 키보드가 조합을 확정한 뒤 오는 insertParagraph에서 나눈다.
        div.addEventListener('beforeinput', (e: InputEvent) => {
-@@ -4793,6 +4801,7 @@ export class InputHandler {
+@@ -4931,6 +4939,7 @@ export class InputHandler {
      this.cancelPendingObjectCut?.();
      this.cancelPendingObjectCut = null;
      this.touchCleanup?.();

@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
-index 9fcff5c6..2bd3221d 100644
+index a5e7fc49..d8f0cfa0 100644
 --- a/src/document_core/commands/formatting.rs
 +++ b/src/document_core/commands/formatting.rs
-@@ -1039,7 +1039,7 @@ impl DocumentCore {
+@@ -1000,7 +1000,7 @@ impl DocumentCore {
                          "\"englishBreakUnit\":{},\"koreanBreakUnit\":{},",
                          "\"tabAutoLeft\":{},\"tabAutoRight\":{},\"tabStops\":[{}],\"defaultTabSpacing\":{},",
                          "{},\"borderSpacing\":[{},{},{},{}],",
@@ -11,7 +11,7 @@ index 9fcff5c6..2bd3221d 100644
                      ),
                      align_str,
                      ps.line_spacing, ps.line_spacing_type,
-@@ -1060,6 +1060,7 @@ impl DocumentCore {
+@@ -1021,6 +1021,7 @@ impl DocumentCore {
                      border_fill_json,
                      border_spacing[0], border_spacing[1], border_spacing[2], border_spacing[3],
                      border_connect, border_ignore_margin,
@@ -20,10 +20,10 @@ index 9fcff5c6..2bd3221d 100644
              }
              None => {
 diff --git a/src/document_core/helpers.rs b/src/document_core/helpers.rs
-index 4fe0849e..4c5b7bb2 100644
+index 958a93ee..93edaa0c 100644
 --- a/src/document_core/helpers.rs
 +++ b/src/document_core/helpers.rs
-@@ -725,6 +725,9 @@ pub(crate) fn parse_para_shape_mods(json: &str) -> crate::model::style::ParaShap
+@@ -731,6 +731,9 @@ pub(crate) fn parse_para_shape_mods(json: &str) -> crate::model::style::ParaShap
      if let Some(v) = json_bool(json, "borderIgnoreMargin") {
          mods.border_ignore_margin = Some(v);
      }
@@ -351,7 +351,7 @@ index 00000000..62476f7d
 +    }
 +}
 diff --git a/src/document_core/queries/mod.rs b/src/document_core/queries/mod.rs
-index 1da08f52..8510c1cf 100644
+index ffca76f0..0f310862 100644
 --- a/src/document_core/queries/mod.rs
 +++ b/src/document_core/queries/mod.rs
 @@ -5,6 +5,7 @@ mod cursor_nav;
@@ -363,10 +363,10 @@ index 1da08f52..8510c1cf 100644
  /// 한컴 문서 정보 창의 문서 요약·그림 정보·저작권·개체 수.
  pub mod document_info;
 diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
-index 6283a8f0..e438a1a2 100644
+index 50949914..ada52b9e 100644
 --- a/src/document_core/queries/rendering.rs
 +++ b/src/document_core/queries/rendering.rs
-@@ -3666,7 +3666,7 @@ impl DocumentCore {
+@@ -3974,7 +3974,7 @@ impl DocumentCore {
      }
  
      /// 재조판 + 재페이지네이션 수행
@@ -375,7 +375,7 @@ index 6283a8f0..e438a1a2 100644
          self.rebuild_embedded_exact_font_sources();
          self.recompose_all_with_horizontal_shaping();
          self.mark_all_sections_dirty();
-@@ -9012,6 +9012,7 @@ impl DocumentCore {
+@@ -9736,6 +9736,7 @@ impl DocumentCore {
          if show_editor_visuals && !self.show_pictures {
              crate::renderer::hidden_pictures::hide_pictures(&mut tree);
          }
@@ -409,10 +409,10 @@ index 6090d985..7b6bd9ce 100644
  
  impl SectionDef {
 diff --git a/src/model/style.rs b/src/model/style.rs
-index 1fa90313..a5827a09 100644
+index 5b9fec84..0b6f3ab7 100644
 --- a/src/model/style.rs
 +++ b/src/model/style.rs
-@@ -436,6 +436,7 @@ pub struct ParaShape {
+@@ -466,6 +466,7 @@ pub struct ParaShape {
      /// KEEP_WORD. 값이 3가지라 attr1 비트 인코딩 대신 원문 보존으로 무손실 방출.
      /// 꼬리말·표셀 등 재계산 경로에서 줄나눔이 달라져 레이아웃이 갈리는 것을 막는다.
      pub break_latin_word: Option<String>,
@@ -420,7 +420,7 @@ index 1fa90313..a5827a09 100644
  }
  
  /// [#6875] 문단 줄바꿈 방식("한 줄로 입력") — HWP5 ParaShape `attr2` bits 0-1 ↔
-@@ -485,6 +486,7 @@ impl PartialEq for ParaShape {
+@@ -515,6 +516,7 @@ impl PartialEq for ParaShape {
              && self.head_type == other.head_type
              && self.para_level == other.para_level
              && self.break_latin_word == other.break_latin_word
@@ -428,7 +428,7 @@ index 1fa90313..a5827a09 100644
      }
  }
  
-@@ -955,6 +957,14 @@ impl HatchStyle {
+@@ -985,6 +987,14 @@ impl HatchStyle {
      }
  }
  
@@ -443,7 +443,7 @@ index 1fa90313..a5827a09 100644
  /// 그러데이션 채우기
  #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
  pub struct GradientFill {
-@@ -1264,6 +1274,7 @@ pub struct ParaShapeMods {
+@@ -1307,6 +1317,7 @@ pub struct ParaShapeMods {
      pub border_spacing: Option<[i16; 4]>,
      pub border_connect: Option<bool>,
      pub border_ignore_margin: Option<bool>,
@@ -451,7 +451,7 @@ index 1fa90313..a5827a09 100644
  }
  
  /// HWPX `breakLatinWord`의 라틴 줄나눔 단위를 HWP5 속성 비트 값으로 바꾼다.
-@@ -1382,6 +1393,9 @@ impl ParaShapeMods {
+@@ -1425,6 +1436,9 @@ impl ParaShapeMods {
          if let Some(v) = self.border_ignore_margin {
              set_bit(&mut ps.attr1, 29, v);
          }
@@ -462,18 +462,19 @@ index 1fa90313..a5827a09 100644
      }
  }
 diff --git a/src/parser/doc_info.rs b/src/parser/doc_info.rs
-index b229af85..644e32a4 100644
+index e8dd7b1f..c9cce9e1 100644
 --- a/src/parser/doc_info.rs
 +++ b/src/parser/doc_info.rs
-@@ -179,6 +179,7 @@ fn parse_doc_data_print_method(data: &[u8]) -> Option<u32> {
- }
- 
- fn parse_document_properties(data: &[u8]) -> Result<DocProperties, DocInfoError> {
-+    let data = if data.len() >= 256 + 26 { &data[256..] } else { data };
-     let mut r = ByteReader::new(data);
-     Ok(DocProperties {
-         raw_data: Some(data.to_vec()),
-@@ -431,7 +432,7 @@ pub(crate) fn parse_fill(r: &mut ByteReader) -> Fill {
+@@ -193,7 +193,7 @@ const HANGUL2024_PASSWORD_PREFIX_LEN: usize = 256;
+ /// 구역 수 48830·쪽 시작 번호 48830·각주 시작 번호 36542 가 되고, 저장할 때 구역 수와 캐럿을
+ /// 그 256바이트 위에 덮어쓴다. 파서와 저장기가 이 자리를 함께 쓴다.
+ pub(crate) fn document_properties_fields_offset(record_len: usize) -> usize {
+-    if record_len == HANGUL2024_PASSWORD_PREFIX_LEN + DOCUMENT_PROPERTIES_LEN {
++    if record_len >= HANGUL2024_PASSWORD_PREFIX_LEN + DOCUMENT_PROPERTIES_LEN {
+         HANGUL2024_PASSWORD_PREFIX_LEN
+     } else {
+         0
+@@ -454,7 +454,7 @@ pub(crate) fn parse_fill(r: &mut ByteReader) -> Fill {
          fill.solid = Some(SolidFill {
              background_color: r.read_color_ref().unwrap_or(0xFFFFFF),
              pattern_color: r.read_color_ref().unwrap_or(0),
@@ -482,7 +483,7 @@ index b229af85..644e32a4 100644
          });
      }
  
-@@ -873,6 +874,7 @@ fn parse_para_shape(data: &[u8]) -> Result<ParaShape, DocInfoError> {
+@@ -893,6 +893,7 @@ fn parse_para_shape(data: &[u8]) -> Result<ParaShape, DocInfoError> {
          hwpx_plain_para_margin: false,
          hwpx_plain_para_margin_physical: false,
          hwpx_default_horizontal_margins: None,
@@ -491,10 +492,10 @@ index b229af85..644e32a4 100644
  }
  
 diff --git a/src/parser/hwpx/header.rs b/src/parser/hwpx/header.rs
-index dc85858e..c6050cfa 100644
+index 5de6c029..15f1206c 100644
 --- a/src/parser/hwpx/header.rs
 +++ b/src/parser/hwpx/header.rs
-@@ -956,6 +956,7 @@ fn parse_para_shape(
+@@ -880,6 +880,7 @@ fn parse_para_shape(
          match attr.key.as_ref().as_bytes() {
              b"id" => id = Some(parse_u32(&attr) as usize),
              b"tabPrIDRef" => ps.tab_def_id = parse_u16(&attr),
@@ -503,10 +504,10 @@ index dc85858e..c6050cfa 100644
                  let condense = parse_u32(&attr).min(75);
                  ps.attr1 = (ps.attr1 & !(0x7f << 9)) | (condense << 9);
 diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
-index d380b332..0ab0dc35 100644
+index 549c975a..8302bcd8 100644
 --- a/src/parser/hwpx/section.rs
 +++ b/src/parser/hwpx/section.rs
-@@ -1319,6 +1319,7 @@ fn parse_sec_pr_children(
+@@ -1434,6 +1434,7 @@ fn parse_sec_pr_children(
                      }
                      b"startNum" => parse_start_num(e, sec_def),
                      b"visibility" => parse_visibility(e, sec_def),
@@ -514,7 +515,7 @@ index d380b332..0ab0dc35 100644
                      b"pageBorderFill" => {
                          let (pbf, apply_type) = parse_page_border_fill(e, reader)?;
                          push_page_border_fill(
-@@ -1351,6 +1352,7 @@ fn parse_sec_pr_children(
+@@ -1466,6 +1467,7 @@ fn parse_sec_pr_children(
                      }
                      b"startNum" => parse_start_num(e, sec_def),
                      b"visibility" => parse_visibility(e, sec_def),
@@ -522,7 +523,7 @@ index d380b332..0ab0dc35 100644
                      b"pageBorderFill" => {
                          let (pbf, apply_type) = parse_page_border_fill_empty(e);
                          push_page_border_fill(
-@@ -1888,6 +1890,7 @@ fn parse_visibility(e: &quick_xml::events::BytesStart, sec_def: &mut SectionDef)
+@@ -1977,6 +1979,7 @@ fn parse_visibility(e: &quick_xml::events::BytesStart, sec_def: &mut SectionDef)
                      sec_def.flags &= !0x0200;
                  }
              }
@@ -530,7 +531,7 @@ index d380b332..0ab0dc35 100644
              b"hideFirstEmptyLine" => {
                  sec_def.hide_empty_line = attr_str(&attr) == "1";
                  if sec_def.hide_empty_line {
-@@ -1901,6 +1904,19 @@ fn parse_visibility(e: &quick_xml::events::BytesStart, sec_def: &mut SectionDef)
+@@ -1990,6 +1993,19 @@ fn parse_visibility(e: &quick_xml::events::BytesStart, sec_def: &mut SectionDef)
      }
  }
  
@@ -584,7 +585,7 @@ index 89d3efe7..7b779448 100644
          ],
          storage,
 diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
-index 4634bdf0..a54ca2e0 100644
+index 3c016f99..ce7bc3ef 100644
 --- a/src/serializer/hwpx/section.rs
 +++ b/src/serializer/hwpx/section.rs
 @@ -98,7 +98,6 @@ const TEMPLATE_VISIBILITY: &str = r#"<hp:visibility hideFirstHeader="0" hideFirs
@@ -650,10 +651,10 @@ index 4634bdf0..a54ca2e0 100644
  
  /// [#1987] 템플릿 secPr 의 하드코딩 스칼라(spaceColumns, outlineShapeIDRef, memoShapeIDRef 등)를
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index ad95c2fd..bce71db6 100644
+index 5742937f..c38f89ad 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -7602,6 +7602,16 @@ impl HwpDocument {
+@@ -8204,6 +8204,16 @@ impl HwpDocument {
          self.core.mail_merge_native(records_json).map_err(|e| e.into())
      }
  
