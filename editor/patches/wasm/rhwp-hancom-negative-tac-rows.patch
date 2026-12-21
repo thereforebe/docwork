@@ -1,0 +1,366 @@
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index 8d97baba..1fcc2d7b 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -2286,6 +2286,80 @@ pub(crate) fn native_hwp5_internal_reset_rowbreak_first_fragment_saved_top(
+         .then_some(top)
+ }
+ 
++/// [W91 R1] 문단의 마지막 저장 줄이 이 TAC 표(문단의 마지막 개체)의 줄이고 음수 줄간격이며, 다음 문단의
++/// 첫 저장 줄이 정확히 그 줄 vpos + lh + ls 에서 시작하면 그 줄.
++fn w91_negative_ladder_seg<'a>(
++    para: &'a Paragraph,
++    next: Option<&Paragraph>,
++    control_index: usize,
++) -> Option<&'a crate::model::paragraph::LineSeg> {
++    let stored = |seg: &crate::model::paragraph::LineSeg| {
++        seg.tag & crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY == 0
++    };
++    let Some(Control::Table(table)) = para.controls.get(control_index) else { return None };
++    let seg = para.line_segs.last()?;
++    let next_seg = next?.line_segs.first()?;
++    (table.common.treat_as_char
++        && table.common.height < 0x8000_0000
++        && !para.stored_text_partition_is_dirty()
++        && !para.cell_format_vpos_dirty
++        && para.line_segs.iter().all(stored)
++        && stored(next_seg)
++        && control_line_seg_index(para, control_index) == Some(para.line_segs.len() - 1)
++        && !para.controls[control_index + 1..].iter().any(|control| {
++            matches!(control, Control::Table(_) | Control::Picture(_) | Control::Shape(_) | Control::Equation(_))
++        })
++        && seg.line_spacing < 0
++        && i64::from(seg.line_height)
++            >= table.common.height as i64
++                + i64::from(table.outer_margin_top)
++                + i64::from(table.outer_margin_bottom)
++                - 10
++        && (next_seg.vertical_pos - (seg.vertical_pos + seg.line_height + seg.line_spacing)).abs() <= 2)
++    .then_some(seg)
++}
++
++/// [W91 R2] 저장 줄이 둘 이상인 문단에서 이 TAC 표를 소유한 저장 줄이 바깥 위 여백 + 선언 높이 +
++/// 바깥 아래 여백과 같은 밴드이고 그 줄의 TAC 개체가 이 표 하나뿐인가.
++fn w91_owned_band_is_outer_box(para: &Paragraph, control_index: usize, table: &crate::model::table::Table) -> bool {
++    if para.line_segs.len() < 2
++        || !table.common.treat_as_char
++        || para.stored_text_partition_is_dirty()
++        || para.cell_format_vpos_dirty
++        || table.caption.is_some()
++        || table.outer_margin_top < 0
++        || table.outer_margin_bottom < 0
++        || i32::from(table.outer_margin_top) + i32::from(table.outer_margin_bottom) == 0
++        || table.common.height >= 0x8000_0000
++        || para.line_segs.iter().any(|seg| seg.tag & crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0)
++    {
++        return false;
++    }
++    // 문단 첫 줄의 표만: 뒤 줄의 표는 앞 TAC 의 저장 줄 전진이 이미 바깥 위 여백을 담는다(c9514956 문단 0 둘째 표).
++    let Some(owner) = control_line_seg_index(para, control_index).filter(|owner| *owner == 0) else { return false };
++    let Some(seg) = para.line_segs.get(owner) else { return false };
++    let tac_on_owner = para
++        .controls
++        .iter()
++        .enumerate()
++        .filter(|(index, control)| {
++            let tac = match control {
++                Control::Table(t) => t.common.treat_as_char,
++                Control::Picture(p) => p.common.treat_as_char,
++                Control::Shape(s) => s.common().treat_as_char,
++                Control::Equation(e) => e.common.treat_as_char,
++                _ => false,
++            };
++            tac && control_line_seg_index(para, *index) == Some(owner)
++        })
++        .count();
++    tac_on_owner == 1
++        && (i64::from(seg.line_height)
++            - (i64::from(table.outer_margin_top) + table.common.height as i64 + i64::from(table.outer_margin_bottom)))
++        .abs()
++            <= 8
++}
++
+ /// HWP5의 본문 포함 TopAndBottom 표 중, 여러 저장 줄보다 **짧은** 양수
+ /// `vertical_offset`을 가진 형상은 offset의 기준이 host 본문 끝이다. 이를 para
+ /// 시작점에만 더하면 그림이 아직 그려지는 본문 위에 놓인다 (1351000 p13).
+@@ -16631,8 +16705,11 @@ impl LayoutEngine {
+                         // 3.8px 위로 앉아 직전 표 괘선과 4.2px 겹친다 (156505870
+                         // 연달은 자리차지 표 4개 중 2~4번째, 한글 이중 괘선 간격
+                         // 0.4px vs rhwp 4.3px).
++                        // [W91 R2] 다중 저장 줄 문단도 이 표를 소유한 줄이 정확히 바깥 위·아래 여백 + 선언
++                        // 높이인 밴드이면 표 상단은 줄 상단 + om_top 이다(c9514956 문단 1: 14485 = 283 + 13919 + 283).
+                         if Self::tac_stored_band_is_captioned_outer_box(para, t)
+                             || crate::renderer::para_has_no_stored_line_segs(para)
++                            || w91_owned_band_is_outer_box(para, control_index, t)
+                         {
+                             y_offset += hwpunit_to_px(t.outer_margin_top as i32, self.dpi);
+                         }
+@@ -17563,6 +17640,15 @@ impl LayoutEngine {
+                             None
+                         }
+                     });
++                // [W91 R1] 위 사영이 표 줄을 고르지 못했어도 저장 사다리가 이 줄의 음수 전진을
++                // 증명하면(다음 문단 vpos = 줄 vpos + lh + ls) 그 줄로 문단 흐름을 끝낸다.
++                let w91_ladder_seg = (host_seg.is_none()
++                    && self.profile.get().saved_vertical_ladder())
++                .then(|| {
++                    w91_negative_ladder_seg(para, paragraphs.get(para_index + 1), control_index)
++                })
++                .flatten();
++                let host_seg = host_seg.or(w91_ladder_seg);
+                 // [Task #2220] 저장 host lh 가 표 outer_margin 을 포함하는 증거
+                 // (lh ≥ 표 선언높이 + om 상하합, 주보 p1: 24700 = 22996 + 852×2).
+                 // 이 경우 저장 lh 기반 advance 는 문단 줄 상단(para_y) 기준이어야
+@@ -17673,8 +17759,11 @@ impl LayoutEngine {
+                                 }
+                                 _ => para_y_for_table,
+                             };
+-                            let line_top = if spacing_before > 0.0
+-                                && (drawn_line_top - para_y_for_table - spacing_before).abs() <= 0.5
++                            // [W91] 앞 줄의 TAC 개체 뒤 음수 ls 표 줄(사영으로 새로 받은 경우)은
++                            // 표를 그린 줄 위끝(표 y − 바깥 위 여백)에서 lh+ls 를 전진한다.
++                            let line_top = if w91_ladder_seg.is_some()
++                                || (spacing_before > 0.0
++                                    && (drawn_line_top - para_y_for_table - spacing_before).abs() <= 0.5)
+                             {
+                                 drawn_line_top
+                             } else {
+@@ -17689,6 +17778,24 @@ impl LayoutEngine {
+                         {
+                             y_offset += hwpunit_to_px(lead, self.dpi);
+                         }
++                        // [W91 R3] 양수 간격 분기와 같이 표 줄 뒤 컨트롤 전용 저장 줄의 줄 상자를 쌓는다.
++                        if stored_lh_covers_om
++                            && std::ptr::eq(seg, &para.line_segs[0])
++                            && !para.stored_text_partition_is_dirty()
++                            && !para.cell_format_vpos_dirty
++                            && para
++                                .controls
++                                .iter()
++                                .filter(|c| matches!(c, Control::Table(t) if t.common.treat_as_char))
++                                .count()
++                                == 1
++                        {
++                            if let Some(tail) =
++                                crate::renderer::tac_host_control_only_tail_hu(para, 0)
++                            {
++                                y_offset += hwpunit_to_px(tail, self.dpi);
++                            }
++                        }
+                     }
+                 } else if crate::renderer::para_has_no_stored_line_segs(para) {
+                     // [#5788] 저장 lineseg 가 없는(기계생성) 문서는 앵커 줄의 trailing
+diff --git a/tests/cases/w91_negative_tac_row_advance.rs b/tests/cases/w91_negative_tac_row_advance.rs
+new file mode 100644
+index 00000000..73f40961
+--- /dev/null
++++ b/tests/cases/w91_negative_tac_row_advance.rs
+@@ -0,0 +1,208 @@
++//! [W91] 음수 줄간격 TAC 표 줄로 끝난 문단 뒤 문단의 TAC 표 위치(저장 줄).
++//!
++//! 문단 0 = [구역·단 정의, TAC 표와 빈칸(줄 0), TAC 표(줄 1, 줄간격 −452)], 문단 1 = [TAC 표(줄 0), 쪽 번호(꼬리 줄 1)].
++//! 한/글 2022 저장 사다리(공개 문서 c9514956 꼴): 다음 문단 vpos = 줄 vpos + 높이 + 음수 간격이고, 그 문단의 표
++//! 위끝은 줄 위끝 + 바깥 위 여백이다.
++//! - R1: 음수 간격만큼 되돌아와 문단 1이 저장 vpos 에서 시작한다.
++//! - R2: 저장 줄이 둘인 문단의 첫 줄 표도 바깥 위 여백을 받는다.
++//! - 음성: 다음 문단 저장 vpos 가 사다리와 어긋나면 R1 을 적용하지 않는다.
++#![cfg(not(target_arch = "wasm32"))]
++
++use std::io::{Cursor, Read, Write};
++
++use rhwp::document_core::DocumentCore;
++use rhwp::model::control::{Control, PageNumberPos};
++use rhwp::model::paragraph::{LineSeg, Paragraph};
++use rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
++
++const MARGIN: i32 = 283;
++const NEG: i32 = -452;
++
++fn px(hu: i32) -> f64 {
++    hu as f64 * 96.0 / 7200.0
++}
++
++fn walk<'a>(node: &'a RenderNode, out: &mut Vec<&'a RenderNode>) {
++    out.push(node);
++    for c in &node.children {
++        walk(c, out);
++    }
++}
++
++fn line(text_start: u32, vpos: i32, height: i32, spacing: i32) -> LineSeg {
++    LineSeg {
++        text_start,
++        vertical_pos: vpos,
++        line_height: height,
++        text_height: height,
++        baseline_distance: height * 85 / 100,
++        line_spacing: spacing,
++        segment_width: 42520,
++        tag: 0x0006_0000,
++        ..Default::default()
++    }
++}
++
++/// 문단의 첫 표를 글자처럼 취급·바깥 여백 283 으로 만들고 (컨트롤 번호, 선언 높이)를 돌려준다.
++fn tac_table(para: &mut Paragraph) -> (usize, i32) {
++    let ci = para.controls.iter().position(|c| matches!(c, Control::Table(_))).expect("표");
++    let Control::Table(t) = &mut para.controls[ci] else { unreachable!() };
++    t.common.treat_as_char = true;
++    for m in [&mut t.outer_margin_left, &mut t.outer_margin_right, &mut t.outer_margin_top, &mut t.outer_margin_bottom] {
++        *m = MARGIN as i16;
++    }
++    (ci, t.common.height as i32)
++}
++
++fn without_hwp5_marker(bytes: &[u8]) -> Vec<u8> {
++    let mut source = zip::ZipArchive::new(Cursor::new(bytes)).expect("zip");
++    let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
++    for index in 0..source.len() {
++        let mut entry = source.by_index(index).expect("항목");
++        let name = entry.name().expect("ZIP 엔트리 이름").into_owned();
++        if name == rhwp::model::document::HWP5_ORIGIN_HWPX_MARKER_PATH {
++            continue;
++        }
++        let mut data = Vec::new();
++        entry.read_to_end(&mut data).expect("읽기");
++        output.start_file(name, zip::write::SimpleFileOptions::default()).expect("항목 쓰기");
++        output.write_all(&data).expect("쓰기");
++    }
++    output.finish().expect("zip 끝").into_inner()
++}
++
++/// `drift`: 문단 1 저장 vpos 를 사다리에서 어긋나게 하는 값(HU). `slack`: 문단 1 표 줄 높이를 표 띠보다 키우는 값.
++/// `rows`: 문단 1 (표 줄 간격, 꼬리 줄 높이, 꼬리 줄 간격). 돌려주는 값은 (문서, 문단 1·문단 2 저장 vpos).
++fn build(drift: i32, slack: i32, rows: (i32, i32, i32)) -> (DocumentCore, i32, i32) {
++    let mut core = DocumentCore::new_empty();
++    core.create_blank_document_native().expect("빈 문서");
++    core.create_table_native(0, 0, 0, 1, 1).expect("문단 0 표");
++    core.create_table_native(0, 1, 0, 1, 1).expect("문단 1 표");
++    let mut doc = core.document().clone();
++    let paras = &mut doc.sections[0].paragraphs;
++    let (ci, h) = tac_table(&mut paras[0]);
++    let band = h + 2 * MARGIN;
++    let second = paras[0].controls[ci].clone();
++    paras[0].controls.insert(ci + 1, second);
++    // 두 표 사이 빈칸 하나: 공개 문서처럼 줄 1 은 그 뒤에서 시작한다(textpos = 앞 컨트롤 8단위 + 1).
++    let gap = 8 * (ci as u32 + 1);
++    paras[0].text = " ".to_string();
++    paras[0].char_offsets = vec![gap];
++    paras[0].char_count += 9;
++    let row1 = band + NEG;
++    paras[0].line_segs = vec![line(0, 0, band, NEG), line(gap + 1, row1, band, NEG)];
++    let vpos = row1 + band + NEG + drift;
++    let (ci1, h1) = tac_table(&mut paras[1]);
++    assert_eq!(ci1, 0, "문단 1 은 표가 첫 컨트롤이다");
++    // 공개 문서처럼 표 뒤에 쪽 번호가 있고 꼬리 줄은 그 컨트롤의 줄이다.
++    paras[1].controls.push(Control::PageNumberPos(PageNumberPos::default()));
++    paras[1].char_count += 8;
++    let band1 = h1 + 2 * MARGIN + slack;
++    let (gap1, tail, tail_gap) = rows;
++    let tail_vpos = vpos + band1 + gap1;
++    paras[1].line_segs = vec![line(0, vpos, band1, gap1), line(8, tail_vpos, tail, tail_gap)];
++    let vpos2 = tail_vpos + tail + tail_gap;
++    paras[2].line_segs = vec![line(0, vpos2, 1000, 600)];
++    doc.sections[0].raw_stream = None;
++    core.set_document(doc);
++    // 공개 문서처럼 HWP5 출처 표지 없는 HWPX 로 연다(`export_hwpx_native` 는 표지를 붙여 다른 조판 경로가 된다).
++    let bytes = without_hwp5_marker(&core.export_hwpx_native().expect("HWPX 내보내기"));
++    let core = DocumentCore::from_bytes(&bytes).expect("HWPX 열기");
++    let segs = &core.document().sections[0].paragraphs;
++    assert_eq!((segs[0].line_segs.len(), segs[1].line_segs.len()), (2, 2), "저장 줄이 왕복에서 바뀌었다");
++    assert_eq!(segs[1].line_segs[0].vertical_pos, vpos, "문단 1 저장 vpos");
++    assert_eq!(segs[2].line_segs[0].vertical_pos, vpos2, "문단 2 저장 vpos");
++    (core, vpos, vpos2)
++}
++
++const ROWS: (i32, i32, i32) = (280, 600, 120);
++
++/// 문단 `para`의 표 위끝 - 단 위끝(px), 컨트롤 순서.
++fn table_tops(name: &str, core: &DocumentCore, para: usize) -> Vec<f64> {
++    let tree = core.build_page_render_tree(0).expect("쪽 0");
++    let mut nodes = Vec::new();
++    walk(&tree.root, &mut nodes);
++    let column_top =
++        nodes.iter().find(|n| matches!(n.node_type, RenderNodeType::Column(_))).expect("단").bbox.y;
++    let tops: Vec<f64> = nodes
++        .iter()
++        .filter(|n| matches!(&n.node_type, RenderNodeType::Table(t) if t.para_index == Some(para)))
++        .map(|n| n.bbox.y - column_top)
++        .collect();
++    eprintln!("W91 {name}: para {para} tables {tops:?}");
++    tops
++}
++
++#[test]
++fn w91_table_after_negative_spacing_tac_row_starts_at_stored_line() {
++    let (core, vpos, _) = build(0, 0, ROWS);
++    let got = table_tops("ladder", &core, 1)[0];
++    let want = px(vpos + MARGIN);
++    assert!((got - want).abs() <= 0.5, "문단 1 표 위끝 {got:.3}px, 기대 {want:.3}px");
++}
++
++#[test]
++fn w91_control_only_tail_after_negative_table_row_advances_flow() {
++    // f67ffe55 꼴: 표 줄 간격 −120, 꼬리 줄 1400 − 140. 문단 2 는 꼬리 줄 상자 아래에서 시작한다.
++    let (core, _, vpos2) = build(0, 0, (-120, 1400, -140));
++    let tree = core.build_page_render_tree(0).expect("쪽 0");
++    let mut nodes = Vec::new();
++    walk(&tree.root, &mut nodes);
++    let top = |want: fn(&RenderNodeType) -> bool| nodes.iter().find(|n| want(&n.node_type)).map(|n| n.bbox.y);
++    let column = top(|t| matches!(t, RenderNodeType::Column(_))).expect("단");
++    let got = top(|t| matches!(t, RenderNodeType::TextLine(l) if l.para_index == Some(2))).expect("문단 2 줄") - column;
++    eprintln!("W91 tail: para 2 line {got}");
++    let want = px(vpos2);
++    assert!((got - want).abs() <= 0.5, "문단 2 줄 위끝 {got:.3}px, 기대 {want:.3}px");
++}
++
++#[test]
++fn w91_first_paragraph_tables_keep_position() {
++    // 둘째 표는 앞 표 줄의 전진이 바깥 위 여백을 이미 담고 있어 여백을 다시 더하지 않는다.
++    let (core, _, _) = build(0, 0, ROWS);
++    let tops = table_tops("para0", &core, 0);
++    let row1 = core.document().sections[0].paragraphs[0].line_segs[1].vertical_pos;
++    for (got, want) in tops.iter().zip([px(MARGIN), px(row1 + MARGIN)]) {
++        assert!((got - want).abs() <= 0.5, "문단 0 표 {got:.3}px, 기대 {want:.3}px");
++    }
++}
++
++#[test]
++fn w91_negative_broken_ladder_is_not_rewound() {
++    // 저장 vpos 가 사다리보다 2000HU 아래면 음수 전진의 증거가 없다: 표가 사다리 위치로 올라오지 않는다.
++    let (core, vpos, _) = build(2000, 0, ROWS);
++    let got = table_tops("broken", &core, 1)[0];
++    assert!(got > px(vpos - 2000 + MARGIN) + 0.5, "증거 없는 문단이 사다리 위치로 되돌아갔다: {got:.3}px");
++}
++
++#[test]
++fn w91_negative_line_taller_than_band_gets_no_outer_margin() {
++    // 줄 높이가 표 띠보다 크면 표가 줄을 정한 것이 아니므로 바깥 위 여백을 더하지 않는다.
++    let (core, vpos, _) = build(0, 300, ROWS);
++    let got = table_tops("slack", &core, 1)[0];
++    assert!((got - px(vpos + MARGIN)).abs() > 0.5, "띠가 다른 줄에 바깥 위 여백을 더했다: {got:.3}px");
++}
++
++#[test]
++fn w91_negative_grown_table_pushes_following_paragraph() {
++    // 칸을 고쳐 문단 0 둘째 표가 커지면 저장 줄 높이는 낡은 값이다: 문단 1 표가 그 표 위로 올라오지 않는다.
++    let (mut core, _, _) = build(0, 0, ROWS);
++    let ci = core.document().sections[0].paragraphs[0].controls.len() - 1;
++    for _ in 0..4 {
++        core.split_paragraph_in_cell_native(0, 0, ci, 0, 0, 0, None).expect("칸 문단 나누기");
++    }
++    let tree = core.build_page_render_tree(0).expect("쪽 0");
++    let mut nodes = Vec::new();
++    walk(&tree.root, &mut nodes);
++    let tables = |para: usize| -> Vec<(f64, f64)> {
++        nodes
++            .iter()
++            .filter(|n| matches!(&n.node_type, RenderNodeType::Table(t) if t.para_index == Some(para)))
++            .map(|n| (n.bbox.y, n.bbox.y + n.bbox.height))
++            .collect()
++    };
++    let (grown, next) = (tables(0)[1], tables(1)[0]);
++    eprintln!("W91 grown: para 0 {grown:?} para 1 {next:?}");
++    assert!(grown.1 - grown.0 > px(4000), "표가 커지지 않았다: {grown:?}");
++    assert!(next.0 >= grown.1 - 0.5, "문단 1 표 {:.3}px 가 앞 표 아래끝 {:.3}px 위에 있다", next.0, grown.1);
++}
