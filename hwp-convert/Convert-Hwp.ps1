@@ -594,7 +594,7 @@ $elapsed = (Get-Date) - $started
 Write-Host "전체: $($script:Stats.Total), 변환 완료: $($script:Stats.Converted), 기존 파일 건너뜀: $($script:Stats.SkippedExists), 암호화 건너뜀: $($script:Stats.SkippedEncrypted), 확장자 제외: $($script:Stats.SkippedExt), 승인 거절: $($script:Stats.SkippedDeclined), 오류: $($script:Stats.Errors)"
 if ($DeleteSource) { Write-Host "원본 삭제: $($script:Stats.DeletedSource)" }
 if ($fatalMessage) {  # after the counts: a batch that stops midway still shows what it converted or deleted
-    Write-Host "오류: $fatalMessage" -ForegroundColor Red
+    Write-Host "중단: $fatalMessage" -ForegroundColor Red
     Wait-IfDoubleClicked
     exit 4
 }

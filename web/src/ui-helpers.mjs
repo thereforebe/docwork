@@ -71,11 +71,6 @@ export function lawWatchLine(row) {
   return [row.kind, row.ministry].filter(Boolean).join(' · ');
 }
 
-/**
- * Words to look for inside a document opened from a body-text search, longest first (a short word or particle alone could land
- * somewhere unrelated). The index matches word by word on normalised text, so the editor tries one word at a time.
- * Regex searches and file-name-only hits (no context lines) jump nowhere.
- */
 /** Text split into plain, marked, plain, … pieces around the search terms (longest first wins), for <mark>. */
 export function markPieces(text, terms, caseSensitive = false) {
   const fold = value => caseSensitive ? value : value.toLowerCase();
@@ -101,6 +96,11 @@ export function parentFolder(path) {
   const slash = path.lastIndexOf('/');
   return slash < 0 ? '.' : path.slice(0, slash);
 }
+/**
+ * Words to look for inside a document opened from a body-text search, longest first (a short word or particle alone could land
+ * somewhere unrelated). The index matches word by word on normalised text, so the editor tries one word at a time.
+ * Regex searches and file-name-only hits (no context lines) jump nowhere.
+ */
 export function jumpTerms(query, options, contexts) {
   if (options.regex || !contexts?.length) return null;
   const terms = [...new Set(query.normalize('NFC').split(/\s+/).filter(Boolean).map(term => term.slice(0, 200)))]
