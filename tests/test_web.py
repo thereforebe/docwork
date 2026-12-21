@@ -898,7 +898,8 @@ def test_empty_hwpx_and_dot_entries(storage):
         storage.folder(".hidden")
     refresh(str(storage.root), str(storage.data_dir), "dots-queued", deferred=True)
     assert storage.index.search("숨김")["total"] == 0
-    assert storage.index.job("dots-queued")["processed"] == 0
+    # Only blank.hwpx, which the listing above registered as pending: the hidden rows were dropped, not read.
+    assert storage.index.job("dots-queued")["processed"] == 1
     for path in (".hidden/inner.hwpx", ".dot.hwpx"):
         storage.index.upsert(path, "old", 1, "숨김 본문", "ready")
     refresh(str(storage.root), str(storage.data_dir), "dots")
