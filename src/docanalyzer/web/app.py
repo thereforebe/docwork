@@ -420,7 +420,8 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
     def health():
         with storage.index.connection() as db:
             db.execute("SELECT 1")
-        return {"status": "ok"}
+        # The commit the image was built from (Docker build argument DOCWORK_REVISION); empty when the build did not say.
+        return {"status": "ok", "revision": os.environ.get("DOCWORK_REVISION", "")}
 
     @app.post("/api/login")
     async def login(request: Request):

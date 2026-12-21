@@ -1,7 +1,10 @@
 services:
   docwork:
     image: ${DOCWORK_IMAGE:-docwork-web:local}
-    build: .
+    build:
+      context: .
+      args:  # shown by /health: DOCWORK_REVISION=$(git rev-parse HEAD) docker compose build
+        DOCWORK_REVISION: ${DOCWORK_REVISION:-}
     user: "${DOCWORK_UID:?UID 설정 필요}:${DOCWORK_GID:?GID 설정 필요}"
     ports:
       - "${DOCWORK_BIND_IP:-127.0.0.1}:${DOCWORK_PORT:-8787}:8787"

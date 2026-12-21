@@ -109,6 +109,9 @@ RUN mkdir -p src/docanalyzer && touch src/docanalyzer/__init__.py \
 COPY src ./src
 RUN pip install --no-cache-dir --no-deps .
 COPY --from=builder /build/web/dist ./static
+# Last, so a new commit does not invalidate the layers above. /health reports it.
+ARG DOCWORK_REVISION=
+ENV DOCWORK_REVISION=$DOCWORK_REVISION
 USER 1000:1000
 EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

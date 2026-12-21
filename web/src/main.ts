@@ -607,6 +607,10 @@ async function restoreTabs() {
 }
 async function signedIn(){
   element('login').hidden=true;element('app').hidden=false;
+  // A link like /?doc=<id> (from a note or a search elsewhere) opens that document. The address is cleaned first, so a
+  // later reload or a phone back step does not open it again; a phone keeps one document, so restored tabs wait.
+  const linked = new URLSearchParams(location.search).get('doc');
+  if (linked !== null) history.replaceState(history.state, '', location.pathname);
   try {
     const state = await json('/api/session');
     autoIndex = state.auto_index ?? '';
@@ -619,7 +623,13 @@ async function signedIn(){
   await renderIndexSummary().catch(() => {/* status line only */});
   for (const key of expiredDraftKeys(await listDrafts(), Date.now())) await deleteDraft(key);
   await renderDrafts();
-  await action(restoreTabs)();
+  if (!(linked && PHONE.matches)) await action(restoreTabs)();
+  if (linked !== null) await action(async () => {
+    if (!/^[0-9a-f]{64}$/.test(linked)) throw new Error('문서 주소가 올바르지 않습니다');
+    const found = await json(`/api/documents/${linked}/text?limit=1`);
+    const doc: Doc = {id: found.id, path: found.path, name: found.name};
+    if (openable(doc.name)) await open(doc); else download(`/api/documents/${doc.id}/content`, doc.name);
+  }, '문서 여는 중')();
   // After the tabs: the list reads every backup and took about 1 s for 1,000 documents x 20 backups.
   await renderDeleted().catch(() => {/* list only */});
 }
