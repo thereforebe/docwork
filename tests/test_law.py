@@ -91,6 +91,27 @@ def test_cache_reuse_and_offline_fallback(law):
         law.delegated("900001")
 
 
+def test_error_notice_is_not_kept_without_expiry(law):
+    # A used-up quota or an unapproved key answers 200 with a notice; versions kept forever must not keep it.
+    real, notice = law.fetch, json.dumps({"result": "가상 오류 안내"}, ensure_ascii=False).encode("utf-8")
+    law.fetch = lambda url: notice
+    with pytest.raises(LawError) as missing:
+        law.text("1001", "20260101")
+    assert missing.value.status == 404 and law.compare("1001")["rows"] == []
+    law.fetch = real
+    assert law.text("1001", "20260101")["name"] == "가상기술 진흥법" and law.compare("1001")["rows"]
+    with law.index.connection() as db:  # a notice kept before this fix is fetched again, and is no offline fallback
+        db.execute("UPDATE law_cache SET body=? WHERE key LIKE '%eflaw%'", (notice.decode("utf-8"),))
+    def offline(url):
+        raise OSError("offline")
+    law.fetch = offline
+    with pytest.raises(LawError) as failed:
+        law.text("1001", "20260101")
+    assert failed.value.status == 502
+    law.fetch = real
+    assert law.text("1001", "20260101")["name"] == "가상기술 진흥법"
+
+
 def test_api_requires_setting_and_validates(tmp_path):
     root = tmp_path / "docs"; root.mkdir()
     def app(oc):

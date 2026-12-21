@@ -40,21 +40,28 @@ class RemoteCache:
         self.index, self.fetch = index, fetch
 
     def get(self, key: str, url: str, ttl: float | None, parse: Callable[[bytes], dict] = json.loads,
-            failure: str = "외부 API에 연결하지 못했습니다. NAS 인터넷 연결과 API 신청 상태를 확인하세요") -> dict:
+            failure: str = "외부 API에 연결하지 못했습니다. NAS 인터넷 연결과 API 신청 상태를 확인하세요",
+            expect: str | None = None) -> dict:
+        """expect: the key a real answer has. An API that answers errors with 200 and a notice is not kept under it."""
         with self.index.connection() as db:
             row = db.execute("SELECT fetched_at, body FROM law_cache WHERE key=?", (key,)).fetchone()
-        if row and (ttl is None or time.time() - row["fetched_at"] < ttl):
-            return json.loads(row["body"])
+        cached = json.loads(row["body"]) if row else None
+        if cached is not None and expect and expect not in cached:
+            cached = None  # a notice kept before expect existed: fetch again
+        if cached is not None and (ttl is None or time.time() - row["fetched_at"] < ttl):
+            return cached
         try:
             body = parse(self.fetch(url))
             if not isinstance(body, dict):
                 raise ValueError("unexpected response")
         except (OSError, ValueError, ElementTree.ParseError, RemoteError) as error:
-            if row:  # an offline NAS keeps showing what it has already seen
-                return {**json.loads(row["body"]), "_stale": True}
+            if cached is not None:  # an offline NAS keeps showing what it has already seen
+                return {**cached, "_stale": True}
             if isinstance(error, RemoteError):
                 raise
             raise RemoteError(failure) from error
+        if expect and expect not in body:
+            return body
         with self.index.connection() as db:
             db.execute("INSERT OR REPLACE INTO law_cache VALUES(?,?,?)", (key, time.time(), json.dumps(body, ensure_ascii=False)))
         return body

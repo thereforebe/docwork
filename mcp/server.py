@@ -58,6 +58,8 @@ def docwork_search(query: Annotated[str, Field(min_length=1, max_length=200)], i
     params = {"q": query, "folder": folder, "offset": offset, "sort": "mtime", "desc": "true"}
     if in_text:
         params["content"] = "true"
+    else:
+        params["path"] = "true"  # folder names are part of the path
     if ext:
         params["ext"] = ",".join(ext)
     if modified_from:
