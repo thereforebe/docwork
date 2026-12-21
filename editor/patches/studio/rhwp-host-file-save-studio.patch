@@ -48,7 +48,7 @@ index 49e2c2fb..d6e19492 100644
            fileName: downloadName,
            sourceFormat: format,
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index b52e2944..3bad9167 100644
+index b52e2944..45771df9 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
 @@ -40,7 +40,7 @@ import { CommandDispatcher } from '@/command/dispatcher';
@@ -84,7 +84,7 @@ index b52e2944..3bad9167 100644
  ): Promise<{ ok: true; wasDirty: boolean; matched?: boolean; clean?: boolean; reason?: string }> {
    const wasDirty = documentState.isDirty();
    const confirmMode = new URLSearchParams(globalThis.location?.search ?? '').get('hostSave') === 'confirm';
-@@ -217,6 +220,11 @@ async function completeHostSave(
+@@ -217,6 +220,13 @@ async function completeHostSave(
      return { ok: true, wasDirty, matched: false, clean: false, reason: 'document-changed' };
    }
    if (fileName) wasm.fileName = fileName;
@@ -93,10 +93,12 @@ index b52e2944..3bad9167 100644
 +  // HML·PDF 원본은 표식 없는 핸들이면 다음 ⌘S가 다시 다른 이름으로 저장을 묻는다(resolveSaveTarget). 선택기 저장(completeHandleSave)과 같게 붙인다
 +  if (wasm.getSourceFormat() === 'hml') markConvertedHmlSaveHandle(handle);
 +  if (wasm.getSourceFormat() === 'pdf') markConvertedPdfSaveHandle(handle);
++  // [docwork] 호스트 저장 창에서 고른 이름을 최근 문서에 남긴다. 핸들은 넣지 않고, 다시 열기는 앱이 기억한 위치로 한다(iPad 북마크).
++  if (fileName) void addRecentDoc({ fileName, sourceFormat: /\.hwpx$/i.test(fileName) ? 'hwpx' : 'hwp', handle: null }).catch(() => undefined);
    if (!documentState.markCleanIf(snapshot, 'host-save')) {
      return { ok: true, wasDirty, matched: true, clean: false, reason: 'edited-after-save' };
    }
-@@ -227,7 +235,8 @@ async function completeHostSave(
+@@ -227,7 +237,8 @@ async function completeHostSave(
  // 호스트 통합용 공개 API — 팝업/포크 등 SDK 없이 스튜디오 페이지 안에서 통합하는
  // 호스트를 위해 프로덕션 빌드에도 항상 노출한다 (iframe 호스트는 embed RPC 사용).
  (window as any).rhwpStudio = {
@@ -106,7 +108,7 @@ index b52e2944..3bad9167 100644
    links: { setHandler: setLinkHostHandler },
    forms: { setActionsEnabled: setFormActionsEnabled },
    fonts: { setProvider: setHostFontProvider, getState: getHostFontState },
-@@ -235,6 +244,13 @@ async function completeHostSave(
+@@ -235,6 +246,13 @@ async function completeHostSave(
    recent: { setReopener: setHostRecentReopener },
    // [docwork] 문서 닫기를 앱이 마무리한다(macOS는 창 닫기, iPad는 빈 화면). 등록하지 않으면 빈 새 문서만 남는다.
    close: { setHandler: setHostCloseHandler },
@@ -120,7 +122,7 @@ index b52e2944..3bad9167 100644
  };
  
  // E2E 테스트용 전역 노출 (개발 모드 전용)
-@@ -2572,11 +2588,13 @@ installEmbedRuntime({
+@@ -2572,11 +2590,13 @@ installEmbedRuntime({
        return true;
      },
      async loadFile(data, fileName, skipUnsavedGuard, suppressDialogs) {
@@ -137,7 +139,7 @@ index b52e2944..3bad9167 100644
      async getCommandErrorState() {
 diff --git a/rhwp-studio/tests/host-file-save.test.ts b/rhwp-studio/tests/host-file-save.test.ts
 new file mode 100644
-index 00000000..1d004dba
+index 00000000..835dd422
 --- /dev/null
 +++ b/rhwp-studio/tests/host-file-save.test.ts
 @@ -0,0 +1,22 @@
@@ -161,5 +163,21 @@ index 00000000..1d004dba
 +  assert.match(codeOnly(functionBodyFrom(fileSource, 'async function saveAsFormat')), /fileName = downloadName;\s*services\.wasm\.currentFileHandle = null;/);
 +  // 호스트가 핸들을 주지 않으면(기본값 null) 앞 파일의 핸들을 뗀다. 주면 그 파일에 다음 저장을 쓴다(iPad 내보내기 뒤 ⌘S).
 +  assert.match(codeOnly(mainSource), /handle: typeof wasm\.currentFileHandle = null,/);
-+  assert.match(codeOnly(mainSource), /currentFileHandle = handle;\s*if \(wasm\.getSourceFormat\(\) === 'hml'\) markConvertedHmlSaveHandle\(handle\);\s*if \(wasm\.getSourceFormat\(\) === 'pdf'\) markConvertedPdfSaveHandle\(handle\);\s*if \(!documentState\.markCleanIf/);
++  assert.match(codeOnly(mainSource), /currentFileHandle = handle;\s*if \(wasm\.getSourceFormat\(\) === 'hml'\) markConvertedHmlSaveHandle\(handle\);\s*if \(wasm\.getSourceFormat\(\) === 'pdf'\) markConvertedPdfSaveHandle\(handle\);\s*(?:if \(fileName\) void addRecentDoc\([^;]*;\s*)?if \(!documentState\.markCleanIf/);
++});
+diff --git a/rhwp-studio/tests/host-save.test.ts b/rhwp-studio/tests/host-save.test.ts
+index 73a03931..9a34f332 100644
+--- a/rhwp-studio/tests/host-save.test.ts
++++ b/rhwp-studio/tests/host-save.test.ts
+@@ -125,3 +125,11 @@ test('암호 저장 확인은 hostSave=confirm 모드에서도 크기·해시 
+   assert.match(deps.slice(0, deps.indexOf('});')), /completeHostSave: \(fileName\) => completeHostSave\(fileName, undefined, true\)/);
+   assert.match(main, /if \(\(!confirmMode \|\| receiptVerified\) && !saved\)/);
+ });
++
++test('호스트 저장 창에서 고른 이름을 최근 문서에 남긴다(앱을 다시 켠 뒤 메뉴에서 다시 열기)', async () => {
++  // 실기기 31차: 선택기로 저장한 파일을 앱이 기억해도 Studio 최근 문서 메뉴에는 없어 다시 실행한 뒤 열 수 없었다.
++  const { readFileSync } = await import('node:fs');
++  const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
++  const body = main.slice(main.indexOf('async function completeHostSave('), main.indexOf('(window as any).rhwpStudio = {'));
++  assert.match(body, /\n  if \(fileName\) void addRecentDoc\(\{ fileName, sourceFormat: [^,]+, handle: null \}\)/);
 +});
