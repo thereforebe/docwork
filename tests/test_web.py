@@ -606,6 +606,23 @@ def test_idle_queue_starts_only_when_idle(client, storage):
     assert storage.index.get(document_id("slow.hwpx"))["status"] == "ready"
 
 
+def test_idle_queue_reads_files_a_folder_listing_found(client, storage):
+    login(client)
+    (storage.root / "new.hwpx").write_bytes(hwpx("낮에 넣은 파일"))  # copied in over SMB after the nightly pass
+    client.get("/api/folders")
+    assert storage.index.get(document_id("new.hwpx"))["status"] == "pending"
+    client.app.state.idle["last"] = 0
+    job = client.app.state.idle_tick()
+    assert job
+    for _ in range(120):
+        if storage.index.job(job)["state"] != "running":
+            break
+        time.sleep(0.5)
+    assert storage.index.job(job)["state"] == "completed"
+    assert storage.index.get(document_id("new.hwpx"))["status"] == "ready"
+    assert storage.index.search("낮에 넣은")["results"][0]["name"] == "new.hwpx"
+
+
 def test_auto_index_window_parses_and_wraps_past_midnight():
     from datetime import datetime
     from docanalyzer.web.app import auto_index_window, window_start
@@ -925,7 +942,8 @@ def test_empty_hwpx_and_dot_entries(storage):
         storage.folder(".hidden")
     refresh(str(storage.root), str(storage.data_dir), "dots-queued", deferred=True)
     assert storage.index.search("숨김")["total"] == 0
-    assert storage.index.job("dots-queued")["processed"] == 0
+    # Only blank.hwpx, which the listing above registered as pending: the hidden rows were dropped, not read.
+    assert storage.index.job("dots-queued")["processed"] == 1
     for path in (".hidden/inner.hwpx", ".dot.hwpx"):
         storage.index.upsert(path, "old", 1, "숨김 본문", "ready")
     refresh(str(storage.root), str(storage.data_dir), "dots")

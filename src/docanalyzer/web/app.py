@@ -540,7 +540,8 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
         if scheduled_due():
             return start_job("scheduled")
         with storage.index.connection() as db:
-            if not db.execute("SELECT 1 FROM documents WHERE status='deferred' LIMIT 1").fetchone():
+            # 'pending': a file a folder listing found since the last pass (copied in over SMB), searchable in minutes.
+            if not db.execute("SELECT 1 FROM documents WHERE status IN ('deferred','pending') LIMIT 1").fetchone():
                 return ""
         return start_job("deferred")
 
