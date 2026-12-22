@@ -592,11 +592,12 @@ element('index-problems').onclick = action(async () => {
 });
 async function watchIndex(id=job){
   if(!id||id!==job)return;  // the job finished, was left by logout or was replaced: another poll owns the new one
-  try{const state=await json(`/api/index/${id}`);const label: Record<string,string>={running:'갱신 중',completed:'완료',failed:'실패',cancelled:'중단',interrupted:'중단됨'};element('index-status').textContent=`${state.kind==='deferred'?'대용량 ':''}색인 ${label[state.state]??state.state} · 처리 ${state.processed} · 변경 ${state.updated} · 건너뜀 ${state.skipped} · 오류 ${state.errors}${state.deferred ? ` · 대기열 ${state.deferred}` : ''}${state.state==='failed'&&state.message ? ` · ${state.message}` : ''}`;
+  try{const state=await json(`/api/index/${id}`);if(id!==job)return;const label: Record<string,string>={running:'갱신 중',completed:'완료',failed:'실패',cancelled:'중단',interrupted:'중단됨'};element('index-status').textContent=`${state.kind==='deferred'?'대용량 ':''}색인 ${label[state.state]??state.state} · 처리 ${state.processed} · 변경 ${state.updated} · 건너뜀 ${state.skipped} · 오류 ${state.errors}${state.deferred ? ` · 대기열 ${state.deferred}` : ''}${state.state==='failed'&&state.message ? ` · ${state.message}` : ''}`;
     if(state.state==='running'){setTimeout(()=>void watchIndex(id),1500);}else{element('cancel').hidden=true;job='';await reload();await renderIndexSummary(false).catch(() => {/* the job result stays on the status line */});}
   }catch(error){
+    if(id!==job)return;
     // A server restart deletes finished jobs, so asking again would fail forever: show what the job left instead.
-    if(id===job&&(error as {status?: number}).status===404){element('cancel').hidden=true;job='';await reload().catch(()=>{});await renderIndexSummary().catch(()=>{});return;}
+    if((error as {status?: number}).status===404){element('cancel').hidden=true;job='';await reload().catch(()=>{});await renderIndexSummary().catch(()=>{});return;}
     message(String(error));setTimeout(()=>void watchIndex(id),5000);  // a dropped connection or re-login resumes
   }
 }

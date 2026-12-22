@@ -28,6 +28,7 @@ test('watchIndex asks again after a dropped connection or a login that ran out',
   assert.deepEqual(await poll(answer(401, '로그인이 필요합니다')), {job: 'j1', calls: ['Error: 로그인이 필요합니다', 'again']});
 });
 
-test('watchIndex leaves a newer job alone when the old one is gone', async () => {
-  assert.equal((await poll(answer(404, '작업을 찾을 수 없습니다'), 'j2')).job, 'j2');
+test('watchIndex leaves a newer job alone when the old one is gone or answers late', async () => {
+  assert.deepEqual(await poll(answer(404, '작업을 찾을 수 없습니다'), 'j2'), {job: 'j2', calls: []});
+  assert.deepEqual(await poll(async () => new Response(JSON.stringify({state: 'completed'})), 'j2'), {job: 'j2', calls: []});
 });
