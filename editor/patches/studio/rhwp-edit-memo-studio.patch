@@ -525,18 +525,18 @@ index ce31ebb4..70844e6b 100644
  
    insertHyperlink(target: HyperlinkTarget, start: number, end: number, uri: string): number {
 diff --git a/rhwp-studio/src/engine/command.ts b/rhwp-studio/src/engine/command.ts
-index 34e6a544..517cb036 100644
+index f9ee954a..644ef57b 100644
 --- a/rhwp-studio/src/engine/command.ts
 +++ b/rhwp-studio/src/engine/command.ts
-@@ -364,7 +364,7 @@ function bodyTextOffset(wasm: WasmBridge, sec: number, para: number, logical: nu
+@@ -363,7 +363,7 @@ function bodyTextOffset(wasm: WasmBridge, sec: number, para: number, logical: nu
   * [docwork] 본문 선택 영역을 지운다. 글자처럼 취급한 개체도 글자로 보아 범위 안이면 함께 지운다.
-  * 텍스트 오프셋은 개체를 지우기 전에 구한다(개체 삭제는 텍스트 위치를 바꾸지 않는다).
+  * 원본 논리 삭제가 범위 안 개체만 지운다. 텍스트 오프셋으로 바꿔 지우면 범위 바로 앞의 표도 지워졌다(#7444 시험).
   */
 -function deleteBodyRangeWithInlineObjects(wasm: WasmBridge, start: DocumentPosition, end: DocumentPosition): void {
 +export function deleteBodyRangeWithInlineObjects(wasm: WasmBridge, start: DocumentPosition, end: DocumentPosition): void {
-   const sec = start.sectionIndex;
-   const startText = bodyTextOffset(wasm, sec, start.paragraphIndex, start.charOffset);
-   const endText = bodyTextOffset(wasm, sec, end.paragraphIndex, end.charOffset);
+   wasm.deleteRange(start.sectionIndex, start.paragraphIndex, start.charOffset, end.paragraphIndex, end.charOffset, true);
+ }
+ 
 diff --git a/rhwp-studio/src/engine/cursor.ts b/rhwp-studio/src/engine/cursor.ts
 index 2374c732..d1f18e57 100644
 --- a/rhwp-studio/src/engine/cursor.ts

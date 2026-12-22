@@ -485,39 +485,25 @@ index 01b1bef0..cfa75513 100644
  
    findOrCreateFontId(name: string): number {
 diff --git a/rhwp-studio/src/engine/command.ts b/rhwp-studio/src/engine/command.ts
-index dbe3578a..34e6a544 100644
+index dbe3578a..f9ee954a 100644
 --- a/rhwp-studio/src/engine/command.ts
 +++ b/rhwp-studio/src/engine/command.ts
-@@ -15,6 +15,7 @@ import { mergeFocusedPagePatches } from '../core/local-text-replace-result';
- import { MAX_PAGE_LOCAL_TEXT_EDIT_CHARS } from './input-edit-invalidation';
- import type { LineEndpoints as LineEndpointsLike } from './object-drag-record';
- import { setObjectProps, type ObjectPropsRef } from './object-props';
-+import { deleteInlineObjectsInBodyRange } from './inline-object-delete';
- import { CharFormatError, CharFormatRecoveryError, isCharFormatError } from '../core/char-format-error';
- import type { RollbackOutcome } from '../core/command-error';
- 
-@@ -359,6 +360,20 @@ function bodyTextOffset(wasm: WasmBridge, sec: number, para: number, logical: nu
+@@ -359,6 +359,14 @@ function bodyTextOffset(wasm: WasmBridge, sec: number, para: number, logical: nu
    return wasm.logicalToTextOffset?.(sec, para, logical) ?? logical;
  }
  
 +/**
 + * [docwork] 본문 선택 영역을 지운다. 글자처럼 취급한 개체도 글자로 보아 범위 안이면 함께 지운다.
-+ * 텍스트 오프셋은 개체를 지우기 전에 구한다(개체 삭제는 텍스트 위치를 바꾸지 않는다).
++ * 원본 논리 삭제가 범위 안 개체만 지운다. 텍스트 오프셋으로 바꿔 지우면 범위 바로 앞의 표도 지워졌다(#7444 시험).
 + */
 +function deleteBodyRangeWithInlineObjects(wasm: WasmBridge, start: DocumentPosition, end: DocumentPosition): void {
-+  const sec = start.sectionIndex;
-+  const startText = bodyTextOffset(wasm, sec, start.paragraphIndex, start.charOffset);
-+  const endText = bodyTextOffset(wasm, sec, end.paragraphIndex, end.charOffset);
-+  if (sec === end.sectionIndex) {
-+    deleteInlineObjectsInBodyRange(wasm, sec, start.paragraphIndex, start.charOffset, end.paragraphIndex, end.charOffset);
-+  }
-+  wasm.deleteRange(sec, start.paragraphIndex, startText, end.paragraphIndex, endText);
++  wasm.deleteRange(start.sectionIndex, start.paragraphIndex, start.charOffset, end.paragraphIndex, end.charOffset, true);
 +}
 +
  /** 캐럿부터 논리 count 칸의 [텍스트 시작, 텍스트 글자 수]. 사이의 개체는 세지 않는다. */
  function bodyTextSpan(wasm: WasmBridge, pos: DocumentPosition, count: number): [number, number] {
    const start = bodyTextOffset(wasm, pos.sectionIndex, pos.paragraphIndex, pos.charOffset);
-@@ -899,11 +914,12 @@ export class DeleteTextCommand implements EditCommand {
+@@ -899,11 +907,12 @@ export class DeleteTextCommand implements EditCommand {
        return result;
      }
      const cell = isCell(this.position);
@@ -533,7 +519,7 @@ index dbe3578a..34e6a544 100644
        // 캐럿 슬롯에 그림이나 다른 인라인 개체가 있다. 텍스트 재삽입만으로
        // Undo를 수행할 수 없으므로 선택 삭제와 동일한 snapshot 계약을 쓴다.
        const start = { ...this.position };
-@@ -1294,10 +1310,7 @@ export class DeleteSelectionCommand implements EditCommand {
+@@ -1294,10 +1303,7 @@ export class DeleteSelectionCommand implements EditCommand {
          start.paragraphIndex,
          end.paragraphIndex,
          (wasm) => {
@@ -547,10 +533,10 @@ index dbe3578a..34e6a544 100644
        );
 diff --git a/rhwp-studio/src/engine/inline-object-delete.ts b/rhwp-studio/src/engine/inline-object-delete.ts
 new file mode 100644
-index 00000000..2a1d4c57
+index 00000000..3fbcfb80
 --- /dev/null
 +++ b/rhwp-studio/src/engine/inline-object-delete.ts
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,46 @@
 +/* eslint-disable @typescript-eslint/no-explicit-any */
 +import type { DocumentPosition } from '@/core/types';
 +
@@ -597,19 +583,6 @@ index 00000000..2a1d4c57
 +  }
 +  return (wasm) => wasm.deleteCellInlineControlByPath(sec, para, path, ci);
 +}
-+
-+export function deleteInlineObjectsInBodyRange(
-+  wasm: any, sec: number, startPara: number, startOffset: number, endPara: number, endOffset: number,
-+): void {
-+  const spans: [number, number, number][] = startPara === endPara
-+    ? [[startPara, startOffset, endOffset]]
-+    : [[endPara, 0, endOffset], [startPara, startOffset, Number.MAX_SAFE_INTEGER]];
-+  for (const [para, from, to] of spans) {
-+    if (to <= from) continue;
-+    const hits = wasm.getInlineObjectsInRange(sec, para, [], from, Math.min(to, 0xffffffff));
-+    for (const hit of [...hits].reverse()) inlineObjectRemover(sec, para, [], hit.controlIndex, hit.kind)!(wasm);
-+  }
-+}
 diff --git a/rhwp-studio/src/engine/input-handler-text.ts b/rhwp-studio/src/engine/input-handler-text.ts
 index 9e66da82..df198ab8 100644
 --- a/rhwp-studio/src/engine/input-handler-text.ts
@@ -642,14 +615,14 @@ index 9e66da82..df198ab8 100644
      const ppi = pos.parentParaIndex!;
 diff --git a/rhwp-studio/tests/inline-object-delete.test.ts b/rhwp-studio/tests/inline-object-delete.test.ts
 new file mode 100644
-index 00000000..1b2963f4
+index 00000000..f220e37a
 --- /dev/null
 +++ b/rhwp-studio/tests/inline-object-delete.test.ts
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,71 @@
 +import test from 'node:test';
 +import assert from 'node:assert/strict';
 +
-+import { tryDeleteInlineObjectAtCursor, deleteInlineObjectsInBodyRange } from '../src/engine/inline-object-delete.ts';
++import { tryDeleteInlineObjectAtCursor } from '../src/engine/inline-object-delete.ts';
 +
 +function harness(hit: Record<string, unknown>) {
 +  const calls: unknown[][] = [];
@@ -716,33 +689,4 @@ index 00000000..1b2963f4
 +  broken.self.wasm.getInlineObjectAtCursor = () => { throw new Error('old wasm'); };
 +  assert.equal(tryDeleteInlineObjectAtCursor.call(broken.self, pos, 'backward'), false);
 +  assert.equal(miss.calls.length + miss.ops.length + broken.calls.length, 0);
-+});
-+
-+test('선택 영역 삭제: 끝 문단 앞쪽·첫 문단 뒤쪽 개체를 끝 문단부터, 뒤 개체부터 지운다', () => {
-+  const calls: unknown[][] = [];
-+  const wasm = {
-+    getInlineObjectsInRange: (sec: number, para: number, path: unknown[], from: number, to: number) => {
-+      calls.push(['query', sec, para, path, from, to]);
-+      return para === 1 ? [{ controlIndex: 0, kind: 'image', charOffset: 2 }, { controlIndex: 2, kind: 'table', charOffset: 5 }]
-+        : [{ controlIndex: 1, kind: 'equation', charOffset: 0 }];
-+    },
-+    deletePictureControl: (...a: unknown[]) => calls.push(['image', ...a]),
-+    deleteTableControl: (...a: unknown[]) => calls.push(['table', ...a]),
-+    deleteEquationControl: (...a: unknown[]) => calls.push(['equation', ...a]),
-+  };
-+  deleteInlineObjectsInBodyRange(wasm, 0, 1, 2, 3, 4);
-+  assert.deepEqual(calls, [
-+    ['query', 0, 3, [], 0, 4], ['equation', 0, 3, 1],
-+    ['query', 0, 1, [], 2, 0xffffffff], ['table', 0, 1, 2], ['image', 0, 1, 0],
-+  ]);
-+});
-+
-+test('선택 영역 삭제: 한 문단 안은 그 범위만, 빈 범위는 조회하지 않는다', () => {
-+  const calls: unknown[][] = [];
-+  const wasm = {
-+    getInlineObjectsInRange: (...a: unknown[]) => { calls.push(['query', ...a]); return []; },
-+  };
-+  deleteInlineObjectsInBodyRange(wasm, 0, 2, 3, 2, 7);
-+  deleteInlineObjectsInBodyRange(wasm, 0, 2, 3, 2, 3);
-+  assert.deepEqual(calls, [['query', 0, 2, [], 3, 7]]);
 +});
