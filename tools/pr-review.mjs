@@ -7,7 +7,9 @@ import {spawnSync} from 'node:child_process';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-const titles = body => [...body.replace(/<[^>]*>/g, '').matchAll(/\*\*!\[[^\]]*Badge\]\([^)]*\)\s*(.+?)\*\*/g)].map(m => m[1].trim());
+// Codex는 제목 앞에 배지 그림을, Claude Duet은 [Low] 같은 등급을 둔다. Duet 재리뷰의 '남음 — '은 세고 '해결 확인 — '은 세지 않는다.
+const titles = body => [...body.replace(/<[^>]*>/g, '').matchAll(/\*\*(?:남음 — )?(?:!\[[^\]]*Badge\]\([^)]*\)|\[[A-Z][a-z]+\])\s*(.+?)\*\*/g)].map(m => m[1].trim());
+const isDuet = ({body}) => body.startsWith('[Claude Duet 자동 리뷰]');
 
 /** 아직 끝나지 않은 것의 목록. 비었으면 병합해도 된다. */
 export function openItems({checks, threads, reviews, comments, truncated}) {
@@ -16,7 +18,9 @@ export function openItems({checks, threads, reviews, comments, truncated}) {
   if (truncated) items.push('목록이 100개를 넘어 다 보지 못함: GitHub에서 직접 본다');
   for (const {name, conclusion, detailsUrl} of checks) if (!['SUCCESS', 'SKIPPED', 'NEUTRAL'].includes(conclusion)) items.push(`CI ${name}: ${conclusion || '진행 중'}${detailsUrl ? ' ' + detailsUrl : ''}`);
   for (const {isResolved, path, body} of threads) if (!isResolved) items.push(`대화 ${path}: ${titles(body)[0] ?? body.slice(0, 80)}`);
-  for (const review of reviews) for (const title of titles(review.body)) {
+  // Claude Duet은 재리뷰에 남은 지적을 다시 적으므로 마지막 것만 센다.
+  const lastDuet = reviews.findLast(isDuet);
+  for (const review of reviews.filter(review => !isDuet(review) || review === lastDuet)) for (const title of titles(review.body)) {
     if (!comments.some(comment => comment.createdAt > review.submittedAt && comment.body.includes(title))) items.push(`리뷰 본문: ${title}`);
   }
   return items;
@@ -33,10 +37,16 @@ export function codexNote({head, comments}) {
   return `Codex: 최신 커밋 ${head.slice(0, 7)} 검토가 끝나지 않음(마지막 기록: ${review.commit_sha.slice(0, 7)} ${review.status})`;
 }
 
+/** Claude Duet이 리뷰한 PR인데 최신 커밋은 아직 다시 보지 않았으면 그 사실. */
+export function duetNote({head, reviews}) {
+  const oid = reviews.findLast(isDuet)?.commit?.oid;
+  return !oid || oid === head ? '' : `Claude Duet: 최신 커밋 ${head.slice(0, 7)} 재리뷰 전(마지막 리뷰: ${oid.slice(0, 7)})`;
+}
+
 const QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){
   commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{... on CheckRun{name conclusion detailsUrl} ... on StatusContext{name:context conclusion:state detailsUrl:targetUrl}}}}}}}
   reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved path comments(first:1){nodes{body}}}}
-  reviews(first:100){pageInfo{hasNextPage} nodes{body submittedAt}}
+  reviews(first:100){pageInfo{hasNextPage} nodes{body submittedAt commit{oid}}}
   comments(first:100){pageInfo{hasNextPage} nodes{author{login} body createdAt}}}}}`;
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -52,7 +62,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     comments: pr.comments.nodes,
   });
   // 한도 소진은 여기서 풀 수 없어 실패로 세지 않고, 병합할 사람이 알도록 함께 적는다.
-  const note = codexNote({head: pr.commits.nodes[0].commit.oid, comments: pr.comments.nodes});
-  console.log([...(items.length ? items : ['CI 통과, 남은 지적 없음']), note].filter(Boolean).join('\n'));
+  const head = pr.commits.nodes[0].commit.oid;
+  const notes = [codexNote({head, comments: pr.comments.nodes}), duetNote({head, reviews: pr.reviews.nodes})];
+  console.log([...(items.length ? items : ['CI 통과, 남은 지적 없음']), ...notes].filter(Boolean).join('\n'));
   process.exitCode = items.length ? 1 : 0;
 }
