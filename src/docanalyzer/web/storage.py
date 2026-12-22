@@ -197,8 +197,9 @@ class Storage:
         # Only the new name is NFC: the parent keeps its spelling on disk (folders copied from a Mac over SMB are NFD).
         name = unicodedata.normalize("NFC", name)
         # Names Windows cannot show over SMB are refused too: the share is also used from Windows and Finder.
-        if not re.fullmatch(r'[^/\\<>:"|?*\x00-\x1f]+', name) or name.startswith(".") or name != name.rstrip(" ."):
-            raise StorageError('폴더 이름을 확인하세요(앞의 점, 끝의 공백·점, / \\ < > : " | ? * 제외)')
+        if (not re.fullmatch(r'[^/\\<>:"|?*\x00-\x1f]+', name) or name.startswith(".") or name != name.rstrip(" .")
+                or re.match(r"(con(in\$|out\$)?|prn|aux|nul|(com|lpt)[1-9¹²³]) *(\.|$)", name, re.IGNORECASE)):
+            raise StorageError('폴더 이름을 확인하세요(앞의 점, 끝의 공백·점, / \\ < > : " | ? *, CON·NUL 같은 Windows 예약 이름 제외)')
         self.resolve(parent, directory=True)
         if any(part.startswith(".") for part in PurePosixPath(parent).parts):
             raise StorageError("숨김 폴더 안에는 만들 수 없습니다", 403)
