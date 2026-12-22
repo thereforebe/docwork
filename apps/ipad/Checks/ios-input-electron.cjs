@@ -122,18 +122,19 @@ app.whenReady().then(() => server.listen(0, '127.0.0.1', async () => {
       ['abcd{ShiftLeft}{ShiftLeft} x', ['ab x']],
       ['abcd{ShiftLeft}{ShiftLeft}[가][간]', ['ab간']],
       ['가나다{ShiftLeft}{ShiftLeft}[라][람]{Wait}x', ['가람x']],
-      // ⌘Z: 입력 묶음(라마 → 지움 → 라ㅁ)을 한 번에 되돌리고 문단 나누기는 남긴다. 고치기 전에는 묶음이 되돌리기 기록에
-      // 없어 문단 나누기가 되돌려졌다(이 점검 가나다라ㅁ, iPadOS 27.2 실기기 가나다람).
-      ['[가나다]{Return}[라][라마][라ㅁ]{MetaZ}{Wait}[x]', ['가나다', 'x']],
-      ['[가나다]{Return}[라][라마]{MetaZ}{Wait}[x]', ['가나다', 'x']],
-      ['[가나다]{Return}[라][라마]{HostUndo}{Wait}[x]', ['가나다', 'x']],
+      // ⌘Z: 마지막 음절만 되돌리고 앞 음절과 문단 나누기는 남긴다(음절 단위, 2026-12-22 사용자 결정). 묶음이 되돌리기 기록에
+      // 없으면 문단 나누기가 되돌려진다(고치기 전 이 점검 가나다라ㅁ, iPadOS 27.2 실기기 가나다람).
+      // Studio는 0.3초 안에 이어 친 음절을 한 번에 되돌린다. 기계 속도에 따라 갈리지 않게 음절 사이를 쉬거나 한 음절만 친다.
+      ['[가나다]{Return}[라][라마]{Wait}[라ㅁ]{MetaZ}{Wait}[x]', ['가나다', '라x']],
+      ['[가나다]{Return}[마]{MetaZ}{Wait}[x]', ['가나다', 'x']],
+      ['[가나다]{Return}[마]{HostUndo}{Wait}[x]', ['가나다', 'x']],
       // 자판은 ⌘Z 뒤에도 조합 중이던 '마'를 쥐고 다음 자모를 붙인 값(막)을 보낸다(iPadOS 27.2 실기기: 마가 되살아남).
-      ['[가나다]{Return}[라][라마]{HostUndo}{Wait}[막]', ['가나다', 'ㄱ']],
-      ['[가나다]{Return}[라][라마]{MetaZ}{Wait}[막]', ['가나다', 'ㄱ']],
+      ['[가나다]{Return}[마]{HostUndo}{Wait}[막]', ['가나다', 'ㄱ']],
+      ['[가나다]{Return}[마]{MetaZ}{Wait}[막]', ['가나다', 'ㄱ']],
       // 두 번 되돌려도(두 번째는 묶음 없음) 기억한 음절을 잃지 않는다.
-      ['[가나다]{Return}[라][라마]{HostUndo}{Wait}{HostUndo}{Wait}[막]', ['가나다ㄱ']],
+      ['[가나다]{Return}[마]{HostUndo}{Wait}{HostUndo}{Wait}[막]', ['가나다ㄱ']],
       // 자판이 이미 확정했으면(첫 값이 그 음절로 시작하지 않음) 기억을 버린다.
-      ['[가나다]{Return}[라][라마]{HostUndo}{Wait}[x]{Wait}[x마]', ['가나다', 'x마']],
+      ['[가나다]{Return}[마]{HostUndo}{Wait}[x]{Wait}[x마]', ['가나다', 'x마']],
     ];
     // 입력 요소 안 캐럿을 직접 옮겨 트랙패드 이동을 흉내 낸다(selectionchange가 Studio로 이어진다). 줄 간격은 채움 두 칸 폭 + 줄바꿈이다.
     const pad = (dir, n) => studio().then((frame) => frame.executeJavaScript(`(() => {
