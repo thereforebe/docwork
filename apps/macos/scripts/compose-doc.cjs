@@ -146,7 +146,10 @@ function verify(xml, paras) {
   const at = (t) => paras.findIndex((p) => p.includes(t));
   out.order = at('2027년 가람시') >= 0 && at('2027년 가람시') < at('끝.');
   out.tables = (xml.match(/<hp:tbl\b/g) ?? []).length;
-  out.tableCells = TABLES.flat(2).filter((t) => !paras.includes(t)).slice(0, 5);
+  // 같은 값이 두 칸에 있으면 문단도 둘이어야 한다. shortcut: 칸 위치는 보지 않음, 칸이 바뀌는 결함이 나오면 행·열로 맞춘다.
+  const count = (list, t) => list.filter((x) => x === t).length;
+  const cells = TABLES.flat(2);
+  out.tableCells = [...new Set(cells)].filter((t) => count(paras, t) < count(cells, t)).slice(0, 5);
   out.footnote = /<hp:footNote\b/.test(xml) && paras.some((p) => p.includes(NOTE.slice(0, 20)));
   out.ok = out.missing.length === 0 && out.order && out.tables === 3 && out.tableCells.length === 0 && out.footnote;
   return out;

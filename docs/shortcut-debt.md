@@ -51,6 +51,7 @@ git grep --no-index --exclude-standard -nE '(#|//!?|/[*]|^[+]?[[:space:]]*[*]|[.
 편집 기능 패치·CI:
 - `editor/patches/wasm/rhwp-edit-line-numbers.patch`, 앞 쪽 줄 수를 쪽 나눔 결과로 셈(렌더 때 다시 짠 줄 수와 다르면 쪽 경계에서 번호가 어긋날 수 있음). 트리거: 그런 어긋남이 보이면.
 - `.github/workflows/ci.yml`, 실행기 디스크를 빌드 앞에서 비우고 끝나기를 기다리지 않음. 트리거: 디스크 부족 실패가 나오면.
+- `apps/macos/scripts/compose-doc.cjs`, 표 칸은 값마다 문단 수만 맞추고 칸 위치는 보지 않음. 트리거: 칸이 서로 바뀌는 결함이 나오면 행·열로 맞춤.
 - `editor/tests/repo-rules.test.mjs`, tsc의 CommonJS 출력만 알아봄. 트리거: 다른 생성 파일이 패치에 섞이면.
 
 ## P3 — 기능 범위·근거 대기(트리거 없음, `no-trigger` 15개)
