@@ -647,11 +647,12 @@ app.whenReady().then(async () => {
       document.querySelector('.dialog-btn-primary').click(); return v; })()`);
     await wait(600); await focus();
     r.linkCommand = ((await xml()).match(/name="Command">(\?[^<]*)</) || [])[1] || 'none';
-    // 링크 글자 위를 찾아(마우스를 올리면 주소가 title 로 뜬다) 한 번 누른다.
-    r.linkClick = await studio().executeJavaScript(`(() => { const page = document.querySelector('#scroll-content canvas').getBoundingClientRect();
+    // 링크 글자 위를 찾아(마우스를 올리면 주소가 title 로 뜬다) 한 번 누른다. Studio는 마우스 이동을 다음 화면 갱신 때 처리한다.
+    r.linkClick = await studio().executeJavaScript(`(async () => { const page = document.querySelector('#scroll-content canvas').getBoundingClientRect();
       const c = document.getElementById('scroll-container');
-      for (let y = page.top + 20; y < page.top + 320; y += 3) for (let x = page.left + 20; x < page.left + 360; x += 3) {
+      for (let y = page.top + 20; y < page.top + 320; y += 6) for (let x = page.left + 20; x < page.left + 360; x += 8) {
         c.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y, bubbles: true }));
+        await new Promise(requestAnimationFrame);
         if (document.querySelector('[title="?목적"]')) {
           c.dispatchEvent(new MouseEvent('mousedown', { clientX: x, clientY: y, button: 0, bubbles: true }));
           document.dispatchEvent(new MouseEvent('mouseup', { clientX: x, clientY: y, button: 0, bubbles: true }));
@@ -928,7 +929,7 @@ app.whenReady().then(async () => {
       sc.dispatchEvent(new MouseEvent('mousedown', { clientX: x, clientY: y, button: 0, bubbles: true }));
       sc.dispatchEvent(new MouseEvent('mousemove', { clientX: x + 150, clientY: y + 80, buttons: 1, bubbles: true }));
       document.dispatchEvent(new MouseEvent('mouseup', { clientX: x + 150, clientY: y + 80, button: 0, bubbles: true })); return true; })()`);
-    await wait(800);
+    await wait(800); await key('Escape'); // 그린 글상자는 안에 글을 쓰는 상태다. Esc로 개체를 고른다
     await host(`window.__hwpStudio.commands.execute('insert:save-object-image')`);
     for (let i = 0; i < 20 && !r.objectImage; i++) await wait(250);
     await key('Escape');
@@ -1134,7 +1135,7 @@ app.whenReady().then(async () => {
     const romanObj = await xml();
     r.romanObject = `${(romanObj.match(/<hp:equation\b/g) || []).length}:${(await bodyText())}`;
 
-    // 개체 배치(빠른 메뉴): 넣은 글상자(선택 상태, 글 앞으로) → ⇧End 글 뒤로 → ⇧Home 글 앞으로 → ⌘Z.
+    // 개체 배치(빠른 메뉴): 넣은 글상자(글 앞으로) → Esc로 선택 → ⇧End 글 뒤로 → ⇧Home 글 앞으로 → ⌘Z.
     // 빠른 메뉴 ⇧F10(캐럿 자리 메뉴), 문서 닫기 ⌘F4(빈 새 문서).
     const wraps = async () => ((await xml()).match(/textWrap="[A-Z_]*"/g) ?? []).join(',');
     await newDoc(); await type('본문');
@@ -1144,7 +1145,7 @@ app.whenReady().then(async () => {
       sc.dispatchEvent(new MouseEvent('mousedown', { clientX: x, clientY: y, button: 0, bubbles: true }));
       sc.dispatchEvent(new MouseEvent('mousemove', { clientX: x + 150, clientY: y + 80, buttons: 1, bubbles: true }));
       document.dispatchEvent(new MouseEvent('mouseup', { clientX: x + 150, clientY: y + 80, button: 0, bubbles: true })); return true; })()`);
-    await wait(800);
+    await wait(800); await key('Escape');
     await key('Shift+End'); await wait(300); r.wrapBehind = await wraps();
     await key('Shift+Home'); await wait(300); r.wrapFront = await wraps();
     await key('Meta+z'); await wait(300); r.wrapUndo = await wraps();
