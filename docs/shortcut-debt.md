@@ -49,6 +49,7 @@ git grep --no-index --exclude-standard -nE '(#|//!?|/[*]|^[+]?[[:space:]]*[*]|[.
 - `packages/native-host/host.js`, `modal-overlay` class에 기댐. 트리거: Studio가 열림 이벤트를 주면.
 
 편집 기능 패치·CI:
+- `editor/patches/studio/rhwp-search-jump-studio.patch`, 한 문단 안에서는 글의 일치를 그 문단에 놓인 표의 칸보다 먼저 봄(엔진 검색 순서). 트리거: 표 뒤에 글이 이어지는 문단에서 뒤쪽 글로 간다는 말이 나오면 엔진 순서를 고침.
 - `editor/patches/wasm/rhwp-edit-line-numbers.patch`, 앞 쪽 줄 수를 쪽 나눔 결과로 셈(렌더 때 다시 짠 줄 수와 다르면 쪽 경계에서 번호가 어긋날 수 있음). 트리거: 그런 어긋남이 보이면.
 - `.github/workflows/ci.yml`, 실행기 디스크를 빌드 앞에서 비우고 끝나기를 기다리지 않음. 트리거: 디스크 부족 실패가 나오면.
 - `apps/macos/scripts/compose-doc.cjs`, 표 칸은 값마다 문단 수만 맞추고 칸 위치는 보지 않음. 트리거: 칸이 서로 바뀌는 결함이 나오면 행·열로 맞춤.

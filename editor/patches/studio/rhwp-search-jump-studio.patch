@@ -1,5 +1,5 @@
 diff --git a/rhwp-studio/src/command/commands/edit.ts b/rhwp-studio/src/command/commands/edit.ts
-index 5770f548..49c2112d 100644
+index 07fa128d..477d9495 100644
 --- a/rhwp-studio/src/command/commands/edit.ts
 +++ b/rhwp-studio/src/command/commands/edit.ts
 @@ -2,6 +2,7 @@ import type { CommandDef } from '../types';
@@ -33,10 +33,10 @@ index 5770f548..49c2112d 100644
          if (backward) findDialogInstance.findPrev(); else findDialogInstance.findNext();
 diff --git a/rhwp-studio/src/command/search-jump.ts b/rhwp-studio/src/command/search-jump.ts
 new file mode 100644
-index 00000000..45f7b25a
+index 00000000..81082add
 --- /dev/null
 +++ b/rhwp-studio/src/command/search-jump.ts
-@@ -0,0 +1,13 @@
+@@ -0,0 +1,12 @@
 +import type { SearchResult } from '../core/types';
 +
 +type SearchText = (query: string, sec: number, para: number, char: number, forward: boolean,
@@ -44,18 +44,17 @@ index 00000000..45f7b25a
 +
 +/** docwork: 문서의 첫 일치(표 셀 포함). 웹 검색 결과에서 연 문서가 이 위치로 간다. */
 +export function firstSearchHit(searchText: SearchText, query: string, caseSensitive: boolean): SearchResult {
-+  // 앞으로 찾기는 시작 위치(문서 첫 글자)의 일치를 건너뛰므로 그 자리는 바로 뒤에서 뒤로 찾아 본다.
-+  // 표 칸의 일치는 '표가 놓인 문단 + 칸 안 위치'로 비교돼 문서 순서와 어긋나므로 마지막 일치에서 되돌아오지 않는다.
-+  const atStart = searchText(query, 0, 0, 1, false, caseSensitive, true);
-+  if (atStart.found && !atStart.wrapped) return atStart;
-+  return searchText(query, 0, 0, 0, true, caseSensitive, true);
++  // 문서 끝 뒤에서 앞으로 찾으면 엔진이 첫 일치로 돌아온다. 문서 앞쪽 위치를 주고 찾으면 표 칸의 일치가
++  // '표가 놓인 문단 + 칸 안 위치'로 비교돼 첫 일치가 아닌 칸이 나온다.
++  // shortcut: 한 문단 안에서는 글이 그 문단에 놓인 표의 칸보다 먼저다(엔진 순서). 표 뒤에 글이 이어지는 문단에서 칸이 먼저여야 하면 엔진 순서를 고친다.
++  return searchText(query, 0xffffffff, 0, 0, true, caseSensitive, true);
 +}
 diff --git a/rhwp-studio/tests/search-jump.test.ts b/rhwp-studio/tests/search-jump.test.ts
 new file mode 100644
-index 00000000..06df9781
+index 00000000..855b7417
 --- /dev/null
 +++ b/rhwp-studio/tests/search-jump.test.ts
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,49 @@
 +import test from 'node:test';
 +import assert from 'node:assert/strict';
 +
@@ -86,6 +85,12 @@ index 00000000..06df9781
 +test('the first match wins over a table at the end whose earlier cell has a later offset', () => {
 +  const hits = [{ sec: 0, para: 1, charOffset: 2 }, { sec: 0, para: 5, charOffset: 4, cell: 0 }, { sec: 0, para: 5, charOffset: 0, cell: 1 }];
 +  assert.deepEqual(at(firstSearchHit(engine(hits), '연구', false)), [0, 1, 2, undefined]);
++});
++
++test('a table in the first paragraph does not win over the body text before it, nor its last cell over its first', () => {
++  const cells = [{ sec: 0, para: 0, charOffset: 0, cell: 0 }, { sec: 0, para: 0, charOffset: 0, cell: 3 }];
++  assert.deepEqual(at(firstSearchHit(engine(cells), '연구', false)), [0, 0, 0, 0]);
++  assert.deepEqual(at(firstSearchHit(engine([{ sec: 0, para: 0, charOffset: 4 }, ...cells]), '연구', false)), [0, 0, 4, undefined]);
 +});
 +
 +test('a match on the very first character is not skipped', () => {
