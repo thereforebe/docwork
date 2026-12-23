@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -288,6 +288,30 @@ test('GitHub 빌드 캐시는 main에서만 올린다', () => {
   const steps = ci.replaceAll(/\$\{\{ [^}]+ \}\}/g, 'X');
   assert.equal(steps.match(/\$\{DOCWORK_CACHE_SAVE:\+--cache-to \S+\w\}\s/g)?.length, steps.match(/--cache-to/g).length, message);
   assert.match(read('editor/cli.mjs'), /DOCWORK_CACHE_SAVE\?\['--cache-to',[^\]]+\]:\[\]/, message);
+});
+
+// ci.yml `changes` 작업의 셸을 임시 저장소에서 그대로 돌린다. 정규식만 보면 PR과 push를 가르는 자리가 틀려도 통과한다.
+test('앱 빌드와 화면 점검은 앱이 읽지 않는 파일만 바뀐 PR에서만 건너뛴다', () => {
+  const ci = read('.github/workflows/ci.yml');
+  const script = ci.match(/- id: diff\n[\s\S]*?\n {8}run: \|\n((?:(?: {10}.*)?\n)+)/)[1].replaceAll(/^ {10}/gm, '');
+  const repo = mkdtempSync(join(tmpdir(), 'ci-changes-'));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: repo, env: isolatedGit }).toString().trim();
+  git('init', '-q'); mkdirSync(join(repo, 'packages')); writeFileSync(join(repo, 'packages/host.js'), 'host'); git('add', '-A'); git('commit', '-q', '-m', 'base');
+  const base = git('rev-parse', 'HEAD'), output = join(repo, '.git', 'output');
+  const app = (event, paths, moved) => {
+    git('checkout', '-q', '--detach', base);
+    for (const path of paths) { mkdirSync(dirname(join(repo, path)), { recursive: true }); writeFileSync(join(repo, path), event + paths); }
+    if (moved) git('mv', moved, 'web/moved.js');
+    git('add', '-A'); git('commit', '-q', '-m', 'change'); writeFileSync(output, '');
+    execFileSync('bash', ['-e', '-c', script], { cwd: repo, stdio: 'pipe', env: { ...isolatedGit, EVENT: event, PR_BASE: base, BEFORE: base, GITHUB_SHA: git('rev-parse', 'HEAD'), GITHUB_OUTPUT: output } });
+    return readFileSync(output, 'utf8').match(/^app=(.*)$/m)?.[1];
+  };
+  const web = ['web/src/main.ts', 'src/docanalyzer/web/app.py', 'tests/test_web.py', 'docs/a.md'];
+  assert.equal(app('pull_request', web), 'false');
+  assert.equal(app('pull_request', web, 'packages/host.js'), 'true', '앱 파일을 web/로 옮긴 PR');
+  for (const path of ['apps/macos/main.js', 'packages/native-host/host.js', 'editor/cli.mjs', 'src/docanalyzer/parsers/hwpx.py', 'src/constraints.txt', 'pyproject.toml', 'Dockerfile', '.github/workflows/ci.yml']) assert.equal(app('pull_request', [...web, path]), 'true', path);
+  assert.equal(app('push', web), 'true', 'nas-deployer는 건너뛴 작업을 통과로 치지 않는다. main push는 모두 돌린다');
+  assert.match(ci, /^ {2}native:\n {4}needs: changes\n {4}if: .*needs\.changes\.outputs\.app != 'false'/m, 'macos는 needs: native라 함께 건너뛴다');
 });
 
 // 에이전트 지침은 AGENTS.md 하나에 있고, 다른 파일은 그 절을 이름으로 가리킨다.

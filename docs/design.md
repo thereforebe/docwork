@@ -143,7 +143,7 @@
 - **경로별 대조.** 같은 입력을 세 경로(한/글 저장본 열기, 줄 정보 제거 뒤 열기·재저장, 편집기 입력)로 잰다.
 - **관문.** 실측 줄 폭 문턱 176건, H 관문(4 HU 모델 쌍), 저장 줄 정보 경로 sweep 631문서 쪽 수·항목 변화 0(전체 sweep 633건 중 9건은 이전부터 ERR), 줄 정보 제거 sweep의 본문 넘침, S3·T3 79건, 수식·메뉴 probe.
 - **단계마다 재검증(작업 관례, 정의 문서 없이 작업노트 실행 기록이 근거).** probe 재대조 → 독립 diff 리뷰 → Docker `rust-tests`(lib·통합)·`npm run editor:native`(Studio 시험)·`studio-node-tests`·`prepare`+`check-native`·`node --test editor/tests/*.test.mjs` → 앞 단계 probe 재실행 → 검증 문서·작업노트 → 감사 → 로컬 커밋. 결함 시험은 수정 전 실패·수정 뒤 통과를 확인한다.
-- **CI.** 모두 GitHub 호스팅 실행기다(공개 저장소, self-hosted 없음). 작업 구성과 문서만 바뀐 PR·main push의 건너뛰기 규칙은 `.github/workflows/ci.yml`의 머리 주석과 작업 정의가 정본이다(여기에 옮겨 적지 않는다). Electron 점검 묶음은 `editor/app-checks.mjs`.
+- **CI.** 모두 GitHub 호스팅 실행기다(공개 저장소, self-hosted 없음). 작업 구성과 PR·main push의 건너뛰기 규칙은 `.github/workflows/ci.yml`의 머리 주석과 작업 정의가 정본이다(여기에 옮겨 적지 않는다). Electron 점검 묶음은 `editor/app-checks.mjs`.
 
 ## 7. 남은 것
 
