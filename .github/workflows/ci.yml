@@ -113,8 +113,8 @@ jobs:
         env:
           DOCWORK_DOCKER_CACHE: gha
         run: npm run editor:nas
-      # 같은 실행에서 WASM을 새로 빌드하면 cargo 캐시 마운트를 이어 써 10초 안팎이지만, WASM 층이 캐시에서 맞은
-      # 실행은 마운트가 비어 rhwp를 다시 컴파일한다(41373634231: 271초). 이 단계 층도 캐시에 남긴다.
+      # Node용 WASM 층(Dockerfile node-wasm)은 엔진 입력이 그대로면 캐시에서 나온다. 앞 단계의 WASM 층은 맞고 이 층만 없으면 cargo 캐시
+      # 마운트가 비어 엔진 전체를 컴파일하므로(50730470520: 1053초) 중간 단계까지 캐시에 남긴다(mode=max).
       - name: Studio Node WASM regression tests
         if: env.CODE != 'false'
         run: docker build --target studio-node-tests $CACHE_FROM --cache-from type=gha,scope=studio ${DOCWORK_CACHE_SAVE:+--cache-to type=gha,mode=max,ignore-error=true,scope=studio} .

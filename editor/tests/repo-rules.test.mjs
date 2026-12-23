@@ -314,6 +314,13 @@ test('앱 빌드와 화면 점검은 앱이 읽지 않는 파일만 바뀐 PR에
   assert.match(ci, /^ {2}native:\n {4}needs: changes\n {4}if: .*needs\.changes\.outputs\.app != 'false'/m, 'macos는 needs: native라 함께 건너뛴다');
 });
 
+test('Node용 WASM은 Studio 단계에 매달리지 않는다', () => {
+  const stages = new Map([...read('Dockerfile').matchAll(/^FROM (\S+) AS (\S+)\n([\s\S]*?)(?=^FROM |$(?![\s\S]))/gm)].map(([, from, name, body]) => [name, { from, body }]));
+  const chain = [];
+  for (let name = [...stages].find(([, { body }]) => body.includes('--out-dir pkg-node'))[0]; stages.has(name); name = stages.get(name).from) chain.push(name);
+  assert.ok(!chain.includes('editor-tested'), `${chain.join(' ← ')}: Studio 패치만 바뀐 CI가 빈 cargo 캐시로 엔진 전체를 다시 컴파일한다(50646413648: 1003초). editor-toolchain에서 가른 단계에서 만들어 COPY --from으로 가져온다`);
+});
+
 // 에이전트 지침은 AGENTS.md 하나에 있고, 다른 파일은 그 절을 이름으로 가리킨다.
 function missingAgentsSections(files, agents) {
   const headings = new Set([...agents.matchAll(/^#+ (.+)$/gm)].map((m) => m[1].trim()));

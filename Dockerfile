@@ -72,13 +72,19 @@ ARG DOCWORK_CLIPPY_WARN_ONLY=
 ARG DOCWORK_CLIPPY_SET=
 RUN --mount=type=cache,id=docwork-cargo-registry,target=/opt/cargo/registry,sharing=locked --mount=type=cache,id=docwork-cargo-git,target=/opt/cargo/git,sharing=locked --mount=type=cache,id=docwork-rhwp-target-lint,target=/build/rhwp/target,sharing=locked node /build/editor/rust-lint.mjs
 
+# Node용 WASM은 엔진 입력에만 달렸다. Studio 단계와 갈라 두어 Studio 패치만 바뀐 빌드는 이 층을 다시 쓴다.
+FROM editor-toolchain AS node-wasm
+WORKDIR /build/rhwp
+RUN --mount=type=cache,id=docwork-rhwp-target,target=/build/rhwp/target,sharing=locked --mount=type=cache,id=docwork-cargo-registry,target=/opt/cargo/registry,sharing=locked --mount=type=cache,id=docwork-cargo-git,target=/opt/cargo/git,sharing=locked --mount=type=cache,id=docwork-wasm-pack,target=/root/.cache/.wasm-pack,sharing=locked CARGO_BUILD_JOBS=6 sh scripts/wasm-pack-locked.sh --target nodejs --out-dir pkg-node --no-opt
+
 # editor-tested는 Node용 WASM(pkg-node)이 없어 이 두 행위 시험을 건너뛴다. 여기서 실제로 실행한다(제품 이미지에는 들어가지 않음).
 FROM editor-tested AS studio-node-tests
 WORKDIR /build/rhwp
-RUN --mount=type=cache,id=docwork-rhwp-target,target=/build/rhwp/target,sharing=locked --mount=type=cache,id=docwork-cargo-registry,target=/opt/cargo/registry,sharing=locked --mount=type=cache,id=docwork-cargo-git,target=/opt/cargo/git,sharing=locked --mount=type=cache,id=docwork-wasm-pack,target=/root/.cache/.wasm-pack,sharing=locked CARGO_BUILD_JOBS=6 sh scripts/wasm-pack-locked.sh --target nodejs --out-dir pkg-node --no-opt
+COPY --from=node-wasm /build/rhwp/pkg-node ./pkg-node
 RUN git show HEAD:samples/2010-01-06.hwp > samples/2010-01-06.hwp
 WORKDIR /build/rhwp/rhwp-studio
-RUN node --test tests/pending-char-shape.test.ts tests/mixed-char-format.test.ts
+# pkg-node가 없으면 두 시험은 건너뛴 채 통과한다.
+RUN test -f ../pkg-node/rhwp.js && node --test tests/pending-char-shape.test.ts tests/mixed-char-format.test.ts
 
 FROM editor-nas AS builder
 WORKDIR /build/web
