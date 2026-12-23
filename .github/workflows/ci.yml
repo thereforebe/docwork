@@ -251,7 +251,7 @@ jobs:
             .generated/editor/native
             apps/macos/static
             apps/ipad/web
-      # nas-deployer가 이 커밋을 배포할 때 받아 써서 엔진을 다시 컴파일하지 않는다(받지 못하면 컴파일한다).
+      # NAS 배포기가 이 커밋을 배포할 때 받아 써서 엔진을 다시 컴파일하지 않는다(받지 못하면 컴파일한다).
       - uses: actions/upload-artifact@v6
         if: github.ref == 'refs/heads/main'
         with:
