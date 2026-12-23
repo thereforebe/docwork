@@ -4,8 +4,6 @@
   예: python3 tools/patch_mutants.py output/<폴더>/merge wasm/rhwp-edited-tac-table-growth.patch -- --lib -- tac_host_rows
 트리는 patch-stack.mjs checkout으로 펼친 것이고 건드리지 않는다(고친 파일만 컨테이너에 얹는다). 덩어리마다 엔진을 다시 컴파일해 몇 분씩 걸린다.
 빼면 컴파일되지 않는 덩어리(새로 더한 함수처럼 다른 곳이 부르는 것)는 판정하지 못한다. 그런 함수 안의 조건은 손으로 바꿔 본다.
-
-시험이 고친 것을 보지 않는 일이 되풀이됐다: W68·W71·W80, PR #50(표를 그리는 자리)·#51(캡션 자리), 2026-12-23(행 지우기).
 """
 from __future__ import annotations  # macOS의 python3은 3.9다
 
@@ -24,7 +22,7 @@ def git(tree: Path, *args: str, check: bool = True, **options) -> str:
 
 
 def product_changes(tree: Path, commit: str) -> list[tuple[str, int, str]]:
-    """제품 변경 덩어리의 (파일, 고친 뒤 줄 번호, 한 덩어리짜리 diff). 시험, 주석, use만 바꾼 덩어리는 뺀다."""
+    """시험, 주석, use만 바꾼 덩어리는 뺀다."""
     changes = []
     diff = git(tree, "show", "--format=", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-U1", commit, "--", "src/**.rs", "crates/**.rs")
     for part in re.split(r"^(?=diff --git )", diff, flags=re.M)[1:]:
@@ -48,7 +46,7 @@ def product_changes(tree: Path, commit: str) -> list[tuple[str, int, str]]:
 
 def run_engine(tree: Path, cargo: list[str], overlay: dict[str, Path]) -> tuple[int, str]:
     mounts = [arg for path, file in overlay.items() for arg in ("-v", f"{file}:/src/{path}:ro")]
-    # 덩어리마다 다시 짓는 시간을 줄인다(CI 단위 시험도 최적화 1이다). 최적화 3에서는 한 번에 9분이 넘었다.
+    # 최적화 3에서는 한 번에 9분이 넘었다.
     speed = ["-e", "CARGO_PROFILE_RELEASE_TEST_INCREMENTAL=true", "-e", "CARGO_PROFILE_RELEASE_TEST_OPT_LEVEL=1"]
     done = subprocess.run([sys.executable, str(ENGINE_TEST), str(tree), *mounts, *speed, "--", *cargo],
                           env={**os.environ, "DOCWORK_TARGET_SUFFIX": "-mutant"}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)

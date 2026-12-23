@@ -34,7 +34,7 @@ mcp = MCPServer("docwork", instructions=(
 def get(path: str, params: dict) -> dict:
     try:
         response = docwork.get(path, params=params)
-    except httpx.HTTPError as error:  # the SDK hides other exceptions from the model, which then repeats the call
+    except httpx.HTTPError as error:  # the SDK hides other exceptions from the model
         raise ToolError(f"docwork에 연결하지 못했습니다({type(error).__name__}). 잠시 뒤 다시 시도하세요") from error
     if response.status_code == 401:
         raise ToolError("docwork 읽기 토큰·허용 주소 설정을 확인하세요")

@@ -33,16 +33,13 @@ SOURCES = ("src", "crates", "vendor", "data", "tests", "build.rs", "Cargo.toml",
 
 
 def volume(tree: Path) -> str:
-    # 변이 실행(tools/patch_mutants.py)은 뒤끝을 붙여 따로 짓는다. 볼륨을 함께 쓰면 다음 시험이 변이를 넣은 빌드를 그대로 쓴다.
+    # 뒤끝은 tools/patch_mutants.py가 붙인다. 볼륨을 함께 쓰면 다음 시험이 변이를 넣은 빌드를 그대로 쓴다.
     return "dw-rhwp-target-probe-" + hashlib.sha256(str(tree.resolve()).encode()).hexdigest()[:12] + os.environ.get("DOCWORK_TARGET_SUFFIX", "")
 
 
 def materials(tree: Path) -> Path | None:
-    """시험이 읽는 표본을 HEAD에서 트리 옆 rhwp-samples/로 꺼내고 그 폴더를 돌려준다. 저장소가 아닌 트리는 None.
-
-    patch-stack으로 펼친 트리는 표본을 뺀 희소 트리다. 트리 안에 채워 두면 rebase·checkout이 시험 중에도 치운다(2026-12-21·23).
-    samples/는 모두, 나머지는 .rs가 이름을 적은 파일만 꺼낸다(한 벌 약 1.4GB, mydocs/는 모두 12GB). 같은 표본을 쓰는 트리는 함께 쓴다.
-    """
+    """커밋한 표본을 트리 옆 rhwp-samples/로 꺼낸다. 희소 트리 안에 채우면 git rebase·checkout이 시험 중에도 치운다(2026-12-21·23).
+    mydocs/는 모두 12GB라 .rs가 이름을 적은 파일만 꺼낸다."""
     if not (tree / ".git").exists():
         return None
 

@@ -107,7 +107,6 @@ import(${JSON.stringify(pathToFileURL(join(temp, 'editor/artifacts.mjs')).href)}
 });
 
 test('verify-local은 실패한 검사와 돌리지 않은 검사를 적는다', (t) => {
-  // 임시 사본에는 .generated가 없어 앱 점검이 자원 확인(check-native)에서 실패한다.
   const temp = mkdtempSync(join(tmpdir(), 'cli-step-'));
   t.after(() => rmSync(temp, { recursive: true, force: true }));
   cpSync(join(root, 'editor'), join(temp, 'editor'), { recursive: true, filter: (p) => !p.includes(join('editor', 'tests')) });

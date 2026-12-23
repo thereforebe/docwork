@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // PR을 병합해도 되는지 CI와 남은 리뷰 지적을 함께 본다. 남은 것이 있으면 1로 끝난다. Codex가 검토하지 못한 커밋이면 그것도 적는다.
-// 리뷰는 병합한 뒤에도 오므로(PR #22~#28·#52·#53·#66), 최근 병합된 PR에 답 없이 남은 지적도 함께 알리고 1로 끝난다.
+// 리뷰는 병합한 뒤에도 오므로 최근 병합된 PR에 답 없이 남은 지적도 함께 알리고 1로 끝난다.
 //   node tools/pr-review.mjs <PR 번호>
 // GitHub ruleset은 줄에 단 지적(대화)만 막는다. Codex는 줄을 찾지 못한 지적을 리뷰 본문에 적으므로 그것도 센다.
 // 본문 지적은 대화가 없으니, 그 제목을 적은 댓글로 답한다.
@@ -27,7 +27,7 @@ export function openItems({checks, threads, reviews, comments, truncated}) {
   return items;
 }
 
-/** 병합된 PR에 답 없이 남은 지적. CI는 병합할 때 보았으므로 세지 않는다. */
+/** 병합된 PR의 CI는 병합할 때 보았으므로 세지 않는다. */
 export const lateItems = merged => merged.flatMap(pr => openItems({...pr, checks: [{conclusion: 'SUCCESS'}]}).map(item => `PR #${pr.number} ${item}`));
 
 /** Codex가 최신 커밋을 검토하지 못했으면 그 사실. '지적 없음'과 '검토하지 못함'(한도 소진 등)은 다르다. */
@@ -52,7 +52,7 @@ const FIELDS = `number
   reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved path comments(first:1){nodes{body}}}}
   reviews(first:100){pageInfo{hasNextPage} nodes{body submittedAt commit{oid}}}
   comments(first:100){pageInfo{hasNextPage} nodes{author{login} body createdAt}}`;
-// 병합된 PR은 마지막으로 바뀐(늦은 지적도 바꾼다) 30개를 본다.
+// shortcut: 마지막으로 바뀐(늦은 지적도 바꾼다) 30개만 본다, 답 없는 지적이 그보다 밀리면 쪽을 넘긴다.
 const QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){${FIELDS}}
   pullRequests(states:MERGED,first:30,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{${FIELDS}}}}}`;
 

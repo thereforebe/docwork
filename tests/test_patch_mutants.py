@@ -42,7 +42,6 @@ mod tests {
 
 @pytest.fixture
 def tree(tmp_path):
-    """제품 변경 둘(grow, shrink)과 시험을 더하는 패치 하나, 그 위에 다른 패치 하나."""
     root = tmp_path / "tree"
     (root / "src").mkdir(parents=True)
 
@@ -58,7 +57,6 @@ def tree(tmp_path):
 
 
 def fake_run(seen):
-    """엔진 대신 얹은 소스를 읽어, 시험이 보는 변경(seen)이 빠졌으면 실패한다."""
     calls = []
 
     def run(tree, cargo, overlay):
@@ -72,7 +70,7 @@ def fake_run(seen):
 
 
 def test_change_no_test_sees_is_reported(tree, monkeypatch, capsys):
-    # PR #50: 표를 그리는 자리의 변경을 빼도 시험이 통과했다. 2026-12-23에는 행 지우기 수정을 빼도 통과했다.
+    # PR #50: 표를 그리는 자리의 변경을 빼도 시험이 통과했다.
     run, calls = fake_run({"x + 1"})
     monkeypatch.setattr(patch_mutants, "run_engine", run)
     assert patch_mutants.main(["", str(tree), "wasm/a.patch", "--", "--lib"]) == 1

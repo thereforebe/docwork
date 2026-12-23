@@ -37,7 +37,7 @@ export function commitStack(tree, base, patches, names) {
   } finally { rmSync(dir, {recursive: true}); }
 }
 
-/** 스테이징한 변경을 제목이 name인 커밋에 합친다. 커밋을 작업 트리 밖에서 다시 만들므로, 시험이 폴더를 읽는 중이어도 된다. */
+/** 스테이징한 변경을 제목이 name인 커밋에 합친다. 작업 트리의 파일은 건드리지 않는다. */
 export function foldStack(tree, name) {
   const history = text(tree, ['log', '--format=%H %s']).split('\n').map(line => ({commit: line.slice(0, 40), subject: line.slice(41)}));
   const at = history.findIndex(({subject}) => subject === name);
@@ -45,7 +45,6 @@ export function foldStack(tree, name) {
   const head = text(tree, ['rev-parse', 'HEAD^{tree}']), staged = text(tree, ['write-tree']);
   if (staged === head) throw new Error('스테이징한 변경이 없다: 그 패치에 넣을 파일만 git add 한 뒤 부른다');
   const env = Object.fromEntries(['AUTHOR', 'COMMITTER'].flatMap(who => [[`GIT_${who}_NAME`, 'patch-stack'], [`GIT_${who}_EMAIL`, 'patch-stack@example.invalid']]));
-  // 그 패치에는 스테이징한 차이를, 뒤 패치에는 저마다의 차이를 새 부모 위에 얹는다.
   let parent = text(tree, ['rev-parse', history[at].commit + '^']), previous;
   for (const {commit, subject} of history.slice(0, at + 1).reverse()) {
     const [base, ours, theirs] = previous ? [previous, parent, commit] : [head, commit, staged];

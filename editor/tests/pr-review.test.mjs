@@ -38,7 +38,7 @@ test('Claude Duet이 최신 커밋을 다시 보지 않았으면 알린다', () 
 });
 
 test('병합한 뒤에 달린 지적도 답할 때까지 알린다', () => {
-  // PR #52: 병합 6시간 뒤에 온 대화 4건을 아무도 보지 않았다. 병합된 PR의 CI는 보지 않는다.
+  // PR #52: 병합 6시간 뒤에 온 대화 4건을 아무도 보지 않았다.
   const merged = {number: 52, checks: [], reviews: [], comments: [], threads: [{isResolved: false, path: 'mcp/Dockerfile', body: '**[낮음] 하는 일이 없음**'}]};
   const answered = {number: 53, checks: [], threads: [{isResolved: true, path: 'a', body: finding('x')}], reviews: [], comments: []};
   assert.deepEqual(lateItems([merged, answered]), ['PR #52 대화 mcp/Dockerfile: 하는 일이 없음']);

@@ -63,7 +63,7 @@ def test_missing_stripped_include_fails_with_path(tmp_path, capsys, docker):
 
 @pytest.fixture
 def sparse_tree(tmp_path):
-    """patch-stack.mjs checkout처럼 표본 폴더를 뺀 희소 트리."""
+    """patch-stack.mjs checkout이 펼친 것과 같은 트리."""
     tree = _tree(tmp_path / "sparse", with_doc=True)
     (tree / "mydocs/unused.md").write_text("시험이 이름을 적지 않은 파일")
     (tree / "samples").mkdir()
@@ -76,7 +76,7 @@ def sparse_tree(tmp_path):
 
 
 def test_samples_come_from_the_commit_not_the_tree(sparse_tree, docker):
-    # 2026-12-21·23: 시험 중에 돌린 git rebase가 트리에 채워 둔 samples/를 치워 컴파일이 깨졌다. 그 전에는 세션마다 손으로 채웠다.
+    # 2026-12-21·23: 시험 중에 돌린 git rebase가 트리에 채워 둔 samples/를 치워 컴파일이 깨졌다.
     args = docker("test result: ok. 2 passed; 0 failed")
     assert main(["", str(sparse_tree), "--", "--lib"]) == 0
     mounts = dict(arg.removesuffix(":ro").rsplit(":", 1)[::-1] for arg in args.read_text().split("\n") if arg.endswith(":ro"))
@@ -86,7 +86,7 @@ def test_samples_come_from_the_commit_not_the_tree(sparse_tree, docker):
 
 
 def test_uncommitted_sample_is_not_silently_hidden(sparse_tree, docker, capsys):
-    # 손으로 채웠다 치운 표본은 git이 삭제로 보지만(' D') 커밋에 있으므로 막지 않는다.
+    # 치운 표본은 git이 삭제(' D')로 보지만 커밋에 있으므로 막지 않는다.
     (sparse_tree / "samples").mkdir()
     (sparse_tree / "samples/[1] a.hwp").write_text("hwp")
     subprocess.run(["git", "-C", str(sparse_tree), "status"], check=True, capture_output=True)

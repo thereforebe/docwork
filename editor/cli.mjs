@@ -16,7 +16,6 @@ function run(command,args,options={}){
   // 어느 단계가 실패했는지 보이게 명령과 앞 인자 셋을 저장소 기준 경로로 적는다.
   if(r.status!==0)throw new Error(`${[command,...args].slice(0,4).map(a=>a.replace(root,'')).join(' ')} 실행 실패 (${r.status})`);
 }
-// iPad 앱의 순수 규칙 점검: 이름과, 앱 소스에 붙여 컴파일하는 점검(apps/ipad/HwpEditor 기준). CI와 verify-local이 같은 목록을 돈다.
 const SWIFT_CHECKS=[['paths',['WebPathRules.swift','../Checks/main.swift']],['save',['SaveRules.swift','../Checks/saverules/main.swift']],['loopback',['WebPathRules.swift','LoopbackServer.swift','../Checks/loopback/main.swift']]];
 function swiftChecks(){
   const output=join(root,'output/swift-checks');mkdirSync(output,{recursive:true});
@@ -28,9 +27,7 @@ function swiftChecks(){
 const checkout=dirname(spawnSync('git',['rev-parse','--path-format=absolute','--git-common-dir'],{cwd:root,encoding:'utf8'}).stdout?.trim()||join(root,'.git'));
 const python=process.env.DOCWORK_PYTHON||=[root,checkout].map(dir=>join(dir,'.venv/bin/python')).find(existsSync)??'python3';
 const dockerBuild=(target,...args)=>run('docker',['build','--target',target,...args,'.']);
-// node 시험은 점 표시로 줄인다(실패한 시험의 이름·오류는 끝에 그대로 나온다).
 const dot={env:{...process.env,NODE_OPTIONS:[process.env.NODE_OPTIONS,'--test-reporter=dot'].filter(Boolean).join(' ')}};
-// push 전에 로컬에서 돌리는 검사. CI가 돌리는 것을 모두 담고(repo-rules.test.mjs가 견준다) 빠른 것부터 돈다.
 const GATES={
   docs:()=>run(python,['tools/audit_git_documents.py']),
   python:()=>{run(python,['-m','pytest','-q'],{env:{...process.env,PYTHONPATH:join(root,'src')+':'+root}});run('sh',['mcp/test.sh'],{env:{...process.env,PYTHON:python}});},

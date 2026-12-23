@@ -113,7 +113,7 @@ test('patch-stack: 펼친 커밋을 고쳐 내보내면 바뀐 패치만 다시 
 });
 
 test('patch-stack fold: 스테이징한 변경만 그 패치에 합치고 작업 트리는 건드리지 않는다', () => {
-  // 2026-12-21·23: 합치려고 돌린 git rebase가 시험 중인 폴더의 표본과 소스를 바꾸었고, 11-20에는 합치기 전 상태가 남아 파일 6개가 달랐다.
+  // 2026-12-21·23: 합치려고 돌린 git rebase가 시험 중인 폴더의 표본과 소스를 바꾸었다.
   const dir = mkdtempSync(join(tmpdir(), 'patch-stack-fold-')), tree = join(dir, 'tree'), f = join(tree, 'f.txt'), g = join(tree, 'g.txt');
   const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {cwd: tree, env: isolatedGit, stdio: ['ignore', 'pipe', 'pipe']}).toString().trim();
   const commit = name => { git('add', '.'); git('commit', '-qm', name); };
@@ -131,10 +131,9 @@ test('patch-stack fold: 스테이징한 변경만 그 패치에 합치고 작업
     assert.equal(git('log', '--reverse', '--format=%s'), 'base\nwasm/a.patch\nwasm/b.patch\nstudio/c-studio.patch');
     assert.equal(git('show', 'HEAD~2:f.txt'), 'A\nA2\n1\n2\n3\n4\n5\n6\n7\n8\n9');
     assert.equal(git('show', '--format=', '--name-only', 'HEAD~1'), 'f.txt');
-    assert.equal(git('status', '--porcelain'), 'M g.txt'); // 스테이징하지 않은 변경은 그대로 남는다
+    assert.equal(git('status', '--porcelain'), 'M g.txt');
     assert.equal(statSync(f).mtimeMs, before);
 
-    // 뒤 패치가 만든 줄을 앞 패치에 넣으려 하면 아무것도 바꾸지 않고 멈춘다
     git('commit', '-qam', 'studio/d-studio.patch'); writeFileSync(f, 'A\nA2\n1\n2\n3\n4\n5\n6\n7\n8\nB2\n'); git('add', '.');
     const head = git('rev-parse', 'HEAD');
     assert.throws(() => foldStack(tree, 'wasm/a.patch'), /f\.txt/);

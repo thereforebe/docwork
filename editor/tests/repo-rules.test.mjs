@@ -92,8 +92,7 @@ test('앱 화면 점검은 모두 실행 목록이나 수동 목록에 있고 CI
   assert.ok(groups.length <= 2, 'macOS 작업이 셋이면 실행기를 배정받지 못해 취소된다(CI 48076346096). 새 점검은 있는 묶음에 넣는다');
 });
 
-// 시험 파일과, 그것을 돌리는 CI 명령. 이름만 시험이고 CI가 돌리지 않으면 고장 나도 모른다: 컴파일되지 않는 Swift(PR #43),
-// 패치의 통합 시험 3개(W83·W88·W91, PR #79에서 발견), mcp/test_server.py(리뷰가 알린 뒤에도 시험 없이 server.py를 세 번 고침).
+// CI가 돌리지 않아 고장을 몰랐다: 컴파일되지 않는 Swift(PR #43), 패치 통합 시험 3개(PR #79).
 const CI_TESTS = [
   [/^tests\/test_\w+\.py$/, 'run: pytest -q'],
   [/^mcp\/test_server\.py$/, 'run: sh mcp/test.sh'],
@@ -103,7 +102,6 @@ const CI_TESTS = [
   [/^apps\/macos\/test\/[\w-]+\.test\.m?js$/, 'run: npm test --prefix apps/macos'],
   [/^apps\/ipad\/Checks\/(\w+\/)?main\.swift$/, 'node editor/cli.mjs swift-checks'],
 ];
-// 기기나 시뮬레이터가 있어야 해서 손으로 돌리는 시험과 그 명령.
 const MANUAL_TESTS = { 'checks/ipad-ui/EditorUITests.swift': 'apps/ipad/scripts/test-ui.sh' };
 
 test('시험 파일은 모두 CI가 돌린다', () => {
@@ -116,8 +114,7 @@ test('시험 파일은 모두 CI가 돌린다', () => {
   assert.deepEqual(checks.filter((path) => !read('editor/cli.mjs').includes(`'${path}'`)), [], 'editor/cli.mjs SWIFT_CHECKS에 점검과 함께 컴파일할 앱 소스를 적는다');
 });
 
-// push 전에 돌릴 검사를 문서에 손으로 적어 두었더니 CI와 어긋나, 빠진 검사가 push 뒤에 실패했다
-// (2026-11-14 runtime 이미지, 12-17 clippy, 12-22 앱 점검). Windows에서만 도는 PowerShell 검사는 보지 않는다.
+// 빠진 검사가 push 뒤에 실패했다(2026-11-14 runtime 이미지, 12-17 clippy, 12-22 앱 점검). PowerShell 검사는 Windows에서만 돌아 뺀다.
 test('verify:local은 CI가 돌리는 검사를 모두 돈다', () => {
   const ci = read('.github/workflows/ci.yml').matchAll(/--target ([\w-]+) |npm run ([\w:]+)|npm test --prefix ([\w/]+)|cli\.mjs ([\w-]+)|(?:python|sh) ([\w/.-]+\.(?:py|sh))|run: (pytest)/g);
   const gates = read('editor/cli.mjs').match(/^const GATES=\{$[\s\S]+?^\};$/m)?.[0] ?? '';

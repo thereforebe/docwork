@@ -1450,7 +1450,7 @@ extension EditorUITests {
         guard ProcessInfo.processInfo.environment["HWP_SAVE_PICKER"] != nil else {
             throw XCTSkip("파일 앱 위치가 필요함: apps/ipad/scripts/test-ui-save.sh로 실행")
         }
-        executionTimeAllowance = 1800 // 실기기에서 16분 걸린다. 다른 시험은 test-ui.sh의 10분을 따른다
+        executionTimeAllowance = 1800 // 실기기에서 16분 걸린다
         let picker = ProcessInfo.processInfo.environment["HWP_SAVE_PICKER"]!.split(separator: "/").map(String.init)
         let app = launchBlank()
         continueAfterFailure = true

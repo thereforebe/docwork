@@ -1202,7 +1202,7 @@ def test_read_token_allows_only_two_get_paths_from_one_address(storage, token_ap
 def test_read_token_is_off_without_settings_and_text_errors(storage, client):
     assert client.get("/api/search?q=a", headers=bearer()).status_code == 401
     headers = login(client)
-    assert client.get("/api/search?q=a", headers=bearer()).status_code == 200  # a proxy's own Authorization does not end the session
+    assert client.get("/api/search?q=a", headers=bearer()).status_code == 200  # PR #52: a proxy's own Authorization ended the session
     (storage.root / "gone.hwpx").write_bytes(b"x")
     storage.index.upsert("gone.hwpx", "h", 1, "본문")
     storage.index.upsert("bad.hwpx", "", 1, "", "error", "읽기 실패")
