@@ -19,4 +19,4 @@ diff $R/1/result.txt $R/2/result.txt && echo 왕복-같음
 
 ## Gotchas
 - 실제 저장 대화상자·파일 쓰기(`host-save.js`)는 구동기가 거치지 않는다. 그 경로는 `apps/macos/scripts/menu-save-check.cjs`가 다룬다.
-- 한/글 2022에서 다시 여는 왕복은 Windows VM에서 잰다(`agent-memory projects/docwork/skills/hancom-win-request/SKILL.md`).
+- 한/글 2022에서 다시 여는 왕복은 Windows VM에서 잰다.

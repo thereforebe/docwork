@@ -19,7 +19,7 @@
 
 ## iPadOS 필수 검증점
 
-원 요구·기대 동작: [iPad 자동 검사 확대](apps/ipad/README.md#자동-검사-확대), [설계 위험·검증](docs/apps/ipad-design.md), 기존 결함·검증 이력(비공개: `agent-memory projects/docwork/worklog/editor-consolidation.md`). 범위·성공 기준은 이 원문을 따르며 아래는 입력과 실행 근거의 색인이다. 수준: E2E(명시한 Chromium 보완은 integration). 목적: critical path, regression protection.
+원 요구·기대 동작: [iPad 자동 검사 확대](apps/ipad/README.md#자동-검사-확대), [설계 위험·검증](docs/apps/ipad-design.md). 범위·성공 기준은 이 원문을 따르며 아래는 입력과 실행 근거의 색인이다. 수준: E2E(명시한 Chromium 보완은 integration). 목적: critical path, regression protection.
 
 UI 파일은 `checks/ipad-ui/EditorUITests.swift`, UI 명령은 위 `npm run test:ipad`에 `-- -only-testing:EditorUITests/EditorUITests/<노드>`를 붙인다. 실행 그룹은 전용 시뮬레이터다. 모든 `covered`는 실제 실행 종료 코드 0과 대응 단언을 확인한 범위만 뜻한다. 별도 수치 커버리지 기준은 현재 프로젝트에 없으며 측정하지 않았다.
 
@@ -60,7 +60,7 @@ Studio 전체 검증: `docker build --target editor-tested -t docwork-studio-reg
 
 ## 패치 스택 검증점
 
-확인 2026-11-03 · Mac. 기존 CI의 `editor/tests/*.test.mjs`에 포함한다. 전체 적용·통합 검증과 복구 절차는 [패치 스택 관리](docs/patch-stack.md), 실행 결과는 정비 기록(비공개: `agent-memory projects/docwork/worklog/patch-stack-maintenance.md`)을 따른다.
+확인 2026-11-03 · Mac. 기존 CI의 `editor/tests/*.test.mjs`에 포함한다. 전체 적용·통합 검증과 복구 절차는 [패치 스택 관리](docs/patch-stack.md)를 따른다.
 
 | TEST-ID | 상태 | 대표 입력·관찰 | 수준·목적·경계 | 시험 파일·근거 |
 |---|---|---|---|---|
@@ -69,7 +69,7 @@ Studio 전체 검증: `docker build --target editor-tested -t docwork-studio-reg
 
 ## 한글 2022 보류 기능(C그룹) 검증점
 
-확인 2026-10-27 · Mac · Docker `docwork-toolchain:dev`. 기준은 검증 문서 5.11·5.12(비공개: `agent-memory projects/docwork/docs/hancom2022-windows-verification.md`)의 한글 2022 참조 파일(Git 제외 `output/hancom2022-verify/reference-20261026/`). 저장소 시험은 참조 파일 없이 같은 XML 조각·가상 문서로 만든다. NUMRESTART·D2EDIT·C4PAGES·C5PAGES는 요청 D 결과(검증 문서 5.15·5.16, `reference-20261027/`·`reference-20261027-recheck/`)로 판정했다(5.17). E1EDIT는 요청 E 결과(5.18·5.19, `reference-20261027-E/`·`reference-20261028-E-recheck/`)로 판정했다(5.20, 확인 2026-10-28).
+확인 2026-10-27 · Mac · Docker `docwork-toolchain:dev`. 기준은 한글 2022 참조 파일(Git 제외 `output/hancom2022-verify/reference-20261026/`). 저장소 시험은 참조 파일 없이 같은 XML 조각·가상 문서로 만든다. NUMRESTART·D2EDIT·C4PAGES·C5PAGES는 요청 D 결과(검증 문서 5.15·5.16, `reference-20261027/`·`reference-20261027-recheck/`)로 판정했다(5.17). E1EDIT는 요청 E 결과(5.18·5.19, `reference-20261027-E/`·`reference-20261028-E-recheck/`)로 판정했다(5.20, 확인 2026-10-28).
 
 | TEST-ID | 상태 | 대표 입력·관찰 | 수준·목적·경계 | 시험 파일·근거 |
 |---|---|---|---|---|
@@ -107,7 +107,7 @@ Studio 전체 검증: `docker build --target editor-tested -t docwork-studio-reg
 
 ## 코드 리뷰 개선 검증점(2026-11-03)
 
-원 요구·기대 동작: Codex 전체 리뷰 1~9와 개선계획(Git 제외 `output/rhwp-audit-20261103-01a19ce1/IMPROVEMENT-PLAN.md`), 결과는 작업노트(비공개: `agent-memory projects/docwork/worklog/editor-consolidation.md`). 모든 행은 수정 전 코드에서 같은 시험이 실패함을 확인했다(되돌림 대조).
+원 요구·기대 동작: Codex 전체 리뷰 1~9와 개선계획(Git 제외 `output/rhwp-audit-20261103-01a19ce1/IMPROVEMENT-PLAN.md`). 모든 행은 수정 전 코드에서 같은 시험이 실패함을 확인했다(되돌림 대조).
 
 | TEST-ID | 상태 | 대표 입력·관찰 | 수준·목적·경계 | 시험 파일·근거 |
 |---|---|---|---|---|
@@ -122,7 +122,7 @@ Studio 전체 검증: `docker build --target editor-tested -t docwork-studio-reg
 
 ## 수동 점검 후속 검증점(2026-11-04)
 
-원 요구: Mac·iPad·NAS 웹 수동 점검 결과(Git 제외 `output/editor-manual-20261103/RESULTS.md`)와 사용자 요청. 결과는 작업노트(비공개: `agent-memory projects/docwork/worklog/editor-consolidation.md`).
+원 요구: Mac·iPad·NAS 웹 수동 점검 결과(Git 제외 `output/editor-manual-20261103/RESULTS.md`)와 사용자 요청.
 
 | TEST-ID | 상태 | 대표 입력·관찰 | 수준·목적·경계 | 시험 파일·근거 |
 |---|---|---|---|---|
@@ -154,24 +154,24 @@ Studio 전체 검증: `docker build --target editor-tested -t docwork-studio-reg
 
 ## 앱 통합·하위 모듈 검증점
 
-2026-10-26 실행에서 정의한 검증점이다. 실행 명령과 전파 범위는 [REGRESSION.md](REGRESSION.md), 판정 원본은 검증 기록(비공개: `agent-memory projects/docwork/worklog/editor-validation.md`)을 따른다. 아래 근거 칸은 정의 당시(2026-10-26) 실행 결과이며 현재 상태를 뜻하지 않는다. TEST-STUDIO-NODE-FORMAT은 같은 날 후속 수정 뒤 covered(6 pass·0 fail·0 skipped)가 됐다.
+2026-10-26 실행에서 정의한 검증점이다. 실행 명령과 전파 범위는 [REGRESSION.md](REGRESSION.md)를 따른다. 아래 근거 칸은 정의 당시(2026-10-26) 실행 결과이며 현재 상태를 뜻하지 않는다. TEST-STUDIO-NODE-FORMAT은 같은 날 후속 수정 뒤 covered(6 pass·0 fail·0 skipped)가 됐다.
 
 | TEST-ID | 정의 당시 결과·근거 | 경계·수준·목적 |
 |---|---|---|
 | TEST-EDITOR-ASSETS | covered. [공통 편집기 준비](editor/README.md#빌드와-준비). 초기 engine identity 불일치 차단 뒤 release 재생성·양 앱 자원 일치. 초기 `resources.log` 종료 1, `build-native.log`·`prepare-native.log`·`resources-final.log` 종료 0 | integration, rule protection. 실제 manifest·호스트·로컬 글꼴 목록 검사 |
 | TEST-MAC-APP | covered. [macOS 실행 점검](apps/macos/README.md#실행-점검). 실제 main/preload/host 앱에서 가상 2×2 표 1쪽 표시·HWP/HWPX 생성. 독립 파서가 내보낸 HWPX의 가상 본문 확인. 인쇄 프레임의 로컬 글꼴 load 전부 성공. `mac-smoke/{smoke.json,screen.png,roundtrip.hwpx}`·`mac-smoke.log` 종료 0. 기존 edit-check를 가상 표 인자로 실행한 `mac-table-isolated.log` 종료 0: 결과 11개 중 행동 단언 10개·관찰 전용 1개·제외 0개 | integration, critical path, regression protection. 실제 CanvasKit·로컬 글꼴·앱 창. 입력은 기존 CDP 대체. 화면 육안 확인은 이 가상 문서에 한정 |
-| TEST-NAS-STORAGE | covered. 웹 운영·저장 안내(비공개: `agent-memory projects/docwork/docs/docwork-web.md`), `checks/nas-smoke.py`의 저장·412 충돌·복원 판정. 가상 HWPX 원본 바이트 저장·재조회·갱신·낡은 hash 거절·이전 버전 복원 일치. `build-runtime.log`·`nas-smoke.log` 종료 0. 복구용 컨테이너·볼륨 보존, 자체 컨테이너 정지 | integration, regression protection. 실제 로컬 runtime·HTTP·Linux 볼륨. 가상 계정·문서, 운영 NAS/브라우저 UI 아님 |
+| TEST-NAS-STORAGE | covered. `checks/nas-smoke.py`의 저장·412 충돌·복원 판정. 가상 HWPX 원본 바이트 저장·재조회·갱신·낡은 hash 거절·이전 버전 복원 일치. `build-runtime.log`·`nas-smoke.log` 종료 0. 복구용 컨테이너·볼륨 보존, 자체 컨테이너 정지 | integration, regression protection. 실제 로컬 runtime·HTTP·Linux 볼륨. 가상 계정·문서, 운영 NAS/브라우저 UI 아님 |
 | TEST-EDITOR-RUST | `docker build --target rust-tests --no-cache-filter rust-lib-tests,rust-tests -t docwork-rust:validation-fresh-20261026 .` 종료 0. `rust-fresh.log`: 라이브러리 3,946 passed·0 failed·13 ignored, 통합 9 passed·0 failed | 고정 원본·실제 Rust 새 실행. 13개는 기존 수동/진단용 ignored이며 이번 통과 수에 포함하지 않음. 상태 covered, 수준 integration, 목적 regression protection. 원본: `editor/rust-lib.mjs`, `editor/rust-integration.mjs` |
 | TEST-STUDIO-NODE-FORMAT | fresh pkg-node 빌드 후 기존 `pending-char-shape.test.ts`, `mixed-char-format.test.ts` 실행. 표본을 고정 HEAD에서 복원한 뒤에도 종료 1, 런타임 2개 실패·가드 4개 성공·제외 0개. `pkg-node-with-sample.log`, `pkg-node-findings.json` | 실제 Node WASM. 빈 문서의 빈 선택 서식 뒤 Undo가 null 기대와 다름. 대기 서식 러너는 현재 bridge의 logicalToTextOffset을 구현하지 않아 본 검증에 도달하지 못함. 제품 결함과 시험 어댑터 미갱신을 구분. 상태 unverified, 수준 integration, 목적 regression protection. 원본: 고정 upstream tests의 두 파일 |
 | TEST-MAC-PACKAGE | `npm run dist:mac --prefix apps/macos -- --dir -c.directories.output=<시험 출력>/packaged` 종료 0. 생성한 HwpEditor.app의 실제 실행 smoke 및 독립 파서 종료 0. `package-mac.log`, `package-smoke/`, `package-export.log` | 별도 출력의 x64 앱 bundle. 가상 표 1쪽·HWP/HWPX 생성·내보낸 HWPX 본문·화면 확인. 기존 설치 앱 교체·서명/배포·실제 macOS IME는 범위 밖. 상태 covered, 수준 integration, 목적 critical path, regression protection. 원본: apps/macos/README.md 실행 점검 |
-| TEST-NAS-LIVE | 사용자 제공 HTTPS에서 health·로그인·문서/편집기 인증 전 401 확인. 사용자 직접 로그인 뒤 UI로 새 가상 문서 생성·HWPX/HWP 저장·재열기·HWP 수정 저장 성공. `nas-live-first-save.json`, `nas-artifacts.json`, `nas-independent-parser.log` | 실제 NAS·HTTPS·Studio·저장 API. 저장/재열기 sourceFormat·clean과 본문 확인, 저장 HWPX·수정 HWP·재내보낸 HWPX를 독립 Python 파서로 대조. 업무 문서 접근 없음. 상태 covered, 수준 integration, 목적 critical path, regression protection. 원본: agent-memory projects/docwork/docs/docwork-web.md·web/src/main.ts |
+| TEST-NAS-LIVE | 사용자 제공 HTTPS에서 health·로그인·문서/편집기 인증 전 401 확인. 사용자 직접 로그인 뒤 UI로 새 가상 문서 생성·HWPX/HWP 저장·재열기·HWP 수정 저장 성공. `nas-live-first-save.json`, `nas-artifacts.json`, `nas-independent-parser.log` | 실제 NAS·HTTPS·Studio·저장 API. 저장/재열기 sourceFormat·clean과 본문 확인, 저장 HWPX·수정 HWP·재내보낸 HWPX를 독립 Python 파서로 대조. 업무 문서 접근 없음. 상태 covered, 수준 integration, 목적 critical path, regression protection. 원본: web/src/main.ts |
 | TEST-NAS-LIVE-CONFLICT-RESTORE | 사용자 명시 승인 후 대상 파일·복원 버전 hash 재확인. 낡은 If-Match PUT은 412·현재 hash 무변경. 복원 POST 200·최초 바이트 hash 일치. UI 재열기 sourceFormat=hwp·clean·최초 본문 및 HWP/HWPX 독립 파서 일치. `nas-approved-conflict.json`, `nas-approved-restore.json`, `nas-approved-final.json`, `nas-approved-parser.log` | 실제 NAS의 승인한 가상 HWP 한 개만 변경. 최초 자동 승인 거부 뒤 사용자의 추가 승인으로 실행한 이력은 `nas-contract-approval.json`. 로컬 격리 NAS 근거와 구분. 상태 covered, 수준 integration, 목적 regression protection |
 
-위 표와 iPadOS 표의 `UI-20261026`·`run.*` 표기는 2026-10-26 실행 이력을 가리킨다. 당시 명령·종료 코드·실패 재검증 서술은 이 파일에서 지웠고 비공개 docwork-archive(공개 저장소 이전 전 이력)의 `git show 67674e3:TESTS.md` "이번 실행 근거"부터 "실패 수정과 재검증"까지 네 절에 원문이 있다.
+위 표와 iPadOS 표의 `UI-20261026`·`run.*` 표기는 2026-10-26 실행 이력을 가리킨다. 당시 명령·종료 코드·실패 재검증 서술은 이 파일에서 지웠다.
 
 ## 인터페이스와 수동 검증
 
-SideStore 원격 실기기 시험의 설치·조작·제출 안내는 원격 검증 안내(비공개: `agent-memory projects/docwork/docs/ipad-remote-verification.md`)를 따른다. 2026-10-27 사용자가 실기기(iPadOS 27.2, IPA 20261026) I01~I08·F01~F07 전체 통과를 확인했다. 진단 1건(`diag-2026-10-26T150747Z.json`)은 webErrors 0·WebContent 종료 0. 결과표·저장 파일은 받지 않았다.
+SideStore 원격 실기기 시험: 2026-10-27 사용자가 실기기(iPadOS 27.2, IPA 20261026) I01~I08·F01~F07 전체 통과를 확인했다. 진단 1건(`diag-2026-10-26T150747Z.json`)은 webErrors 0·WebContent 종료 0. 결과표·저장 파일은 받지 않았다.
 
 독립 개발되는 별도 서비스 계약 추가는 이번 범위 밖이다. 기존 `window.hwpHost`와 Studio 저장 프로토콜은 `host-adapter.js` 및 저장 계약 검사에서 실행하지만 공통 JSON Schema가 없으므로 기계 판독 계약의 완전성은 `unverifiable`이다.
 
@@ -185,4 +185,4 @@ SideStore 원격 실기기 시험의 설치·조작·제출 안내는 원격 검
 
 ## 유지 기준
 
-시험 위치·표준 명령·CI가 바뀌면 해당 자산을 다시 확인한다. 결함·요구가 추가되면 관련 TEST-ID를 갱신한다. 실행하지 않은 검사와 다른 경계는 `covered`로 올리지 않는다. 이력은 `agent-memory projects/docwork/worklog/editor-consolidation.md`, 원시 결과는 Git 제외 `output/`에 둔다.
+시험 위치·표준 명령·CI가 바뀌면 해당 자산을 다시 확인한다. 결함·요구가 추가되면 관련 TEST-ID를 갱신한다. 실행하지 않은 검사와 다른 경계는 `covered`로 올리지 않는다. 원시 결과는 Git 제외 `output/`에 둔다.

@@ -1,27 +1,6 @@
-> 이관(2026-10-18): 현재 소스는 docwork `apps/macos`, `apps/ipad`, `packages/native-host`, `editor`다. 아래 날짜별 측정·명령은 당시 기록이다. 현재 실행 절차는 `editor/README.md`, 진행 상태는 `agent-memory projects/docwork/worklog/editor-consolidation.md`를 따른다. 1장·5장의 작업 지시(`~/rea`, `docs/작업노트.md`)도 이관 전 지시라 지금은 쓰지 않는다.
+> 이관(2026-10-18): 현재 소스는 docwork `apps/macos`, `apps/ipad`, `packages/native-host`, `editor`다. 아래 날짜별 측정·명령은 당시 기록이다. 현재 실행 절차는 `editor/README.md`를 따른다.
 
 # Claude Code 작업 지시: macOS·iPadOS 앱 보안·반응성 개선
-
-## 1. Claude Code에게 줄 작업 지시
-
-```text
-~/rea의 AGENTS.md와 이 문서를 읽고 macOS·iPadOS 앱의 보안·반응성을 개선해.
-먼저 git status·git log·작업노트로 현재 소스가 분석 기준 이후 바뀌었는지 확인하고,
-이미 해결된 문제는 제외해. 다른 세션의 변경과 진행 상태를 보존해.
-
-R10의 기준선·자원 일치 검사를 먼저 확보하고, R01 → R03 → R02 → R05 → R06 순으로
-작은 수정과 회귀 검증을 진행해. R04는 복구 실패를 재현한 뒤 기존 복구 기능을 활용해 해결해.
-R07·R09는 입력 경계와 취약점 도달 가능성을 확인하고 수정하고,
-R08의 메모리 최적화는 실제 병목인 부분만 적용해.
-
-각 항목의 근거·최소 변경·완료 기준을 지켜. 생성된 Studio·SDK를 직접 수정하지 말고,
-엔진·Studio는 docwork의 원본 패치와 README 빌드 절차를 거쳐 두 앱에 반영해.
-한글 조합·상용구·되돌리기·HFT 종류·배치·인쇄 글꼴·문서 복구를 성능과 맞바꾸지 마.
-완료한 항목과 재현하지 못한 항목, 실기기에서 남은 확인을 구분해서 보고해.
-구현 진행 상태는 docs/작업노트.md에만 갱신해.
-```
-
-이 문서는 분석 결과와 구현 지시의 원본이다. **이번 Codex 작업은 분석·문서 작성이며 앱 코드를 수정하지 않았다.** P1·P2는 프로젝트 내 작업 순서이고 CVSS 보안 등급이 아니다.
 
 ## 2. 분석 기준과 범위
 
@@ -64,7 +43,7 @@ iPad의 현재 저장은 원본 덮어쓰기가 아닌 복사본 내보내기다
 
 입력 시험기는 `requestAnimationFrame` 두 번 뒤 시간을 측정한다. 실제 픽셀 표시 완료 시각이나 키보드→화면 전체 지연을 직접 잰 값은 아니다. 프로파일의 함수별 자체 시간과 계층별 합계도 개별 입력의 원인별 지연으로 해석하지 않는다. `getPageLayerTreeObject` 자체 시간 295ms가 관찰됐지만 이 값만으로 엔진/JS 중 어느 쪽을 전면 재설계할 근거는 없다.
 
-이번 측정 원본은 `/tmp/rea-typing-baseline-unprofiled.log`, `/tmp/rea-typing-baseline.log`, `/tmp/rea-typing-baseline.cpuprofile`, `/tmp/rea-app-security-audit.json`이다. 임시 파일은 사라질 수 있으므로 핵심 결과·조건은 이 문서에 남겼다. 실제 업무 문서·입력 문자열·글꼴 파일을 Git에 추가하지 않는다.
+측정의 핵심 결과·조건은 이 문서에 남겼다. 실제 업무 문서·입력 문자열·글꼴 파일을 Git에 추가하지 않는다.
 
 ## 4. 개선 작업 목록
 
@@ -155,41 +134,6 @@ iPad의 현재 저장은 원본 덮어쓰기가 아닌 복사본 내보내기다
 - **성능 절차:** 같은 기기·전용 프로필·문서·렌더러·입력 수·간격을 고정해 프로파일링 없는 기준선을 최소 3회 측정하고, 필요할 때만 CPU 프로파일을 별도로 수집한다. 새 문서·77쪽 문서·표·그림·글꼴 변경을 포함한다. 중앙값·p90·최대·메인 스레드 긴 작업·문자열 일치를 함께 기록한다. 제안 회귀 경계는 같은 조건의 기존 p90 대비 20% 이상 악화가 반복되는 경우 원인을 확인하는 것으로 두되, 이 값은 프로젝트의 임시 운영 기준이지 플랫폼의 공식 보장값이 아니다.
 - **정확성 기준:** 실제 macOS 한글 입력기 기존 19개 시나리오와 iPad 화면 키보드/외장 키보드를 각각 확인한다. CDP의 성공을 실제 IME 성공으로 대체하지 않는다. 쪽 수·SVG 글자 좌표·HFT 종류·표/그림·상용구 되돌리기·인쇄 글꼴을 보존한다.
 - **멈출 조건:** 재현된 문제를 수정하고 관련 회귀·보존 검사가 통과하면 종료한다. 이후 미세 최적화·Worker 이관은 새 측정으로 병목이 입증된 경우에만 별도 작업으로 한다.
-
-## 5. 구현·검증 순서와 명령
-
-1. `~/rea/AGENTS.md`, 두 앱 README, `docs/작업노트.md`의 현재 상태, `git status`·`git log`를 확인한다. 기존 Claude Code의 iPad 실기기 작업을 임의로 완료 처리하지 않는다. 원격 유무도 다시 확인한다. 이번 rea에는 원격이 없어 로컬 커밋만 했다.
-2. R10 기준선 → R01·R03의 실패 테스트 → 해당 최소 수정 → R02를 진행한다. 네이티브 원문 진단 플래그를 추가할 때 주입 순서·기본값도 함께 검사한다.
-3. R05·R06은 두 서버·WebKit·Electron의 동일한 정상 동작을 보존하면서 적용한다. R04 재현·복구, R07 입력 검증, R08 측정, R09 의존성 검토를 순차 진행한다.
-4. Studio/SDK/엔진 변경은 docwork의 해당 `AGENTS.md`·README·작업노트를 먼저 확인한다. `apps/macos/README.md`의 rhwp 갱신 절차에 따라 원본 패치를 수정·빌드·동기화한다. docwork main push는 배포를 유발할 수 있으므로 그 저장소의 승인·배포 지침을 따른다.
-5. 단계별 결과는 작업노트 현재 상태에 갱신·커밋한다. 한컴 글꼴·HFT·DLL·실제 업무자료는 Git에 넣지 않는다. 기존 자원·사용자 데이터를 지우지 말고 필요한 교체본은 휴지통 규칙을 따른다.
-
-기본 검사(rea 루트):
-
-```bash
-node --test apps/macos/test/*.test.* apps/ipad/Checks/scripts.test.mjs
-swiftc -module-cache-path /tmp/rea-swift-cache apps/ipad/HwpEditor/WebPathRules.swift apps/ipad/Checks/main.swift -o /tmp/rea-pathcheck
-/tmp/rea-pathcheck
-```
-
-공개 샘플 입력 기준선(hwp-mac 폴더, 전용 프로필 이름은 실행마다 새로 지정):
-
-```bash
-./node_modules/.bin/electron scripts/typing-check.cjs static/studio/samples/kps-ai.hwp 60 --user-data-dir=/tmp/rea-typing-검사별새이름
-```
-
-`--user-data-dir`는 시험기의 문서·글자 수 인자 뒤에 둔다. 실제 한글 입력기 시험은 README 절차대로 권한·화면 잠금 해제·입력 소스 복원을 확인한 뒤 실행한다. 공개 샘플만 사용하고 사용 중인 편집 창에 키를 보내지 않는다.
-
-웹 자원을 바꿨다면 iPad 빌드 전에 동기화한다(기존 web은 스크립트가 휴지통에 보존):
-
-```bash
-cd ~/rea/hwp-ipad  # 이관 전 명령 기록; 현재 실행 절차는 editor/README.md를 따른다.
-sh scripts/sync-web.sh
-xcodebuild -project HwpEditor.xcodeproj -scheme HwpEditor -configuration Debug -destination 'generic/platform=iOS Simulator' build
-node --test Checks/scripts.test.mjs
-```
-
-Chromium 어댑터 검사는 `Checks/harness-electron.cjs`를 재사용하되 WebKit 검증으로 부르지 않는다. UIKit/프로세스 복구·보안 범위 URL·진짜 키보드는 시뮬레이터/실기기에서 따로 확인한다.
 
 ## 6. 완료 보고 형식과 이번 미확인 범위
 

@@ -63,4 +63,4 @@ Python 가상환경이 다른 경로면 `DOCWORK_PYTHON=/경로/python npm run v
 
 ## 복구와 운영 전환
 
-manifest 오류는 자원을 직접 고쳐 우회하지 말고 원본을 수정한 뒤 해당 프로필을 다시 빌드한다. 준비 실패 시 기존 앱 자원은 유지한다. 이전 자원은 `.generated/backups/`와 당시 Git 커밋으로 복구한다. NAS는 `nas-deployer`가 배포하며 네이티브 앱·호스트·개인 글꼴 변경은 NAS 이미지 입력이 아니다. 개인용 NAS는 기존 데이터 마운트에 글꼴을 별도로 공급할 수 있다(`agent-memory projects/docwork/docs/docwork-web.md`의 개인 NAS 글꼴 공급). 실제 전환 순서·백업·남은 확인은 `agent-memory projects/docwork/worklog/editor-consolidation.md`를 따른다.
+manifest 오류는 자원을 직접 고쳐 우회하지 말고 원본을 수정한 뒤 해당 프로필을 다시 빌드한다. 준비 실패 시 기존 앱 자원은 유지한다. 이전 자원은 `.generated/backups/`와 당시 Git 커밋으로 복구한다. 네이티브 앱·호스트·개인 글꼴 변경은 NAS 이미지 입력이 아니다. 개인용 NAS는 기존 데이터 마운트에 글꼴을 별도로 공급할 수 있다.

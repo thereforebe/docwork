@@ -2,7 +2,7 @@
 
 - 작성 2026-11-10 · Mac · Claude Code. 확인 기준 커밋 `209590d`(main).
 - 상태: R0~R6 실행됨(R2.4 `editor/patches/index.json`은 실행하지 않음, R4의 `packages/editor-host/`는 `packages/native-host/`가 됨). 아래는 설계 당시 기록이다.
-- 진행: 단계별 진행 상태는 `agent-memory projects/docwork/worklog/editor-consolidation.md`의 현재 상태가 정본이다. 3절의 수치는 `209590d` 시점 값이며 이후 정리로 달라진다.
+- 3절의 수치는 `209590d` 시점 값이며 이후 정리로 달라진다.
 - 현행 구조의 정본은 `docs/design.md`, 패치 목록·절차의 정본은 `docs/patch-stack.md`다. 이 문서는 그 구조를 어떻게 정리할지와 그 이유만 다룬다.
 
 ## 1. 결론
@@ -135,9 +135,8 @@
 
 확인한 사실:
 
-- `agent-memory projects/docwork/worklog/editor-consolidation.md`는 177,170바이트이고 그중 `## 현재 상태`가 155,832바이트(88%)다. 이 절에 날짜별 확인 기록 79건이 있고 그중 36건이 2026-10-26 이전이다. 공통 지침은 현재 상태에 "지금 유효한 사실만" 두고 14일 지난 날짜별 기록은 지우도록 한다.
 - `docs/patch-stack.md`의 제목은 "2026-11-03 정비 검토"인데 현행 패치 목록 역할을 한다. 한 문서에 현행 목록, 그날의 검증 기록, Git 이력 검토, 절차가 함께 있다.
-- `TESTS.md`(58,324바이트)는 필수 검증점과 날짜별 실행 근거를 함께 담는다. `agent-memory projects/docwork/docs/hancom2022-windows-verification.md`는 293,819바이트다.
+- `TESTS.md`(58,324바이트)는 필수 검증점과 날짜별 실행 근거를 함께 담는다.
 
 개선이 필요한 이유:
 
@@ -202,7 +201,7 @@ apps/macos, apps/ipad       앱 껍데기와 그 앱만의 검사
 
 ### R1. 문서 정리(코드 변경 없음)
 
-- 할 일: `agent-memory projects/docwork/worklog/editor-consolidation.md`의 `## 현재 상태`를 지금 유효한 사실만 남기고, 14일 지난 날짜별 기록은 지운다(Git 이력에 남는다). `docs/patch-stack.md`를 현행 목록과 절차만 남기고 2026-11-03 검증 기록·Git 이력 검토는 `agent-memory projects/docwork/worklog/patch-stack-maintenance.md`로 옮기거나 지운다. `TESTS.md`는 필수 검증점만 남기고 날짜별 실행 근거는 작업노트로 옮긴다.
+- 할 일: `docs/patch-stack.md`를 현행 목록과 절차만 남기고 2026-11-03 검증 기록·Git 이력 검토는 지운다. `TESTS.md`는 필수 검증점만 남기고 날짜별 실행 근거는 지운다.
 - 이유: 3.8. 이후 단계의 작업자가 현재 상태를 짧은 시간에 읽을 수 있어야 한다.
 - 완료 조건: 현재 상태 절이 한 화면 분량이고 각 줄에 확인일·기기가 있다. 지운 서술 중 다른 문서가 가리키던 것은 링크가 살아 있다. `workstate.mjs`로 폐기 표현 잔존을 확인한다.
 - 주의: 다른 세션의 진행 중 줄은 소유 확인 전에는 고치지 않는다.
@@ -265,7 +264,7 @@ apps/macos, apps/ipad       앱 껍데기와 그 앱만의 검사
 
 - 할 일: 패치가 원본 파일 본문에 넣은 docwork 전용 코드를 docwork 전용 모듈(이미 있는 `src/renderer/docwork_glyph_widths.rs`와 같은 방식)로 옮기고, 원본 파일에는 호출 한두 줄만 남긴다. 대상은 여러 패치가 겹치는 파일(3.1의 목록)부터.
 - 이유: 3.1의 세 번째 항목. 원본 갱신 때 충돌 면적을 줄이는 유일한 방법이다.
-- 보존 증명: 최종 트리가 달라지므로 트리 동일성을 쓸 수 없다. 전체 Rust·Studio 회귀와 해당 기능의 한글 2022 실측 관문(`agent-memory projects/docwork/docs/hancom2022-windows-verification.md`의 관련 절)을 변경 전후에 실행해 결과가 같아야 한다.
+- 보존 증명: 최종 트리가 달라지므로 트리 동일성을 쓸 수 없다. 전체 Rust·Studio 회귀와 해당 기능의 한글 2022 실측 관문을 변경 전후에 실행해 결과가 같아야 한다.
 - 실행 방식: 한꺼번에 하지 않는다. 그 기능을 다음에 고칠 일이 생겼을 때 그 패치만 옮긴다. R3이 끝난 뒤에만 한다.
 
 ### 권장 순서와 의존
@@ -285,9 +284,9 @@ R0 → R1 → R2 → R3(W10) → R3(S23) 순으로 하고, R4·R5·R6은 패치 
 - W10·S23의 본문을 줄 단위로 읽지 않았다. 5절의 영역 배정과 R3의 분리 가능성은 대상 파일 경로 통계와 `docs/patch-stack.md`의 서술에 근거한다. 실제로는 한 hunk가 두 기능에 걸쳐 깨끗이 나뉘지 않을 수 있으며, 그 경우 그 부분은 공유 기반 패치로 남긴다.
 - 산출물이 바이트 단위로 재현되는지 확인하지 않았다(R0에서 잰다).
 - `pipeline.mjs assets`의 빌드 후 덮어쓰기를 Studio 빌드 설정으로 옮길 수 있는지 확인하지 않았다.
-- `apps/macos/main.js`(316줄), `LoopbackServer.swift`, `web/src/main.ts`의 편집기 외 부분, `agent-memory projects/docwork/docs/hancom2022-windows-verification.md` 본문은 구조 파악 수준으로만 읽었다.
+- `apps/macos/main.js`(316줄), `LoopbackServer.swift`, `web/src/main.ts`의 편집기 외 부분은 구조 파악 수준으로만 읽었다.
 - 각 단계의 소요 시간은 추정하지 않았다. R3은 다른 단계 전체보다 클 가능성이 높다.
-- R2·R3은 `engineId`를 바꾸므로 push하면 NAS 이미지 입력이 바뀌어 운영 배포로 이어질 수 있다. 실행 전 `agent-memory projects/docwork/docs/docwork-web.md`의 'NAS 배포'와 자동 배포 상태를 확인한다.
+- R2·R3은 `engineId`를 바꾸므로 push하면 NAS 이미지 입력이 바뀌어 운영 배포로 이어질 수 있다. 실행 전 자동 배포 상태를 확인한다.
 
 ## 9. 근거자료
 

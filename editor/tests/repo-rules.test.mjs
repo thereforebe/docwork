@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -212,40 +212,11 @@ test('앱·문서의 rhwp 버전 표기는 lock의 rhwpVersion과 같다', () =>
   assert.deepEqual(staleRhwpVersions(rhwpVersion, files), [], `rhwp 버전 표기를 editor/upstream.lock.json의 rhwpVersion(${rhwpVersion})으로 고친다`);
 });
 
-// 공개 저장소 문서가 가리키는 비공개 작업노트(agent-memory projects/docwork/...)가 실제로 있는지 본다.
-// agent-memory는 공개 CI에 없으므로 그 checkout이 있는 기기에서만 확인한다.
-function agentMemoryDir() {
-  if (process.env.AGENT_MEMORY_DIR) return process.env.AGENT_MEMORY_DIR;
-  const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root }).toString().trim();
-  return join(dirname(common), '..', 'agent-memory');
-}
-
-function brokenPrivateRefs(files, exists, readPrivate) {
-  const out = [];
-  for (const { path, text } of files) {
-    for (const m of text.matchAll(/agent-memory[: ]+projects\/docwork\/([A-Za-z0-9_./-]*[A-Za-z0-9_/-])`?(?:의 '([^']+)')?/g)) {
-      const [, rel, section] = m;
-      if (!exists(rel)) out.push(`${path}: ${rel} 없음`);
-      else if (section && rel.endsWith('.md') && !readPrivate(rel).split('\n').some((l) => /^#+ /.test(l) && l.includes(section))) {
-        out.push(`${path}: ${rel}의 '${section}' 절 없음`);
-      }
-    }
-  }
-  return out;
-}
-
-test('비공개 작업노트 참조는 있는 파일·절을 가리킨다', (t) => {
-  const fake = { 'worklog/a.md': '## 현재 상태\n' };
-  assert.deepEqual(
-    brokenPrivateRefs([{ path: 'x.md', text: "`agent-memory projects/docwork/worklog/gone.md` `agent-memory projects/docwork/worklog/a.md`의 '이관 작업 인계'" }],
-      (p) => p in fake, (p) => fake[p]),
-    ['x.md: worklog/gone.md 없음', "x.md: worklog/a.md의 '이관 작업 인계' 절 없음"], '판정기가 없는 파일·절을 잡아야 한다');
-  const dir = agentMemoryDir();
-  if (!existsSync(join(dir, 'projects', 'docwork'))) { t.skip('agent-memory checkout 없음(공개 CI)'); return; }
-  const paths = execFileSync('git', ['grep', ...cached, '-l', 'projects/docwork/', '--', ':!editor/patches', ':!editor/tests/repo-rules.test.mjs'], { cwd: root }).toString().split('\n').filter(Boolean);
-  const base = join(dir, 'projects', 'docwork');
-  const found = brokenPrivateRefs(paths.map((path) => ({ path, text: read(path) })), (p) => existsSync(join(base, p)), (p) => readFileSync(join(base, p), 'utf8'));
-  assert.deepEqual(found, [], '없어진 비공개 문서를 가리키는 줄은 지우거나 지금 있는 파일·절로 바꾼다');
+test('공개 문서는 비공개 저장소를 언급하지 않는다', () => {
+  const mention = /agent-memory|nas-deployer|docwork-archive|claude-workspace|~\/rea\b|비공개: ?`/;
+  const docs = execFileSync('git', ['ls-files', '-z', '--', '*.md', ':!editor/patches'], { cwd: root }).toString().split('\0').filter(Boolean);
+  const found = docs.flatMap((path) => read(path).split('\n').flatMap((line, i) => (mention.test(line) ? [`${path}:${i + 1}`] : [])));
+  assert.deepEqual(found, [], '공개 저장소를 읽는 사람은 열 수 없다. 문장에서 비공개 저장소를 빼고, 필요한 내용은 이 저장소에 적는다');
 });
 
 // 지름길 장부는 줄 번호를 적던 동안 코드가 움직일 때마다 낡았다(7baed44·6ea46ea로 맞춘 다음 커밋에서 다시 네 줄 어긋남).

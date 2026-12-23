@@ -100,14 +100,12 @@ Windows PowerShell 5.1.26100.9278과 PowerShell 7.6.5에서 각각 19개 검사 
 - HWPX ZIP/XML 정상, 최종 PDF 각각 1페이지 및 한글·영문·숫자 원문 일치, 렌더링 확인.
 - 입력 복사본 해시 보존 및 임시 파일 잔여 없음 확인.
 - 초기 샌드박스 COM 시작 오류와 전역 뮤텍스 점유는 후속 실행에서 해소됨. 보안 모듈 미등록 및 COM 지연/타임아웃 부재는 기존 운영 한계로 남음.
-- 상세 결과: agent-memory projects/docwork/docs/hwp-convert/COM_RETEST_REPORT.md.
 ## 2026-09-12 — 보안 모듈 설치 및 진단
 
 - 승인된 한컴 공식 보안 모듈 DLL을 tools/HancomSecurityModule에 배치하고 HKCU의 HwpAutomation/Modules에 등록했다.
 - x86 일치, 직접 DLL 로드, 필수 export, 등록값과 실행 계정 일치를 확인했다.
 - RegisterModule은 PowerShell 5.1/7 모두 False로 적용 검증 실패. 후속 짧은 경로 시험은 COM 시작 오류 0x80080005로 실패했고 원래 등록 경로로 복원했다.
 - 보안 승인 문제가 해결됐다고 판단하지 않는다. Convert-Hwp.ps1 코드는 이번 설치·진단에서 변경하지 않았다.
-- 상세: docwork-archive tools/HancomSecurityModule/INSTALL_REPORT.md.
 ## 2026-09-13 — 비교 추적 및 설치 판정 정정
 
 보안 모듈 값은 도구의 Silo 레지스트리에 존재했지만 한/글의 HKCU에는 없어 조회에 실패했다. 동일 추적에서 3회 재현했다. 이전 실제 사용자 등록 완료 판정을 정정하고 SECURITY_MODULE_TRACE_REPORT.md에 근거를 기록했다. Register-Hancom-User.reg를 준비했으며 실제 Windows 환경에서 가져온 뒤 재검증이 필요하다. Convert-Hwp.ps1 코드 변경 없음.
@@ -133,7 +131,7 @@ Register-HwpSecurityModule.ps1 및 탐색기용 .cmd 실행 파일을 추가했�
 
 최종 코드에서 기존 회귀 19개 + 확대 회귀 38개 + 실제 COM 8개를 PS5.1/PS7 각각 통과: 총 130개. 의도된 오류 시나리오의 종료 1·원본 보존도 통과에 포함한다. 최종 HWPX/PDF 12개 텍스트 일치, 입력 복사본 10개 SHA-256 유지, 임시 변환 파일 0개. 구문/BOM 검사 통과.
 
-새 재현기: hwp-convert/verification/ExpandedRegression.ps1, ExpandedCOM.ps1, CheckExpanded.py. 상세 실패 증거·최종 결과·미검증 범위는 agent-memory projects/docwork/docs/hwp-convert/EXPANDED_REPORT.md에 기록했다. COM 방식 유지. 시간 제한 미구현 등 기존 한계는 남아 있다.
+새 재현기: hwp-convert/verification/ExpandedRegression.ps1, ExpandedCOM.ps1, CheckExpanded.py. COM 방식 유지. 시간 제한 미구현 등 기존 한계는 남아 있다.
 
 ## 2026-09-13 — COM 타임아웃 및 복잡 문서 배치 품질 검증
 
@@ -143,7 +141,7 @@ Register-HwpSecurityModule.ps1 및 탐색기용 .cmd 실행 파일을 추가했�
 - 28개 PDF 비교 조합/490개 페이지 쌍의 페이지 수·크기·추출 텍스트 일치. 26개 조합은 픽셀 완전 동일, 장문 원본 HWPX→PDF의 4쪽은 두 엔진 모두 변화율 약 0.0102%. HWPX 8개 ZIP/개체 수/텍스트 일치. 미세 렌더링 차이 원인 미확정.
 - ComplexBatch.ps1 검증 도우미의 Get-FileHash 사용을 .NET SHA256으로 변경하고 ValidateOnly를 추가했다. PS5.1 사후 검증 성공. 이는 변환 완료 후 도우미 오류 수정이며 제품 오류 수정이 아니다. 관련 .ps1 UTF-8 BOM 및 구문 정상 확인.
 - 원본/입력 복사본 해시 유지. 활성 임시 파일 0개, 실제 중단 잔류 1개는 timeout-residue에 증거 보관. 사용자 한/글 프로세스 강제 종료 없음.
-- 상세: agent-memory projects/docwork/docs/hwp-convert/TIMEOUT_QUALITY_REPORT.md 및 TIMEOUT_REPORT.md. 자체 시간 제한 부재는 미해결로 남는다.
+- 자체 시간 제한 부재는 미해결로 남는다.
 ## 2026-09-13 — 인프라 일괄 변환 중 HWPML 입력 형식 지정 지원
 
 - 확장자가 .hwp이지만 실제 내용은 HWPML 2.1 XML인 법령 자료에서 Open(HWP)이 false를 반환했다(예상 심각도 중간, 확신도 높음). 원본 손상으로 단정하지 않는다.
