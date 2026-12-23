@@ -214,7 +214,7 @@ SDK 단계는 `newDocument`·`exportWithReport` capability와 embed 라우팅, S
 4. 아래 검사를 수행한다. CI는 기존 `editor/tests/*.test.mjs` glob으로 새 목록 검사를 자동 실행한다. 목록 검사는 미등록·누락·중복 이름·동일 내용 및 Docker WASM COPY 불일치를 잡는다. 의미 중복·기능 보존은 전체 재적용과 회귀가 판정한다.
 
 ```bash
-npm run verify:local                                # CI가 돌리는 검사 모두(목록은 editor/cli.mjs GATES)
+npm run verify:local                                # CI가 돌리는 검사(목록은 editor/cli.mjs GATES)
 npm run verify:local -- node rust-lint app-checks   # 고른 것만. 돌리지 않은 것을 끝에 적는다
 ```
 

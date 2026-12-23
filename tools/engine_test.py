@@ -39,8 +39,8 @@ def volume(tree: Path) -> str:
 
 def materials(tree: Path) -> Path | None:
     """커밋한 표본을 트리 옆 rhwp-samples/로 꺼낸다. 희소 트리 안에 채우면 git rebase·checkout이 시험 중에도 치운다(2026-12-21·23).
-    mydocs/는 모두 12GB라 .rs가 이름을 적은 파일만 꺼낸다."""
-    if not (tree / ".git").exists():
+    mydocs/는 모두 12GB라 .rs에 적힌 경로로 시작하는 파일만 꺼낸다(폴더와 `{key}` 앞까지만 적은 것도 그 아래를 모두 꺼낸다)."""
+    if not (tree / ".git").exists() or subprocess.run(["git", "-C", str(tree), "rev-parse"], capture_output=True).returncode:
         return None
 
     def git(*args: str, **options) -> bytes:
@@ -49,9 +49,10 @@ def materials(tree: Path) -> Path | None:
     changes = git("status", "--porcelain", "--", *MATERIALS, check=True).decode().splitlines()
     if new := [line for line in changes if not line.startswith(" D")]:
         raise ValueError("커밋하지 않은 표본이 있다. 시험은 커밋한 표본만 읽는다:\n" + "\n".join(new[:20]))
-    named = set(git("grep", "-hoE", r'(mydocs|pdf)/[^"[:space:])]+', "--", "*.rs").split(b"\n"))
+    whole = {b"mydocs/", b"pdf/", b"mydocs/pr/assets", b"mydocs/pr/assets/"}  # 폴더 전체를 가리키는 말은 표본 이름이 아니다
+    named = tuple(set(re.findall(rb'"[^"\n]*?((?:mydocs|pdf)/[^"{\n]*)', git("grep", "-hE", "(mydocs|pdf)/", "--", "*.rs"))) - whole)
     entries = [line.split(b"\t", 1) for line in git("ls-tree", "-r", "-z", "HEAD", "--", *MATERIALS, check=True).split(b"\0") if line]
-    wanted = [(meta, path) for meta, path in entries if path.startswith(b"samples/") or path in named]
+    wanted = [(meta, path) for meta, path in entries if path.startswith((b"samples/", *named))]
     place = tree.parent / "rhwp-samples" / hashlib.sha256(repr(wanted).encode()).hexdigest()[:16]
     if not place.exists():
         part = place.with_name(f"{place.name}.{os.getpid()}")

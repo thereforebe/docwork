@@ -81,6 +81,26 @@ def test_change_no_test_sees_is_reported(tree, monkeypatch, capsys):
     assert (tree / "src/lib.rs").read_text().startswith("// 뒤 패치") and not subprocess.check_output(["git", "-C", str(tree), "status", "--porcelain"])
 
 
+def test_code_after_a_test_module_counts_and_test_files_do_not(tmp_path, monkeypatch, capsys):
+    # 병합 전 검토: typeset.rs는 시험 모듈 뒤에 제품 코드가 7천 줄 더 있어, 패치 10개의 변경 26곳을 말없이 빠뜨렸다.
+    src = tmp_path / "tree/src"
+    src.mkdir(parents=True)
+    module = "#[cfg(test)]\nmod early {\n    #[test]\n    fn t() { assert_eq!(1, %d); }\n}\n"
+    late = "\n\nfn late() -> i32 {\n    %d\n}\n"
+    for name, before, after in (("base", 1, 0), ("wasm/a.patch", 2, 9)):
+        (src / "lib.rs").write_text(module % before + late % after)
+        (src / "tests.rs").write_text(f"fn t() {{ {before}; }}\n")
+        if after:
+            (src / "new.rs").write_text("fn new() {}\n")
+        for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", name]):
+            subprocess.run(["git", "-C", str(src.parent), *args], check=True)
+    monkeypatch.setattr(patch_mutants, "run_engine", lambda *_: (0, "test result: ok. 1 passed; 0 failed"))
+    assert patch_mutants.main(["", str(src.parent), "wasm/a.patch", "--", "--lib"]) == 1
+    out = capsys.readouterr().out
+    assert "안 보는 변경  src/lib.rs:9" in out and "판정 못 함  src/new.rs" in out and "tests.rs" not in out
+    assert "2곳 중 시험이 보지 않는 것 1곳, 판정하지 못한 것 1곳" in out
+
+
 def test_every_change_seen_passes(tree, monkeypatch, capsys):
     monkeypatch.setattr(patch_mutants, "run_engine", fake_run({"x + 1", "x - 1"})[0])
     assert patch_mutants.main(["", str(tree), "wasm/a.patch", "--", "--lib"]) == 0

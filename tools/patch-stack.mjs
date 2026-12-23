@@ -55,7 +55,7 @@ export function foldStack(tree, name) {
     previous = commit;
   }
   if (text(tree, ['rev-parse', parent + '^{tree}']) !== staged) throw new Error('합친 결과가 스테이징한 내용과 다르다');
-  git(tree, ['update-ref', '-m', 'fold: ' + name, 'HEAD', parent]);
+  git(tree, ['update-ref', '-m', 'fold: ' + name, 'HEAD', parent, history[0].commit]); // 도는 사이에 생긴 커밋을 잃지 않는다
 }
 
 // 앞 패치가 줄 수를 바꾸면 뒤 패치의 줄 번호와 blob 해시만 달라진다. 그런 패치는 다시 쓰지 않는다.

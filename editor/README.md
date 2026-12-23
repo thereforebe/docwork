@@ -51,7 +51,7 @@ Rust 패치는 `rhwp-source` 단계(`pipeline.mjs patch-wasm`)에서 적용하�
 검증점·미검증 경계는 [TESTS.md](../TESTS.md), 모듈별 하위 전파와 실행 명령은 [REGRESSION.md](../REGRESSION.md)를 따른다.
 
 ```bash
-npm run verify:local                                # CI가 돌리는 검사 모두(목록은 editor/cli.mjs GATES)
+npm run verify:local                                # CI가 돌리는 검사(목록은 editor/cli.mjs GATES)
 npm run verify:local -- node rust-lint app-checks   # 고른 것만. 돌리지 않은 것을 끝에 적는다
 ```
 

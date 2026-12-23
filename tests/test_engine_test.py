@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from tools.engine_test import main, missing_includes, touch_changed, volume
+from tools.engine_test import main, materials, missing_includes, touch_changed, volume
 
 PROBE = Path(__file__).parents[1] / "tools/hancom_layout_probe.sh"
 
@@ -68,6 +68,10 @@ def sparse_tree(tmp_path):
     (tree / "mydocs/unused.md").write_text("시험이 이름을 적지 않은 파일")
     (tree / "samples").mkdir()
     (tree / "samples/[1] a.hwp").write_text("hwp")
+    (tree / "pdf/keys").mkdir(parents=True)
+    (tree / "pdf/keys/가.pdf").write_text("pdf")
+    (tree / "pdf/이름 빈칸.pdf").write_text("pdf")
+    (tree / "src/keys.rs").write_text('fn a(key: &str) { read(format!("pdf/keys/{key}.pdf")); read("pdf/이름 빈칸.pdf"); }')
     for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "base"],
                  ["sparse-checkout", "set", "--no-cone", "/*", "!/mydocs/", "!/pdf/", "!/samples/"]):
         subprocess.run(["git", "-C", str(tree), *args], check=True)
@@ -82,7 +86,15 @@ def test_samples_come_from_the_commit_not_the_tree(sparse_tree, docker):
     mounts = dict(arg.removesuffix(":ro").rsplit(":", 1)[::-1] for arg in args.read_text().split("\n") if arg.endswith(":ro"))
     assert Path(mounts["/src/samples"], "[1] a.hwp").read_text() == "hwp"
     assert [str(path.relative_to(mounts["/src/mydocs"])) for path in Path(mounts["/src/mydocs"]).rglob("*.md")] == ["manual/a.md"]
+    assert sorted(path.name for path in Path(mounts["/src/pdf"]).rglob("*.pdf")) == ["가.pdf", "이름 빈칸.pdf"]
     assert not list((sparse_tree / "samples").iterdir()), "트리 안에는 채우지 않는다"
+
+
+def test_tree_whose_repository_is_gone_is_a_plain_folder(tmp_path):
+    # 탐침의 기본 트리는 지운 저장소의 worktree라 .git이 없는 곳을 가리킨다.
+    tree = _tree(tmp_path / "gone", with_doc=True)
+    (tree / ".git").write_text("gitdir: /없는/곳")
+    assert materials(tree) is None
 
 
 def test_uncommitted_sample_is_not_silently_hidden(sparse_tree, docker, capsys):

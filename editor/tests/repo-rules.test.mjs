@@ -114,12 +114,20 @@ test('시험 파일은 모두 CI가 돌린다', () => {
   assert.deepEqual(checks.filter((path) => !read('editor/cli.mjs').includes(`'${path}'`)), [], 'editor/cli.mjs SWIFT_CHECKS에 점검과 함께 컴파일할 앱 소스를 적는다');
 });
 
-// 빠진 검사가 push 뒤에 실패했다(2026-11-14 runtime 이미지, 12-17 clippy, 12-22 앱 점검). PowerShell 검사는 Windows에서만 돌아 뺀다.
+const ciChecks = (text) => [...new Set([...text.matchAll(/--target[ =]([\w-]+)|npm run ([\w:]+)|npm test --prefix ([\w/]+)|cli\.mjs ([\w-]+)|(?:python3?|sh|node) (?!editor\/cli\.)([\w/.-]+\.(?:py|sh|mjs))|run: (pytest)/g)]
+  .map((match) => match.slice(1).find(Boolean)))];
+
+// 빠진 검사가 push 뒤에 실패했다(2026-11-14 runtime 이미지, 12-17 clippy, 12-22 앱 점검). PowerShell 검사는 Mac에 pwsh가 없어 뺀다.
 test('verify:local은 CI가 돌리는 검사를 모두 돈다', () => {
-  const ci = read('.github/workflows/ci.yml').matchAll(/--target ([\w-]+) |npm run ([\w:]+)|npm test --prefix ([\w/]+)|cli\.mjs ([\w-]+)|(?:python|sh) ([\w/.-]+\.(?:py|sh))|run: (pytest)/g);
   const gates = read('editor/cli.mjs').match(/^const GATES=\{$[\s\S]+?^\};$/m)?.[0] ?? '';
-  assert.deepEqual([...new Set([...ci].map((match) => match.slice(1).find(Boolean)))].filter((name) => !gates.includes(`'${name}'`)), [],
+  assert.deepEqual(ciChecks(read('.github/workflows/ci.yml')).filter((name) => !gates.includes(`'${name}'`)), [],
     'CI에 더한 검사를 editor/cli.mjs GATES에도 더한다');
+  assert.deepEqual(ciChecks('run: python3 tools/a.py\nrun: node tools/b.mjs\nrun: docker build --target=c .\nrun: docker build . --target d\nrun: node editor/cli.mjs e'), ['tools/a.py', 'tools/b.mjs', 'c', 'd', 'e']);
+});
+
+test('한글이 든 .ps1은 UTF-8 BOM으로 저장한다', () => {
+  const files = execFileSync('git', ['ls-files', '*.ps1'], { cwd: root }).toString().split('\n').filter(Boolean);
+  assert.deepEqual(files.filter((path) => /^(?!\ufeff)[^]*[^\0-\x7f]/.test(read(path))), [], 'BOM이 없으면 PowerShell 5.1이 한글을 깨뜨린다');
 });
 
 // 점검이 환경을 직접 만든 자리. 화면이 작은 CI에서만 깨지거나(2026-12-11 memo-check·hancom2022-check의 창 크기),

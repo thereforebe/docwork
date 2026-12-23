@@ -22,24 +22,27 @@ def git(tree: Path, *args: str, check: bool = True, **options) -> str:
 
 
 def product_changes(tree: Path, commit: str) -> list[tuple[str, int, str]]:
-    """시험, 주석, use만 바꾼 덩어리는 뺀다."""
+    """시험, 주석, use만 바꾼 덩어리는 뺀다. 새로 만든 파일은 빼 볼 수 없어 diff를 비워 둔다."""
     changes = []
     diff = git(tree, "show", "--format=", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-U1", commit, "--", "src/**.rs", "crates/**.rs")
     for part in re.split(r"^(?=diff --git )", diff, flags=re.M)[1:]:
         header, *hunks = re.split(r"^(?=@@ )", part, flags=re.M)
         path = re.search(r"^\+\+\+ b/(.+)$", header, re.M)
-        if not path or "--- /dev/null" in header:
+        if not path or re.search(r"(^|[/_])tests?\.rs$|/tests/", path[1]):
+            continue
+        if "--- /dev/null" in header:
+            changes.append((path[1], 1, ""))
             continue
         text = git(tree, "show", f"{commit}:{path[1]}")
-        tests = re.search(r"^#\[cfg\(test\)\]\nmod \w+ \{", text, re.M)
-        product_end = text.count("\n", 0, tests.start()) if tests else float("inf")
+        tests = [range(text.count("\n", 0, m.start()) + 1, text.count("\n", 0, m.end()) + 2)
+                 for m in re.finditer(r"^#\[cfg\(test\)\]\nmod \w+ \{\n.*?^\}", text, re.M | re.S)]
         for hunk in hunks:
             line, changed = int(re.match(r"@@ -\S+ \+(\d+)", hunk)[1]), []
             for row in hunk.splitlines()[1:]:
                 if row[:1] in "+-" and row[1:].strip() and not row[1:].strip().startswith(("//", "use ", "pub use ")):
                     changed.append(line)
                 line += row[:1] != "-"
-            if changed and changed[0] <= product_end:
+            if changed and not any(changed[0] in lines for lines in tests):
                 changes.append((path[1], changed[0], header + hunk))
     return changes
 
@@ -63,10 +66,14 @@ def main(argv: list[str]) -> int:
     if not changes:
         print(f"{patch}: 빼 볼 제품 변경이 없다(커밋 제목은 lock의 패치 이름이다)", file=sys.stderr)
         return 2
-    unseen = 0
+    unseen = undecided = 0
     # Docker가 공유하는 폴더여야 하므로 트리 옆에 둔다.
     with tempfile.TemporaryDirectory(prefix="mutants-", dir=tree.parent) as temp:
         for name, line, diff in [(None, 0, ""), *changes]:
+            if name and not diff:
+                undecided += 1
+                print(f"판정 못 함  {name}  새로 만든 파일이라 빼 볼 수 없다")
+                continue
             # 앞에서 바꾼 파일도 새 시각으로 다시 얹어야 cargo가 되돌린 내용으로 짓는다.
             overlay = {}
             for index, path in enumerate(dict.fromkeys(path for path, _, _ in changes)):
@@ -79,6 +86,7 @@ def main(argv: list[str]) -> int:
                 undone = subprocess.run(["git", "apply", "-R", "--unidiff-zero", "-"], cwd=Path(temp, "work"), input=diff, capture_output=True, encoding="utf-8",
                                         env={**os.environ, "GIT_CEILING_DIRECTORIES": str(tree.parent)})
                 if undone.returncode != 0:
+                    undecided += 1
                     print(f"판정 못 함  {name}:{line}  뒤 패치가 같은 자리를 고쳐 뺄 수 없다")
                     continue
                 overlay[name].write_text(work.read_text(encoding="utf-8"), encoding="utf-8")
@@ -92,10 +100,11 @@ def main(argv: list[str]) -> int:
                 unseen += 1
                 print(f"안 보는 변경  {name}:{line}\n" + diff[diff.index("@@ "):])
             else:
+                undecided += "test result: FAILED" not in log
                 print(f"{'시험이 봄' if 'test result: FAILED' in log else '판정 못 함'}  {name}:{line}" + ("" if "test result: FAILED" in log else "  빼면 컴파일되지 않는다"))
             sys.stdout.flush()
-    print(f"제품 변경 {len(changes)}곳 중 시험이 보지 않는 것 {unseen}곳")
-    return 1 if unseen else 0
+    print(f"제품 변경 {len(changes)}곳 중 시험이 보지 않는 것 {unseen}곳, 판정하지 못한 것 {undecided}곳")
+    return 1 if unseen or undecided == len(changes) else 0
 
 
 if __name__ == "__main__":
