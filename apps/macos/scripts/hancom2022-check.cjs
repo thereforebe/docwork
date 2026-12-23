@@ -18,6 +18,20 @@ const { listen } = require('../server.js');
 const { hwpxTexts } = require('./hwpx-text.cjs');
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// Studio가 뒤로 미룬 일(타이머·프레임)이 언제 도는지 적는다. 페이지 스크립트보다 먼저 넣어야 모두 잡힌다.
+const TRACK_PENDING = `{
+  const due = new Map();
+  for (const [start, stop] of [['setTimeout', 'clearTimeout'], ['requestAnimationFrame', 'cancelAnimationFrame'], ['requestIdleCallback', 'cancelIdleCallback']]) {
+    const begin = window[start].bind(window), end = window[stop].bind(window);
+    window[start] = (run, option, ...rest) => {
+      const id = begin((...given) => { due.delete(start + id); run(...given); }, option, ...rest);
+      due.set(start + id, performance.now() + (start === 'setTimeout' ? Number(option) || 0 : 0));
+      return id;
+    };
+    window[stop] = (id) => { due.delete(start + id); end(id); };
+  }
+  window.__pendingWithin = (ms) => [...due.values()].some((at) => at <= performance.now() + ms);
+}`;
 const MOD = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
 const VK = { F9: 120, ArrowLeft: 37, ArrowRight: 39, F4: 115, F5: 116, Tab: 9, Enter: 13, Escape: 27, Home: 36, End: 35, ArrowUp: 38, ArrowDown: 40, Delete: 46, PageUp: 33, PageDown: 34, F8: 119, F10: 121 };
 
@@ -37,22 +51,34 @@ app.whenReady().then(async () => {
   });
   const dbg = win.webContents.debugger;
   dbg.attach('1.3');
+  await win.loadURL('about:blank'); // 페이지가 하나도 없으면 아래 명령이 응답하지 않는다
+  await dbg.sendCommand('Page.enable');
+  await dbg.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: TRACK_PENDING });
+  // ms 안에 돌 일이 Studio에 남지 않으면 먼저 넘어가고, 남아 있으면 ms까지 기다린다.
+  const settle = async (ms) => {
+    const end = Date.now() + ms;
+    for (let quiet = 0; quiet < 3 && Date.now() < end;) {
+      await wait(20);
+      quiet = await studio().executeJavaScript(`window.__pendingWithin(${end - Date.now()})`) ? 0 : quiet + 1;
+    }
+  };
   const key = async (spec) => {
     const parts = spec.split('+'), k = parts.pop();
     const code = /^\d$/.test(k) ? 'Digit' + k : k.length === 1 ? 'Key' + k.toUpperCase() : k;
     const base = { key: k, code, windowsVirtualKeyCode: VK[k] ?? k.toUpperCase().charCodeAt(0),
       modifiers: parts.reduce((m, p) => m | MOD[p], 0) };
     for (const type of ['rawKeyDown', 'keyUp']) await dbg.sendCommand('Input.dispatchKeyEvent', { type, ...base });
-    await wait(300);
+    await settle(300);
   };
-  const type = async (text) => { await dbg.sendCommand('Input.insertText', { text }); await wait(300); };
+  // Studio는 300ms 안에 이어진 입력을 실행 취소 한 단위로 묶는다. 따로 되돌릴 두 입력 사이에는 wait(300)을 둔다.
+  const type = async (text) => { await dbg.sendCommand('Input.insertText', { text }); await settle(300); };
   const studio = () => win.webContents.mainFrame.frames.find((f) => f.url.includes('/studio/'));
   const host = (js) => win.webContents.executeJavaScript(js);
   const focus = () => studio().executeJavaScript(`document.querySelector('textarea, [aria-label="문서 편집 입력"]').focus(), true`);
   const newDoc = async () => {
     await host(`(async () => { for (let i = 0; i < 120 && !window.__hwpStudio; i++) await new Promise((r) => setTimeout(r, 500));
       await window.__hwpStudio.newDocument({ skipUnsavedGuard: true }); })()`);
-    await wait(1500);
+    await settle(1500);
     // 앞 단계가 바이트로 연 문서(메일 머지 결과·문서마당·점자 문서)는 새 프로필이라 rhwp의 '로컬 글꼴 감지' 첫 실행 창을 띄운다.
     // 그 창은 모든 키를 가로채고 새 문서로 바꿔도 남으므로 닫기를 누른다.
     r.localFontsClosed = (r.localFontsClosed ?? 0) + await studio().executeJavaScript(`[...document.querySelectorAll('.modal-overlay')]
