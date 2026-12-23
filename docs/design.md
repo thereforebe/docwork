@@ -74,7 +74,7 @@
 - **파이프라인.** `pipeline.mjs`가 원본 커밋 확인 → Rust 패치(`git apply --check`·적용) → WASM → SDK 패치·SDK 시험 → Studio 패치 → Studio 시험 → 프로필별 Studio 빌드·자원 묶음 순으로 실행한다. `artifacts.mjs`가 파일 목록·해시로 manifest와 `engineId`를 만든다.
 - **두 프로필.** `build nas`(base `/rhwp/`, HwpCtrl 제외)와 `build native`(base `./`, HwpCtrl 포함, 앱용). 엔진 ID는 같다. `prepare`가 native 산출물을 두 앱 자원(`apps/macos/static`, `apps/ipad/web`)으로 옮기고 `check-native`가 해시로 일치를 확인한다. Xcode 빌드도 같은 검사를 먼저 한다.
 - **Docker 층.** Rust 패치 목록과 도구만 받는 초기 층을 따로 두어 Studio 패치만 바뀌면 WASM·Rust 시험 층을 다시 만들지 않는다(2026-11-05, CI 사용량 절감).
-- **로컬 명령.** `verify-local`은 pytest·편집기·웹·앱 시험과 Swift/Electron 검사를 묶는다. `--fast`(`editor:native:fast`)는 화면 확인용 WASM이며 배포·앱 설치를 막는 표시 파일을 남긴다.
+- **로컬 명령.** `verify-local`은 CI가 돌리는 검사를 모두 묶는다(목록은 `editor/cli.mjs` `GATES`, 이름을 주면 고른 것만). `--fast`(`editor:native:fast`)는 화면 확인용 WASM이며 배포·앱 설치를 막는 표시 파일을 남긴다.
 
 ### 4.5 앱(`packages/native-host/`, `apps/`)
 

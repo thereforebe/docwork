@@ -116,6 +116,15 @@ test('시험 파일은 모두 CI가 돌린다', () => {
   assert.deepEqual(checks.filter((path) => !read('editor/cli.mjs').includes(`'${path}'`)), [], 'editor/cli.mjs SWIFT_CHECKS에 점검과 함께 컴파일할 앱 소스를 적는다');
 });
 
+// push 전에 돌릴 검사를 문서에 손으로 적어 두었더니 CI와 어긋나, 빠진 검사가 push 뒤에 실패했다
+// (2026-11-14 runtime 이미지, 12-17 clippy, 12-22 앱 점검). Windows에서만 도는 PowerShell 검사는 보지 않는다.
+test('verify:local은 CI가 돌리는 검사를 모두 돈다', () => {
+  const ci = read('.github/workflows/ci.yml').matchAll(/--target ([\w-]+) |npm run ([\w:]+)|npm test --prefix ([\w/]+)|cli\.mjs ([\w-]+)|(?:python|sh) ([\w/.-]+\.(?:py|sh))|run: (pytest)/g);
+  const gates = read('editor/cli.mjs').match(/^const GATES=\{$[\s\S]+?^\};$/m)?.[0] ?? '';
+  assert.deepEqual([...new Set([...ci].map((match) => match.slice(1).find(Boolean)))].filter((name) => !gates.includes(`'${name}'`)), [],
+    'CI에 더한 검사를 editor/cli.mjs GATES에도 더한다');
+});
+
 // 점검이 환경을 직접 만든 자리. 화면이 작은 CI에서만 깨지거나(2026-12-11 memo-check·hancom2022-check의 창 크기),
 // 앞 실행이 남긴 자료로 로컬에서만 통과했다(같은 날 window-check의 자동 저장 복구).
 function ownEnvironment(text) {

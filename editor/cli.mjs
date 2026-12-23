@@ -24,6 +24,26 @@ function swiftChecks(){
     const exe=join(output,name);run('swiftc',[...sources.map(n=>join(root,'apps/ipad/HwpEditor',n)),'-o',exe]);run(exe,[]);
   }
 }
+// worktree에는 가상환경이 없으므로 본 체크아웃의 것을 쓴다. 앱 점검(check-env.cjs)도 이 변수를 읽는다.
+const checkout=dirname(spawnSync('git',['rev-parse','--path-format=absolute','--git-common-dir'],{cwd:root,encoding:'utf8'}).stdout?.trim()||join(root,'.git'));
+const python=process.env.DOCWORK_PYTHON||=[root,checkout].map(dir=>join(dir,'.venv/bin/python')).find(existsSync)??'python3';
+const dockerBuild=(target,...args)=>run('docker',['build','--target',target,...args,'.']);
+// node 시험은 점 표시로 줄인다(실패한 시험의 이름·오류는 끝에 그대로 나온다).
+const dot={env:{...process.env,NODE_OPTIONS:[process.env.NODE_OPTIONS,'--test-reporter=dot'].filter(Boolean).join(' ')}};
+// push 전에 로컬에서 돌리는 검사. CI가 돌리는 것을 모두 담고(repo-rules.test.mjs가 견준다) 빠른 것부터 돈다.
+const GATES={
+  docs:()=>run(python,['tools/audit_git_documents.py']),
+  python:()=>{run(python,['-m','pytest','-q'],{env:{...process.env,PYTHONPATH:join(root,'src')+':'+root}});run('sh',['mcp/test.sh'],{env:{...process.env,PYTHON:python}});},
+  node:()=>{run('npm',['test','--prefix','web'],dot);run('npm',['test','--prefix','apps/macos'],dot);run(process.execPath,['--test','apps/ipad/Checks/scripts.test.mjs'],dot);}, // web의 npm test가 editor/tests도 돈다
+  'swift-checks':swiftChecks,
+  native:()=>{run('npm',['run','editor:native']);run('npm',['run','prepare:native']);},
+  'app-checks':async()=>{run(process.execPath,[fileURLToPath(import.meta.url),'check-native']);await runAppChecks(root);},
+  'ipad-build':()=>run('xcodebuild',['-quiet','-project','apps/ipad/HwpEditor.xcodeproj','-scheme','HwpEditor','-configuration','Debug','-destination','generic/platform=iOS Simulator','-derivedDataPath',join(root,'output/editor-consolidation/DerivedData'),'build']),
+  'studio-node-tests':()=>dockerBuild('studio-node-tests'),
+  nas:()=>{run('npm',['run','editor:nas']);dockerBuild('runtime','-t','docwork-web:verify');try{run(python,['checks/nas-smoke.py','docwork-web:verify']);}finally{run('docker',['image','rm','docwork-web:verify']);}},
+  'rust-lint':()=>dockerBuild('rust-lint'),
+  'rust-tests':()=>dockerBuild('rust-tests'),
+};
 const cacheArgs=scope=>process.env.DOCWORK_DOCKER_CACHE==='gha'
   ?[...['nas','native','rust','runtime'].flatMap(s=>['--cache-from','type=gha,scope='+s]),...(process.env.DOCWORK_CACHE_SAVE?['--cache-to','type=gha,mode=max,ignore-error=true,scope='+scope]:[])]:[];
 const fast=process.argv.includes('--fast');
@@ -64,25 +84,21 @@ try{
       if(readFileSync(join(root,path,'manifest.json'),'utf8')!==readFileSync(join(root,'.generated/native/manifest.json'),'utf8'))throw new Error(`${path}: 공유 원본과 다름`);
     }
     console.log(`네이티브 자원 일치: ${source.engineId}`);
-  }else if(command==='verify-local'||command==='verify-native'){
-    run(process.execPath,[fileURLToPath(import.meta.url),'check-native']);
-    if(command==='verify-local'){
-    const python=process.env.DOCWORK_PYTHON||join(root,'.venv/bin/python');
-    run(python,['-m','pytest','-q'],{env:{...process.env,PYTHONPATH:join(root,'src')+':'+root}});
-    run('sh',['mcp/test.sh'],{env:{...process.env,PYTHON:python}});
-    // node 시험은 점 표시로 줄인다(실패한 시험의 이름·오류는 끝에 그대로 나온다). editor/tests는 web의 npm test가 함께 돈다.
-    const dot={env:{...process.env,NODE_OPTIONS:[process.env.NODE_OPTIONS,'--test-reporter=dot'].filter(Boolean).join(' ')}};
-    run('npm',['test','--prefix','web'],dot);
-    run('npm',['test','--prefix','apps/macos'],dot);
-    run(process.execPath,['--test','apps/ipad/Checks/scripts.test.mjs'],dot);
+  }else if(command==='verify-local'){
+    const names=process.argv.slice(3),failed=[],unknown=names.find(name=>!GATES[name]);
+    if(unknown)throw new Error(`없는 검사 ${unknown}: ${Object.keys(GATES).join(', ')} 중에서 고른다(비우면 모두)`);
+    const chosen=names.length?names:Object.keys(GATES);
+    for(const name of chosen){
+      console.log(`\n▶ ${name}`);
+      try{await GATES[name]();}catch(error){console.error(error.message);failed.push(name);}
     }
-    swiftChecks();
-    await runAppChecks(root);
-    run('xcodebuild',['-quiet','-project','apps/ipad/HwpEditor.xcodeproj','-scheme','HwpEditor','-configuration','Debug','-destination','generic/platform=iOS Simulator','-derivedDataPath',join(root,'output/editor-consolidation/DerivedData'),'build']);
-    console.log('로컬 자동 검사 완료. 실제 IME·WebKit·실기기·설치본 검사는 운영 문서를 따르세요.');
+    const left=Object.keys(GATES).filter(name=>!chosen.includes(name));
+    console.log([`\n통과: ${chosen.filter(name=>!failed.includes(name)).join(', ')||'없음'}`,failed.length&&`실패: ${failed.join(', ')}`,left.length&&`돌리지 않음: ${left.join(', ')}`,
+      '실제 IME·WebKit·실기기·설치본 검사는 운영 문서를 따른다.'].filter(Boolean).join('\n'));
+    if(failed.length)process.exitCode=1;
   }else if(command==='swift-checks'){
     swiftChecks();
   }else if(command==='app-checks'){
     await runAppChecks(root,arg);
-  }else throw new Error('사용법: build nas|native, prepare, check-native [ipad|macos], verify-local, verify-native, swift-checks, app-checks [묶음]');
+  }else throw new Error('사용법: build nas|native, prepare, check-native [ipad|macos], verify-local [검사 이름...], swift-checks, app-checks [묶음]');
 }catch(error){console.error(error.message);process.exitCode=1;}

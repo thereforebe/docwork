@@ -11,7 +11,7 @@ const cli = join(root, 'editor/cli.mjs');
 const run = (args, env = {}) => spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, ...env } });
 
 test('--fast는 검사 명령에 쓸 수 없다(빠른 빌드 거부 검사를 건너뛰지 않게)', () => {
-  for (const command of [['check-native'], ['verify-local'], ['verify-native']]) {
+  for (const command of [['check-native'], ['verify-local']]) {
     const r = run([...command, '--fast']);
     assert.equal(r.status, 1, command.join(' '));
     assert.match(r.stderr, /--fast는 build·prepare에만 쓴다/);
@@ -106,12 +106,15 @@ import(${JSON.stringify(pathToFileURL(join(temp, 'editor/artifacts.mjs')).href)}
   assert.match(restored.stderr, /산출물이 빌드 기록과 다르다/);
 });
 
-test('verify-local이 실패하면 어느 단계인지 메시지에 나온다', (t) => {
-  // 임시 사본에는 .generated가 없어 첫 단계(check-native)가 실패한다.
+test('verify-local은 실패한 검사와 돌리지 않은 검사를 적는다', (t) => {
+  // 임시 사본에는 .generated가 없어 앱 점검이 자원 확인(check-native)에서 실패한다.
   const temp = mkdtempSync(join(tmpdir(), 'cli-step-'));
   t.after(() => rmSync(temp, { recursive: true, force: true }));
   cpSync(join(root, 'editor'), join(temp, 'editor'), { recursive: true, filter: (p) => !p.includes(join('editor', 'tests')) });
-  const r = spawnSync(process.execPath, [join(temp, 'editor/cli.mjs'), 'verify-local'], { cwd: temp, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [join(temp, 'editor/cli.mjs'), 'verify-local', 'app-checks'], { cwd: temp, encoding: 'utf8' });
   assert.equal(r.status, 1);
   assert.match(r.stderr, /editor\/cli\.mjs check-native 실행 실패 \(1\)/);
+  assert.match(r.stdout, /실패: app-checks\n돌리지 않음: .*rust-lint/); // 2026-12-17: clippy를 돌리지 않은 것을 모르고 push했다
+  const typo = spawnSync(process.execPath, [join(temp, 'editor/cli.mjs'), 'verify-local', 'lint'], { cwd: temp, encoding: 'utf8' });
+  assert.match(typo.stderr, /lint.*rust-lint/s);
 });
