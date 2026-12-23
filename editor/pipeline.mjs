@@ -33,7 +33,7 @@ if(action==='checkout'){
     run('wasm-pack',['build','--target','web','--release','--no-opt','--','--locked','--config','profile.release.lto=false','--config','profile.release.codegen-units=16','--config','profile.release.opt-level=1','--config','profile.release.incremental=true'],
       {cwd:source,env:{...process.env,CARGO_BUILD_JOBS:'6',CARGO_TARGET_DIR:join(source,'target-fast')}});
     writeFileSync(join(source,'pkg',FAST_WASM_MARKER),'화면 확인용 빠른 WASM 빌드. 배포·앱 설치에 쓰지 않는다.\n');
-  }else run('wasm-pack',['build','--target','web','--release','--','--locked'],{cwd:source,env:{...process.env,CARGO_BUILD_JOBS:'6'}});
+  }else run('sh',['scripts/wasm-pack-locked.sh','--target','web','--release'],{cwd:source,env:{...process.env,CARGO_BUILD_JOBS:'6'}});
 }else if(action==='patch-studio'){
   run('node',['--test',...['rhwp-font-lang-ids','artifacts','native'].map(n=>join(editor,'tests',n+'.test.mjs'))],{env:{...process.env,RHWP_FIXTURE:source}});
   apply(lock.sdkPatches);
