@@ -1,0 +1,260 @@
+diff --git a/src/document_core/queries/search_query.rs b/src/document_core/queries/search_query.rs
+index a971da66..bf793405 100644
+--- a/src/document_core/queries/search_query.rs
++++ b/src/document_core/queries/search_query.rs
+@@ -2,11 +2,11 @@
+ //!
+ //! 본문, 표 셀, 글상자 등 중첩 컨트롤 내부 텍스트를 포함한 전체 검색.
+ 
+-use crate::document_core::helpers::get_textbox_from_shape;
++use crate::document_core::helpers::{find_logical_control_positions, get_textbox_from_shape, text_to_logical_offset};
+ use crate::document_core::DocumentCore;
+ use crate::error::HwpError;
+ use crate::model::control::Control;
+-use crate::model::paragraph::normalize_text_newlines;
++use crate::model::paragraph::{normalize_text_newlines, Paragraph};
+ 
+ /// 병적으로 깊은 중첩(손상/악의적 문서)에서 순회가 스택을 태우지 않게 하는 상한.
+ /// `grep` / `table_extract::MAX_NEST_DEPTH` / `explain` / `hidden_text` / `chart_extract` 와
+@@ -484,6 +484,23 @@ impl DocumentCore {
+         forward: bool,
+         case_sensitive: bool,
+         include_cells: bool,
++    ) -> Result<String, HwpError> {
++        self.search_text_from_native(query, from_sec, from_para, &[], from_char, forward, case_sensitive, include_cells)
++    }
++
++    /// [docwork] 커서가 표 칸·글상자에 있으면 `from_path`(본문 문단 `from_para`에서 시작하는 칸 경로)로 그 자리를 받는다.
++    /// `from_char`는 가장 안쪽 문단의 커서 자리(글자처럼 취급한 개체도 한 칸)이고, 결과의 `charOffset`은 글자만 센 자리다.
++    #[allow(clippy::too_many_arguments)]
++    pub fn search_text_from_native(
++        &self,
++        query: &str,
++        from_sec: usize,
++        from_para: usize,
++        from_path: &[(usize, usize, usize)],
++        from_char: usize,
++        forward: bool,
++        case_sensitive: bool,
++        include_cells: bool,
+     ) -> Result<String, HwpError> {
+         if query.is_empty() {
+             return Ok(r#"{"found":false}"#.to_string());
+@@ -501,8 +518,7 @@ impl DocumentCore {
+         // 기본값은 종전 동작 그대로라 기존 호출자는 무회귀다.
+         //
+         // 셀 히트의 sec·para 는 표가 놓인 **바깥 문단** 좌표이고, 셀 안 위치는 cellContext
+-        // (parentPara·ctrlIdx·cellIdx·cellPara)로 따로 실린다. 그래서 아래 전/후 판정은
+-        // 셀 히트에서도 그대로 성립한다(표가 놓인 문단 기준으로 정렬된다).
++        // (parentPara·ctrlIdx·cellIdx·cellPara)로 따로 실린다.
+         let body_hits: Vec<&SearchHit> = if include_cells {
+             // Find/F3가 이동·치환할 수 있는 것은 표 셀의 일반 텍스트뿐이다. 글상자와
+             // 수식은 `cellContext`만으로는 표와 구분하거나 안전하게 편집할 수 없으므로
+@@ -533,31 +549,50 @@ impl DocumentCore {
+         }
+         let total_match_count = body_hits.len();
+ 
+-        if forward {
+-            let after = body_hits.iter().find(|h| {
+-                h.sec > from_sec
+-                    || (h.sec == from_sec && h.para > from_para)
+-                    || (h.sec == from_sec && h.para == from_para && h.char_offset > from_char)
+-            });
+-            match after {
+-                Some(h) => Ok(format_search_hit(h, false, total_match_count)),
+-                None => Ok(format_search_hit(body_hits[0], true, total_match_count)),
+-            }
++        // [docwork] 한/글 2022의 찾기 순서(2026-12-22 실측): 칸은 표가 놓인 자리에서 차례로 들르고, 아래로는 커서 자리에서
++        // 시작하는 일치부터, 위로는 커서 앞에서 끝나는 일치부터 찾는다.
++        // shortcut: 표를 사이에 둔 글자도 한 일치로 세어(원본 그대로) 그 표의 칸을 아래로 찾을 때 건너뛴다, 한/글에서 낱말을 끊는 개체를 더 재면 그런 일치를 뺀다
++        let mut hits: Vec<(Vec<usize>, Vec<usize>, &SearchHit)> = body_hits
++            .iter()
++            .map(|&h| {
++                let path = h.cell_context.as_ref().map_or(&[][..], |cell| &cell.path);
++                let caret = |text: usize| self.paragraph_at(h.sec, h.para, path).map_or(text, |p| text_to_logical_offset(p, text));
++                let key = |last: usize| self.document_order(h.sec, h.para, path, last);
++                (key(caret(h.char_offset + 1) * 2 - 1), key(caret(h.char_offset + h.length) * 2), h)
++            })
++            .collect();
++        hits.sort_by(|a, b| a.0.cmp(&b.0));
++        let mut from = self.document_order(from_sec, from_para, from_path, from_char.saturating_mul(2));
++        let (next, around) = if forward {
++            (hits.iter().find(|(start, ..)| *start > from), &hits[0])
+         } else {
+-            let before = body_hits.iter().rev().find(|h| {
+-                h.sec < from_sec
+-                    || (h.sec == from_sec && h.para < from_para)
+-                    || (h.sec == from_sec && h.para == from_para && h.char_offset < from_char)
++            // 커서와 같은 자리에 닻을 둔 떠 있는 표의 칸도 커서 앞으로 본다.
++            from.push(usize::MAX);
++            (hits.iter().rev().find(|(_, end, _)| *end < from), &hits[hits.len() - 1])
++        };
++        Ok(format_search_hit(next.unwrap_or(around).2, next.is_none(), total_match_count))
++    }
++
++    fn paragraph_at(&self, sec: usize, para: usize, path: &[(usize, usize, usize)]) -> Option<&Paragraph> {
++        if path.is_empty() {
++            return self.document.sections.get(sec)?.paragraphs.get(para);
++        }
++        self.resolve_paragraph_by_path(sec, para, path).ok()
++    }
++
++    /// [docwork] 문서 안 두 자리의 앞뒤를 사전식으로 견주는 열쇠. 깊이마다 `개체가 놓인 자리, 컨트롤, 칸, 칸 문단`을 잇고 맨 끝은
++    /// 가장 안쪽 문단의 자리 `last`다. 자리는 커서 자리의 두 배이고, 그 칸을 차지한 글자·글자처럼 취급한 개체는 1을 더한다.
++    /// 떠 있는 개체는 칸을 차지하지 않으므로 닻 자리의 커서와 다음 글자 사이에 온다.
++    fn document_order(&self, sec: usize, para: usize, path: &[(usize, usize, usize)], last: usize) -> Vec<usize> {
++        let mut key = vec![sec, para];
++        for (depth, &(control, cell, cell_para)) in path.iter().enumerate() {
++            let at = self.paragraph_at(sec, para, &path[..depth]).and_then(|p| {
++                Some(find_logical_control_positions(p).get(control)? * 2 + usize::from(p.controls[control].is_logical_inline()))
+             });
+-            match before {
+-                Some(h) => Ok(format_search_hit(h, false, total_match_count)),
+-                None => Ok(format_search_hit(
+-                    body_hits[body_hits.len() - 1],
+-                    true,
+-                    total_match_count,
+-                )),
+-            }
++            key.extend([at.unwrap_or(0), control, cell, cell_para]);
+         }
++        key.push(last);
++        key
+     }
+ 
+     /// 문서 전체 검색 (모든 매치 반환)
+@@ -1158,5 +1193,101 @@ mod tests {
+         assert_eq!(find_in_text("안녕하세요 세계", "세계", true), vec![(6, 2)]);
+         assert_eq!(find_in_text("가나가나", "가나", true), vec![(0, 2), (2, 2)]);
+     }
+-}
+ 
++    /// 앞뒤 글과 같은 문단에 놓인 2×2 표. 낱말 뒤 두 자리 수가 이름이고, 한/글 2022로 만든 실측 문서와 같은 배치다.
++    fn find_order_core(treat_as_char: bool) -> DocumentCore {
++        let row = |names: [&str; 2], row: usize| {
++            let cells: String = names.iter().enumerate().map(|(col, name)| format!(
++                r#"<CELL ColAddr="{col}" RowAddr="{row}" Width="4000" Height="1200"><PARALIST><P><TEXT><CHAR>연구{name}</CHAR></TEXT></P></PARALIST></CELL>"#
++            )).collect();
++            format!("<ROW>{cells}</ROW>")
++        };
++        let table = format!(
++            r#"<TABLE RowCount="2" ColCount="2"><SHAPEOBJECT><SIZE Width="8000" Height="2400"/><POSITION TreatAsChar="{treat_as_char}"/></SHAPEOBJECT>{}{}</TABLE>"#,
++            row(["03", "04"], 0), row(["05", "06"], 1),
++        );
++        let body = if treat_as_char {
++            format!("<CHAR>앞 연구02 </CHAR>{table}<CHAR> 뒤 연구07</CHAR>")
++        } else {
++            format!("{table}<CHAR>앞 연구02  뒤 연구07</CHAR>")
++        };
++        let hml = format!(
++            r#"<HWPML Version="2.91"><HEAD/><BODY><SECTION><P><TEXT><CHAR>연구01</CHAR></TEXT></P><P><TEXT>{body}</TEXT></P><P><TEXT><CHAR>연구08</CHAR></TEXT></P></SECTION></BODY><TAIL/></HWPML>"#
++        );
++        DocumentCore::from_bytes(hml.as_bytes()).unwrap()
++    }
++
++    /// 다시 찾기를 되풀이해 들른 낱말의 이름을 모은다. 커서는 아래로는 일치의 끝, 위로는 일치의 앞에서 이어 간다.
++    fn find_walk(core: &DocumentCore, forward: bool) -> String {
++        let paragraphs = &core.document.sections[0].paragraphs;
++        let (mut para, mut path, mut at) = (0, vec![], 0);
++        if !forward {
++            para = paragraphs.len() - 1;
++            at = paragraphs[para].text.chars().count();
++        }
++        let mut names: Vec<String> = vec![];
++        loop {
++            let found = core.search_text_from_native("연구", 0, para, &path, at, forward, true, true).unwrap();
++            let found: serde_json::Value = serde_json::from_str(&found).unwrap();
++            if found["wrapped"] == true {
++                return names.join(" ");
++            }
++            assert!(names.len() < 20, "같은 자리를 맴돈다: {names:?}");
++            let n = |v: &serde_json::Value| v.as_u64().unwrap() as usize;
++            let cell = &found["cellContext"];
++            para = n(&found["para"]);
++            path = if cell.is_null() { vec![] } else { vec![(n(&cell["ctrlIdx"]), n(&cell["cellIdx"]), n(&cell["cellPara"]))] };
++            let container = if path.is_empty() { &paragraphs[para] } else { core.resolve_paragraph_by_path(0, para, &path).unwrap() };
++            let start = n(&found["charOffset"]);
++            names.push(container.text.chars().skip(start + 2).take(2).collect());
++            at = if forward { text_to_logical_offset(container, start + 2) } else { text_to_logical_offset(container, start + 1) - 1 };
++        }
++    }
++
++    /// 한/글 2022에서 다시 찾기로 잰 순서(2026-12-22). 칸은 표가 놓인 자리에서 차례로 들르고, 떠 있는 표는 닻 자리를 따른다.
++    #[test]
++    fn find_again_visits_every_cell_where_the_table_is_placed() {
++        for (treat_as_char, order) in [(true, "01 02 03 04 05 06 07 08"), (false, "01 03 04 05 06 02 07 08")] {
++            let core = find_order_core(treat_as_char);
++            assert_eq!(find_walk(&core, true), order, "아래로, 글자처럼 취급={treat_as_char}");
++            let back = order.split(' ').rev().collect::<Vec<_>>().join(" ");
++            assert_eq!(find_walk(&core, false), back, "위로, 글자처럼 취급={treat_as_char}");
++        }
++    }
++
++    /// 한/글 2022 실측(2026-12-22): 아래로는 커서 자리에서 시작하는 일치부터, 위로는 커서 앞에서 끝나는 일치부터 찾는다.
++    #[test]
++    fn find_again_starts_at_the_caret() {
++        let core = core_with_search_section(stored_search_paragraph("aa연구연구bb연구cc", 5_000));
++        let hit = |caret: usize, forward: bool| -> u64 {
++            let found = core.search_text_native("연구", 0, 0, caret, forward, true, true).unwrap();
++            serde_json::from_str::<serde_json::Value>(&found).unwrap()["charOffset"].as_u64().unwrap()
++        };
++        let carets = [0, 2, 3, 4, 5, 6, 8, 10, 12];
++        assert_eq!(carets.map(|c| hit(c, true)), [2, 2, 4, 4, 8, 8, 8, 2, 2], "아래로");
++        assert_eq!(carets.map(|c| hit(c, false)), [8, 8, 8, 2, 2, 4, 4, 8, 8], "위로");
++    }
++
++    /// 커서가 표 안의 표에 있어도 바깥 칸의 뒤 글로 이어 간다(안쪽 칸의 일치는 옮겨 갈 수 없어 결과에서 뺀다).
++    #[test]
++    fn find_again_continues_from_a_nested_cell() {
++        let table = |cells: &[String]| {
++            let cells: String = cells.iter().enumerate().map(|(col, body)| format!(
++                r#"<CELL ColAddr="{col}" RowAddr="0" Width="4000" Height="1200"><PARALIST><P><TEXT>{body}</TEXT></P></PARALIST></CELL>"#
++            )).collect();
++            format!(r#"<TABLE RowCount="1" ColCount="2"><SHAPEOBJECT><SIZE Width="8000" Height="1200"/><POSITION TreatAsChar="true"/></SHAPEOBJECT><ROW>{cells}</ROW></TABLE>"#)
++        };
++        let word = |name: &str| format!("<CHAR>연구{name}</CHAR>");
++        let inner = table(&[word("18"), word("19")]);
++        let outer = table(&[format!("{}{inner}{}", word("17"), word("20")), word("21")]);
++        let hml = format!(r#"<HWPML Version="2.91"><HEAD/><BODY><SECTION><P><TEXT>{outer}{}</TEXT></P></SECTION></BODY><TAIL/></HWPML>"#, word("22"));
++        let core = DocumentCore::from_bytes(hml.as_bytes()).unwrap();
++        let outer_at = core.document.sections[0].paragraphs[0].controls.iter().position(|c| matches!(c, Control::Table(_))).unwrap();
++        let inner_at = core.resolve_paragraph_by_path(0, 0, &[(outer_at, 0, 0)]).unwrap().controls.iter().position(|c| matches!(c, Control::Table(_))).unwrap();
++        for (forward, offset, cell) in [(true, 4, 0), (false, 0, 0)] {
++            let found = core.search_text_from_native("연구", 0, 0, &[(outer_at, 0, 0), (inner_at, 1, 0)], 1, forward, true, true).unwrap();
++            let found: serde_json::Value = serde_json::from_str(&found).unwrap();
++            assert_eq!((found["charOffset"].as_u64(), found["cellContext"]["cellIdx"].as_u64()), (Some(offset), Some(cell)), "{found}");
++        }
++    }
++}
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index 387b7815..cb5b7bea 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -8179,6 +8179,10 @@ impl HwpDocument {
+     /// [#3865] `include_cells` 를 참으로 주면 표 셀 안의 일반 텍스트 매치도 돌려준다. 그 경우
+     /// 결과에 `cellContext`(parentPara·ctrlIdx·cellIdx·cellPara)가 실리므로, 호출자는
+     /// 그 좌표로 커서를 옮길 수 있어야 한다. 생략하면 종전대로 본문만 본다.
++    ///
++    /// [docwork] `from_char`는 커서 자리(글자처럼 취급한 개체도 한 칸)다. 커서가 칸 안이면 `from_para`에 표가 놓인 본문 문단을,
++    /// `from_cell_path`에 칸 경로 JSON을 준다. 결과의 `charOffset`은 글자만 센 자리다.
++    #[allow(clippy::too_many_arguments)]
+     #[wasm_bindgen(js_name = searchText)]
+     pub fn search_text(
+         &self,
+@@ -8189,12 +8193,15 @@ impl HwpDocument {
+         forward: bool,
+         case_sensitive: bool,
+         include_cells: Option<bool>,
++        from_cell_path: Option<String>,
+     ) -> Result<String, JsValue> {
++        let from_path = parse_cell_path_arg(from_cell_path.as_deref().unwrap_or_default())?;
+         self.core
+-            .search_text_native(
++            .search_text_from_native(
+                 query,
+                 from_sec as usize,
+                 from_para as usize,
++                &from_path,
+                 from_char as usize,
+                 forward,
+                 case_sensitive,

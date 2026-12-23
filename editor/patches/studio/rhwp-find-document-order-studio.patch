@@ -1,0 +1,382 @@
+diff --git a/rhwp-studio/src/command/commands/edit.ts b/rhwp-studio/src/command/commands/edit.ts
+index df876428..cf0f0602 100644
+--- a/rhwp-studio/src/command/commands/edit.ts
++++ b/rhwp-studio/src/command/commands/edit.ts
+@@ -2,6 +2,7 @@ import type { CommandDef } from '../types';
+ import { FieldEditDialog } from '@/ui/field-edit-dialog';
+ import { WIDTH_TARGETS_OFF } from '@/engine/char-convert';
+ import { FindDialog, navigateToSearchHit } from '@/ui/find-dialog';
++import { searchFromCaret } from '@/engine/search-hit';
+ import { GotoDialog } from '@/ui/goto-dialog';
+ import { CharConvertDialog } from '@/ui/char-convert-dialog';
+ import { EraseCodeDialog } from '@/ui/erase-code-dialog';
+@@ -194,14 +195,9 @@ export const editCommands: CommandDef[] = [
+         // 대화상자 없이 WASM 직접 검색
+         const ih = services.getInputHandler();
+         if (!ih) return;
+-        const pos = ih.getCursorPosition();
+-        const result = services.wasm.searchText(
+-          FindDialog.lastQuery, pos.sectionIndex, pos.paragraphIndex,
+-          pos.charOffset, !backward, FindDialog.lastCaseSensitive,
+-          // [#3865] 대화상자와 같은 범위를 본다 — 한쪽만 셀을 다루면 같은 문서에서
+-          // Ctrl+F 는 표 안을 찾는데 F3 는 못 찾는 상태가 된다.
+-          true,
+-        );
++        // [#3865] 대화상자와 같은 범위를 본다 — 한쪽만 셀을 다루면 같은 문서에서
++        // Ctrl+F 는 표 안을 찾는데 F3 는 못 찾는 상태가 된다.
++        const result = searchFromCaret(services.wasm, ih, FindDialog.lastQuery, !backward, FindDialog.lastCaseSensitive);
+         // 이동 규칙도 대화상자와 공유한다(셀 매치는 셀 좌표로 간다).
+         navigateToSearchHit(ih, result);
+       }
+diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
+index 7097dce7..37902c16 100644
+--- a/rhwp-studio/src/core/wasm-bridge.ts
++++ b/rhwp-studio/src/core/wasm-bridge.ts
+@@ -2127,6 +2127,12 @@ export class WasmBridge {
+     return this.doc.textToLogicalOffset(sec, para, textOffset);
+   }
+ 
++  /** 표 칸 문단의 `textToLogicalOffset`. */
++  cellTextToLogicalOffset(sec: number, parentPara: number, pathJson: string, textOffset: number): number {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return (this.doc as any).cellTextToLogicalByPath(sec, parentPara, pathJson, textOffset);
++  }
++
+   logicalToTextOffset(sec: number, para: number, logicalOffset: number): number {
+     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+     return this.doc.logicalToTextOffset(sec, para, logicalOffset);
+@@ -5406,10 +5412,11 @@ export class WasmBridge {
+    * [#3865] includeCells 를 켜면 표 셀 안의 일반 텍스트 매치도 돌려준다. 그 결과에는
+    * cellContext 가 실리므로 호출자는 셀 좌표로 커서를 옮길 수 있어야 한다.
+    * 기본값은 종전대로 본문만 — 셀 이동을 못 하는 호출자가 무회귀로 남는다.
++   * docwork: `fromChar`는 커서 자리다. 커서가 칸 안이면 `fromPara`는 표가 놓인 문단이고 `fromCellPath`가 칸 경로(JSON)다.
+    */
+-  searchText(query: string, fromSec: number, fromPara: number, fromChar: number, forward: boolean, caseSensitive: boolean, includeCells: boolean = false): import('./types').SearchResult {
++  searchText(query: string, fromSec: number, fromPara: number, fromChar: number, forward: boolean, caseSensitive: boolean, includeCells: boolean = false, fromCellPath?: string): import('./types').SearchResult {
+     if (!this.doc || typeof (this.doc as any).searchText !== 'function') return { found: false };
+-    return JSON.parse((this.doc as any).searchText(query, fromSec, fromPara, fromChar, forward, caseSensitive, includeCells));
++    return JSON.parse((this.doc as any).searchText(query, fromSec, fromPara, fromChar, forward, caseSensitive, includeCells, fromCellPath));
+   }
+ 
+   searchAllText(query: string, caseSensitive: boolean, includeCells: boolean = false): import('./types').SearchHit[] {
+diff --git a/rhwp-studio/src/engine/search-hit.ts b/rhwp-studio/src/engine/search-hit.ts
+new file mode 100644
+index 00000000..72fe144b
+--- /dev/null
++++ b/rhwp-studio/src/engine/search-hit.ts
+@@ -0,0 +1,35 @@
++import type { DocumentPosition, SearchResult } from '../core/types';
++import type { WasmBridge } from '../core/wasm-bridge';
++import { cellPathOf } from '../plugin/selection-text.ts';
++
++// docwork: 찾기 결과의 자리는 글자만 세고, 커서와 칸 편집은 글자처럼 취급한 개체·각주도 한 칸으로 센다.
++
++/** 찾은 글자의 선택 범위(커서 자리). 바로 앞에 놓인 개체는 넣지 않고, 길이가 0이면 커서만 둔다. */
++export function searchHitRange(
++  wasm: Pick<WasmBridge, 'textToLogicalOffset' | 'cellTextToLogicalOffset'>, hit: SearchResult,
++): { start: DocumentPosition; end: DocumentPosition } {
++  const cell = hit.cellContext;
++  const at: DocumentPosition = cell
++    ? { sectionIndex: hit.sec!, paragraphIndex: cell.parentPara, charOffset: 0, parentParaIndex: cell.parentPara,
++        controlIndex: cell.ctrlIdx, cellIndex: cell.cellIdx, cellParaIndex: cell.cellPara }
++    : { sectionIndex: hit.sec!, paragraphIndex: hit.para!, charOffset: 0 };
++  const caret = (text: number) => cell
++    ? wasm.cellTextToLogicalOffset(hit.sec!, cell.parentPara, JSON.stringify(cellPathOf(at)), text)
++    : wasm.textToLogicalOffset(hit.sec!, hit.para!, text);
++  const first = hit.charOffset!;
++  const end = caret(first + hit.length!);
++  return { start: { ...at, charOffset: hit.length ? caret(first + 1) - 1 : end }, end: { ...at, charOffset: end } };
++}
++
++/** 커서에서 이어 찾는다(표 칸 포함). 위로는 선택의 앞에서 시작해야 지금 일치를 지나 앞 일치로 간다. */
++export function searchFromCaret(
++  wasm: Pick<WasmBridge, 'searchText'>,
++  ih: { getCursorPosition(): DocumentPosition; getSelection(): { start: DocumentPosition } | null },
++  query: string, forward: boolean, caseSensitive: boolean,
++): SearchResult {
++  const pos = (forward ? null : ih.getSelection()?.start) ?? ih.getCursorPosition();
++  const path = cellPathOf(pos);
++  return path?.length
++    ? wasm.searchText(query, pos.sectionIndex, pos.parentParaIndex!, pos.charOffset, forward, caseSensitive, true, JSON.stringify(path))
++    : wasm.searchText(query, pos.sectionIndex, pos.paragraphIndex, pos.charOffset, forward, caseSensitive, true);
++}
+diff --git a/rhwp-studio/src/engine/spelling-doc.ts b/rhwp-studio/src/engine/spelling-doc.ts
+index 82bad7d1..f3df0e4b 100644
+--- a/rhwp-studio/src/engine/spelling-doc.ts
++++ b/rhwp-studio/src/engine/spelling-doc.ts
+@@ -1,5 +1,6 @@
+ import type { WasmBridge } from '@/core/wasm-bridge';
+ import type { SearchResult, SelectionRect } from '@/core/types';
++import { searchHitRange } from './search-hit.ts';
+ import { checkText, spellPunctuationEnabled, spellSkipSet, type SpellIssue } from './spelling.ts';
+ 
+ export interface SpellTarget {
+@@ -37,7 +38,9 @@ export function replaceSpellIssue(wasm: WasmBridge, issue: DocSpellIssue, text:
+   const length = issue.end - issue.start;
+   if (t.cellContext) {
+     const c = t.cellContext;
+-    return wasm.replaceTextInCellDeferredPagination(t.sec, c.parentPara, c.ctrlIdx, c.cellIdx, c.cellPara, issue.start, length, text).ok;
++    // 칸 편집은 커서 자리를, replaceText는 글자 자리를 받는다.
++    const { start, end } = searchHitRange(wasm, issueSearchHit(issue));
++    return wasm.replaceTextInCellDeferredPagination(t.sec, c.parentPara, c.ctrlIdx, c.cellIdx, c.cellPara, start.charOffset, end.charOffset - start.charOffset, text).ok;
+   }
+   return wasm.replaceText(t.sec, t.para, issue.start, length, text).ok;
+ }
+diff --git a/rhwp-studio/src/ui/find-dialog.ts b/rhwp-studio/src/ui/find-dialog.ts
+index 6407dd3b..b1beb69b 100644
+--- a/rhwp-studio/src/ui/find-dialog.ts
++++ b/rhwp-studio/src/ui/find-dialog.ts
+@@ -1,5 +1,6 @@
+ import type { CommandServices } from '@/command/types';
+ import type { SearchResult, ReplaceResult, ReplaceAllResult } from '@/core/types';
++import { searchFromCaret, searchHitRange } from '@/engine/search-hit';
+ 
+ import { t } from '../i18n/index.ts';
+ export type FindMode = 'find' | 'replace';
+@@ -17,22 +18,7 @@ export function navigateToSearchHit(ih: ReturnType<CommandServices['getInputHand
+   if (!ih || !hit.found) return;
+ 
+   const cell = hit.cellContext;
+-  const startPos = cell
+-    ? {
+-        sectionIndex: hit.sec!,
+-        paragraphIndex: cell.parentPara,
+-        charOffset: hit.charOffset!,
+-        parentParaIndex: cell.parentPara,
+-        controlIndex: cell.ctrlIdx,
+-        cellIndex: cell.cellIdx,
+-        cellParaIndex: cell.cellPara,
+-      }
+-    : {
+-        sectionIndex: hit.sec!,
+-        paragraphIndex: hit.para!,
+-        charOffset: hit.charOffset!,
+-      };
+-  const endPos = { ...startPos, charOffset: hit.charOffset! + hit.length! };
++  const { start: startPos, end: endPos } = searchHitRange((ih as any).wasm, hit);
+ 
+   // 선택 영역으로 하이라이트: anchor → start, cursor → end
+   const cursor = (ih as any).cursor;
+@@ -388,32 +374,8 @@ export class FindDialog {
+ 
+     const ih = this.services.getInputHandler();
+     if (!ih) return;
+-    const pos = ih.getCursorPosition();
+-
+-    // 역방향 검색 시: 현재 선택 영역의 시작 위치를 기준으로 해야
+-    // 현재 매치를 건너뛰고 이전 매치를 찾을 수 있다.
+-    let fromSec = pos.sectionIndex;
+-    let fromPara = pos.paragraphIndex;
+-    let fromChar = pos.charOffset;
+-
+-    if (!forward && this.currentHit?.found) {
+-      fromSec = this.currentHit.sec!;
+-      fromPara = this.currentHit.para!;
+-      fromChar = this.currentHit.charOffset!;
+-    }
+-
+     const hadHit = Boolean(this.currentHit?.found);
+-    const result = this.services.wasm.searchText(
+-      query,
+-      fromSec,
+-      fromPara,
+-      fromChar,
+-      forward,
+-      this.caseSensitiveCheck.checked,
+-      // [#3865] 표 셀 안 텍스트도 찾는다. 아래 navigateToHit 이 cellContext 를 셀 좌표로
+-      // 옮길 수 있으므로 켤 수 있다 — 못 옮기면 "찾았다는데 화면은 안 움직임"이 된다.
+-      true,
+-    );
++    const result = searchFromCaret(this.services.wasm, ih, query, forward, this.caseSensitiveCheck.checked);
+ 
+     if (result.found) {
+       this.currentHit = result;
+@@ -482,11 +444,13 @@ export class FindDialog {
+     // 받으므로 셀 히트의 (sec, para) 를 그대로 넘기면 **표가 놓인 바깥 문단**을 고치게 되어
+     // 엉뚱한 곳이 손상된다. 찾기가 셀 매치를 반환하기 시작했으니 여기도 함께 갈라야 한다.
+     const cell = hit.cellContext;
++    // docwork: 셀 경로는 커서 자리를, replaceText 는 글자 자리를 받는다.
++    const { start, end } = searchHitRange(this.services.wasm, hit);
+     const applyReplace = (wasm: typeof this.services.wasm): ReplaceResult => {
+       if (cell) {
+         const r = wasm.replaceTextInCellDeferredPagination(
+           hit.sec!, cell.parentPara, cell.ctrlIdx, cell.cellIdx, cell.cellPara,
+-          hit.charOffset!, hit.length!, newText,
++          start.charOffset, end.charOffset - start.charOffset, newText,
+         );
+         return { ok: r.ok };
+       }
+@@ -500,7 +464,8 @@ export class FindDialog {
+     if (ih) {
+       ih.executeOperation({ kind: 'snapshot', operationType: 'replaceText', operation: (wasm) => {
+         result = applyReplace(wasm);
+-        return ih.getCursorPosition();
++        // docwork: 바꿔 넣은 글 뒤에서 이어 찾는다(한/글 2022).
++        return result.ok ? { ...start, charOffset: start.charOffset + [...newText].length } : ih.getCursorPosition();
+       }});
+     } else {
+       result = applyReplace(this.services.wasm);
+diff --git a/rhwp-studio/tests/find-wasm.test.ts b/rhwp-studio/tests/find-wasm.test.ts
+new file mode 100644
+index 00000000..231ec614
+--- /dev/null
++++ b/rhwp-studio/tests/find-wasm.test.ts
+@@ -0,0 +1,11 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { spawnSync } from 'node:child_process';
++import { fileURLToPath } from 'node:url';
++for (const mode of ['walk', 'jump', 'click', 'replace']) {
++  test(`TEST-STUDIO-FIND: 실제 WASM에서 찾기·바꾸기 (${mode})`, () => {
++    const result = spawnSync(process.execPath, ['--experimental-transform-types', '--no-warnings',
++      fileURLToPath(new URL('./support/find-wasm.runner.mjs', import.meta.url)), mode], { encoding: 'utf8', timeout: 30000 });
++    assert.equal(result.status, 0, result.stdout + result.stderr);
++  });
++}
+diff --git a/rhwp-studio/tests/support/find-wasm.runner.mjs b/rhwp-studio/tests/support/find-wasm.runner.mjs
+new file mode 100644
+index 00000000..ffbca519
+--- /dev/null
++++ b/rhwp-studio/tests/support/find-wasm.runner.mjs
+@@ -0,0 +1,141 @@
++// 찾기·바꾸기를 실제 WASM 문서에서 돌린다. 낱말 '연구' 뒤 두 자리 수가 이름이고, 순서와 커서 규칙은 한/글 2022에서 잰 것이다(2026-12-22).
++import assert from 'node:assert/strict';
++import { registerHooks } from 'node:module';
++import { readFileSync } from 'node:fs';
++import { fileURLToPath, pathToFileURL } from 'node:url';
++import { dirname, join } from 'node:path';
++const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
++const src = join(root, 'src');
++const repo = join(root, '..');
++registerHooks({ resolve(specifier, context, next) {
++  if (specifier === '@wasm/rhwp.js') return { url: pathToFileURL(join(repo, 'pkg/rhwp.js')).href, shortCircuit: true };
++  if (specifier.startsWith('@/')) return { url: pathToFileURL(join(src, specifier.slice(2) + '.ts')).href, shortCircuit: true };
++  if (/^\.\.?\//.test(specifier) && !/\.([cm]?[tj]s|json)$/.test(specifier)) return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
++  return next(specifier, context);
++} });
++const { initSync, HwpDocument } = await import(pathToFileURL(join(repo, 'pkg/rhwp.js')));
++initSync({ module: readFileSync(join(repo, 'pkg/rhwp_bg.wasm')) });
++const load = (path) => import(pathToFileURL(join(src, path)));
++const { WasmBridge } = await load('core/wasm-bridge.ts');
++const { FindDialog, navigateToSearchHit } = await load('ui/find-dialog.ts');
++const { editCommands } = await load('command/commands/edit.ts');
++const { replaceSpellIssue } = await load('engine/spelling-doc.ts');
++const { cellPathOf } = await load('plugin/selection-text.ts');
++const findAgain = editCommands.find((c) => c.id === 'edit:find-again');
++
++const word = (name) => `<CHAR>연구${name}</CHAR>`;
++const paragraph = (body) => `<P><TEXT>${body}</TEXT></P>`;
++const table = (inline, rows) => `<TABLE RowCount="${rows.length}" ColCount="${rows[0].length}"><SHAPEOBJECT><SIZE Width="8000" Height="2400"/><POSITION TreatAsChar="${inline}"/></SHAPEOBJECT>${rows.map((row, r) =>
++  `<ROW>${row.map((body, c) => `<CELL ColAddr="${c}" RowAddr="${r}" Width="4000" Height="1200"><PARALIST>${paragraph(body)}</PARALIST></CELL>`).join('')}</ROW>`).join('')}</TABLE>`;
++const cells = [[word('03'), word('04')], [word('05'), word('06')]];
++
++/** 편집기의 커서·선택만 흉내 낸다. 문서, 명령, 대화상자의 찾기 코드는 실제 것이다. */
++function open(paragraphs) {
++  const wasm = new WasmBridge();
++  wasm.doc = new HwpDocument(new TextEncoder().encode(
++    `<HWPML Version="2.91"><HEAD/><BODY><SECTION>${paragraphs.map(paragraph).join('')}</SECTION></BODY><TAIL/></HWPML>`));
++  let position = { sectionIndex: 0, paragraphIndex: 0, charOffset: 0 };
++  let anchor = null;
++  const cursor = { clearSelection() { anchor = null; }, moveTo(p) { position = p; }, setAnchor() { anchor ??= position; } };
++  const ih = { wasm, cursor, moveCursorTo(p) { cursor.clearSelection(); cursor.moveTo(p); }, getCursorPosition: () => position,
++    getSelection: () => anchor && { start: anchor, end: position }, executeOperation({ operation }) { cursor.moveTo(operation(wasm)); } };
++  const services = { wasm, getInputHandler: () => ih };
++  const read = (pos, from, to) => {
++    const path = cellPathOf(pos);
++    if (path.length) return wasm.getTextInCellByPath(0, pos.parentParaIndex, JSON.stringify(path), from, to - from);
++    const [a, b] = [from, to].map((at) => wasm.logicalToTextOffset(0, pos.paragraphIndex, at));
++    return wasm.getTextRange(0, pos.paragraphIndex, a, b - a);
++  };
++  /** 선택이 낱말 두 글자에 정확히 놓였는지 보고 이름을 돌려준다. */
++  const selected = () => {
++    const { start, end } = ih.getSelection();
++    assert.equal(end.charOffset - start.charOffset, 2, '선택에 개체가 섞였다');
++    assert.equal(read(start, start.charOffset, end.charOffset), '연구');
++    return read(end, end.charOffset, end.charOffset + 2);
++  };
++  const again = (params) => { findAgain.execute(services, params); return selected(); };
++  const first = () => again({ query: '연구', caseSensitive: true });
++  /** 이미 들른 낱말로 돌아올 때까지 다시 찾는다. */
++  const walk = (params) => {
++    const names = [selected()];
++    for (let name; !names.includes(name = again(params));) names.push(name);
++    return names.join(' ');
++  };
++  const dialog = (to) => Object.assign(Object.create(FindDialog.prototype), {
++    services, queryInput: { value: '연구' }, replaceInput: { value: to },
++    caseSensitiveCheck: { checked: true }, statusLabel: { dataset: {} }, matchCountLabel: {}, currentHit: null,
++  });
++  return { wasm, ih, cursor, read, selected, again, first, walk, dialog };
++}
++
++const mode = process.argv[2];
++if (mode === 'walk') {
++  for (const [inline, body, order] of [
++    [true, `<CHAR>앞 연구02 </CHAR>${table(true, cells)}<CHAR> 뒤 연구07</CHAR>`, '01 02 03 04 05 06 07 08'],
++    [false, `${table(false, cells)}<CHAR>앞 연구02  뒤 연구07</CHAR>`, '01 03 04 05 06 02 07 08'],
++  ]) {
++    const e = open([word('01'), body, word('08')]);
++    assert.equal(e.first(), '01');
++    assert.equal(e.walk(), order, `아래로, 글자처럼 취급=${inline}`);
++    // 처음 낱말로 돌아온 자리에서 위로 가면 마지막 낱말부터 거꾸로 들른다.
++    assert.equal(e.selected(), '01');
++    const [last, ...rest] = order.split(' ').reverse();
++    assert.equal(e.again({ backward: true }), last);
++    assert.equal(e.walk({ backward: true }), [last, ...rest].join(' '), `위로, 글자처럼 취급=${inline}`);
++  }
++} else if (mode === 'jump') {
++  // 검색 결과에서 연 문서는 문서 순서의 첫 일치로 간다: 첫 문단에 놓인 표의 첫 칸, 문서 맨 앞 글자, 앞 칸의 자리가 더 뒤인 표보다 앞선 글.
++  assert.equal(open([`${table(false, cells)}<CHAR>앞 연구02</CHAR>`]).first(), '03');
++  assert.equal(open([`${table(true, cells)}<CHAR> 연구07</CHAR>`]).first(), '03');
++  assert.equal(open([word('01'), word('02')]).first(), '01');
++  const e = open(['<CHAR>글</CHAR>', '<CHAR>앞 연구02</CHAR>', table(true, [['<CHAR>가나다라연구03</CHAR>', word('04')]])]);
++  assert.equal(e.first(), '02');
++  assert.throws(() => e.again({ query: '없는 말' }), /찾지 못했습니다/);
++  // 표 바로 뒤에 붙은 낱말도 낱말만 고르고, 길이 0(커서만 두기)은 표를 고르지 않는다.
++  const f = open([`${table(true, [['<CHAR>안쪽</CHAR>']])}${word('02')}`]);
++  assert.equal(f.first(), '02');
++  navigateToSearchHit(f.ih, { found: true, sec: 0, para: 0, charOffset: 0, length: 0 });
++  assert.equal(f.ih.getSelection().start.charOffset, f.ih.getSelection().end.charOffset);
++} else if (mode === 'click') {
++  // 칸을 눌러 놓은 커서의 paragraphIndex는 칸 문단 번호다. 표가 놓인 문단에서 이어 찾아야 한다.
++  const e = open([word('01'), word('02'), table(true, cells), word('08')]);
++  e.first();
++  const controlIndex = e.wasm.searchAllText('연구03', true, true)[0].cellContext.ctrlIdx;
++  const path = { controlIndex, cellIndex: 1, cellParaIndex: 0 };
++  e.ih.moveCursorTo({ sectionIndex: 0, paragraphIndex: 0, charOffset: 4, parentParaIndex: 2, ...path, cellPath: [path] });
++  assert.equal(e.again(), '05');
++  assert.equal(e.again(), '06');
++  assert.equal(e.again(), '08');
++} else {
++  // 칸 안에서 글자처럼 취급한 표 뒤의 낱말을 바꿔도 앞 글자와 표는 그대로다.
++  const inner = table(true, [['<CHAR>안쪽</CHAR>']]);
++  const paragraphs = [table(true, [[`${inner}<CHAR> 연구20</CHAR>`, word('21')]]), `${inner}<CHAR> 연구22</CHAR>`];
++  const e = open(paragraphs);
++  const d = e.dialog('소개');
++  d.doSearch(true);
++  assert.equal(e.selected(), '20');
++  const cell = e.ih.getSelection().start;
++  d.doReplace();
++  assert.equal(e.read(cell, 0, 6), ' 소개20');
++  assert.equal(e.selected(), '21');
++  d.doReplace(); d.doReplace();
++  assert.equal(e.wasm.getTextRange(0, 1, 0, 20), ' 소개22');
++  assert.equal(e.wasm.searchAllText('안쪽', true, true).length, 2);
++  // 맞춤법 바꾸기도 같은 칸 편집을 쓴다.
++  const s = open(paragraphs);
++  const target = s.wasm.spellTargets().find((t) => t.text === ' 연구20');
++  assert.ok(replaceSpellIssue(s.wasm, { target, start: 1, end: 3 }, '소개'));
++  assert.equal(s.read(cell, 0, 6), ' 소개20');
++  assert.equal(s.wasm.searchAllText('안쪽', true, true).length, 2);
++  // 바꿔 넣은 글에 검색어가 있어도 그 뒤에서 이어 찾는다.
++  const f = open(['<CHAR>머리 연구01 연구02 연구03</CHAR>']);
++  const g = f.dialog('가나연구');
++  g.doSearch(true); g.doReplace(); g.doReplace();
++  assert.equal(f.wasm.getTextRange(0, 0, 0, 40), '머리 가나연구01 가나연구02 연구03');
++  assert.equal(f.selected(), '03');
++  // 바꿔 넣은 글 바로 뒤에 붙은 낱말을 건너뛰지 않는다(UTF-16 두 단위인 글자).
++  const h = open(['<CHAR>연구연구02 연구03</CHAR>']);
++  const i = h.dialog('𠮷');
++  i.doSearch(true); i.doReplace();
++  assert.equal(h.selected(), '02');
++}
