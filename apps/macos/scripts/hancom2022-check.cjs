@@ -70,8 +70,9 @@ app.whenReady().then(async () => {
     for (const type of ['rawKeyDown', 'keyUp']) await dbg.sendCommand('Input.dispatchKeyEvent', { type, ...base });
     await settle(300);
   };
-  // Studio는 300ms 안에 이어진 입력을 실행 취소 한 단위로 묶는다. 따로 되돌릴 두 입력 사이에는 wait(300)을 둔다.
-  const type = async (text) => { await dbg.sendCommand('Input.insertText', { text }); await settle(300); };
+  // Studio는 300ms 안에 이어진 입력을 실행 취소 한 단위로 묶는다. 입력마다 따로 되돌릴 수 있게 그만큼 띄운다.
+  let typedAt = 0;
+  const type = async (text) => { await wait(typedAt + 320 - Date.now()); await dbg.sendCommand('Input.insertText', { text }); typedAt = Date.now(); await settle(300); };
   const studio = () => win.webContents.mainFrame.frames.find((f) => f.url.includes('/studio/'));
   const host = (js) => win.webContents.executeJavaScript(js);
   const focus = () => studio().executeJavaScript(`document.querySelector('textarea, [aria-label="문서 편집 입력"]').focus(), true`);

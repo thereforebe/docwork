@@ -1,6 +1,7 @@
 // 앱 화면 점검(Electron)의 목록과 실행기. verify-local과 CI가 같은 목록을 이 실행기로 돈다.
 import {spawn} from 'node:child_process';
 import {mkdtempSync,rmSync} from 'node:fs';
+import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {basename,dirname,join} from 'node:path';
 
@@ -29,7 +30,8 @@ export const MANUAL_CHECKS={
 };
 
 /** 점검이 통과했다고 볼 수 없는 까닭. 통과면 null. */
-export function checkFailure({status,stdout,stderr}){
+export function checkFailure({status,stdout,stderr,timedOut}){
+  if(timedOut)return '제한 시간 안에 끝나지 않아 끊었다. 마지막 출력 다음에 기다리는 자리를 본다: executeJavaScript는 페이지가 멈추면 끝나지 않는다';
   // 점검은 시작 화면 없이 빈 문서로 시작하므로 start-screen에는 답하지 않는다.
   const unanswered=stderr.match(/No handler registered for '(?!start-screen')[^']+'/);
   if(unanswered)return `앱이 부르는 IPC에 점검이 답하지 않는다(${unanswered[0]}): apps/macos/preload.cjs가 부르는 이름으로 ipcMain.handle을 둔다`;
@@ -38,19 +40,25 @@ export function checkFailure({status,stdout,stderr}){
   return null;
 }
 
-async function runCheck(root,file){
+// 가장 긴 점검(hancom2022-check)이 CI에서 5분 반이다. 멈춘 점검이 작업 제한 60분까지 실행기를 붙잡지 않게 한다.
+const CHECK_LIMIT_MS=600_000;
+
+async function runCheck(root,file,limitMs){
   console.log(`\n▶ ${file}`);
   const temp=mkdtempSync(join(tmpdir(),'c-')); // 점검의 임시 파일(앱 데이터 약 150MB)은 프로세스가 끝난 뒤에야 지울 수 있다
-  const child=spawn(join(root,'apps/macos/node_modules/.bin/electron'),[join(basename(dirname(file)),basename(file))],{cwd:join(root,dirname(dirname(file))),stdio:['ignore','pipe','pipe'],env:{...process.env,TMPDIR:temp}});
+  // .bin/electron은 Electron을 자식으로 띄우는 node라, 그것을 끊으면 Electron이 남는다. 실행 파일을 바로 부른다.
+  const child=spawn(createRequire(import.meta.url)(join(root,'apps/macos/node_modules/electron')),[join(basename(dirname(file)),basename(file))],{cwd:join(root,dirname(dirname(file))),stdio:['ignore','pipe','pipe'],env:{...process.env,TMPDIR:temp},timeout:limitMs,killSignal:'SIGKILL'});
   const out={stdout:'',stderr:''};
   for(const name of ['stdout','stderr'])child[name].setEncoding('utf8').on('data',text=>{out[name]+=text;process[name].write(text);});
   const status=await new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',(code,signal)=>resolve(code??signal));});
   rmSync(temp,{recursive:true,force:true});
-  const failure=checkFailure({status,...out});
+  const failure=checkFailure({status,...out,timedOut:child.killed});
   if(failure)throw new Error(`${file}: ${failure}`);
 }
 
-export async function runAppChecks(root,group){
+export async function runAppChecks(root,group,{limitMs=CHECK_LIMIT_MS}={}){
   if(group!==undefined&&!APP_CHECKS[group])throw new Error(`점검 묶음은 ${Object.keys(APP_CHECKS).join(', ')} 중 하나`);
-  for(const file of group===undefined?Object.values(APP_CHECKS).flat():APP_CHECKS[group])await runCheck(root,file);
+  const failed=[];
+  for(const file of group===undefined?Object.values(APP_CHECKS).flat():APP_CHECKS[group])await runCheck(root,file,limitMs).catch(error=>failed.push(error.message));
+  if(failed.length)throw new Error(`화면 점검 ${failed.length}개 실패\n${failed.join('\n')}`);
 }

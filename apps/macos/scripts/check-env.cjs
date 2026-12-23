@@ -8,10 +8,9 @@ const root = path.join(__dirname, '../../..');
 
 /**
  * 크기는 내용 영역이다. 화면이 작은 CI 기계에서도 줄지 않는다(생성 크기는 화면에 맞춰 줄어든다).
- * 점검 창은 숨겨 띄우므로 타이머를 늦추지 않는다. 늦춰지면 Studio 자동 저장(10초 타이머)이 점검 시간 안에 돌지 않을 수 있다.
  */
 function checkWindow({ width, height, webPreferences, ...options } = {}) {
-  const win = new BrowserWindow({ enableLargerThanScreen: true, ...options, webPreferences: { backgroundThrottling: false, ...webPreferences } });
+  const win = new BrowserWindow({ enableLargerThanScreen: true, ...options, webPreferences });
   if (width) win.setContentSize(width, height);
   return win;
 }
@@ -27,6 +26,8 @@ module.exports = (directory, { override = process.env.HWP_STATIC } = {}) => {
     const old = path.join(os.tmpdir(), name);
     if (name.startsWith('app-check-') && Date.now() - fs.statSync(old, { throwIfNoEntry: false })?.mtimeMs > 3600_000) fs.rmSync(old, { recursive: true, force: true });
   }
+  // 점검 창은 숨기거나 가려진 채로 돈다. main.js가 만드는 창까지 타이머를 늦추지 않아야 자동 저장(10초)과 문서 열기가 점검 시간 안에 끝난다.
+  app.on('browser-window-created', (_e, win) => win.webContents.setBackgroundThrottling(false));
   app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'app-check-')));
   if (directory && !override) {
     process.env.DOCWORK_ALLOW_FAST_WASM = '1'; // 되풀이 확인은 빠른 빌드로 한다. release인지는 check-native가 본다

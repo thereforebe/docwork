@@ -314,6 +314,15 @@ test('앱 빌드와 화면 점검은 앱이 읽지 않는 파일만 바뀐 PR에
   assert.match(ci, /^ {2}native:\n {4}needs: changes\n {4}if: .*needs\.changes\.outputs\.app != 'false'/m, 'macos는 needs: native라 함께 건너뛴다');
 });
 
+test('건너뛰는 경로 목록은 main push 필터와 PR의 정규식이 같다', () => {
+  const ci = read('.github/workflows/ci.yml');
+  const filter = [...ci.match(/paths-ignore: \[(.+)\]/)[1].matchAll(/'([^']+)'/g)].map(([, glob]) => glob.startsWith('**/*') ? `\\${glob.slice(4)}$` : glob.endsWith('/**') ? `^${glob.slice(0, -2)}` : `^${glob}$`).join('|');
+  const lists = [...ci.matchAll(/grep -qvE '\(([^']+)\)'; then (code|app)=false/g)].map(([, list, name]) => [name, list]);
+  assert.deepEqual(lists.map(([name]) => name), ['code', 'app']);
+  assert.equal(lists[0][1], filter, '한쪽만 고치면 문서만 바뀐 main push가 건너뛴 작업뿐인 실행을 만들어 nas-deployer가 통과한 실행을 놓친다');
+  assert.ok(lists[1][1].startsWith(filter + '|'), 'app 목록은 문서 목록을 모두 담는다');
+});
+
 test('Node용 WASM은 Studio 단계에 매달리지 않는다', () => {
   const stages = new Map([...read('Dockerfile').matchAll(/^FROM (\S+) AS (\S+)\n([\s\S]*?)(?=^FROM |$(?![\s\S]))/gm)].map(([, from, name, body]) => [name, { from, body }]));
   const chain = [];
