@@ -216,8 +216,8 @@ test('앱·문서의 rhwp 버전 표기는 lock의 rhwpVersion과 같다', () =>
 test('저장소 파일은 비공개 저장소를 언급하지 않는다', (t) => {
   const names = spawnSync('git', ['config', 'docwork.privateNames'], { cwd: root, encoding: 'utf8' }).stdout.trim();
   if (!names) { t.skip('git config docwork.privateNames 없음'); return; }
-  const found = spawnSync('git', ['grep', ...cached, '-nE', names], { cwd: root, encoding: 'utf8' }).stdout;
-  assert.equal(found, '', '공개 저장소를 읽는 사람은 열 수 없다. 문장에서 비공개 저장소를 빼고, 필요한 내용은 이 저장소에 적는다');
+  const { status, stdout, stderr } = spawnSync('git', ['grep', ...cached, '-nE', names], { cwd: root, encoding: 'utf8' });
+  assert.equal(status, 1, `${stdout}${stderr}공개 저장소를 읽는 사람은 열 수 없다. 문장에서 비공개 저장소를 빼고, 필요한 내용은 이 저장소에 적는다`); // 1 = 찾은 것 없음
 });
 
 // 지름길 장부는 줄 번호를 적던 동안 코드가 움직일 때마다 낡았다(7baed44·6ea46ea로 맞춘 다음 커밋에서 다시 네 줄 어긋남).
