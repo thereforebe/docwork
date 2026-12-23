@@ -1,0 +1,46 @@
+diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
+index 825cb92e..c2861ded 100644
+--- a/src/renderer/float_placement.rs
++++ b/src/renderer/float_placement.rs
+@@ -10446,7 +10446,7 @@ pub(crate) fn tac_table_outer_margin_shortfall_px(
+                 );
+                 let occupied =
+                     crate::renderer::hwpunit_to_px(t.common.height as i32, dpi) + margins;
+-                Some((occupied - tallest_line_px).clamp(0.0, margins))
++                Some((occupied - tallest_line_px).clamp(0.0, margins.max(0.0))) // [docwork] 음수 여백은 모자란 높이가 없다
+             }
+             _ => None,
+         })
+diff --git a/tests/cases/docwork_negative_table_margin.rs b/tests/cases/docwork_negative_table_margin.rs
+new file mode 100644
+index 00000000..f738c617
+--- /dev/null
++++ b/tests/cases/docwork_negative_table_margin.rs
+@@ -0,0 +1,27 @@
++//! 위아래 바깥 여백의 합이 음수인 글자처럼 취급한 표가 있어도 문서를 연다.
++//!
++//! 공개 HWP 문서에 실제로 있는 값(-1)이다. 모자란 줄 높이를 `0..=여백`으로 자르던 두 곳에서 범위가 뒤집혀 멈췄다.
++//! 한/글 2022는 음수 여백을 0으로 보고 연다(2026-12-22 실측).
++#![cfg(not(target_arch = "wasm32"))]
++
++use rhwp::document_core::DocumentCore;
++
++/// 위아래 바깥 여백이 `margin`인 표가 글 사이에 하나(`large`면 쪽의 반이 넘는 표 둘) 있는 문서의 쪽 수.
++fn pages(margin: i32, large: bool) -> u32 {
++    let (width, height) = if large { (40000, 40000) } else { (8000, 2400) };
++    let table = format!(
++        r#"<TABLE RowCount="1" ColCount="1"><SHAPEOBJECT><SIZE Width="{width}" Height="{height}"/><POSITION TreatAsChar="true"/><OUTSIDEMARGIN Left="0" Right="0" Top="{margin}" Bottom="{margin}"/></SHAPEOBJECT><ROW><CELL ColAddr="0" RowAddr="0" Width="{width}" Height="{height}"><PARALIST><P><TEXT><CHAR>칸</CHAR></TEXT></P></PARALIST></CELL></ROW></TABLE>"#
++    );
++    let body = if large { table.repeat(2) } else { format!("<CHAR>가나</CHAR>{table}<CHAR>뒤 글</CHAR>") };
++    let hml = format!(r#"<HWPML Version="2.91"><HEAD/><BODY><SECTION><P><TEXT>{body}</TEXT></P></SECTION></BODY><TAIL/></HWPML>"#);
++    DocumentCore::from_bytes(hml.as_bytes()).unwrap().page_count()
++}
++
++#[test]
++fn documents_with_negative_table_margins_open() {
++    for large in [false, true] {
++        for margin in [-1, -283] {
++            assert_eq!(pages(margin, large), pages(0, large), "큰 표 둘={large} 여백={margin}");
++        }
++    }
++}

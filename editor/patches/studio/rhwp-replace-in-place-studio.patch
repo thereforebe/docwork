@@ -1,0 +1,188 @@
+diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
+index 37902c16..9dea8992 100644
+--- a/rhwp-studio/src/core/wasm-bridge.ts
++++ b/rhwp-studio/src/core/wasm-bridge.ts
+@@ -5437,9 +5437,10 @@ export class WasmBridge {
+     return JSON.parse((this.doc as any).protectPersonalInfo(kinds, custom, mask, index));
+   }
+ 
+-  replaceText(sec: number, para: number, charOffset: number, length: number, newText: string): import('./types').ReplaceResult {
++  /** docwork: 표 칸의 글은 `para`에 표가 놓인 문단을, `cellPath`에 칸 경로(JSON)를 준다. `charOffset`은 칸에서도 글자만 센 자리다. */
++  replaceText(sec: number, para: number, charOffset: number, length: number, newText: string, cellPath?: string): import('./types').ReplaceResult {
+     if (!this.doc || typeof (this.doc as any).replaceText !== 'function') return { ok: false };
+-    return JSON.parse((this.doc as any).replaceText(sec, para, charOffset, length, newText));
++    return JSON.parse((this.doc as any).replaceText(sec, para, charOffset, length, newText, cellPath));
+   }
+ 
+   replaceOne(query: string, newText: string, caseSensitive: boolean): import('./types').ReplaceOneResult {
+diff --git a/rhwp-studio/src/engine/search-hit.ts b/rhwp-studio/src/engine/search-hit.ts
+index 72fe144b..909470b3 100644
+--- a/rhwp-studio/src/engine/search-hit.ts
++++ b/rhwp-studio/src/engine/search-hit.ts
+@@ -1,4 +1,4 @@
+-import type { DocumentPosition, SearchResult } from '../core/types';
++import type { DocumentPosition, ReplaceResult, SearchResult } from '../core/types';
+ import type { WasmBridge } from '../core/wasm-bridge';
+ import { cellPathOf } from '../plugin/selection-text.ts';
+ 
+@@ -21,6 +21,13 @@ export function searchHitRange(
+   return { start: { ...at, charOffset: hit.length ? caret(first + 1) - 1 : end }, end: { ...at, charOffset: end } };
+ }
+ 
++/** 찾은 글자를 바꾼다. 표 칸도 본문과 같은 엔진 함수가 맡으므로 말의 길이 제한이 없고 글자 모양을 잇는다. */
++export function replaceSearchHit(wasm: Pick<WasmBridge, 'replaceText'>, hit: SearchResult, text: string): ReplaceResult {
++  const cell = hit.cellContext;
++  const path = cell && JSON.stringify([{ controlIndex: cell.ctrlIdx, cellIndex: cell.cellIdx, cellParaIndex: cell.cellPara }]);
++  return wasm.replaceText(hit.sec!, cell ? cell.parentPara : hit.para!, hit.charOffset!, hit.length!, text, path);
++}
++
+ /** 커서에서 이어 찾는다(표 칸 포함). 위로는 선택의 앞에서 시작해야 지금 일치를 지나 앞 일치로 간다. */
+ export function searchFromCaret(
+   wasm: Pick<WasmBridge, 'searchText'>,
+diff --git a/rhwp-studio/src/engine/spelling-doc.ts b/rhwp-studio/src/engine/spelling-doc.ts
+index f3df0e4b..38b2d31d 100644
+--- a/rhwp-studio/src/engine/spelling-doc.ts
++++ b/rhwp-studio/src/engine/spelling-doc.ts
+@@ -1,6 +1,6 @@
+ import type { WasmBridge } from '@/core/wasm-bridge';
+ import type { SearchResult, SelectionRect } from '@/core/types';
+-import { searchHitRange } from './search-hit.ts';
++import { replaceSearchHit } from './search-hit.ts';
+ import { checkText, spellPunctuationEnabled, spellSkipSet, type SpellIssue } from './spelling.ts';
+ 
+ export interface SpellTarget {
+@@ -33,16 +33,8 @@ export function issueSearchHit(issue: DocSpellIssue): SearchResult {
+ }
+ 
+ export function replaceSpellIssue(wasm: WasmBridge, issue: DocSpellIssue, text: string): boolean {
+-  const t = issue.target;
+-  if (t.cellPath) return false;
+-  const length = issue.end - issue.start;
+-  if (t.cellContext) {
+-    const c = t.cellContext;
+-    // 칸 편집은 커서 자리를, replaceText는 글자 자리를 받는다.
+-    const { start, end } = searchHitRange(wasm, issueSearchHit(issue));
+-    return wasm.replaceTextInCellDeferredPagination(t.sec, c.parentPara, c.ctrlIdx, c.cellIdx, c.cellPara, start.charOffset, end.charOffset - start.charOffset, text).ok;
+-  }
+-  return wasm.replaceText(t.sec, t.para, issue.start, length, text).ok;
++  if (issue.target.cellPath) return false;
++  return replaceSearchHit(wasm, issueSearchHit(issue), text).ok;
+ }
+ 
+ export function spellIssueRects(wasm: WasmBridge, issue: DocSpellIssue): SelectionRect[] {
+diff --git a/rhwp-studio/src/ui/find-dialog.ts b/rhwp-studio/src/ui/find-dialog.ts
+index b1beb69b..d65bc66c 100644
+--- a/rhwp-studio/src/ui/find-dialog.ts
++++ b/rhwp-studio/src/ui/find-dialog.ts
+@@ -1,6 +1,6 @@
+ import type { CommandServices } from '@/command/types';
+ import type { SearchResult, ReplaceResult, ReplaceAllResult } from '@/core/types';
+-import { searchFromCaret, searchHitRange } from '@/engine/search-hit';
++import { replaceSearchHit, searchFromCaret, searchHitRange } from '@/engine/search-hit';
+ 
+ import { t } from '../i18n/index.ts';
+ export type FindMode = 'find' | 'replace';
+@@ -439,36 +439,18 @@ export class FindDialog {
+     // 텍스트 치환도 undo 대상 — 편집 라우터의 snapshot 명령으로 기록한다
+     // (#1320 계약, pasteImage/objectProps 와 동일 패턴). services 미주입
+     // 환경에서만 직접 적용 fallback.
+-    //
+-    // [#3865] 표 셀 매치는 반드시 셀 전용 경로로 바꿔야 한다. replaceText 는 본문 좌표만
+-    // 받으므로 셀 히트의 (sec, para) 를 그대로 넘기면 **표가 놓인 바깥 문단**을 고치게 되어
+-    // 엉뚱한 곳이 손상된다. 찾기가 셀 매치를 반환하기 시작했으니 여기도 함께 갈라야 한다.
+-    const cell = hit.cellContext;
+-    // docwork: 셀 경로는 커서 자리를, replaceText 는 글자 자리를 받는다.
+-    const { start, end } = searchHitRange(this.services.wasm, hit);
+-    const applyReplace = (wasm: typeof this.services.wasm): ReplaceResult => {
+-      if (cell) {
+-        const r = wasm.replaceTextInCellDeferredPagination(
+-          hit.sec!, cell.parentPara, cell.ctrlIdx, cell.cellIdx, cell.cellPara,
+-          start.charOffset, end.charOffset - start.charOffset, newText,
+-        );
+-        return { ok: r.ok };
+-      }
+-      return wasm.replaceText(
+-        hit.sec!, hit.para!, hit.charOffset!, hit.length!, newText,
+-      );
+-    };
++    const { start } = searchHitRange(this.services.wasm, hit);
+ 
+     let result: ReplaceResult = { ok: false };
+     const ih = this.services.getInputHandler();
+     if (ih) {
+       ih.executeOperation({ kind: 'snapshot', operationType: 'replaceText', operation: (wasm) => {
+-        result = applyReplace(wasm);
++        result = replaceSearchHit(wasm, hit, newText);
+         // docwork: 바꿔 넣은 글 뒤에서 이어 찾는다(한/글 2022).
+         return result.ok ? { ...start, charOffset: start.charOffset + [...newText].length } : ih.getCursorPosition();
+       }});
+     } else {
+-      result = applyReplace(this.services.wasm);
++      result = replaceSearchHit(this.services.wasm, hit, newText);
+       this.services.eventBus.emit('document-changed');
+     }
+ 
+diff --git a/rhwp-studio/src/ui/spelling-dialog.ts b/rhwp-studio/src/ui/spelling-dialog.ts
+index f12b6935..7c2a54a1 100644
+--- a/rhwp-studio/src/ui/spelling-dialog.ts
++++ b/rhwp-studio/src/ui/spelling-dialog.ts
+@@ -146,7 +146,7 @@ export class SpellingDialog {
+       : [cur];
+     const ih = this.services.getInputHandler();
+     const run = (wasm: CommandServices['wasm']) => {
+-      for (const i of [...issues].reverse()) replaceSpellIssue(wasm, i, text);
++      wasm.runInBatch(() => { for (const i of [...issues].reverse()) replaceSpellIssue(wasm, i, text); });
+     };
+     this.selfEdit = true;
+     try {
+diff --git a/rhwp-studio/tests/find-wasm.test.ts b/rhwp-studio/tests/find-wasm.test.ts
+index 231ec614..723c027d 100644
+--- a/rhwp-studio/tests/find-wasm.test.ts
++++ b/rhwp-studio/tests/find-wasm.test.ts
+@@ -2,7 +2,7 @@ import test from 'node:test';
+ import assert from 'node:assert/strict';
+ import { spawnSync } from 'node:child_process';
+ import { fileURLToPath } from 'node:url';
+-for (const mode of ['walk', 'jump', 'click', 'replace']) {
++for (const mode of ['walk', 'jump', 'click', 'replace', 'cell']) {
+   test(`TEST-STUDIO-FIND: 실제 WASM에서 찾기·바꾸기 (${mode})`, () => {
+     const result = spawnSync(process.execPath, ['--experimental-transform-types', '--no-warnings',
+       fileURLToPath(new URL('./support/find-wasm.runner.mjs', import.meta.url)), mode], { encoding: 'utf8', timeout: 30000 });
+diff --git a/rhwp-studio/tests/support/find-wasm.runner.mjs b/rhwp-studio/tests/support/find-wasm.runner.mjs
+index ffbca519..e0f34774 100644
+--- a/rhwp-studio/tests/support/find-wasm.runner.mjs
++++ b/rhwp-studio/tests/support/find-wasm.runner.mjs
+@@ -21,6 +21,7 @@ const { FindDialog, navigateToSearchHit } = await load('ui/find-dialog.ts');
+ const { editCommands } = await load('command/commands/edit.ts');
+ const { replaceSpellIssue } = await load('engine/spelling-doc.ts');
+ const { cellPathOf } = await load('plugin/selection-text.ts');
++const { searchHitRange } = await load('engine/search-hit.ts');
+ const findAgain = editCommands.find((c) => c.id === 'edit:find-again');
+ 
+ const word = (name) => `<CHAR>연구${name}</CHAR>`;
+@@ -106,6 +107,25 @@ if (mode === 'walk') {
+   assert.equal(e.again(), '05');
+   assert.equal(e.again(), '06');
+   assert.equal(e.again(), '08');
++} else if (mode === 'cell') {
++  // 표 칸도 본문과 같은 규칙으로 바꾼다: 말의 길이를 가리지 않고, 앞의 표는 제자리에 있고, 글자 모양을 잇는다(한/글 2022, 2026-12-22 실측).
++  const inner = table(true, [['<CHAR>안쪽</CHAR>']]);
++  for (const text of ['소개', '아홉글자가넘는바꿀말', '']) {
++    for (const by of ['찾아 바꾸기', '맞춤법 바꾸기']) {
++      const e = open([table(true, [[`<CHAR>가나</CHAR>${inner}<CHAR>연구 뒤</CHAR>`, word('21')]])]);
++      const hit = e.wasm.searchAllText('연구 뒤', true, true)[0];
++      const { ctrlIdx, cellIdx, cellPara } = hit.cellContext;
++      const at = [0, 0, ctrlIdx, cellIdx, cellPara];
++      e.wasm.applyCharFormatInCell(...at, 3, 5, JSON.stringify({ bold: true }));
++      if (by === '찾아 바꾸기') { const d = e.dialog(text); d.doSearch(true); d.doReplace(); }
++      else assert.ok(replaceSpellIssue(e.wasm, { target: e.wasm.spellTargets().find((t) => t.text === '가나연구 뒤'), start: 2, end: 4 }, text));
++      const [after] = e.wasm.searchAllText(`${text} 뒤`, true, true);
++      assert.ok(after, `${by}: '${text}'로 바뀌지 않았다`);
++      assert.equal(searchHitRange(e.wasm, after).start.charOffset, 3, `${by}: '${text}' 앞의 표가 움직였다`);
++      const bold = [...text, ' '].map((_, i) => e.wasm.getCellCharPropertiesAt(...at, 3 + i).bold);
++      assert.deepEqual(bold, [...[...text].map(() => true), false], `${by}: '${text}'의 글자 모양`);
++    }
++  }
+ } else {
+   // 칸 안에서 글자처럼 취급한 표 뒤의 낱말을 바꿔도 앞 글자와 표는 그대로다.
+   const inner = table(true, [['<CHAR>안쪽</CHAR>']]);

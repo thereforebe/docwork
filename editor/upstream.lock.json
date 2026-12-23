@@ -106,7 +106,9 @@
     "wasm/rhwp-hancom-negative-tac-rows.patch",
     "wasm/rhwp-hancom-headline-latin-width.patch",
     "wasm/rhwp-hancom-split-table-tail-line-floor.patch",
-    "wasm/rhwp-find-document-order.patch"
+    "wasm/rhwp-find-document-order.patch",
+    "wasm/rhwp-replace-in-place.patch",
+    "wasm/rhwp-negative-table-margin.patch"
   ],
   "sdkPatches": [
     "sdk/rhwp-docwork-sdk.patch"
@@ -173,7 +175,8 @@
     "studio/rhwp-save-format-studio.patch",
     "studio/rhwp-nested-cell-line-keys-studio.patch",
     "studio/rhwp-search-jump-studio.patch",
-    "studio/rhwp-find-document-order-studio.patch"
+    "studio/rhwp-find-document-order-studio.patch",
+    "studio/rhwp-replace-in-place-studio.patch"
   ],
   "studioTests": [
     "tests/*.test.ts",

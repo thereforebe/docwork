@@ -1,0 +1,380 @@
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+index c19b87d8..99809a2f 100644
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -2673,6 +2673,53 @@ impl DocumentCore {
+         text: &str,
+         paginate_immediately: bool,
+         field_control: Option<usize>,
++    ) -> Result<String, HwpError> {
++        let cell = (control_idx, cell_idx, cell_para_idx);
++        self.edit_cell_text(section_idx, parent_para_idx, cell, char_offset, delete_count, text, paginate_immediately, |para, text, active, after| {
++            match field_control {
++                Some(control) => para.replace_text_keeping_slots(char_offset, delete_count, text, Some(control), false),
++                None => replace_paragraph_text(para, char_offset, delete_count, text, active, after),
++            }
++        })
++    }
++
++    /// [docwork] 칸 글자 `char_offset..+length`를 그 자리에서 바꾼다([`Paragraph::replace_text_in_place`]). 빈 말이나 사이에 개체·필드 경계가
++    /// 낀 낱말은 보통 칸 편집처럼 바꾼다. `cell`은 (컨트롤, 칸, 칸 문단) 번호다.
++    pub(crate) fn replace_cell_text_inheriting_char_shapes(
++        &mut self,
++        section_idx: usize,
++        parent_para_idx: usize,
++        cell: (usize, usize, usize),
++        char_offset: usize,
++        length: usize,
++        text: &str,
++    ) -> Result<String, HwpError> {
++        let text_len = self
++            .get_cell_paragraph_ref(section_idx, parent_para_idx, cell.0, cell.1, cell.2)
++            .map_or(0, |para| para.text.chars().count());
++        if char_offset + length > text_len {
++            return Err(HwpError::RenderError("바꿀 글이 칸 문단을 벗어났습니다".to_string()));
++        }
++        self.edit_cell_text(section_idx, parent_para_idx, cell, char_offset, length, text, true, |para, text, active, after| {
++            if !para.replace_text_in_place(char_offset, char_offset + length, text) {
++                return replace_paragraph_text(para, char_offset, length, text, active, after);
++            }
++            para.invalidate_layout_inputs();
++            length
++        })
++    }
++
++    /// 칸 문단의 글자를 `edit(문단, 글, 활성 필드, 개체 뒤)`로 고치고 그 칸부터 다시 조판한다. `edit`는 지운 글자 수를 돌려준다.
++    fn edit_cell_text(
++        &mut self,
++        section_idx: usize,
++        parent_para_idx: usize,
++        (control_idx, cell_idx, cell_para_idx): (usize, usize, usize),
++        char_offset: usize,
++        delete_count: usize,
++        text: &str,
++        paginate_immediately: bool,
++        edit: impl FnOnce(&mut Paragraph, &str, Option<usize>, bool) -> usize,
+     ) -> Result<String, HwpError> {
+         let normalized = normalize_text_newlines(text);
+         let text = normalized.as_ref();
+@@ -2732,18 +2779,7 @@ impl DocumentCore {
+             );
+         let units_fp_before =
+             crate::renderer::layout::LayoutEngine::cell_paragraph_units_fingerprint(cell_para);
+-        let deleted_count = match field_control {
+-            Some(control) => cell_para.replace_text_keeping_slots(
+-                char_offset,
+-                delete_count,
+-                text,
+-                Some(control),
+-                false,
+-            ),
+-            None => {
+-                replace_paragraph_text(cell_para, char_offset, delete_count, text, active, after_inline_control)
+-            }
+-        };
++        let deleted_count = edit(cell_para, text, active, after_inline_control);
+         debug_assert_eq!(deleted_count, delete_count);
+ 
+         // 부모 컨트롤 dirty 마킹 (표 또는 글상자)
+diff --git a/src/document_core/queries/search_query.rs b/src/document_core/queries/search_query.rs
+index bf793405..fba200a4 100644
+--- a/src/document_core/queries/search_query.rs
++++ b/src/document_core/queries/search_query.rs
+@@ -654,11 +654,29 @@ impl DocumentCore {
+         char_offset: usize,
+         length: usize,
+         new_text: &str,
++    ) -> Result<String, HwpError> {
++        self.replace_text_at_path_native(sec, para, &[], char_offset, length, new_text)
++    }
++
++    /// [docwork] [`Self::replace_text_native`]와 같되, `path`가 있으면 `para` 문단에 놓인 표의 그 칸 글을 바꾼다.
++    /// 찾기가 표 안의 표를 들르지 않으므로 깊이 1만 받는다.
++    pub fn replace_text_at_path_native(
++        &mut self,
++        sec: usize,
++        para: usize,
++        path: &[(usize, usize, usize)],
++        char_offset: usize,
++        length: usize,
++        new_text: &str,
+     ) -> Result<String, HwpError> {
+         let normalized = normalize_text_newlines(new_text);
+         let new_text = normalized.as_ref();
+         // [#7866] 지우고 넣는 두 단계가 아니라 모양을 잇는 한 단계 바꾸기.
+-        self.replace_text_inheriting_char_shapes_native(sec, para, char_offset, length, new_text)?;
++        match *path {
++            [] => self.replace_text_inheriting_char_shapes_native(sec, para, char_offset, length, new_text)?,
++            [cell] => self.replace_cell_text_inheriting_char_shapes(sec, para, cell, char_offset, length, new_text)?,
++            _ => return Err(HwpError::RenderError("표 안의 표에 있는 글은 바꾸지 않습니다".to_string())),
++        };
+         let new_len = new_text.chars().count();
+         Ok(format!(
+             "{{\"ok\":true,\"charOffset\":{},\"newLength\":{}}}",
+@@ -1290,4 +1308,67 @@ mod tests {
+             assert_eq!((found["charOffset"].as_u64(), found["cellContext"]["cellIdx"].as_u64()), (Some(offset), Some(cell)), "{found}");
+         }
+     }
++
++    /// `앞 문단` 뒤 둘째 문단에 `가나` · 한 칸 표(`앞 연구 뒤`) · `연구 뒤`가 이어진 문서.
++    fn replace_core(treat_as_char: bool) -> DocumentCore {
++        let hml = format!(
++            r#"<HWPML Version="2.91"><HEAD/><BODY><SECTION><P><TEXT><CHAR>앞 문단</CHAR></TEXT></P><P><TEXT><CHAR>가나</CHAR><TABLE RowCount="1" ColCount="1"><SHAPEOBJECT><SIZE Width="8000" Height="2400"/><POSITION TreatAsChar="{treat_as_char}"/></SHAPEOBJECT><ROW><CELL ColAddr="0" RowAddr="0" Width="8000" Height="2400"><PARALIST><P><TEXT><CHAR>앞 연구 뒤</CHAR></TEXT></P></PARALIST></CELL></ROW></TABLE><CHAR>연구 뒤</CHAR></TEXT></P></SECTION></BODY><TAIL/></HWPML>"#
++        );
++        DocumentCore::from_bytes(hml.as_bytes()).unwrap()
++    }
++
++    /// 칸에서 제자리로 바꿀 수 없는 자리: 문단을 벗어나면 글을 그대로 두고 오류를 내고, 누름틀 시작을 가로지르는 낱말은 보통 칸 편집과 같다.
++    #[test]
++    fn cell_replace_outside_the_word_matches_cell_editing() {
++        use crate::model::control::{Field, FieldType};
++        use crate::model::paragraph::FieldRange;
++        let core = || {
++            let mut core = replace_core(true);
++            let at = core.document.sections[0].paragraphs[1].controls.iter().position(|c| matches!(c, Control::Table(_))).unwrap();
++            let Control::Table(table) = &mut core.document.sections[0].paragraphs[1].controls[at] else { unreachable!() };
++            // `가[누름틀 나]다`
++            table.cells[0].paragraphs[0] = Paragraph {
++                text: "가나다".to_string(),
++                char_offsets: vec![0, 9, 18],
++                char_count: 20,
++                controls: vec![Control::Field(Field { field_type: FieldType::ClickHere, ..Default::default() })],
++                field_ranges: vec![FieldRange { start_char_idx: 1, end_char_idx: 2, control_idx: 0, ..Default::default() }],
++                ..Default::default()
++            };
++            (core, at)
++        };
++        let state = |core: &DocumentCore, at: usize| {
++            let para = core.get_cell_paragraph_ref(0, 1, at, 0, 0).unwrap();
++            (para.text.clone(), para.char_offsets.clone(), para.field_ranges[0].start_char_idx, para.field_ranges[0].end_char_idx)
++        };
++        let ((mut found, at), (mut edited, _)) = (core(), core());
++        let before = state(&found, at);
++        assert!(found.replace_text_at_path_native(0, 1, &[(at, 0, 0)], 2, 2, "소개").is_err());
++        assert_eq!(state(&found, at), before);
++        found.replace_text_at_path_native(0, 1, &[(at, 0, 0)], 0, 2, "소개").unwrap();
++        edited.replace_text_in_cell_native_impl(0, 1, at, 0, 0, 0, 2, "소개", true).unwrap();
++        assert_eq!(state(&found, at), state(&edited, at));
++        assert_eq!(state(&found, at).0, "소개다");
++    }
++
++    /// 한/글 2022의 바꾸기와 모두 바꾸기(2026-12-22 실측): 낱말 앞의 표는 글자처럼 취급하든 떠 있든 새 말 앞에 남는다.
++    #[test]
++    fn replace_leaves_neighbors_in_place() {
++        for treat_as_char in [true, false] {
++            for new_text in ["소개", "아홉글자넘게바꾼말", ""] {
++                for all in [true, false] {
++                    let mut core = replace_core(treat_as_char);
++                    if all {
++                        core.replace_all_native("연구", new_text, true).unwrap();
++                    } else {
++                        core.replace_text_native(0, 1, 2, 2, new_text).unwrap();
++                    }
++                    let para = &core.document.sections[0].paragraphs[1];
++                    let table = para.controls.iter().position(|c| matches!(c, Control::Table(_))).unwrap();
++                    let what = format!("글자처럼 취급={treat_as_char} 모두={all} 바꿀 말={new_text}");
++                    assert_eq!((para.text.as_str(), para.control_text_positions()[table]), (format!("가나{new_text} 뒤").as_str(), 2), "{what}");
++                }
++            }
++        }
++    }
+ }
+diff --git a/src/model/paragraph.rs b/src/model/paragraph.rs
+index 226a45a6..24d6fa99 100644
+--- a/src/model/paragraph.rs
++++ b/src/model/paragraph.rs
+@@ -3972,6 +3972,8 @@ impl Paragraph {
+     /// 지우고 넣는 두 단계만 거치면 낱말이 모양 구간을 통째로 차지할 때 그 구간이 사라져
+     /// 새 글자가 앞 글자의 모양에 붙는다. 지울 글자가 없거나 넣을 글자가 없으면 각각
+     /// 넣기·지우기와 같다. 반환값은 실제로 지운 글자 수.
++    ///
++    /// [docwork] 사이에 개체·필드 경계가 없는 낱말은 그 자리에서 바꾼다([`Self::replace_text_in_place`]).
+     pub fn replace_text_inheriting_char_shapes(
+         &mut self,
+         char_offset: usize,
+@@ -3981,6 +3983,9 @@ impl Paragraph {
+         let len = self.text.chars().count();
+         let at = char_offset.min(len);
+         let old_end = at.saturating_add(delete_count).min(len);
++        if self.replace_text_in_place(at, old_end, text) {
++            return old_end - at;
++        }
+         let old_ids: Vec<u32> = (at..old_end)
+             .map(|offset| self.char_shape_id_at(offset).unwrap_or(0))
+             .collect();
+@@ -4012,6 +4017,98 @@ impl Paragraph {
+         deleted
+     }
+ 
++    /// [docwork] 글자 `at..old_end`를 그 자리에서 `text`로 바꾼다. 빈 글이거나 낱말 사이에 개체·필드 경계가 끼면 `false`.
++    ///
++    /// 지우고 넣으면 넣을 때 앞뒤 개체·링크의 어느 쪽에 둘지를 다시 골라, 낱말 앞의 각주·표가 새 글 뒤로 가고 링크 끝의
++    /// 낱말이 링크 밖으로 나간다. 한/글 2022는 글자만 바꾼다(2026-12-22 실측). 그래서 자리를 가리키는 값을 떼어 둔 채
++    /// 글자만 바꾸고, 낱말 뒤의 값을 늘거나 준 만큼 옮겨 되돌린다.
++    pub(crate) fn replace_text_in_place(&mut self, at: usize, old_end: usize, text: &str) -> bool {
++        use std::mem::take;
++        let old: Vec<char> = self.text.chars().take(old_end).skip(at).collect();
++        let new_len = text.chars().count();
++        let (Some(&last), Some(&from), Some(&last_at)) =
++            (old.last(), self.char_offsets.get(at), self.char_offsets.get(old_end.saturating_sub(1)))
++        else {
++            return false;
++        };
++        let to = from + old.iter().map(|&c| Self::char_stream_len(c)).sum::<u32>();
++        let new_to = from + text.chars().map(Self::char_stream_len).sum::<u32>();
++        if new_len == 0 || last_at + Self::char_stream_len(last) != to {
++            return false;
++        }
++        super::hyperlink_format::text_edit(self, at, old_end, new_len);
++        let old_offsets = self.char_offsets[at..old_end].to_vec();
++        let controls = take(&mut self.controls);
++        let mut fields = take(&mut self.field_ranges);
++        let mut field_ends = take(&mut self.orphan_field_ends);
++        let mut titles = take(&mut self.title_marks);
++        let mut pens = take(&mut self.markpen_marks);
++        let mut tags = take(&mut self.range_tags);
++        let mut shapes = take(&mut self.char_shapes);
++        let mut lines = take(&mut self.line_segs);
++        self.insert_text_at(at, text);
++        self.delete_text_at(at + new_len, old.len());
++
++        // 낱말 안의 경계는 같은 차례의 새 글자 앞이고, 새 글이 짧으면 새 글 끝이다. 낱말 끝의 경계는 뒤 글을 따라가되,
++        // 형광펜 같은 표시의 끝(`close`)은 앞 글자를 따른다: 두 글자를 아홉 글자로 바꾸면 앞 두 글자에만 남는다.
++        let char_at = |x: usize, close: bool| {
++            if x > old_end || (x == old_end && !close) {
++                x - old.len() + new_len
++            } else {
++                x.min(at + new_len)
++            }
++        };
++        let new_offsets = self.char_offsets[at..at + new_len].to_vec();
++        let raw_at = |x: u32, close: bool| {
++            if x <= from {
++                x
++            } else if x > to || (x == to && !close) {
++                x - to + new_to
++            } else {
++                new_offsets.get(old_offsets.partition_point(|&o| o < x)).copied().unwrap_or(new_to)
++            }
++        };
++        for f in &mut fields {
++            (f.start_char_idx, f.end_char_idx) = (char_at(f.start_char_idx, false), char_at(f.end_char_idx, false));
++        }
++        field_ends.iter_mut().for_each(|e| e.char_idx = char_at(e.char_idx, false));
++        titles.iter_mut().for_each(|t| t.char_idx = char_at(t.char_idx, false));
++        let mut opened = false; // 낱말 끝에서 시작한 표시의 끝은 시작을 따라간다(빈 형광펜).
++        for p in &mut pens {
++            let end = match &p.track {
++                Some(t) => matches!(t.kind, TrackMarkKind::InsertEnd | TrackMarkKind::DeleteEnd),
++                None => p.color.is_none(),
++            };
++            let close = end && !opened;
++            opened |= !end && p.char_idx == old_end;
++            (p.char_idx, p.utf16_pos) = (char_at(p.char_idx, close), p.utf16_pos.map(|x| raw_at(x, close)));
++        }
++        tags.iter_mut().for_each(|t| (t.start, t.end) = (raw_at(t.start, false), raw_at(t.end, t.start < t.end)));
++        lines.iter_mut().for_each(|l| l.text_start = raw_at(l.text_start, false));
++        // 첫 모양은 그 앞 글자에도 쓰인다(#6788). 아래에서 합쳐져도 남도록 자리를 밝혀 둔다.
++        if let Some(first) = shapes.first_mut().filter(|s| s.start_pos > from) {
++            first.start_pos = 0;
++        }
++        shapes.iter_mut().for_each(|s| s.start_pos = raw_at(s.start_pos, false));
++        // 짧아진 낱말 끝에 몰린 모양은 마지막 것이 다음 글자의 것이다.
++        shapes.dedup_by(|later, kept| {
++            let same = kept.start_pos == new_to && later.start_pos == new_to;
++            if same {
++                kept.char_shape_id = later.char_shape_id;
++            }
++            same
++        });
++        self.controls = controls;
++        self.field_ranges = fields;
++        self.orphan_field_ends = field_ends;
++        self.title_marks = titles;
++        self.markpen_marks = pens;
++        self.range_tags = tags;
++        self.char_shapes = shapes;
++        self.line_segs = lines;
++        true
++    }
++
+     /// 주어진 문자 오프셋(char index)에 해당하는 CharShapeRef의 char_shape_id를 반환한다.
+     ///
+     /// char_shapes가 비어있으면 None을 반환한다.
+diff --git a/src/model/paragraph/tests.rs b/src/model/paragraph/tests.rs
+index 9477e5c6..423e441b 100644
+--- a/src/model/paragraph/tests.rs
++++ b/src/model/paragraph/tests.rs
+@@ -1726,3 +1726,43 @@ fn docwork_session_touch_tracks_cell_and_structure_edits() {
+     grown.insert_row(0, true).unwrap();
+     assert!(table_touched_in_session(&grown));
+ }
++
++/// [docwork] 바꾸기는 그 자리의 글자만 바꾼다. 앞뒤 각주·표·링크 경계·형광펜과 그 글자 모양은 움직이지 않는다(한/글 2022, 2026-12-22 실측).
++/// `가나[각주][링크 시작]연구[링크 끝][표] 뒤`에서 각주와 표는 낱말과 글자 모양이 다르고, 둘째 줄은 낱말에서 시작한다.
++#[test]
++fn docwork_replace_changes_only_the_word() {
++    use crate::model::control::{Field, FieldType};
++    use crate::model::footnote::Footnote;
++    let shape = |&(start_pos, char_shape_id): &(u32, u32)| CharShapeRef { start_pos, char_shape_id };
++    let link = Field { field_type: FieldType::Hyperlink, ..Default::default() };
++    let before = Paragraph {
++        text: "가나연구 뒤".to_string(),
++        char_offsets: vec![0, 1, 18, 19, 36, 37],
++        char_count: 39,
++        controls: vec![Control::Footnote(Box::<Footnote>::default()), Control::Field(link), Control::Table(Box::<Table>::default())],
++        field_ranges: vec![FieldRange { start_char_idx: 2, end_char_idx: 4, control_idx: 1, ..Default::default() }],
++        char_shapes: [(0, 0), (2, 7), (10, 0), (18, 5), (20, 0), (28, 8), (36, 0)].iter().map(shape).collect(),
++        // 낱말을 덮은 형광펜과 낱말 바로 뒤의 빈 형광펜.
++        markpen_marks: [(2, 18, true), (4, 20, false), (4, 20, true), (4, 20, false)].map(|(char_idx, at, start)| MarkpenMark { char_idx, color: start.then(|| "#FFFF00".to_string()), utf16_pos: Some(at), track: None }).to_vec(),
++        range_tags: [(18, 20), (20, 20)].map(|(start, end)| RangeTag { start, end, ..Default::default() }).to_vec(),
++        line_segs: [0, 18].map(|text_start| LineSeg { text_start, ..Default::default() }).to_vec(),
++        ..Default::default()
++    };
++    for (new, offsets, count, end, shapes) in [
++        ("소", vec![0, 1, 18, 35, 36], 38, 3, [(0, 0), (2, 7), (10, 0), (18, 5), (19, 0), (27, 8), (35, 0)]),
++        ("소개", vec![0, 1, 18, 19, 36, 37], 39, 4, [(0, 0), (2, 7), (10, 0), (18, 5), (20, 0), (28, 8), (36, 0)]),
++        ("소개글", vec![0, 1, 18, 19, 20, 37, 38], 40, 5, [(0, 0), (2, 7), (10, 0), (18, 5), (21, 0), (29, 8), (37, 0)]),
++    ] {
++        let mut para = before.clone();
++        assert_eq!(para.replace_text_inheriting_char_shapes(2, 2, new), 2);
++        // 형광펜의 끝은 낱말의 둘째 글자를 따라가 셋째 글자를 품지 않는다.
++        let (pen, pen_raw, end_raw) = (end.min(4), 16 + end.min(4) as u32, 16 + end as u32);
++        assert_eq!((para.text.as_str(), para.char_offsets.clone(), para.char_count), (format!("가나{new} 뒤").as_str(), offsets, count), "{new}");
++        assert_eq!(para.control_text_positions(), [2, 2, end], "{new}");
++        assert_eq!((para.field_ranges[0].start_char_idx, para.field_ranges[0].end_char_idx), (2, end), "{new}");
++        assert_eq!(para.char_shapes.iter().map(|r| (r.start_pos, r.char_shape_id)).collect::<Vec<_>>(), shapes, "{new}");
++        assert_eq!(para.markpen_marks.iter().map(|m| (m.char_idx, m.utf16_pos)).collect::<Vec<_>>(), [(2, Some(18)), (pen, Some(pen_raw)), (end, Some(end_raw)), (end, Some(end_raw))], "{new}");
++        assert_eq!(para.range_tags.iter().map(|t| (t.start, t.end)).collect::<Vec<_>>(), [(18, pen_raw), (end_raw, end_raw)], "{new}");
++        assert_eq!(para.line_segs.iter().map(|l| l.text_start).collect::<Vec<_>>(), [0, 18], "{new}");
++    }
++}
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index cb5b7bea..7fac03ec 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -8292,6 +8292,8 @@ impl HwpDocument {
+     }
+ 
+     /// 텍스트 치환 (단일)
++    ///
++    /// [docwork] `cell_path`(칸 경로 JSON)를 주면 `para` 문단에 놓인 표의 그 칸 글을 바꾼다. 자리는 본문처럼 글자만 센다.
+     #[wasm_bindgen(js_name = replaceText)]
+     pub fn replace_text(
+         &mut self,
+@@ -8300,11 +8302,14 @@ impl HwpDocument {
+         char_offset: u32,
+         length: u32,
+         new_text: &str,
++        cell_path: Option<String>,
+     ) -> Result<String, JsValue> {
++        let path = parse_cell_path_arg(cell_path.as_deref().unwrap_or_default())?;
+         self.core
+-            .replace_text_native(
++            .replace_text_at_path_native(
+                 sec as usize,
+                 para as usize,
++                &path,
+                 char_offset as usize,
+                 length as usize,
+                 new_text,
