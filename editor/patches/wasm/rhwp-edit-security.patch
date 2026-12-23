@@ -1,8 +1,22 @@
 diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
-index 8059ce57..c6bb438b 100644
+index d5a77cd7..b5f2184a 100644
 --- a/src/document_core/commands/document.rs
 +++ b/src/document_core/commands/document.rs
-@@ -3858,6 +3858,40 @@ impl DocumentCore {
+@@ -305,7 +305,12 @@ impl DocumentCore {
+         if parsed.document.header.encrypted {
+             return Err(HwpError::InvalidFile(format!("{STANDARD}password")));
+         }
+-        Self::initialize_parsed_document(parsed, format, true, &crate::storage::Unbounded)
++        let core = Self::initialize_parsed_document(parsed, format, true, &crate::storage::Unbounded)?;
++        // 쓰기 암호는 표준 편집기의 적재 경로만 묻는다.
++        if core.has_write_password_native() {
++            return Err(HwpError::InvalidFile(format!("{STANDARD}write-password")));
++        }
++        Ok(core)
+     }
+ 
+     fn from_parsed_document(
+@@ -4131,6 +4136,40 @@ impl DocumentCore {
              for (pi, p) in s.paragraphs.iter().enumerate() {
                  let tab_at: Vec<usize> = p.text.chars().enumerate().filter(|(_, c)| *c == '\t').map(|(i, _)| i).collect();
                  if tab_at.is_empty()
@@ -43,7 +57,7 @@ index 8059ce57..c6bb438b 100644
      /// HWP3 계보 마커를 export 사본에 심는다(중복 방지).
      fn push_hwp3_origin_marker(doc: &mut crate::model::document::Document) {
          if !doc
-@@ -4108,6 +4142,9 @@ impl DocumentCore {
+@@ -4386,6 +4425,9 @@ impl DocumentCore {
      /// 배포용(읽기전용) 문서를 편집 가능한 일반 문서로 변환한다 (네이티브 에러 타입).
      pub fn convert_to_editable_native(&mut self) -> Result<String, HwpError> {
          let converted = self.document.convert_to_editable();
@@ -54,12 +68,12 @@ index 8059ce57..c6bb438b 100644
      }
  
 diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
-index f8cb13c1..698bcdbe 100644
+index 1d791ad6..9748370f 100644
 --- a/src/document_core/commands/mod.rs
 +++ b/src/document_core/commands/mod.rs
-@@ -51,6 +51,8 @@ mod table_ops;
- // 표 안의 표·글상자 안의 표를 셀 경로로 고치는 호출(…ByPath).
+@@ -55,6 +55,8 @@ mod table_ops;
  mod table_path_ops;
+ mod table_scale;
  mod text_editing;
 +mod write_password;
 +mod track_changes;
@@ -286,10 +300,10 @@ index 00000000..a5ba0384
 +}
 diff --git a/src/document_core/commands/write_password.rs b/src/document_core/commands/write_password.rs
 new file mode 100644
-index 00000000..926d97fd
+index 00000000..cb417de7
 --- /dev/null
 +++ b/src/document_core/commands/write_password.rs
-@@ -0,0 +1,283 @@
+@@ -0,0 +1,286 @@
 +//! [docwork] 한글 2022 HWPX 쓰기 암호(도움말 `file/password/`).
 +//! 한글은 `settings.xml`의 `config-item-set name="ModifyPasswordInfo"`에 PBKDF2 정보를 쓴다
 +//! (algorithm-name=PBKDF2, salt 16바이트, iteration-count=1024, hash 16바이트, base64).
@@ -488,6 +502,9 @@ index 00000000..926d97fd
 +        let plain = DocumentCore::from_bytes(&core.export_hwpx_native().unwrap()).unwrap();
 +        assert!(plain.has_write_password_native());
 +        assert!(plain.check_write_password_native("fxwrite1"));
++        // 빠른 열기(viewport)는 쓰기 암호를 묻지 않으므로 표준 편집기로 넘긴다.
++        let viewport = DocumentCore::from_bytes_for_viewport(&core.export_hwpx_native().unwrap(), None);
++        assert!(matches!(viewport, Err(e) if e.to_string().contains("VIEWPORT_STANDARD_EDITOR_REQUIRED: write-password")));
 +        let locked = core.export_hwpx_native_with_password(b"fxopen1").unwrap();
 +        let reopened = DocumentCore::from_bytes_with_password(&locked, b"fxopen1").unwrap();
 +        assert!(reopened.check_write_password_native("fxwrite1"));
@@ -591,7 +608,7 @@ index b1e7e79e..599679e0 100644
  pub(super) fn decrypt_hwpx_package(
      data: &[u8],
 diff --git a/src/parser/hwpx/mod.rs b/src/parser/hwpx/mod.rs
-index ab9a2d5a..ad2acb74 100644
+index f57a9958..4e287b98 100644
 --- a/src/parser/hwpx/mod.rs
 +++ b/src/parser/hwpx/mod.rs
 @@ -13,6 +13,8 @@
@@ -603,7 +620,7 @@ index ab9a2d5a..ad2acb74 100644
  pub mod header;
  pub mod reader;
  pub mod section;
-@@ -555,6 +557,8 @@ fn parse_settings_print_method(xml: &str) -> Option<u32> {
+@@ -581,6 +583,8 @@ fn parse_settings_print_method(xml: &str) -> Option<u32> {
      xml[close..end].trim().parse().ok()
  }
  
@@ -612,7 +629,7 @@ index ab9a2d5a..ad2acb74 100644
  pub fn parse_hwpx(data: &[u8]) -> Result<Document, HwpxError> {
      parse_hwpx_with_reservation(data, None)
  }
-@@ -581,6 +585,16 @@ fn parse_hwpx_package(
+@@ -607,6 +611,16 @@ fn parse_hwpx_package(
      match reader.read_xml_bytes_limited("META-INF/manifest.xml", reader::MAX_XML_SIZE) {
          Ok(manifest) => {
              if let Some(detail) = detect_odf_encryption(&manifest) {
@@ -629,7 +646,7 @@ index ab9a2d5a..ad2acb74 100644
                  if let Some(error) = distribution_protection(&mut reader) {
                      return Err(error);
                  }
-@@ -1193,6 +1207,32 @@ pub(crate) fn physical_para_margin_units_from_version(xml: &str) -> bool {
+@@ -1222,6 +1236,32 @@ pub(crate) fn physical_para_margin_units_from_version(xml: &str) -> bool {
  mod tests {
      use super::*;
  
@@ -663,10 +680,10 @@ index ab9a2d5a..ad2acb74 100644
      fn test_parse_hwpx_invalid_data() {
          let result = parse_hwpx(&[0u8; 10]);
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 9d9c8f4a..28e6e330 100644
+index cb942be5..523b946f 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -9172,6 +9172,41 @@ impl HwpDocument {
+@@ -9745,6 +9745,41 @@ impl HwpDocument {
              .map_err(|e| e.into())
      }
  

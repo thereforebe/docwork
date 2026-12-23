@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {codexNote, openItems} from '../../tools/pr-review.mjs';
+import {codexNote, duetNote, openItems} from '../../tools/pr-review.mjs';
 
 const finding = title => `**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  ${title}**\n\n설명`;
 const passed = {checks: [{name: 'test', conclusion: 'SUCCESS'}], threads: [], reviews: [], comments: []};
@@ -18,6 +18,23 @@ test('리뷰 본문에만 적힌 지적은 제목을 적은 댓글로 답해야 
   const at = (createdAt, body) => ({createdAt, body});
   assert.deepEqual(openItems({...passed, reviews}), ['리뷰 본문: First', '리뷰 본문: Second']);
   assert.deepEqual(openItems({...passed, reviews, comments: [at('2026-12-11T07:50:00Z', 'First: 고침'), at('2026-12-11T07:00:00Z', 'Second')]}), ['리뷰 본문: Second']);
+});
+
+const duet = (oid, body) => ({submittedAt: '2026-12-22T04:13:33Z', commit: {oid}, body: `[Claude Duet 자동 리뷰]\n\n${body}`});
+
+test('Claude Duet이 본문에 적은 지적은 마지막 리뷰의 것을 센다', () => {
+  // PR #79: 재리뷰 본문에 지적 2건이 남았는데 '남은 지적 없음'으로 알렸다
+  const first = duet('a', '**[Medium] First**\n설명\n\n**[Low] Second**\n설명');
+  const again = duet('b', '**해결 확인 — [Medium] First**: 설명\n\n**남음 — [Low] Second**: 설명\n\n**[Low] Third**\n설명');
+  assert.deepEqual(openItems({...passed, reviews: [first]}), ['리뷰 본문: First', '리뷰 본문: Second']);
+  assert.deepEqual(openItems({...passed, reviews: [first, again]}), ['리뷰 본문: Second', '리뷰 본문: Third']);
+});
+
+test('Claude Duet이 최신 커밋을 다시 보지 않았으면 알린다', () => {
+  const [head, old] = ['9526428aaaa', '40db7a9bbbb'];
+  assert.match(duetNote({head, reviews: [duet(old, '')]}), /9526428 재리뷰 전.*40db7a9/);
+  assert.equal(duetNote({head, reviews: [duet(old, ''), duet(head, '')]}), '');
+  assert.equal(duetNote({head, reviews: [{body: '### Codex Review', commit: {oid: old}}]}), '');
 });
 
 test('다 읽지 못한 목록이 있으면 끝났다고 하지 않는다', () => {

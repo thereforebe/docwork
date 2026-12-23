@@ -1,8 +1,8 @@
 diff --git a/src/document_core/queries/cursor_rect.rs b/src/document_core/queries/cursor_rect.rs
-index 1e821082..26bb50d4 100644
+index 2c4877ad..b7c99c3a 100644
 --- a/src/document_core/queries/cursor_rect.rs
 +++ b/src/document_core/queries/cursor_rect.rs
-@@ -1086,7 +1086,16 @@ impl DocumentCore {
+@@ -1147,7 +1147,16 @@ impl DocumentCore {
                          let font_size = text_run.style.font_size;
                          let ascent = font_size * 0.8;
                          let caret_y = node.bbox.y + text_run.baseline - ascent;
@@ -20,25 +20,26 @@ index 1e821082..26bb50d4 100644
                              // 마커 왼쪽 (마커 앞)
                              return Some(CursorHit {
                                  page_index,
-@@ -1163,8 +1172,15 @@ impl DocumentCore {
+@@ -1223,9 +1232,17 @@ impl DocumentCore {
+         // 1차: 정확한 앵커(zero-width 노드) 우선 검색, 2차: 일반 검색
          if para_page_scan_can_hit {
+             let render_para = self.get_render_paragraph_ref(section_idx, para_idx).ok();
++            let at_inline_object = render_para.is_some_and(|para| {
++                let positions = crate::document_core::helpers::find_logical_control_positions(para);
++                para.controls.iter().enumerate().any(|(ci, ctrl)| {
++                    is_inline_cursor_control(ctrl) && positions.get(ci) == Some(&char_offset)
++                })
++            });
              for &page_num in &pages {
-                 let tree = self.build_page_tree_cached(page_num)?;
--                if !self.show_control_codes {
--                    if let Ok(para) = self.get_render_paragraph_ref(section_idx, para_idx) {
-+                if let Ok(para) = self.get_render_paragraph_ref(section_idx, para_idx) {
-+                    let at_inline_object = || {
-+                        let positions =
-+                            crate::document_core::helpers::find_logical_control_positions(para);
-+                        para.controls.iter().enumerate().any(|(ci, ctrl)| {
-+                            is_inline_cursor_control(ctrl) && positions.get(ci) == Some(&char_offset)
-+                        })
-+                    };
-+                    if !self.show_control_codes || at_inline_object() {
+                 let hit_result = self.with_page_tree_cached(page_num, |tree| {
+-                    if let Some(para) = render_para.filter(|_| !self.show_control_codes) {
++                    if let Some(para) =
++                        render_para.filter(|_| !self.show_control_codes || at_inline_object)
++                    {
                          if let Some(hit) = find_inline_flow_cursor_hit(
-                             &tree,
+                             tree,
                              section_idx,
-@@ -3633,6 +3649,8 @@ impl DocumentCore {
+@@ -3689,6 +3706,8 @@ impl DocumentCore {
          self.layout_engine.set_clip_enabled(self.clip_enabled);
          self.layout_engine
              .set_show_control_codes(self.show_control_codes);
@@ -48,11 +49,11 @@ index 1e821082..26bb50d4 100644
              .set_layout_profile(self.effective_layout_profile());
          self.layout_engine.set_hwp3_origin_flow_spacing_before(
 diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
-index b9adf66a..73c49f4e 100644
+index 5b5c56b6..5d7ca208 100644
 --- a/src/document_core/queries/rendering.rs
 +++ b/src/document_core/queries/rendering.rs
-@@ -8722,6 +8722,8 @@ impl DocumentCore {
-         self.layout_engine.set_clip_enabled(self.clip_enabled);
+@@ -9446,6 +9446,8 @@ impl DocumentCore {
+             .set_show_editor_visuals(show_editor_visuals);
          self.layout_engine
              .set_show_control_codes(show_editor_visuals && self.show_control_codes);
 +        self.layout_engine
@@ -61,10 +62,10 @@ index b9adf66a..73c49f4e 100644
          // 단일 소유 (Issue #1770 규칙 승계). set_layout_profile 의 결합 부수효과
          // (variant → flow spacing_before)는 다음 줄이 종전 순서대로 덮어쓴다.
 diff --git a/src/paint/builder.rs b/src/paint/builder.rs
-index 02d371eb..777d8432 100644
+index 6e26dc3b..9c53bfd0 100644
 --- a/src/paint/builder.rs
 +++ b/src/paint/builder.rs
-@@ -1027,14 +1027,18 @@ impl LayerBuilder {
+@@ -1121,14 +1121,18 @@ impl LayerBuilder {
                          vec![PaintOp::image(frame, image, resolved)]
                      }
                  };
@@ -86,10 +87,10 @@ index 02d371eb..777d8432 100644
                  }
                  Some(ops)
 diff --git a/src/paint/json.rs b/src/paint/json.rs
-index 905f7344..470cedaa 100644
+index 895263be..d591f5e0 100644
 --- a/src/paint/json.rs
 +++ b/src/paint/json.rs
-@@ -1019,7 +1019,7 @@ impl PaintOp {
+@@ -1034,7 +1034,7 @@ impl PaintOp {
                  write_bbox(buf, *bbox);
                  let _ = write!(
                      buf,
@@ -121,10 +122,10 @@ index 606a94ca..5a13c304 100644
                  ));
              }
 diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
-index b2f68471..02b2a223 100644
+index d1edbd54..316443c2 100644
 --- a/src/renderer/layout.rs
 +++ b/src/renderer/layout.rs
-@@ -3250,6 +3250,119 @@ fn force_para_end_on_last_run(col_node: &mut RenderNode) {
+@@ -3563,6 +3563,119 @@ fn force_para_end_on_last_run(col_node: &mut RenderNode) {
      }
  }
  
@@ -244,24 +245,24 @@ index b2f68471..02b2a223 100644
  /// 빈 TopAndBottom 표 host 문단의 조판부호를 표 시작 위치에 직접 그린다.
  fn push_empty_para_end_mark(
      tree: &mut PageLayoutContext,
-@@ -4024,6 +4137,7 @@ pub struct LayoutEngine {
-         std::cell::RefCell<Option<(usize, usize, usize, Option<Vec<(usize, usize, usize)>>)>>,
+@@ -4403,6 +4516,7 @@ pub struct LayoutEngine {
      /// 조판부호 표시 여부
      show_control_codes: std::cell::Cell<bool>,
+     show_editor_visuals: std::cell::Cell<bool>,
 +    show_paragraph_marks: std::cell::Cell<bool>,
      /// 현재 페이지 용지 너비 (표 HorzRelTo::Paper 위치 계산용)
      current_paper_width: std::cell::Cell<f64>,
      /// 현재 용지 기준 개체 프레임의 원점. 양쪽 바탕쪽은 맞쪽 이동량을 공유한다.
-@@ -4299,6 +4413,7 @@ impl LayoutEngine {
-             endnote_separator_below_hu: std::cell::Cell::new(0),
+@@ -4773,6 +4887,7 @@ impl LayoutEngine {
              active_field: std::cell::RefCell::new(None),
              show_control_codes: std::cell::Cell::new(false),
+             show_editor_visuals: std::cell::Cell::new(true),
 +            show_paragraph_marks: std::cell::Cell::new(false),
              current_paper_width: std::cell::Cell::new(0.0),
              current_paper_origin_x: std::cell::Cell::new(0.0),
              current_body_area: std::cell::Cell::new((0.0, 0.0, 0.0, 0.0)),
-@@ -5136,6 +5251,10 @@ impl LayoutEngine {
-         self.show_control_codes.set(enabled);
+@@ -5878,6 +5993,10 @@ impl LayoutEngine {
+         self.show_editor_visuals.set(enabled);
      }
  
 +    pub fn set_show_paragraph_marks(&self, enabled: bool) {
@@ -271,7 +272,7 @@ index b2f68471..02b2a223 100644
      /// 자동 번호 카운터 초기화
      pub fn reset_auto_counter(&self) {
          self.auto_counter.borrow_mut().reset();
-@@ -14958,6 +15077,26 @@ impl LayoutEngine {
+@@ -16185,6 +16304,26 @@ impl LayoutEngine {
                          table_y_start,
                      );
                  }
@@ -298,11 +299,32 @@ index b2f68471..02b2a223 100644
                  if let Some(marker_line) = tac_post_f081c_line {
                      push_tac_post_f081c_line(
                          tree,
+diff --git a/src/renderer/layout/column_resume.rs b/src/renderer/layout/column_resume.rs
+index 13b522e9..15d8f810 100644
+--- a/src/renderer/layout/column_resume.rs
++++ b/src/renderer/layout/column_resume.rs
+@@ -197,6 +197,7 @@ impl LayoutEngine {
+             endnote_separator_below_hu,
+             show_control_codes,
+             show_editor_visuals,
++            show_paragraph_marks,
+             current_paper_width,
+             current_paper_origin_x,
+             current_body_area,
+@@ -244,7 +245,7 @@ impl LayoutEngine {
+             // 테스트 빌드에만 있는 계수기(`table_nested_text_flag_scan_count`) 몫이다.
+             ..
+         } = from;
+-        copy_cells!(self; section_column_spacing_hu, show_transparent_borders, clip_enabled, cell_has_square_float, total_pages, current_page_number, current_page_is_section_first, page_border_fill_first_page_only, collect_cell_para_borders, border_box_override, last_item_content_bottom, last_item_flow_line_bottom, last_item_endnote_equation_tail_line_box, host_text_content_bottom, stored_textless_host_end, table_push_floor, uniform_filler_ladder, endnote_between_notes_hu, column_is_endnote_flow, endnote_separator_above_hu, endnote_separator_below_hu, show_control_codes, show_editor_visuals, current_paper_width, current_paper_origin_x, current_body_area, cell_object_size_frame, reflow_block_host_anchor, current_page_height, overflow_cell_lines, profile, use_hwp3_origin_flow_spacing_before, keep_continuation_column_top_spacing_before, reapply_snap_anchored_spacing_before, page_top_float_caption_spacing_para, page_top_axis_restart_spacing, confirmed_paragraph_spacing, para_float_host_has_text, para_float_host_is_whitespace, para_float_host_spacing_before_hu, para_float_host_blank_offset_om, whitespace_float_host_line_owner, whitespace_host_pending_frame, item_flow_snap_context, declared_trust_allowed, section_tab_key);
++        copy_cells!(self; section_column_spacing_hu, show_transparent_borders, clip_enabled, cell_has_square_float, total_pages, current_page_number, current_page_is_section_first, page_border_fill_first_page_only, collect_cell_para_borders, border_box_override, last_item_content_bottom, last_item_flow_line_bottom, last_item_endnote_equation_tail_line_box, host_text_content_bottom, stored_textless_host_end, table_push_floor, uniform_filler_ladder, endnote_between_notes_hu, column_is_endnote_flow, endnote_separator_above_hu, endnote_separator_below_hu, show_control_codes, show_editor_visuals, show_paragraph_marks, current_paper_width, current_paper_origin_x, current_body_area, cell_object_size_frame, reflow_block_host_anchor, current_page_height, overflow_cell_lines, profile, use_hwp3_origin_flow_spacing_before, keep_continuation_column_top_spacing_before, reapply_snap_anchored_spacing_before, page_top_float_caption_spacing_para, page_top_axis_restart_spacing, confirmed_paragraph_spacing, para_float_host_has_text, para_float_host_is_whitespace, para_float_host_spacing_before_hu, para_float_host_blank_offset_om, whitespace_float_host_line_owner, whitespace_host_pending_frame, item_flow_snap_context, declared_trust_allowed, section_tab_key);
+         clone_ref_cells!(self; auto_counter, numbering_state, hidden_header_footer, body_float_carve_evidence, file_name, para_border_ranges, paragraph_spacing_consumed, layout_overflows, layout_table_overlaps, hidden_empty_paras, pre_emitted_host_paras, pre_emitted_host_heights, pre_emitted_host_content_heights, active_field, current_footnote_area_tops, render_normalization, page_spanning_float_frames, whitespace_host_frames, hwpx_page_preview);
+     }
+ }
 diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
-index f411507b..55a37daa 100755
+index cb6f7130..0db549bf 100755
 --- a/src/renderer/layout/paragraph_layout.rs
 +++ b/src/renderer/layout/paragraph_layout.rs
-@@ -3335,11 +3335,14 @@ fn collect_shape_marker_labels(show_ctrl: bool, para: Option<&Paragraph>) -> Vec
+@@ -3576,11 +3576,14 @@ fn collect_shape_marker_labels(show_ctrl: bool, para: Option<&Paragraph>) -> Vec
                          Control::Table(t) if t.common.treat_as_char => {
                              Some((pos, "[표]".to_string()))
                          }
@@ -318,7 +340,7 @@ index f411507b..55a37daa 100755
                                  crate::model::header_footer::HeaderFooterApply::Even => "짝수 쪽",
                                  crate::model::header_footer::HeaderFooterApply::Odd => "홀수 쪽",
                              };
-@@ -3347,7 +3350,7 @@ fn collect_shape_marker_labels(show_ctrl: bool, para: Option<&Paragraph>) -> Vec
+@@ -3588,7 +3591,7 @@ fn collect_shape_marker_labels(show_ctrl: bool, para: Option<&Paragraph>) -> Vec
                          }
                          Control::Footer(f) => {
                              let apply = match f.apply_to {
@@ -327,7 +349,7 @@ index f411507b..55a37daa 100755
                                  crate::model::header_footer::HeaderFooterApply::Even => "짝수 쪽",
                                  crate::model::header_footer::HeaderFooterApply::Odd => "홀수 쪽",
                              };
-@@ -3356,7 +3359,6 @@ fn collect_shape_marker_labels(show_ctrl: bool, para: Option<&Paragraph>) -> Vec
+@@ -3597,7 +3600,6 @@ fn collect_shape_marker_labels(show_ctrl: bool, para: Option<&Paragraph>) -> Vec
                          Control::Footnote(_) => Some((pos, "[각주]".to_string())),
                          Control::Endnote(_) => Some((pos, "[미주]".to_string())),
                          Control::NewNumber(_) => Some((pos, "[새 번호]".to_string())),
@@ -335,7 +357,7 @@ index f411507b..55a37daa 100755
                          _ => None,
                      };
                      label.map(|(position, label)| ShapeMarkerLabel {
-@@ -3375,7 +3377,7 @@ fn collect_shape_marker_labels(show_ctrl: bool, para: Option<&Paragraph>) -> Vec
+@@ -3616,7 +3618,7 @@ fn collect_shape_marker_labels(show_ctrl: bool, para: Option<&Paragraph>) -> Vec
      }
  }
  
@@ -344,7 +366,7 @@ index f411507b..55a37daa 100755
  #[allow(clippy::too_many_arguments)]
  fn shape_marker_node(
      tree: &mut PageLayoutContext,
-@@ -3387,9 +3389,7 @@ fn shape_marker_node(
+@@ -3628,9 +3630,7 @@ fn shape_marker_node(
      (para_style_id, section_index, para_index): (u16, usize, usize),
      cell_ctx: &Option<CellContext>,
  ) -> (RenderNode, f64) {
@@ -355,7 +377,7 @@ index f411507b..55a37daa 100755
      let width = estimate_text_width(label, &style);
      let node = RenderNode::new(
          tree.next_id(),
-@@ -3418,6 +3418,240 @@ fn shape_marker_node(
+@@ -3659,6 +3659,240 @@ fn shape_marker_node(
      (node, width)
  }
  
@@ -596,7 +618,7 @@ index f411507b..55a37daa 100755
  /// [#5677] 빈 문단의 저장 `column_start` 가 그 문단 자신의 `margin_left` 와 같다고 볼
  /// 허용치 (HWPUNIT, 2pt). 발행 시 기하 pitch(`snap_base_left`)가 몇 HWPUNIT 을 올릴 수
  /// 있어 정확 일치를 요구하지 않는다. 진짜 어울림 배제는 이보다 훨씬 크게 벌어진다.
-@@ -3656,6 +3890,8 @@ impl LayoutEngine {
+@@ -3896,6 +4130,8 @@ impl LayoutEngine {
          let logical_starts = crate::renderer::inline_flow::text_logical_starts(para);
          let logical_end = logical_starts[chars.len()];
          let mut paragraph_fill_bands = Vec::new();
@@ -605,7 +627,7 @@ index f411507b..55a37daa 100755
          // Physical rows and per-character positions are the measurement
          // result. Preserve them in the render tree and coalesce compatible
          // adjacent characters without measuring their advances again.
-@@ -3677,7 +3913,23 @@ impl LayoutEngine {
+@@ -3918,7 +4154,23 @@ impl LayoutEngine {
                      row.height,
                  ),
              );
@@ -630,7 +652,7 @@ index f411507b..55a37daa 100755
                  if let InlineFlowContent::Picture {
                      control,
                      margin_left,
-@@ -3702,13 +3954,24 @@ impl LayoutEngine {
+@@ -3943,13 +4195,24 @@ impl LayoutEngine {
                          data_id,
                          find_bin_data_bytes(bin_data_content, data_id),
                          BoundingBox::new(
@@ -656,7 +678,7 @@ index f411507b..55a37daa 100755
                      continue;
                  }
                  let InlineFlowContent::Text {
-@@ -3719,7 +3982,7 @@ impl LayoutEngine {
+@@ -3960,7 +4223,7 @@ impl LayoutEngine {
                  };
                  let text: String = chars[range.clone()].iter().collect();
                  let text_style = resolved_to_text_style(styles, *style, *lang);
@@ -665,7 +687,7 @@ index f411507b..55a37daa 100755
                  let y = col_area.y + item.y;
                  if let Some(previous) = line.children.last_mut() {
                      if let RenderNodeType::TextRun(run) = &mut previous.node_type {
-@@ -3784,7 +4047,7 @@ impl LayoutEngine {
+@@ -4025,7 +4288,7 @@ impl LayoutEngine {
              {
                  let (text_style, char_shape_id) =
                      paragraph_active_text_style(styles, Some(para), chars.len());
@@ -674,7 +696,7 @@ index f411507b..55a37daa 100755
                  line.children.push(RenderNode::new(
                      tree.next_id(),
                      RenderNodeType::TextRun(TextRunNode {
-@@ -3839,8 +4102,8 @@ impl LayoutEngine {
+@@ -4092,8 +4355,8 @@ impl LayoutEngine {
                  col_node.children.push(line);
              }
          }
@@ -685,7 +707,7 @@ index f411507b..55a37daa 100755
              let y = col_area.y + item.y;
              match &item.content {
                  InlineFlowContent::Text { .. } => {}
-@@ -3957,6 +4220,9 @@ impl LayoutEngine {
+@@ -4210,6 +4473,9 @@ impl LayoutEngine {
                          None,
                          Self::standalone_table_char_border_fill(Some(para), table, styles),
                      );
@@ -695,7 +717,7 @@ index f411507b..55a37daa 100755
                  }
              }
          }
-@@ -5272,6 +5538,19 @@ impl LayoutEngine {
+@@ -5563,6 +5829,19 @@ impl LayoutEngine {
                  }
                  max_table_outer_bottom = max_table_outer_bottom.max(table_bottom + om_bottom);
  
@@ -715,7 +737,7 @@ index f411507b..55a37daa 100755
                  if table_wrapped {
                      current_y = if realign_stored_row {
                          table_bottom + om_bottom
-@@ -5281,7 +5560,7 @@ impl LayoutEngine {
+@@ -5572,7 +5851,7 @@ impl LayoutEngine {
                      inline_x = continuation_line_start_x;
                      wrapped_below_table = true;
                  } else {
@@ -724,7 +746,7 @@ index f411507b..55a37daa 100755
                  }
                  table_idx += 1;
              }
-@@ -5349,6 +5628,17 @@ impl LayoutEngine {
+@@ -5640,6 +5919,17 @@ impl LayoutEngine {
              max_table_outer_bottom = max_table_outer_bottom.max(table_bottom + om_bottom);
  
              inline_x += tw + om_left + om_right;
@@ -742,9 +764,9 @@ index f411507b..55a37daa 100755
              table_idx += 1;
          }
  
-@@ -6245,6 +6535,38 @@ impl LayoutEngine {
-                         eq_y,
-                     );
+@@ -6553,6 +6843,38 @@ impl LayoutEngine {
+                         );
+                     }
                      row_inline_x[tac_row] += tac_w;
 +                    if self.show_control_codes.get() {
 +                        let position =
@@ -781,7 +803,7 @@ index f411507b..55a37daa 100755
                  }
              }
          }
-@@ -9341,25 +9663,6 @@ impl LayoutEngine {
+@@ -9822,25 +10144,6 @@ impl LayoutEngine {
                  }
              }
  
@@ -807,7 +829,7 @@ index f411507b..55a37daa 100755
              x = self.place_unmatched_line_tac_pictures(
                  tree,
                  &mut line_node,
-@@ -9397,6 +9700,31 @@ impl LayoutEngine {
+@@ -9878,6 +10181,31 @@ impl LayoutEngine {
                  para_index,
              );
  
@@ -839,17 +861,17 @@ index f411507b..55a37daa 100755
              let defer_empty_line_control_marker = comp_line.runs.is_empty()
                  && !tac_offsets_px.is_empty()
                  && equation_tac_line_flow.is_some();
-@@ -9501,6 +9829,9 @@ impl LayoutEngine {
-                     line_height,
+@@ -10001,6 +10329,9 @@ impl LayoutEngine {
                      baseline,
                  );
+                 render_line_flow_height += (line_node.bbox.height - original_height).max(0.0);
 +                if self.show_control_codes.get() {
 +                    move_para_end_after_labels(tree, &mut line_node);
 +                }
              }
  
              // 강제 줄바꿈(\n)이 이 줄에서 제거되었으므로 char_offset에 1을 더하여
-@@ -10185,7 +10516,23 @@ impl LayoutEngine {
+@@ -10719,7 +11050,23 @@ impl LayoutEngine {
              };
              // 조판부호: 이 run 시작 위치 이전의 도형 마커를 먼저 삽입
              for (smi, marker) in shape_markers.iter().enumerate() {
@@ -874,7 +896,7 @@ index f411507b..55a37daa 100755
                      shape_marker_inserted[smi] = true;
                      let (mn, mw) = shape_marker_node(
                          tree,
-@@ -10692,6 +11039,9 @@ impl LayoutEngine {
+@@ -11226,6 +11573,9 @@ impl LayoutEngine {
                          !shape_marker_inserted[*smi]
                              && marker.text_position > run_char_pos
                              && marker.text_position < run_char_end
@@ -884,7 +906,7 @@ index f411507b..55a37daa 100755
                      })
                      .map(|(smi, marker)| (marker.text_position - run_char_pos, marker.control, smi))
                      .collect()
-@@ -10967,6 +11317,17 @@ impl LayoutEngine {
+@@ -11505,6 +11855,17 @@ impl LayoutEngine {
                              );
                              sub_x += sup_w;
                              fn_split_extra += sup_w;
@@ -902,7 +924,7 @@ index f411507b..55a37daa 100755
                              // 각주/미주도 논리 캐럿 한 칸이다. 뒤 글의 시작 주소에 포함한다.
                              sub_char_offset += 1;
                              char_offset += 1;
-@@ -11272,6 +11633,15 @@ impl LayoutEngine {
+@@ -11791,6 +12152,15 @@ impl LayoutEngine {
                          );
                          fn_marker_inserted[index] = true;
                          x += width;
@@ -918,7 +940,7 @@ index f411507b..55a37daa 100755
                          sub_char_offset += 1;
                          char_offset += 1;
                          emitted_inline_slots += 1;
-@@ -11728,6 +12098,21 @@ impl LayoutEngine {
+@@ -12254,6 +12624,21 @@ impl LayoutEngine {
                      }
                      // tac 폭만큼 x 전진 (+ TAC 표 outMargin 좌/우 — Issue #3396)
                      x += tac_w + tac_table_om.0 + tac_table_om.1;
@@ -940,10 +962,10 @@ index f411507b..55a37daa 100755
                      sub_char_offset += 1;
                      // 다음 서식 런도 TAC가 차지한 논리 캐럿 한 칸을 이어받는다.
                      char_offset += 1;
-@@ -11940,7 +12325,20 @@ impl LayoutEngine {
-             marker_x: f64,
+@@ -12744,7 +13129,20 @@ impl LayoutEngine {
              marker_w: f64,
              node: RenderNode,
+             continuation: Vec<RenderNode>,
 +            split_at: Option<usize>,
          }
 +        let text_positions = p.control_text_positions();
@@ -959,9 +981,9 @@ index f411507b..55a37daa 100755
 +                    .count()
 +        };
          let mut markers: Vec<MarkerInsert> = Vec::new();
+         let mut guide_alignment_width = 0.0;
          // [#6111] 접힌 안내문의 둘째 조각부터는 마커 shift 대상이 아니다 —
-         // shift 를 끝낸 뒤 원래 x 그대로 얹는다.
-@@ -11949,6 +12347,75 @@ impl LayoutEngine {
+@@ -12754,6 +13152,76 @@ impl LayoutEngine {
          for fr in &p.field_ranges {
              if let Some(Control::Field(field)) = p.controls.get(fr.control_idx) {
                  if field.field_type != crate::model::control::FieldType::ClickHere {
@@ -1031,13 +1053,14 @@ index f411507b..55a37daa 100755
 +                            marker_x,
 +                            marker_w,
 +                            node,
++                            continuation: Vec::new(),
 +                            split_at: Some(to_logical(char_idx)),
 +                        });
 +                    }
                      continue;
                  }
                  let is_empty = fr.start_char_idx == fr.end_char_idx;
-@@ -12010,9 +12477,7 @@ impl LayoutEngine {
+@@ -12815,9 +13283,7 @@ impl LayoutEngine {
  
                  // [누름틀 시작] 마커 — fr.start_char_idx 위치에 삽입
                  if ctrl_codes && start_in_line {
@@ -1048,26 +1071,26 @@ index f411507b..55a37daa 100755
                      let marker_text = "[누름틀 시작]";
                      let marker_w = estimate_text_width(marker_text, &marker_style);
                      let marker_x = find_x_for_char(fr.start_char_idx);
-@@ -12045,6 +12510,7 @@ impl LayoutEngine {
-                         marker_x,
+@@ -12851,6 +13317,7 @@ impl LayoutEngine {
                          marker_w,
                          node: m_node,
+                         continuation: Vec::new(),
 +                        split_at: Some(to_logical(fr.start_char_idx)),
                      });
                  }
  
-@@ -12081,6 +12547,7 @@ impl LayoutEngine {
-                         marker_x: anchor_x,
+@@ -12888,6 +13355,7 @@ impl LayoutEngine {
                          marker_w: 0.0,
                          node: anchor_node,
+                         continuation: Vec::new(),
 +                        split_at: None,
                      });
                  }
  
-@@ -12231,15 +12698,14 @@ impl LayoutEngine {
-                             marker_x: guide_x,
+@@ -13059,15 +13527,14 @@ impl LayoutEngine {
                              marker_w: guide_width,
                              node: guide_node,
+                             continuation,
 +                            split_at: None,
                          });
                      }
@@ -1082,15 +1105,15 @@ index f411507b..55a37daa 100755
                      let marker_text = "[누름틀 끝]";
                      let marker_w = estimate_text_width(marker_text, &marker_style);
                      let marker_x = find_x_for_char(fr.end_char_idx);
-@@ -12272,6 +12738,7 @@ impl LayoutEngine {
-                         marker_x,
+@@ -13101,6 +13568,7 @@ impl LayoutEngine {
                          marker_w,
                          node: m_node,
+                         continuation: Vec::new(),
 +                        split_at: Some(to_logical(fr.end_char_idx)),
                      });
                  }
              }
-@@ -12281,7 +12748,12 @@ impl LayoutEngine {
+@@ -13110,7 +13578,12 @@ impl LayoutEngine {
          if ctrl_codes {
              let ctrl_positions = p.logical_control_positions();
              for (ci, ctrl) in p.controls.iter().enumerate() {
@@ -1104,7 +1127,7 @@ index f411507b..55a37daa 100755
                      let char_pos = ctrl_positions.get(ci).copied().unwrap_or(0);
                      if char_pos >= line_char_start && char_pos <= line_char_end {
                          let base_run = comp_line.runs.last().or(comp_line.runs.first());
-@@ -12290,10 +12762,8 @@ impl LayoutEngine {
+@@ -13119,10 +13592,8 @@ impl LayoutEngine {
                          } else {
                              resolved_to_text_style(styles, 0, 0)
                          };
@@ -1117,15 +1140,15 @@ index f411507b..55a37daa 100755
                          let marker_w = estimate_text_width(&marker_text, &marker_style);
                          let marker_x = find_x_for_char(char_pos);
                          let m_id = tree.next_id();
-@@ -12325,6 +12795,7 @@ impl LayoutEngine {
-                             marker_x,
+@@ -13155,6 +13626,7 @@ impl LayoutEngine {
                              marker_w,
                              node: m_node,
+                             continuation: Vec::new(),
 +                            split_at: Some(char_pos),
                          });
                      }
                  }
-@@ -12333,6 +12804,14 @@ impl LayoutEngine {
+@@ -13163,6 +13635,14 @@ impl LayoutEngine {
  
          // 도형 조판부호 마커는 텍스트 런 루프 내에서 직접 처리됨 (MarkerInsert 불사용)
  
@@ -1140,7 +1163,7 @@ index f411507b..55a37daa 100755
          // 마커를 왼쪽부터 삽입하면서, 각 마커 뒤의 기존 노드와 이후 마커를 오른쪽으로 shift
          // zero-width 앵커(커서 위치용)는 shift하지 않고 원래 위치 유지
          markers.sort_by(|a, b| {
-@@ -14638,3 +15117,161 @@ fn shift_node_y(node: &mut RenderNode, dy: f64) {
+@@ -15552,3 +16032,161 @@ fn shift_node_y(node: &mut RenderNode, dy: f64) {
          shift_node_y(child, dy);
      }
  }
@@ -1303,11 +1326,11 @@ index f411507b..55a37daa 100755
 +    }
 +}
 diff --git a/src/renderer/layout/shape_layout.rs b/src/renderer/layout/shape_layout.rs
-index a1cc30f6..2d96fa63 100644
+index ec943f84..fdfb2607 100644
 --- a/src/renderer/layout/shape_layout.rs
 +++ b/src/renderer/layout/shape_layout.rs
-@@ -2145,6 +2145,9 @@ impl LayoutEngine {
-                     textbox_vpos_origin_hu(shape.common(), matrix_positioned),
+@@ -2189,6 +2189,9 @@ impl LayoutEngine {
+                     edit_source,
                  );
                  node.set_rectangle_control_kind(rect.control_kind());
 +                if shape.common().treat_as_char {
@@ -1317,10 +1340,10 @@ index a1cc30f6..2d96fa63 100644
              }
              ShapeObject::Line(line) => {
 diff --git a/src/renderer/render_tree.rs b/src/renderer/render_tree.rs
-index 093e4995..bf43ac98 100644
+index f323c04b..8b361e9c 100644
 --- a/src/renderer/render_tree.rs
 +++ b/src/renderer/render_tree.rs
-@@ -344,7 +344,7 @@ impl RenderNode {
+@@ -373,7 +373,7 @@ impl RenderNode {
          match self.control_code {
              ControlCode::Hidden => return None,
              ControlCode::Rectangle(RectangleControlKind::Rectangle) => return Some("[사각형]"),
@@ -1329,7 +1352,7 @@ index 093e4995..bf43ac98 100644
              ControlCode::Automatic => {}
          }
          match self.node_type {
-@@ -352,8 +352,6 @@ impl RenderNode {
+@@ -381,8 +381,6 @@ impl RenderNode {
              RenderNodeType::Image(_) => Some("[그림]"),
              RenderNodeType::TextBox => Some("[글상자]"),
              RenderNodeType::Equation(_) => Some("[수식]"),
@@ -1338,7 +1361,7 @@ index 093e4995..bf43ac98 100644
              RenderNodeType::FootnoteArea => Some("[각주]"),
              _ => None,
          }
-@@ -2804,6 +2802,17 @@ impl DerefMut for PageRenderTree {
+@@ -2871,6 +2869,17 @@ impl DerefMut for PageRenderTree {
  mod tests {
      use super::*;
  
@@ -1357,10 +1380,10 @@ index 093e4995..bf43ac98 100644
      fn test_bounding_box_intersects() {
          let a = BoundingBox::new(0.0, 0.0, 100.0, 100.0);
 diff --git a/src/renderer/skia/renderer.rs b/src/renderer/skia/renderer.rs
-index 9c964fff..a04135dd 100644
+index f3508138..12ebd11a 100644
 --- a/src/renderer/skia/renderer.rs
 +++ b/src/renderer/skia/renderer.rs
-@@ -2193,7 +2193,7 @@ impl SkiaLayerRenderer {
+@@ -2286,7 +2286,7 @@ impl SkiaLayerRenderer {
                          PaintOp::ControlLabel { bbox, label } => {
                              let style = crate::renderer::TextStyle {
                                  font_size: 10.0,
@@ -1383,10 +1406,10 @@ index 55c29bea..56a5958a 100644
          let char_positions =
              crate::renderer::replay_positions_or_compute(text, style, layout_positions);
 diff --git a/src/renderer/svg.rs b/src/renderer/svg.rs
-index f9e7bf76..cef1e6ea 100644
+index 5dc3936a..48c6e941 100644
 --- a/src/renderer/svg.rs
 +++ b/src/renderer/svg.rs
-@@ -837,7 +837,7 @@ impl SvgRenderer {
+@@ -841,7 +841,7 @@ impl SvgRenderer {
      fn render_layer_control_label(&mut self, label: &str, bounds: BoundingBox) {
          let font_size = 10.0;
          self.output.push_str(&format!(
@@ -1395,7 +1418,7 @@ index f9e7bf76..cef1e6ea 100644
              bounds.x,
              bounds.y + font_size,
              font_size,
-@@ -1103,7 +1103,7 @@ impl SvgRenderer {
+@@ -1107,7 +1107,7 @@ impl SvgRenderer {
                      );
                      let font_size = run.style.effective_font_size();
                      // 공백·탭 기호: 각 문자 위치에 오버레이
@@ -1404,7 +1427,7 @@ index f9e7bf76..cef1e6ea 100644
                          let char_positions = run.replay_positions_for(&run.text);
                          let visual = super::text_direction::VisualTextPositions::for_style(
                              &run.text,
-@@ -1613,7 +1613,7 @@ impl SvgRenderer {
+@@ -1629,7 +1629,7 @@ impl SvgRenderer {
              if let Some(label) = label {
                  let fs = 10.0; // 조판부호 고정 크기
                  self.output.push_str(&format!(
@@ -1414,10 +1437,10 @@ index f9e7bf76..cef1e6ea 100644
                      node.bbox.y + fs,
                      fs,
 diff --git a/src/renderer/web_canvas.rs b/src/renderer/web_canvas.rs
-index 8f586091..1dbc58fb 100644
+index 93f6d697..9f3e9f05 100644
 --- a/src/renderer/web_canvas.rs
 +++ b/src/renderer/web_canvas.rs
-@@ -783,7 +783,7 @@ impl WebCanvasRenderer {
+@@ -954,7 +954,7 @@ impl WebCanvasRenderer {
              let label = node.control_code_label();
              if let Some(label) = label {
                  let fs = 10.0;
@@ -1426,7 +1449,7 @@ index 8f586091..1dbc58fb 100644
                  self.ctx.set_font(&format!("{:.3}px sans-serif", fs));
                  let _ = self.ctx.fill_text(label, node.bbox.x, node.bbox.y + fs);
              }
-@@ -995,7 +995,7 @@ impl WebCanvasRenderer {
+@@ -1166,7 +1166,7 @@ impl WebCanvasRenderer {
                  self.render_raw_svg(bbox, raw);
              }
              PaintOp::ControlLabel { bbox, label } => {
@@ -1435,7 +1458,7 @@ index 8f586091..1dbc58fb 100644
                  self.ctx.set_font("10px sans-serif");
                  let _ = self.ctx.fill_text(label, bbox.x, bbox.y + 10.0);
              }
-@@ -1153,7 +1153,7 @@ impl WebCanvasRenderer {
+@@ -1324,7 +1324,7 @@ impl WebCanvasRenderer {
                  crate::renderer::render_tree::FieldMarkerType::None
              );
              let font_size = run.style.effective_font_size();
@@ -1445,10 +1468,10 @@ index 8f586091..1dbc58fb 100644
                  let visual = super::text_direction::VisualTextPositions::for_style(
                      &run.text,
 diff --git a/src/wasm_api/tests.rs b/src/wasm_api/tests.rs
-index be24e6b2..97e60293 100644
+index fd143566..28c369cc 100644
 --- a/src/wasm_api/tests.rs
 +++ b/src/wasm_api/tests.rs
-@@ -27026,3 +27026,207 @@ fn cell_multi_paragraph_paste_keeps_inline_equation_in_place() {
+@@ -26918,3 +26918,207 @@ fn cell_multi_paragraph_paste_keeps_inline_equation_in_place() {
      let at: Vec<u64> = objs.as_array().unwrap().iter().map(|o| o["charOffset"].as_u64().unwrap()).collect();
      assert_eq!(at, [1, 3]);
  }

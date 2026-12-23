@@ -1,11 +1,11 @@
 diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
-index ae29e076..c19d3625 100755
+index f8a70af9..cb6f7130 100755
 --- a/src/renderer/layout/paragraph_layout.rs
 +++ b/src/renderer/layout/paragraph_layout.rs
-@@ -7534,7 +7534,24 @@ impl LayoutEngine {
-             let object_baseline = stored_shape_center.unwrap_or(object_baseline);
+@@ -7907,7 +7907,24 @@ impl LayoutEngine {
              let text_center = stored_equation_center
-                 .or(stored_shape_center.filter(|_| !runs_all_whitespace && max_fs > 0.0));
+                 .or(stored_shape_center.filter(|_| !runs_all_whitespace && max_fs > 0.0))
+                 .or(stored_picture_center.filter(|_| !runs_all_whitespace && max_fs > 0.0));
 -            let baseline = if let Some(center) = text_center {
 +            let stored_text_center = (!runs_all_whitespace
 +                && !has_tac_shape
@@ -28,3 +28,11 @@ index ae29e076..c19d3625 100755
                  center + max_fs * (0.85 - 0.5)
              } else if centered_inline_table_baseline {
                  baseline + max_fs * (0.85 - 0.5)
+@@ -7921,6 +7938,7 @@ impl LayoutEngine {
+             // 디센트 위에 글자 기준선을 둔다. 개체가 섞인 줄은 위 기존 계약을 쓴다.
+             let baseline = if !source_metrics_reflowed
+                 && text_center.is_none()
++                && stored_text_center.is_none()
+                 && !runs_all_whitespace
+                 && max_fs > 0.0
+                 && line_tac_offsets_for_width.is_empty()

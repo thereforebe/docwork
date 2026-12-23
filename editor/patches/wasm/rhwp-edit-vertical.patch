@@ -1,8 +1,8 @@
 diff --git a/src/renderer/composer/reflow_helpers.inc.rs b/src/renderer/composer/reflow_helpers.inc.rs
-index 8bc0a9c1..3ae948b6 100644
+index 25b7907f..4736f6c8 100644
 --- a/src/renderer/composer/reflow_helpers.inc.rs
 +++ b/src/renderer/composer/reflow_helpers.inc.rs
-@@ -1150,6 +1150,17 @@ pub(crate) fn stored_rows_underfill_inside_token_with_storage<S: crate::storage:
+@@ -1279,6 +1279,17 @@ pub(crate) fn stored_rows_underfill_inside_token_with_storage<S: crate::storage:
      })
  }
  
@@ -21,10 +21,10 @@ index 8bc0a9c1..3ae948b6 100644
  /// produces — on the stored route as well as the fresh one.
  ///
 diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
-index 1636fa17..650d7793 100644
+index 4383ccf5..b5a7aa49 100644
 --- a/src/renderer/layout.rs
 +++ b/src/renderer/layout.rs
-@@ -4053,6 +4053,7 @@ pub struct LayoutEngine {
+@@ -4432,6 +4432,7 @@ pub struct LayoutEngine {
      profile: std::cell::Cell<crate::model::provenance::LayoutCompatibilityProfile>,
      /// HWP3 원본 및 HWP3-origin HWP5 변환본의 본문 흐름 spacing_before 보정 여부.
      use_hwp3_origin_flow_spacing_before: std::cell::Cell<bool>,
@@ -32,7 +32,7 @@ index 1636fa17..650d7793 100644
      /// [#2308] Source IR로부터 재생성되는 render-only width/TAC projection.
      /// 논리 path가 권위 key이고 이 엔진은 hot-path pointer index만 조회한다.
      render_normalization: std::cell::RefCell<
-@@ -4190,6 +4191,7 @@ mod table_rows;
+@@ -4635,6 +4636,7 @@ mod table_rows;
  mod terminal_tracking;
  mod text_measurement;
  mod utils;
@@ -40,7 +40,7 @@ index 1636fa17..650d7793 100644
  
  pub(crate) use super::composer::shape_caption_for_layout;
  pub(crate) use paragraph_layout::ensure_min_baseline;
-@@ -4308,6 +4310,7 @@ impl LayoutEngine {
+@@ -4779,6 +4781,7 @@ impl LayoutEngine {
              overflow_cell_lines: std::cell::Cell::new(0),
              profile: std::cell::Cell::new(Default::default()),
              use_hwp3_origin_flow_spacing_before: std::cell::Cell::new(false),
@@ -48,7 +48,7 @@ index 1636fa17..650d7793 100644
              render_normalization: std::cell::RefCell::new(std::sync::Arc::new(
                  crate::renderer::render_normalization::RenderNormalizationOverlay::default(),
              )),
-@@ -5166,6 +5169,7 @@ impl LayoutEngine {
+@@ -5914,6 +5917,7 @@ impl LayoutEngine {
          let layout = &page_content.layout;
          // 바탕쪽이 없는 페이지의 머리말도 현재 용지·본문 좌표계를 소비한다.
          self.prime_page_layout_env(layout);
@@ -56,7 +56,7 @@ index 1636fa17..650d7793 100644
          // [#6175] 본문 저장 행 admission의 외부-기하 증거 - 조판이 구역당 한 번
          // 계산하는 것과 **같은 함수·같은 입력**이라 두 경로가 갈리지 않는다.
          *self.body_float_carve_evidence.borrow_mut() =
-@@ -5260,7 +5264,23 @@ impl LayoutEngine {
+@@ -6008,7 +6012,23 @@ impl LayoutEngine {
          // [#8688] 본문 단을 그리는 동안에만 이 쪽 각주 영역을 노출한다.
          *self.current_footnote_area_tops.borrow_mut() =
              self.footnote_area_tops(page_content, paragraphs, footnote_shape, styles, layout);
@@ -81,7 +81,7 @@ index 1636fa17..650d7793 100644
              tree.frame_mut(),
              &mut body_node,
              &mut paper_images,
-@@ -5273,7 +5293,8 @@ impl LayoutEngine {
+@@ -6021,7 +6041,8 @@ impl LayoutEngine {
              layout,
              outline_numbering_id,
              wrap_around_paras,
@@ -91,11 +91,23 @@ index 1636fa17..650d7793 100644
          self.current_footnote_area_tops.borrow_mut().clear();
  
          // 단 구분선은 build_columns 내부의 emit_zone_column_separators 가 zone(또는
+diff --git a/src/renderer/layout/column_resume.rs b/src/renderer/layout/column_resume.rs
+index aeea88b7..44aee6a4 100644
+--- a/src/renderer/layout/column_resume.rs
++++ b/src/renderer/layout/column_resume.rs
+@@ -172,6 +172,7 @@ impl LayoutEngine {
+             endnote_para_sources: _,
+             endnote_tail_leading_hu: _,
+             endnote_note_first_paras: _,
++            section_grid_hu: _,
+             // 흐름 상태: 값
+             section_column_spacing_hu,
+             show_transparent_borders,
 diff --git a/src/renderer/layout/integration_tests.rs b/src/renderer/layout/integration_tests.rs
-index dba38e2c..61fb5c99 100644
+index 222c29d7..cb9ce454 100644
 --- a/src/renderer/layout/integration_tests.rs
 +++ b/src/renderer/layout/integration_tests.rs
-@@ -122,6 +122,8 @@ mod tests {
+@@ -127,6 +127,8 @@ mod tests {
              horizontal_shaping_context: None,
              word_line_factors: None,
              supplemental_metrics: None,
@@ -105,10 +117,10 @@ index dba38e2c..61fb5c99 100644
  
          let page_content = PageContent {
 diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
-index f265d47f..bf6610fd 100755
+index 210b79ca..ea794723 100755
 --- a/src/renderer/layout/paragraph_layout.rs
 +++ b/src/renderer/layout/paragraph_layout.rs
-@@ -5528,7 +5528,9 @@ impl LayoutEngine {
+@@ -5858,7 +5858,9 @@ impl LayoutEngine {
                  );
                  // NO_LS 와 저장분할 both go to the frame: no stored record means
                  // the rebuild case outright, and the frame's fill owns it.
@@ -119,7 +131,7 @@ index f265d47f..bf6610fd 100755
                      crate::renderer::composer::recompose_stored_lines_in_frame_with_known_square_band(
                          comp,
                          para,
-@@ -6241,6 +6243,71 @@ impl LayoutEngine {
+@@ -6596,6 +6598,69 @@ impl LayoutEngine {
          vertical_spacing: Option<ParagraphVerticalSpacing>,
          stored_cell_content_origin: Option<f64>,
          cell_line_wrap_squeeze: bool,
@@ -142,7 +154,6 @@ index f265d47f..bf6610fd 100755
 +            suppress_column_top_vpos_fallback,
 +            is_last_cell_para,
 +            first_line_x_offset,
-+            multi_col_width_hu,
 +            para,
 +            bin_data_content,
 +            wrap_anchor,
@@ -179,7 +190,6 @@ index f265d47f..bf6610fd 100755
 +        suppress_column_top_vpos_fallback: bool,
 +        is_last_cell_para: bool,
 +        first_line_x_offset: f64,
-+        multi_col_width_hu: Option<i32>,
 +        para: Option<&Paragraph>,
 +        bin_data_content: Option<&[BinDataContent]>,
 +        wrap_anchor: Option<&crate::renderer::pagination::WrapAnchorRef>,
@@ -191,7 +201,7 @@ index f265d47f..bf6610fd 100755
      ) -> f64 {
          // 원본이 저장한 줄은 기존 저장 줄 배치 규칙을 따른다. 편집으로 생성한
          // 줄과 HWPX로 저장하면서 줄 정보가 생략된 문단은 같은 셀 정책으로 맞춘다.
-@@ -6279,6 +6346,17 @@ impl LayoutEngine {
+@@ -6634,6 +6699,17 @@ impl LayoutEngine {
          });
          let frame_paragraph = para.map(|source| composed.paragraph_with_frame_geometry(source));
          let para = frame_paragraph.as_deref();
@@ -209,7 +219,7 @@ index f265d47f..bf6610fd 100755
          let mut y = y_start;
          let end = end_line.min(composed.lines.len());
          // [#4968 R4D-1] 한 문단의 모든 최종 emitted run이 같은 registry
-@@ -9327,6 +9405,9 @@ impl LayoutEngine {
+@@ -9874,6 +9950,9 @@ impl LayoutEngine {
              }
              let fill_anchor = (line_node.id, line_node.bbox.y);
              if !unused_frame_lane {
@@ -219,7 +229,7 @@ index f265d47f..bf6610fd 100755
                  col_node.children.push(line_node);
              }
              // 줄간격 적용:
-@@ -14155,3 +14236,209 @@ mod pua_mapping_tests {
+@@ -15116,3 +15195,209 @@ mod pua_mapping_tests {
          assert_eq!(map_pua_bullet_char('\u{F00CF}'), '\u{F00CF}');
      }
  }
@@ -430,7 +440,7 @@ index f265d47f..bf6610fd 100755
 +    }
 +}
 diff --git a/src/renderer/layout/shape_layout.rs b/src/renderer/layout/shape_layout.rs
-index ce52ed19..7d0caeaf 100644
+index 11032b02..3833e996 100644
 --- a/src/renderer/layout/shape_layout.rs
 +++ b/src/renderer/layout/shape_layout.rs
 @@ -26,7 +26,7 @@ use super::paragraph_layout::{
@@ -442,7 +452,7 @@ index ce52ed19..7d0caeaf 100644
  };
  use super::utils::{
      drawing_to_line_style, drawing_to_shape_style, extract_shape_transform, find_bin_data,
-@@ -5500,6 +5500,10 @@ impl LayoutEngine {
+@@ -5670,6 +5670,10 @@ impl LayoutEngine {
          if chars.is_empty() && columns.iter().all(|c| c.start_idx == c.end_idx) {
              return;
          }
@@ -453,7 +463,7 @@ index ce52ed19..7d0caeaf 100644
  
          // 마지막 칼럼은 뒤에 간격이 불필요하므로 흡수된 line_spacing분 제거
          if let Some(last_col) = columns.last_mut() {
-@@ -5573,12 +5577,10 @@ impl LayoutEngine {
+@@ -5743,12 +5747,10 @@ impl LayoutEngine {
  
                  let char_x = col_x + (col.col_width - char_width) / 2.0;
                  // 기호 대체: 세로 형태 Unicode가 있으면 대체 문자를 사용 (회전 불필요)
@@ -471,7 +481,7 @@ index ce52ed19..7d0caeaf 100644
                      (ci.ch, 0.0)
                  };
 diff --git a/src/renderer/layout/table_cell_content.rs b/src/renderer/layout/table_cell_content.rs
-index 378ff2a1..c67e1aff 100644
+index 03444dcb..b7d8b810 100644
 --- a/src/renderer/layout/table_cell_content.rs
 +++ b/src/renderer/layout/table_cell_content.rs
 @@ -10,7 +10,8 @@ use super::border_rendering::{
@@ -484,69 +494,84 @@ index 378ff2a1..c67e1aff 100644
  };
  use super::utils::{extract_shape_transform, find_bin_data_bytes};
  use super::{CellContext, CellPathEntry, LayoutEngine};
-@@ -97,6 +98,7 @@ impl LayoutEngine {
-             total_height: f64,
-             alignment: Alignment,
-             absorbed_spacing: f64, // 흡수된 line_spacing (px) — 마지막 칼럼 후처리용
+@@ -103,6 +104,7 @@ impl LayoutEngine {
+             stored_vertical: bool,
+             top_inset: f64,
+             bottom_inset: f64,
 +            para_last: bool,       // [docwork] 문단의 마지막 열(양쪽 정렬로 늘이지 않음)
          }
  
          let get_alignment = |para_style_id: u16| -> Alignment {
-@@ -109,6 +111,19 @@ impl LayoutEngine {
+@@ -115,6 +117,30 @@ impl LayoutEngine {
  
          let mut chars: Vec<CharInfo> = Vec::new();
          let mut columns: Vec<ColumnInfo> = Vec::new();
-+        let vertical_advance = |ch: char, style: &TextStyle| -> f64 {
-+            if matches!(ch, '.' | ',' | '\u{3002}' | '\u{3001}') {
-+                style.font_size
-+            } else if is_vertical_rotate_char(ch) {
-+                style.font_size * 0.5
-+            } else if ch == ' ' {
-+                style.font_size * 0.5
-+            } else if is_cjk_char(ch) || text_direction == 2 {
-+                style.font_size
++        // (글자 높이, 다음 글자까지의 전진, 눕힘)
++        let vertical_slot = |ch: char, style: &TextStyle, stored: bool| -> (f64, f64, bool) {
++            let upright = is_cjk_char(ch) || (stored && ch == '○');
++            let needs_rotation = is_vertical_rotate_char(ch) || (text_direction == 1 && !upright);
++            let slot = if matches!(ch, '.' | ',' | '\u{3002}' | '\u{3001}') {
++                1.0
++            } else if is_vertical_rotate_char(ch) || ch == ' ' {
++                0.5
++            } else if upright || text_direction == 2 {
++                1.0
 +            } else {
-+                estimate_text_width(&ch.to_string(), style)
-+            }
++                // 눕힌 글자의 폭에는 자간이 이미 들어 있다.
++                let width = estimate_text_width(&ch.to_string(), style);
++                return (width, width, needs_rotation);
++            };
++            let glyph_height = style.font_size * slot;
++            // 자간은 글자의 잉크 높이 대신 다음 세로 원점을 바꾼다.
++            let advance = if stored {
++                ((style.font_size + style.letter_spacing) * slot).max(0.0)
++            } else {
++                glyph_height
++            };
++            (glyph_height, advance, needs_rotation)
 +        };
  
          // [#6029] 세로쓰기의 줄(세로줄) 예산은 **칸 높이**다. 호출자가 넘긴
          // composed 는 가로쓰기 계약의 칸-너비 재분할(recompose, Task #671)을
-@@ -167,6 +182,7 @@ impl LayoutEngine {
-                     total_height: 0.0,
-                     alignment,
-                     absorbed_spacing: spacing,
+@@ -176,6 +202,7 @@ impl LayoutEngine {
+                     stored_vertical: false,
+                     top_inset: 0.0,
+                     bottom_inset: 0.0,
 +                    para_last: true,
                  });
                  continue;
              }
-@@ -194,16 +210,7 @@ impl LayoutEngine {
+@@ -224,19 +251,8 @@ impl LayoutEngine {
                              char_offset += 1;
                              continue;
                          }
--                        let is_rotate = is_vertical_rotate_char(ch);
--                        let needs_rotation = is_rotate || (text_direction == 1 && !is_cjk_char(ch));
--                        // 세로쓰기에서 구두점/기호만 반칸 advance (영문/숫자는 캐릭터 높이)
+-                        let upright = is_cjk_char(ch) || (stored_vertical && ch == '○');
+-                        let needs_rotation =
+-                            is_vertical_rotate_char(ch) || (text_direction == 1 && !upright);
 -                        let half_advance =
--                            needs_rotation || (!is_cjk_char(ch) && !ch.is_ascii_alphanumeric());
--                        let advance = if half_advance {
--                            text_style.font_size * 0.5
+-                            needs_rotation || (!upright && !ch.is_ascii_alphanumeric());
+-                        let slot = if half_advance { 0.5 } else { 1.0 };
+-                        let glyph_height = text_style.font_size * slot;
+-                        // 자간은 글자의 잉크 높이 대신 다음 세로 원점을 바꾼다.
+-                        let advance = if stored_vertical {
+-                            ((text_style.font_size + text_style.letter_spacing) * slot).max(0.0)
 -                        } else {
--                            text_style.font_size
+-                            glyph_height
 -                        };
-+                        let advance = vertical_advance(ch, &text_style);
++                        let (glyph_height, advance, needs_rotation) =
++                            vertical_slot(ch, &text_style, stored_vertical);
                          chars.push(CharInfo {
                              ch,
                              style: text_style.clone(),
-@@ -236,6 +243,7 @@ impl LayoutEngine {
-                     total_height: col_height,
-                     alignment,
-                     absorbed_spacing,
+@@ -275,6 +291,7 @@ impl LayoutEngine {
+                     stored_vertical,
+                     top_inset,
+                     bottom_inset,
 +                    para_last: line_idx + 1 == composed.lines.len(),
                  });
              }
          }
-@@ -243,10 +251,21 @@ impl LayoutEngine {
+@@ -282,10 +299,23 @@ impl LayoutEngine {
          if chars.is_empty() && columns.iter().all(|c| c.start_idx == c.end_idx) {
              return;
          }
@@ -555,10 +580,12 @@ index 378ff2a1..c67e1aff 100644
 +            c.ch = form;
 +        }
 +        for col in columns.iter_mut() {
-+            col.total_height = chars[col.start_idx..col.end_idx]
-+                .iter()
-+                .map(|c| vertical_advance(c.ch, &c.style))
-+                .sum();
++            let col_chars = &mut chars[col.start_idx..col.end_idx];
++            for c in col_chars.iter_mut() {
++                (c.glyph_height, c.advance, c.needs_rotation) =
++                    vertical_slot(c.ch, &c.style, col.stored_vertical);
++            }
++            col.total_height = col_chars.iter().map(|c| c.advance).sum();
 +        }
  
          // 마지막 칼럼은 뒤에 간격이 불필요하므로 흡수된 line_spacing분 제거
@@ -568,56 +595,50 @@ index 378ff2a1..c67e1aff 100644
          }
  
          // 2. 열 배치 x좌표 계산 (오른쪽→왼쪽)
-@@ -541,19 +560,18 @@ impl LayoutEngine {
+@@ -586,8 +616,14 @@ impl LayoutEngine {
                  };
              let mut char_y = y_start;
-             let col_bottom = inner_area.y + inner_area.height;
+             let col_bottom = inner_area.y + inner_area.height - col.bottom_inset;
 +            let justify_free = if col.alignment == Alignment::Justify && !col.para_last { free_space } else { 0.0 };
 +            let gaps = vertical_justify_gaps(
-+                &chars[col.start_idx..col.end_idx].iter().map(|c| (c.ch, vertical_advance(c.ch, &c.style))).collect::<Vec<_>>(),
++                &chars[col.start_idx..col.end_idx].iter().map(|c| (c.ch, c.advance)).collect::<Vec<_>>(),
 +                justify_free,
 +            );
  
              for i in col.start_idx..col.end_idx {
 +                char_y += gaps[i - col.start_idx];
                  let ci = &chars[i];
-                 let is_rotate = is_vertical_rotate_char(ci.ch);
-                 let needs_rotation = is_rotate || (text_direction == 1 && !is_cjk_char(ci.ch));
--                // 세로쓰기에서 구두점/기호만 반칸 advance (영문/숫자는 캐릭터 높이)
--                let half_advance =
--                    needs_rotation || (!is_cjk_char(ci.ch) && !ci.ch.is_ascii_alphanumeric());
--                let advance = if half_advance {
--                    ci.style.font_size * 0.5
--                } else {
--                    ci.style.font_size
--                };
-+                let advance = vertical_advance(ci.ch, &ci.style);
- 
                  // 열 높이 초과 시 렌더링 중단
-                 if char_y + advance > col_bottom + 0.5 {
-@@ -563,14 +581,14 @@ impl LayoutEngine {
+                 if char_y + ci.advance > col_bottom + 0.5 {
+@@ -597,22 +633,16 @@ impl LayoutEngine {
                  // 세로쓰기: 모든 문자를 칼럼 중앙에 전각 배치 (영문눕힘과 동일)
                  let char_width = ci.style.font_size;
  
--                let char_x = col_x + (col.col_width - char_width) / 2.0;
-+                let char_x = col_x
+-                // 저장 열의 왼쪽 틈은 다음 열과의 간격이다.
+                 let char_x = col_x
+-                    + if col.stored_vertical {
+-                        col.col_width - char_width
+-                    } else {
+-                        (col.col_width - char_width) / 2.0
+-                    };
 +                    + col.absorbed_spacing
 +                    + (col.col_width - col.absorbed_spacing - char_width) / 2.0;
                  // 기호 대체: 세로 형태 Unicode가 있으면 대체 문자를 사용 (회전 불필요)
--                let (render_ch, rotation) = if needs_rotation {
+                 let (render_ch, rotation) = if col.stored_vertical && matches!(ci.ch, '[' | ']') {
+                     (ci.ch, 90.0)
++                } else if let Some(sub) = vertical_substitute_char(ci.ch) {
++                    (sub, 0.0)
+                 } else if ci.needs_rotation {
 -                    if let Some(sub) = vertical_substitute_char(ci.ch) {
 -                        (sub, 0.0)
 -                    } else {
 -                        (ci.ch, 90.0)
 -                    }
-+                let (render_ch, rotation) = if let Some(sub) = vertical_substitute_char(ci.ch) {
-+                    (sub, 0.0)
-+                } else if needs_rotation {
 +                    (ci.ch, 90.0)
                  } else {
                      (ci.ch, 0.0)
                  };
-@@ -1572,3 +1590,94 @@ impl LayoutEngine {
+@@ -1760,3 +1790,94 @@ impl LayoutEngine {
          table_y + table_height
      }
  }
@@ -667,7 +688,7 @@ index 378ff2a1..c67e1aff 100644
 +        core.insert_text_in_cell_native(0, para, ctrl, 0, 0, 0, "가.나,'다'").unwrap();
 +        let text = |core: &DocumentCore| {
 +            let mut s = String::new();
-+            runs(&core.build_page_tree_cached(0).unwrap().root, &mut s);
++            runs(&core.shared_page_tree_cached(0).unwrap().root, &mut s);
 +            s
 +        };
 +        assert!(text(&core).contains("가.나,'다'"), "가로쓰기는 그대로: {}", text(&core));
@@ -694,7 +715,7 @@ index 378ff2a1..c67e1aff 100644
 +        core.set_cell_properties_native(0, para, ctrl, 0, r#"{"textDirection":2}"#).unwrap();
 +        let tree = |core: &DocumentCore| {
 +            let mut v = Vec::new();
-+            glyphs(&core.build_page_tree_cached(0).unwrap().root, &mut v);
++            glyphs(&core.shared_page_tree_cached(0).unwrap().root, &mut v);
 +            v
 +        };
 +        let g = tree(&core);
@@ -713,10 +734,10 @@ index 378ff2a1..c67e1aff 100644
 +    }
 +}
 diff --git a/src/renderer/layout/tests.rs b/src/renderer/layout/tests.rs
-index e42dd673..f42ab5b0 100644
+index aa49ff0c..5a09483c 100644
 --- a/src/renderer/layout/tests.rs
 +++ b/src/renderer/layout/tests.rs
-@@ -762,6 +762,8 @@ fn test_layout_with_composed_styles() {
+@@ -767,6 +767,8 @@ fn test_layout_with_composed_styles() {
          horizontal_shaping_context: None,
          word_line_factors: None,
          supplemental_metrics: None,
@@ -725,7 +746,7 @@ index e42dd673..f42ab5b0 100644
      };
  
      let page_content = PageContent {
-@@ -926,6 +928,8 @@ fn test_layout_multi_run_x_position() {
+@@ -936,6 +938,8 @@ fn test_layout_multi_run_x_position() {
          horizontal_shaping_context: None,
          word_line_factors: None,
          supplemental_metrics: None,
@@ -734,7 +755,7 @@ index e42dd673..f42ab5b0 100644
      };
  
      let page_content = PageContent {
-@@ -1045,6 +1049,8 @@ fn test_resolved_to_text_style() {
+@@ -1060,6 +1064,8 @@ fn test_resolved_to_text_style() {
          horizontal_shaping_context: None,
          word_line_factors: None,
          supplemental_metrics: None,
@@ -743,7 +764,7 @@ index e42dd673..f42ab5b0 100644
      };
  
      let ts = resolved_to_text_style(&styles, 0, 0);
-@@ -1097,6 +1103,8 @@ fn test_resolved_to_text_style_with_ratio() {
+@@ -1117,6 +1123,8 @@ fn test_resolved_to_text_style_with_ratio() {
          horizontal_shaping_context: None,
          word_line_factors: None,
          supplemental_metrics: None,
@@ -753,10 +774,10 @@ index e42dd673..f42ab5b0 100644
  
      let ts = resolved_to_text_style(&styles, 0, 0);
 diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
-index 824a07ba..f5245b5c 100644
+index 8d2db502..c0293790 100644
 --- a/src/renderer/layout/text_measurement.rs
 +++ b/src/renderer/layout/text_measurement.rs
-@@ -3617,6 +3617,8 @@ pub(crate) fn vertical_substitute_char(c: char) -> Option<char> {
+@@ -4084,6 +4084,8 @@ pub(crate) fn vertical_substitute_char(c: char) -> Option<char> {
          '\u{300D}' => Some('\u{FE42}'),       // 」 → ﹂
          '\u{300E}' => Some('\u{FE43}'),       // 『 → ﹃
          '\u{300F}' => Some('\u{FE44}'),       // 』 → ﹄
@@ -765,7 +786,7 @@ index 824a07ba..f5245b5c 100644
          // 대시/선
          '\u{2014}' => Some('\u{FE31}'), // — → ︱ (em dash)
          '\u{2013}' => Some('\u{FE32}'), // – → ︲ (en dash)
-@@ -3645,6 +3647,28 @@ pub(crate) fn estimate_text_width_with_storage<S: crate::storage::Storage>(
+@@ -4112,6 +4114,28 @@ pub(crate) fn estimate_text_width_with_storage<S: crate::storage::Storage>(
  /// 영숫자 사이 둥근 아포스트로피(don’t)는 낫표로 바꾸지 않는다.
  /// 2026-10-25 B6 재확인: 영문 세움 셀의 닫는 갈고리(﹃)는 원문의 둥근 여는 큰따옴표(“, `"바“`)를 바꾼 것이다.
  /// 곧은 큰따옴표는 세움·눕힘 모두 그대로 둔다(눕힘 `"바"` 캡처).
@@ -1090,10 +1111,10 @@ index 00000000..bf7ec296
 +    }
 +}
 diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
-index 466ade6a..4d5d3ee1 100644
+index cb4d728a..83f58530 100644
 --- a/src/renderer/style_resolver.rs
 +++ b/src/renderer/style_resolver.rs
-@@ -109,6 +109,11 @@ pub(crate) fn try_resolve_styles_for_document<S: storage::Storage>(
+@@ -167,6 +167,11 @@ pub(crate) fn try_resolve_styles_for_document<S: storage::Storage>(
      }
      // [#7051] 계보 신호가 없는 저장본의 HFT ASCII 반각 판정은 로드 시 한 번 내려 출처에 둔다.
      styles.hft_ascii_halfwidth |= document.provenance.hft_ascii_halfwidth_witnessed;
@@ -1105,7 +1126,7 @@ index 466ade6a..4d5d3ee1 100644
      if profile.hwpx_stored_layout() {
          // 같은 14pt 한양신명조라도 일반 본문과 표 안의 공백 조판은 다르다.
          // 검증 HWPX의 일반 본문은 반각, 표 안은 기존 저장 메트릭을 쓴다.
-@@ -664,6 +669,9 @@ pub(crate) fn resolve_styles_with_environment(
+@@ -852,6 +857,9 @@ pub(crate) fn resolve_styles_with_environment(
              .metric_face_for_lang(1)
              .is_some_and(super::font_metrics_data::is_legacy_hft_metric_face);
      }
@@ -1115,7 +1136,7 @@ index 466ade6a..4d5d3ee1 100644
      styles
  }
  
-@@ -771,6 +779,8 @@ fn try_resolve_styles_with_variant<S: storage::Storage>(
+@@ -964,6 +972,8 @@ fn try_resolve_styles_with_variant<S: storage::Storage>(
          horizontal_shaping_context: None,
          supplemental_metrics: None,
          word_line_factors: None,
@@ -1124,7 +1145,7 @@ index 466ade6a..4d5d3ee1 100644
      };
      original_font_slots::refresh(doc_info, &mut styles, storage)?;
      source_program_rows::refresh_with_storage(doc_info, &mut styles, false, None, storage)?;
-@@ -780,6 +790,45 @@ fn try_resolve_styles_with_variant<S: storage::Storage>(
+@@ -973,6 +983,45 @@ fn try_resolve_styles_with_variant<S: storage::Storage>(
  /// 한/글이 저장 줄을 그대로 쓰는 변경 추적 설정 비트 (#8639 실측).
  const TRACK_CHANGE_KEEPS_STORED_ROWS: u32 = 0x08;
  
@@ -1171,10 +1192,10 @@ index 466ade6a..4d5d3ee1 100644
  /// [#7391] 이 face 이름으로 **자기 자신의** 메트릭 표를 찾을 수 있는지.
  ///
 diff --git a/src/renderer/style_resolver/resolved.rs b/src/renderer/style_resolver/resolved.rs
-index 8ff16dd1..91ca4be7 100644
+index a41d0e80..fd784dd1 100644
 --- a/src/renderer/style_resolver/resolved.rs
 +++ b/src/renderer/style_resolver/resolved.rs
-@@ -599,6 +599,8 @@ impl Default for ResolvedBorderStyle {
+@@ -610,6 +610,8 @@ impl Default for ResolvedBorderStyle {
  /// 해소된 스타일 세트 (DocInfo에서 변환)
  #[derive(Debug, Default, Clone)]
  pub struct ResolvedStyleSet {
@@ -1183,19 +1204,19 @@ index 8ff16dd1..91ca4be7 100644
      /// 문단 모양과 독립적인 현재 구역의 기본 탭 폭. 내부 composition/측정/배치
      /// 범위에서만 설정하며 문서의 공유 문단 모양을 변경하지 않는다.
      pub(crate) section_tab_width_bits: std::sync::Arc<std::sync::atomic::AtomicU64>,
-@@ -828,6 +830,6 @@ crate::storage::clone_fields!(ResolvedParaStyle, {alignment, vertical_alignment,
+@@ -850,6 +852,6 @@ crate::storage::clone_fields!(ResolvedParaStyle, {alignment, vertical_alignment,
  
  crate::storage::clone_fields!(ResolvedBorderStyle, {borders, fill_color, pattern, gradient, image_fill, diagonal_attr, break_cell_separate_line, diagonal, center_line});
  
--crate::storage::clone_fields!(ResolvedStyleSet, {section_tab_width_bits, script_metrics, source_hwp3_native, legacy_body_symbols, word_compat_target, word_spacing, source_program_projection_slots, native_pua_fonts, display_only_otf_slots, inferred_ttf_requires_selection, unsubstituted_font_slots, char_overlap_size_bounds, source_char_shapes, resolved_dpi, isolated_jamo_font, page_number_char_style_id, page_number_font_is_hft, supplemental_metrics, style_char_shapes, char_styles, para_styles, border_styles, numberings, bullets, hwp3_variant, hft_ascii_halfwidth, kerning_measurement_context, horizontal_shaping_context, word_line_factors});
-+crate::storage::clone_fields!(ResolvedStyleSet, {section_tab_width_bits, script_metrics, source_hwp3_native, legacy_body_symbols, word_compat_target, word_spacing, source_program_projection_slots, native_pua_fonts, display_only_otf_slots, inferred_ttf_requires_selection, unsubstituted_font_slots, char_overlap_size_bounds, source_char_shapes, resolved_dpi, isolated_jamo_font, page_number_char_style_id, page_number_font_is_hft, supplemental_metrics, style_char_shapes, char_styles, para_styles, border_styles, numberings, bullets, hwp3_variant, hft_ascii_halfwidth, kerning_measurement_context, horizontal_shaping_context, word_line_factors, track_style_base, para_snap_to_grid});
+-crate::storage::clone_fields!(ResolvedStyleSet, {section_tab_width_bits, script_metrics, hangul2024_layout, modern_hft_triangle_advance, stored_rows_before_hancom_2024, legacy_hft_symbol_point, preserve_hwp2007_hft_round_marker, source_hwp3_native, legacy_body_symbols, word_compat_target, word_spacing, source_program_projection_slots, native_pua_fonts, display_only_otf_slots, inferred_ttf_requires_selection, unsubstituted_font_slots, char_overlap_size_bounds, source_char_shapes, resolved_dpi, isolated_jamo_font, page_number_char_style_id, page_number_font_is_hft, supplemental_metrics, style_char_shapes, char_styles, para_styles, border_styles, numberings, bullets, hwp3_variant, hft_ascii_halfwidth, kerning_measurement_context, horizontal_shaping_context, word_line_factors});
++crate::storage::clone_fields!(ResolvedStyleSet, {section_tab_width_bits, script_metrics, hangul2024_layout, modern_hft_triangle_advance, stored_rows_before_hancom_2024, legacy_hft_symbol_point, preserve_hwp2007_hft_round_marker, source_hwp3_native, legacy_body_symbols, word_compat_target, word_spacing, source_program_projection_slots, native_pua_fonts, display_only_otf_slots, inferred_ttf_requires_selection, unsubstituted_font_slots, char_overlap_size_bounds, source_char_shapes, resolved_dpi, isolated_jamo_font, page_number_char_style_id, page_number_font_is_hft, supplemental_metrics, style_char_shapes, char_styles, para_styles, border_styles, numberings, bullets, hwp3_variant, hft_ascii_halfwidth, kerning_measurement_context, horizontal_shaping_context, word_line_factors, track_style_base, para_snap_to_grid});
  
  crate::storage::clone_fields!(ResolvedImageFill, {bin_data_id, fill_mode, brightness, contrast, effect});
 diff --git a/src/renderer/web_canvas.rs b/src/renderer/web_canvas.rs
-index 6a59fe8b..31079abd 100644
+index bfd51251..59e2be58 100644
 --- a/src/renderer/web_canvas.rs
 +++ b/src/renderer/web_canvas.rs
-@@ -2055,15 +2055,15 @@ impl WebCanvasRenderer {
+@@ -2231,15 +2231,15 @@ impl WebCanvasRenderer {
              Some(HatchStyle::Rising) => {
                  // 대각선 (/////)
                  tile_ctx.begin_path();

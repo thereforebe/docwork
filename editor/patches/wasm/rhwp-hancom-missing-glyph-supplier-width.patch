@@ -1,8 +1,8 @@
 diff --git a/src/renderer/font_metrics_data.rs b/src/renderer/font_metrics_data.rs
-index db15fd80..a8dd586c 100644
+index a410843c..3dca7006 100644
 --- a/src/renderer/font_metrics_data.rs
 +++ b/src/renderer/font_metrics_data.rs
-@@ -334,6 +334,25 @@ pub(crate) fn verified_missing_glyph_supplier(
+@@ -386,6 +386,25 @@ pub(crate) fn verified_missing_glyph_supplier(
      }
  }
  
@@ -29,10 +29,10 @@ index db15fd80..a8dd586c 100644
  pub struct MetricMatch {
      pub metric: &'static FontMetric,
 diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
-index 82fe101c..8df2f0f0 100644
+index 82b75311..1fc93a34 100644
 --- a/src/renderer/layout/text_measurement.rs
 +++ b/src/renderer/layout/text_measurement.rs
-@@ -2354,6 +2354,20 @@ fn measure_scalar_advance<'a>(
+@@ -2419,6 +2419,20 @@ fn measure_scalar_advance<'a>(
              negative_spacing_clamped: false,
          };
      }
@@ -53,7 +53,7 @@ index 82fe101c..8df2f0f0 100644
      if c == '\u{2007}' {
          // [#6597] 고정폭 빈칸(HWP5 문자 컨트롤 31 → `U+2007`)의 전진폭은 **0.25em** 이다.
          //
-@@ -2448,6 +2462,16 @@ fn measure_scalar_advance<'a>(
+@@ -2513,6 +2527,16 @@ fn measure_scalar_advance<'a>(
              None,
              "hit",
          )
@@ -70,66 +70,80 @@ index 82fe101c..8df2f0f0 100644
      } else if let Some(em) = style
          .native_pua_metrics
          .as_ref()
-@@ -2695,7 +2719,9 @@ fn measure_scalar_advance<'a>(
+@@ -2971,9 +2995,11 @@ fn measure_scalar_advance<'a>(
          // 해소한다. 표시 치환이 원본의 독립 Print 전진을 전각 추정으로 바꾸지 않는다.
          // HFT 원본은 대체 메트릭이 가리키는 TTF 프로그램을 쓰지 않으므로 그 cmap 결측이
          // 공급 근거가 아니다(#8619: `#세고딕` 기호 슬롯은 독립 Print 가 HFT 전각 점을 그린다).
--        if embedded.width_px.is_none()
 +        let w84_direct = chars[i] == c;
 +        let w84_block_fallback = w84_direct && embedded.width_source == "docworkHancomBatangFallback";
-+        if (embedded.width_px.is_none() || w84_block_fallback)
+         let fallback_face = if empty_grave {
+             Some("Haansoft Batang")
+-        } else if embedded.width_px.is_none()
++        } else if (embedded.width_px.is_none() || w84_block_fallback)
              && !supplied_primary_hit
              && latin.is_none()
              && !style.hft_hangul_face
-@@ -2704,6 +2730,11 @@ fn measure_scalar_advance<'a>(
-         {
-             if let Some(metric) = embedded.metric.and_then(|primary| {
-                 font_metrics_data::verified_missing_glyph_supplier(primary.metric, c)
-+                    .or_else(|| {
-+                        w84_direct
-+                            .then(|| font_metrics_data::w84_missing_glyph_supplier(primary.metric, c))
-+                            .flatten()
-+                    })
-                     .and_then(|face| font_metrics_data::find_metric_decision(face, false, false))
-             }) {
-                 if let Some(width) = metric.metric.get_width(c) {
-@@ -2716,6 +2747,26 @@ fn measure_scalar_advance<'a>(
-                         metric: Some(metric),
-                         character_match: "hit",
-                     };
-+                } else if let Some((em, _)) = w84_direct
-+                    .then(|| {
-+                        crate::renderer::docwork_glyph_widths::block_width_em(
-+                            metric.metric.name,
-+                            metric.metric.bold,
-+                            metric.metric.italic,
-+                            metric.metric.em_size,
-+                            false,
-+                            c,
-+                        )
-+                    })
-+                    .flatten()
-+                {
-+                    embedded = EmbeddedWidthDecision {
-+                        width_px: Some(quantize_hwp_px(em * font_size)),
-+                        em_fraction: Some(em),
-+                        width_source: "metricGlyphFallback",
-+                        metric: Some(metric),
-+                        character_match: "hit",
-+                    };
-                 }
+@@ -2994,12 +3020,22 @@ fn measure_scalar_advance<'a>(
+                     explicit_glyph_primary,
+                 )
+                 .or_else(|| {
+-                    explicit_glyph_primary.is_none().then(|| {
++                    w84_direct
++                        .then(|| font_metrics_data::w84_missing_glyph_supplier(primary.metric, c))
++                        .flatten()
++                })
++                .or_else(|| {
++                    // 한컴바탕 블록 대체 폭이 있거나 공급 글꼴 폭 표에 없는 기호는 종전 폭을 쓴다.
++                    (explicit_glyph_primary.is_none() && embedded.width_px.is_none()).then(|| {
+                         symbol_slot_supply::missing_supplier(
+                             primary.metric,
+                             c,
+                             style.hangul2024_layout,
+                         )
++                        .filter(|face| {
++                            font_metrics_data::find_metric(face, false, false)
++                                .is_some_and(|found| found.metric.get_width(c).is_some())
++                        })
+                     })?
+                 })
+             })
+@@ -3019,6 +3055,26 @@ fn measure_scalar_advance<'a>(
+                     metric: Some(metric),
+                     character_match: "hit",
+                 };
++            } else if let Some((em, _)) = w84_direct
++                .then(|| {
++                    crate::renderer::docwork_glyph_widths::block_width_em(
++                        metric.metric.name,
++                        metric.metric.bold,
++                        metric.metric.italic,
++                        metric.metric.em_size,
++                        false,
++                        c,
++                    )
++                })
++                .flatten()
++            {
++                embedded = EmbeddedWidthDecision {
++                    width_px: Some(quantize_hwp_px(em * font_size)),
++                    em_fraction: Some(em),
++                    width_source: "metricGlyphFallback",
++                    metric: Some(metric),
++                    character_match: "hit",
++                };
              }
          }
-@@ -3048,7 +3099,7 @@ fn measure_scalar_advance<'a>(
+         // 부분 표의 미수집은 글리프 부재가 아니다. 확인한 원본 폭이 없으면
+@@ -3389,7 +3445,7 @@ fn measure_scalar_advance<'a>(
      // 원본 HFT로 확인한 전진은 표시용 프로그램의 hmtx와 별도의 조판 계약이다.
      let verified_source_advance = matches!(
          width_source,
 -        "measuredOriginalGlyph" | "implicitSymbolProgram" | "verifiedSourcePua"
 +        "measuredOriginalGlyph" | "implicitSymbolProgram" | "verifiedSourcePua" | "hcrPuaSymbol"
-     ) || (style.source_font_is_hft
-         && character_match == "hit"
-         && width_source == "embeddedMetric"
-@@ -5296,6 +5347,88 @@ mod tests {
+     ) || (width_source == "metricGlyphFallback"
+         && matches!(c, '\u{2022}' | '\u{26AA}' | '`'))
+         || (style.source_font_is_hft
+@@ -5741,6 +5797,88 @@ mod tests {
          }
      }
  

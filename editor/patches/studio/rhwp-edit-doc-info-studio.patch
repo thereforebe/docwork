@@ -81,7 +81,7 @@ index 44a22c62..956cfcc4 100644
    {
      id: 'file:about',
 diff --git a/rhwp-studio/src/command/commands/table.ts b/rhwp-studio/src/command/commands/table.ts
-index 561cbdc9..beb5e0ae 100644
+index cfa1f7fc..092ad6e1 100644
 --- a/rhwp-studio/src/command/commands/table.ts
 +++ b/rhwp-studio/src/command/commands/table.ts
 @@ -27,6 +27,8 @@ import { positionInParentCell, withCellPathTarget } from '@/engine/cell-block-fo
@@ -93,7 +93,7 @@ index 561cbdc9..beb5e0ae 100644
  const inTable = (ctx: EditorContext) => ctx.inTable;
  const inTableOrCellSelection = (ctx: EditorContext) => ctx.inTable || ctx.inCellSelectionMode;
  const hasMultiCellSelection = (ctx: EditorContext) => ctx.hasMultiCellSelection;
-@@ -476,6 +478,34 @@ export const tableCommands: CommandDef[] = [
+@@ -478,6 +480,34 @@ export const tableCommands: CommandDef[] = [
      },
    },
    {
@@ -128,7 +128,7 @@ index 561cbdc9..beb5e0ae 100644
    {
      id: 'table:border-each',
      opensDialog: true,
-@@ -955,6 +985,7 @@ export const tableCommands: CommandDef[] = [
+@@ -980,6 +1010,7 @@ export const tableCommands: CommandDef[] = [
        }, '표 붙이기');
      },
    },
@@ -151,10 +151,10 @@ index 1021e8e3..50dd34c4 100644
      g: '#008000', y: '#ffff00', c: '#00ffff', w: '#ffffff' }).map(([key, color]) => [key, { action: `color:${color}` }])),
  };
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index b28994bb..e0ab1554 100644
+index 41f005e8..b542d011 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -3369,6 +3369,28 @@ export class WasmBridge {
+@@ -3542,6 +3542,28 @@ export class WasmBridge {
      return JSON.parse(this.doc.deleteComposeControl(sec, para, controlIdx, true));
    }
  
@@ -266,7 +266,7 @@ index 00000000..b0afb896
 +  return out;
 +}
 diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
-index b2c2f4b3..295a7eb6 100644
+index eeb4b08e..a825f727 100644
 --- a/rhwp-studio/src/i18n/locales/en.ts
 +++ b/rhwp-studio/src/i18n/locales/en.ts
 @@ -64,6 +64,8 @@ const catalog = {
@@ -279,7 +279,7 @@ index b2c2f4b3..295a7eb6 100644
    "command.file.beginPrintJob.message": "Preparing the document for printing.",
    "command.file.clearRecent.registryLabel": "Clear Recent Documents",
 diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
-index 09e7e124..46efd4b7 100644
+index ac073cf8..478fea0b 100644
 --- a/rhwp-studio/src/i18n/locales/ko.ts
 +++ b/rhwp-studio/src/i18n/locales/ko.ts
 @@ -64,6 +64,8 @@ const catalog = {
@@ -592,7 +592,7 @@ index 05fc7422..bc9f45a3 100644
 +  assert.doesNotMatch(readFileSync(new URL('src/engine/input-handler-keyboard.ts', root), 'utf8'), /action === 'document-info'/);
 +});
 diff --git a/rhwp-studio/tests/mutation-routing-guard.test.ts b/rhwp-studio/tests/mutation-routing-guard.test.ts
-index fddad56f..4b8cb106 100644
+index 931230e9..caf58457 100644
 --- a/rhwp-studio/tests/mutation-routing-guard.test.ts
 +++ b/rhwp-studio/tests/mutation-routing-guard.test.ts
 @@ -242,11 +242,13 @@ function mutatorCallCount(src: string): number {
@@ -602,15 +602,15 @@ index fddad56f..4b8cb106 100644
 -  'src/command/commands/edit.ts': 1,
 -  'src/command/commands/format.ts': 1,
 -  'src/command/commands/insert.ts': 16, // -3: z순서 4 호출부를 changeZOrder 헬퍼 1곳으로 합침(#2370 A)
--  'src/command/commands/page.ts': 13,
--  'src/command/commands/table.ts': 39, // +1 [#8262]: 칸 안 표 만들기 createTableInCellByPath — 본문 생성과 같은 executeOperation snapshot 안 (undo 기록됨) / +1: 블록계산 이관 시 evaluateTableFormula dry-run(write=false, 검증) 추가 / +2: 표 나누기·붙이기(splitTable·mergeTableWithNext) — 둘 다 executeOperation snapshot 으로 라우팅 (undo 기록됨) / +2 [#9146]: 중첩 표 구조·병합·분할·삭제 ByPath 분기 추가(중복 평면 6곳 헬퍼 통합 상쇄, 모두 기존 executeOperation snapshot 내부에서 평면과 배타 실행)
+-  'src/command/commands/page.ts': 14, // +1 [#9747]: 셀 안 단 나누기 insertColumnBreakByPath — 본문 단 나누기와 같은 executeOperation snapshot 안 (undo 기록됨)
+-  'src/command/commands/table.ts': 41, // +1 [#8262]: 칸 안 표 만들기 createTableInCellByPath — 본문 생성과 같은 executeOperation snapshot 안 (undo 기록됨) / +1: 블록계산 이관 시 evaluateTableFormula dry-run(write=false, 검증) 추가 / +2: 표 나누기·붙이기(splitTable·mergeTableWithNext) — 둘 다 executeOperation snapshot 으로 라우팅 (undo 기록됨) / +2 [#9146]: 중첩 표 구조·병합·분할·삭제 ByPath 분기 추가(중복 평면 6곳 헬퍼 통합 상쇄, 모두 기존 executeOperation snapshot 내부에서 평면과 배타 실행) / +2 [#9146]: 중첩 표 나누기·붙이기 splitTableByPath·mergeTableWithNextByPath 분기 (기존 executeOperation snapshot 안, 평면 호출과 배타)
 +  'src/command/commands/file.ts': 2, // [docwork] 문서 정보-요약 고치기(setDocumentSummary)·사용된 글꼴 바꾸기(replaceFontFace) — executeOperation snapshot 내부
 +  'src/command/commands/edit.ts': 4, // [docwork] +3: 덧말 넣기·지우기(setRuby·removeRubyKeepMain)·숨은 설명 고치기(setHiddenComment) — executeOperation snapshot 내부
 +  'src/command/commands/format.ts': 7, // [docwork] 글꼴 id 등록은 findOrCreateFontIds 로 대체(기존처럼 히스토리 밖 사전 등록) / +3: 문단 번호 새로 만들기(createNumbering)·구역 정의(setSectionDef·setSectionDefAll) / +1: 문단 첫 글자 장식(applyDropCap) / +2: 스타일마당(findOrCreateFontIds·updateStyleShapes) — executeOperation 내부 / +7: 바탕쪽(begin·end·deleteMasterPage, masterPageOp 스냅숏)
 +  'src/command/commands/insert.ts': 30, // 원본 +1: 셀 안 도형 지우기(deleteCellShapeControlByPath, 7213ed1f 이관) / [docwork] +1: 공공누리 넣기(insertText) snapshot 내부 / [docwork] +1: 문서 끼워 넣기(pasteDocument) / +4: 메모 넣기·고치기·지우기·모두 지우기(insertMemo·setMemoText·deleteMemo) — executeOperation snapshot 내부 / -3: z순서 4 호출부를 changeZOrder 헬퍼 1곳으로 합침(#2370 A) / [docwork] +7: 한글 2022 입력 메뉴(상호 참조·날짜 코드·파일 이름·덧말·숨은 설명·글자 겹치기·각주↔미주 등) — executeOperation snapshot·recordObjectMutation 내부
-+  'src/command/commands/page.ts': 27, // [docwork] setColumnDef → setColumnDefAt 대체 / +3: 다단 나누기·쪽 번호 위치·구역 나누기(insertMulticolumnBreak·setPageNumberPos·splitSection) / +1: 줄 번호(setLineNumberSetting) — executeOperation 내부 / +7: 바탕쪽(begin·end·deleteMasterPage, masterPageOp 스냅숏) / +2: 앞 구역 바탕쪽 연결(지우기+앞 구역 고치기, 같은 masterPageOp) / +1: 바탕쪽 가져오기(replaceMasterPageFromSection, masterPageOp)
++  'src/command/commands/page.ts': 28, // 원본 +1 [#9747]: 셀 안 단 나누기 insertColumnBreakByPath — 본문 단 나누기와 같은 executeOperation snapshot 안 (undo 기록됨) / [docwork] setColumnDef → setColumnDefAt 대체 / +3: 다단 나누기·쪽 번호 위치·구역 나누기(insertMulticolumnBreak·setPageNumberPos·splitSection) / +1: 줄 번호(setLineNumberSetting) — executeOperation 내부 / +7: 바탕쪽(begin·end·deleteMasterPage, masterPageOp 스냅숏) / +2: 앞 구역 바탕쪽 연결(지우기+앞 구역 고치기, 같은 masterPageOp) / +1: 바탕쪽 가져오기(replaceMasterPageFromSection, masterPageOp)
 +  'src/command/commands/tool.ts': 6, // [docwork] +1: 변경 내용 모두 적용·취소(resolveAllTrackChanges) / 제목 차례 표시·차례 만들기·차례 새로 고침·색인 표시·색인 만들기(toggleTitleMark·insertToc·refreshToc·insertIndexMark·insertIndex) — executeOperation snapshot 내부
-+  'src/command/commands/table.ts': 43, // +1 [#8262]: 칸 안 표 만들기 createTableInCellByPath — executeOperation snapshot 안 / [docwork] +1: 표마당(setCellProperties 일괄)은 executeOperation snapshot 안 / +1: 표 뒤집기(flipTable)는 executeOperation snapshot 안 / -1: 이관 진행 반영 // +1: 블록계산 이관 시 evaluateTableFormula dry-run(write=false, 검증) 추가 / +2: 표 나누기·붙이기(splitTable·mergeTableWithNext) — 둘 다 executeOperation snapshot 으로 라우팅 (undo 기록됨) / 원본 +2 [#9146]: 중첩 표 구조·병합·분할·삭제 ByPath 분기 추가(중복 평면 6곳 헬퍼 통합 상쇄, 모두 기존 executeOperation snapshot 내부에서 평면과 배타 실행)
++  'src/command/commands/table.ts': 45, // 원본 +2 [#9146]: 중첩 표 나누기·붙이기 splitTableByPath·mergeTableWithNextByPath 분기 (기존 executeOperation snapshot 안, 평면 호출과 배타) / +1 [#8262]: 칸 안 표 만들기 createTableInCellByPath — executeOperation snapshot 안 / [docwork] +1: 표마당(setCellProperties 일괄)은 executeOperation snapshot 안 / +1: 표 뒤집기(flipTable)는 executeOperation snapshot 안 / -1: 이관 진행 반영 // +1: 블록계산 이관 시 evaluateTableFormula dry-run(write=false, 검증) 추가 / +2: 표 나누기·붙이기(splitTable·mergeTableWithNext) — 둘 다 executeOperation snapshot 으로 라우팅 (undo 기록됨) / 원본 +2 [#9146]: 중첩 표 구조·병합·분할·삭제 ByPath 분기 추가(중복 평면 6곳 헬퍼 통합 상쇄, 모두 기존 executeOperation snapshot 내부에서 평면과 배타 실행)
    'src/ui/bookmark-dialog.ts': 3,
    'src/ui/cell-border-bg-dialog.ts': 5,
    'src/ui/chart-data-dialog.ts': 3, // [#4694] dryRun 선검증 1 + snapshot 라우팅 실쓰기 1 + services 미주입 폴백 1

@@ -52,10 +52,10 @@ index e91879d7..504b426e 100644
    editHyperlinkCommand,
    removeHyperlinkCommand,
 diff --git a/rhwp-studio/src/command/shortcut-map.ts b/rhwp-studio/src/command/shortcut-map.ts
-index 9b336e8c..2136c0a1 100644
+index 79d4cb58..075c83b1 100644
 --- a/rhwp-studio/src/command/shortcut-map.ts
 +++ b/rhwp-studio/src/command/shortcut-map.ts
-@@ -82,6 +82,9 @@ export const defaultShortcuts: [ShortcutDef, string][] = [
+@@ -83,6 +83,9 @@ export const defaultShortcuts: [ShortcutDef, string][] = [
  
    // 입력
    [{ key: 'f10', alt: true }, 'insert:symbols'],
@@ -190,10 +190,10 @@ index 00000000..8a6f8b95
 +  return Uint8Array.from(atob(base64), c => c.charCodeAt(0));
 +}
 diff --git a/rhwp-studio/src/core/mutation-method-registry.ts b/rhwp-studio/src/core/mutation-method-registry.ts
-index f072f074..48aab867 100755
+index 80156279..70421d9d 100755
 --- a/rhwp-studio/src/core/mutation-method-registry.ts
 +++ b/rhwp-studio/src/core/mutation-method-registry.ts
-@@ -62,7 +62,7 @@ export const MUTATING_METHODS: readonly string[] = [
+@@ -65,7 +65,7 @@ export const MUTATING_METHODS: readonly string[] = [
    'mergeParagraphInFootnote', 'applyParaFormatInFootnote',
    // 붙여넣기
    'pasteInternal', 'pasteInternalInCell', 'pasteInternalInCellByPath', 'pasteControl',
@@ -203,10 +203,10 @@ index f072f074..48aab867 100755
    'applyCharFormat', 'setCharShapeId', 'applyCharFormatInCell', 'applyCharFormatInCellByPath',
    'setCharShapeIdInCell', 'setCharShapeIdInCellByPath',
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 9bf911b8..61dd64f6 100644
+index 59a0f5b4..5b60a210 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -3520,6 +3520,18 @@ export class WasmBridge {
+@@ -3749,6 +3749,18 @@ export class WasmBridge {
      return fn.call(this.doc, sec, para, charOffset, json);
    }
  
@@ -226,21 +226,20 @@ index 9bf911b8..61dd64f6 100644
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
      return this.doc.pasteHtml(sec, para, charOffset, html);
 diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
-index 63a02901..a5881d8c 100755
+index fddfeddd..4595b8db 100755
 --- a/rhwp-studio/src/engine/input-handler-keyboard.ts
 +++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
-@@ -768,6 +768,10 @@ function hitTestAfterPageScroll(
+@@ -768,6 +768,9 @@ function hitTestAfterPageScroll(
   */
  export function onKeyDown(this: any, e: KeyboardEvent): void {
    if (!this.active) return;
 +  // 예약된 Option+I 상용구(아래 조합 분기)는 다음 키보다 먼저 실행한다. 첫 그리기 등으로 타이머가 밀려도
 +  // 바로 뒤의 ⌘Z가 상용구보다 먼저 처리되지 않게 한다.
 +  this._autotextAfterIme?.();
-+
-   if (['Delete', 'Backspace', 'Enter', 'Tab'].includes(e.key)
-     && !(e.key === 'Tab' && this.isFormMode?.())
-     && this.cursor.hasSelection()
-@@ -936,6 +940,25 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+   if (this._iosAnchor) {
+     const modified = e.ctrlKey || e.metaKey || e.altKey;
+     // iOS의 한글 Backspace는 마지막 음절을 분해하는 입력 쌍을 보낸다.
+@@ -958,6 +961,25 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
      // (조합 중에 되돌리기를 실행하면 확정 전 글자를 건드려 글자가 깨짐). 탐색 키의 중복 keydown은
      // 원본 ImeNavigationGuard가 거른다. iPad는 별도 입력 경로라 제외한다.
      const macDesktop = !this._isIOS && detectPlatformKind() === 'mac';
@@ -266,7 +265,7 @@ index 63a02901..a5881d8c 100755
      // 조합 중에도 e.code로 판별 가능한 기본 Ctrl/Meta 단축키는 일반 경로와 같은 dispatcher로 보낸다.
      // Ctrl+M chord는 위에서 먼저 소비하고, 매칭되지 않는 키는 기존 조합 처리로 계속 진행한다.
      if ((e.ctrlKey || e.metaKey) && this.dispatcher) {
-@@ -1220,7 +1243,8 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -1267,7 +1289,8 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
    }
  
    // ─── F3 선택 영역 확장 (#220) ──────────────────────────
@@ -277,10 +276,10 @@ index 63a02901..a5881d8c 100755
      if (!this.cursor.isInBlockSelectionMode()) {
        this.cursor.enterBlockSelectionMode();
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index 1034d8ab..fe8e461c 100644
+index e844abda..2d0151b1 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
-@@ -5172,6 +5172,11 @@ export class InputHandler {
+@@ -5310,6 +5310,11 @@ export class InputHandler {
    /** 선택 영역이 있는가? */
    hasSelection(): boolean { return this.getNonEmptySelection() !== null; }
  

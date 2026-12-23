@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index 9de8d3d8..e5ddcb24 100644
+index b2d5770e..7ef2d6c5 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
-@@ -1331,6 +1331,39 @@ mod tests {
+@@ -1329,6 +1329,39 @@ mod tests {
          }
      }
  
@@ -43,38 +43,22 @@ index 9de8d3d8..e5ddcb24 100644
      #[test]
      fn bookmark_hyperlink_insert_and_update() {
 diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
-index b23f6e11..9fcff5c6 100644
+index cbfc4ae2..a5e7fc49 100644
 --- a/src/document_core/commands/formatting.rs
 +++ b/src/document_core/commands/formatting.rs
-@@ -2747,6 +2747,19 @@ impl DocumentCore {
-             _ => None,
-         };
- 
-+        if let Some(NumberingRestart::NewStart(start)) = restart {
-+            let sections = self.split_numbering_list(section_idx, para_idx, start);
-+            if !sections.is_empty() {
-+                self.document.sections[section_idx].paragraphs[para_idx].numbering_restart = None;
-+                for s in sections {
-+                    self.document.sections[s].raw_stream = None;
-+                    self.recompose_section(s);
-+                }
-+                self.paginate_if_needed();
-+                return Ok(crate::document_core::helpers::json_ok());
-+            }
-+        }
-+
-         self.document.sections[section_idx].paragraphs[para_idx].numbering_restart = restart;
-         self.document.sections[section_idx].raw_stream = None;
- 
-@@ -2756,6 +2769,65 @@ impl DocumentCore {
-         Ok(crate::document_core::helpers::json_ok())
+@@ -2884,6 +2884,69 @@ impl DocumentCore {
+         )
      }
  
-+    fn split_numbering_list(&mut self, section_idx: usize, para_idx: usize, start: u32) -> Vec<usize> {
++    /// 본문 번호 문단부터 같은 목록의 뒤 문단을 새 번호 정의로 옮기고, 바뀐 구역을 돌려준다.
++    pub(super) fn split_numbering_list(&mut self, section_idx: usize, para_idx: usize, start: u32) -> Vec<usize> {
 +        use crate::model::style::{HeadType, ParaShapeMods};
 +
 +        let doc = &mut self.document;
-+        let shape_id = doc.sections[section_idx].paragraphs[para_idx].para_shape_id;
++        let Some(para) = doc.sections.get(section_idx).and_then(|s| s.paragraphs.get(para_idx)) else {
++            return Vec::new();
++        };
++        let shape_id = para.para_shape_id;
 +        let Some(shape) = doc.doc_info.para_shapes.get(shape_id as usize) else {
 +            return Vec::new();
 +        };
@@ -132,7 +116,7 @@ index b23f6e11..9fcff5c6 100644
      /// 감추기(PageHide) 컨트롤을 현재 문단에 삽입 또는 갱신한다.
      /// flags: { hideHeader, hideFooter, hideMasterPage, hideBorder, hideFill, hidePageNum }
      pub fn set_page_hide_native(
-@@ -3322,6 +3394,30 @@ fn last_page_number_position(
+@@ -3460,6 +3523,30 @@ fn last_page_number_position(
      })
  }
  
@@ -163,7 +147,7 @@ index b23f6e11..9fcff5c6 100644
  #[cfg(test)]
  mod tests {
      use super::{
-@@ -3578,6 +3674,67 @@ mod tests {
+@@ -3716,6 +3803,67 @@ mod tests {
              "복원 전에는 안쪽 셀만 새 ID여야 한다"
          );
      }
@@ -231,17 +215,40 @@ index b23f6e11..9fcff5c6 100644
  }
  
  #[cfg(test)]
-@@ -3991,4 +4148,5 @@ mod cell_reflow_width_tests {
+@@ -4129,4 +4277,5 @@ mod cell_reflow_width_tests {
              "깊이 2 안쪽 셀 폭(200)으로 재래핑되면 40자가 여러 줄이어야 함 (실제 {line_count}줄)"
          );
      }
 +
  }
+diff --git a/src/document_core/commands/numbering_restart.rs b/src/document_core/commands/numbering_restart.rs
+index 0ddf9f12..8ca2283a 100644
+--- a/src/document_core/commands/numbering_restart.rs
++++ b/src/document_core/commands/numbering_restart.rs
+@@ -140,6 +140,18 @@ impl DocumentCore {
+         mode: u8,
+         start_num: u32,
+     ) -> Result<String, HwpError> {
++        // docwork: 본문 번호 문단의 새 목록은 문서 끝까지 같은 목록의 문단을 새 정의로 옮긴다.
++        if mode == 2 {
++            let sections = self.split_numbering_list(section_idx, para_idx, start_num);
++            if !sections.is_empty() {
++                self.document.sections[section_idx].paragraphs[para_idx].numbering_restart = None;
++                for s in sections {
++                    self.document.sections[s].raw_stream = None;
++                }
++                self.rebuild_derived_state();
++                return Ok(crate::document_core::helpers::json_ok());
++            }
++        }
+         let section = self
+             .document
+             .sections
 diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
-index 3dc9f2a3..6283a8f0 100644
+index 94c2ebe6..50949914 100644
 --- a/src/document_core/queries/rendering.rs
 +++ b/src/document_core/queries/rendering.rs
-@@ -3609,6 +3609,9 @@ impl DocumentCore {
+@@ -3917,6 +3917,9 @@ impl DocumentCore {
          if let Some(v) = json_bool(json, "wonggojiFormat") {
              sd.set_wonggoji_format(v);
          }
@@ -251,7 +258,7 @@ index 3dc9f2a3..6283a8f0 100644
  
          // flags 비트플래그 재구성 (파서와 동일한 비트 위치)
          let flags = &mut sd.flags;
-@@ -3687,6 +3690,9 @@ impl DocumentCore {
+@@ -3995,6 +3998,9 @@ impl DocumentCore {
          // 구역 기본 탭은 composition/측정/배치가 현재 SectionDef에서 읽는다.
          // 공통 문단·글꼴 스타일을 다시 해소할 필요가 없다.
          self.refit_cell_grid(section_idx, grid_before);
@@ -261,7 +268,7 @@ index 3dc9f2a3..6283a8f0 100644
          let page_count = self.recompose_and_paginate();
          Ok(format!("{{\"ok\":true,\"pageCount\":{}}}", page_count))
      }
-@@ -3747,6 +3753,9 @@ impl DocumentCore {
+@@ -4055,6 +4061,9 @@ impl DocumentCore {
          for (idx, grid_before) in grids_before.into_iter().enumerate() {
              self.refit_cell_grid(idx, grid_before);
          }

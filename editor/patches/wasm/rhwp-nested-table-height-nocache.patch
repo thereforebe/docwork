@@ -1,8 +1,8 @@
 diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
-index 7778aadf..3d95c183 100644
+index 85823414..b29119d7 100644
 --- a/src/renderer/layout.rs
 +++ b/src/renderer/layout.rs
-@@ -4130,10 +4130,6 @@ pub struct LayoutEngine {
+@@ -4515,10 +4515,6 @@ pub struct LayoutEngine {
      /// `cell_units_uncached` 안에서 계산되어 52,694 셀 표에서 O(셀²)(≈28억) 로 폭증했다.
      /// `cell_units_cache` 와 동일 조판 경계에서 clear 한다.
      table_nested_text_flag_cache: std::cell::RefCell<std::collections::HashMap<usize, bool>>,
@@ -10,32 +10,67 @@ index 7778aadf..3d95c183 100644
 -    /// 비우고, 셀 편집 무효화 때는 통째로 비운다.
 -    nested_table_body_height_cache:
 -        std::cell::RefCell<std::collections::HashMap<(usize, usize), f64>>,
-     table_row_index_cache: table_rows::TableRowIndexCache,
-     /// 셀 안에 든 표(중첩 표)의 포인터. 저장 쪽 되감김 줄간격 트림은 쪽 프레임을 소유하는
-     /// 바깥 표에만 쓴다. `cell_units_cache` 와 동일 조판 경계에서 clear 한다.
-@@ -4334,9 +4330,6 @@ impl LayoutEngine {
+     /// 표를 빌린 범위에서 측정 원장 없이 푼 행 높이. 분할 컷 후보마다 같은 중첩
+     /// 표를 다시 풀지 않는다. `cell_units_cache` 와 같은 경계에서 범위를 잊는다.
+     table_row_heights: table_row_heights::TableRowHeightScopes,
+@@ -4808,9 +4804,6 @@ impl LayoutEngine {
              nested_table_ptrs: std::cell::RefCell::new(std::collections::HashSet::new()),
              stored_frame_row_plans: std::cell::RefCell::new(std::collections::HashMap::new()),
              table_nested_text_flag_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
 -            nested_table_body_height_cache: std::cell::RefCell::new(
 -                std::collections::HashMap::new(),
 -            ),
+             table_row_heights: Default::default(),
              table_row_index_cache: Default::default(),
              cursor_probe_block_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
-             single_line_overflow_cache: Default::default(),
-@@ -4353,7 +4346,6 @@ impl LayoutEngine {
+@@ -4829,7 +4822,6 @@ impl LayoutEngine {
          self.nested_table_ptrs.borrow_mut().clear();
          self.stored_frame_row_plans.borrow_mut().clear();
          self.table_nested_text_flag_cache.borrow_mut().clear();
 -        self.nested_table_body_height_cache.borrow_mut().clear();
+         self.table_row_heights.clear();
          self.table_row_index_cache.clear();
          self.cursor_probe_block_cache.borrow_mut().clear();
-         self.single_line_overflow_cache.clear();
+@@ -4854,12 +4846,6 @@ impl LayoutEngine {
+                 .keys()
+                 .filter(|key| outside(key))
+                 .count()
+-            + self
+-                .nested_table_body_height_cache
+-                .borrow()
+-                .keys()
+-                .filter(|key| outside(&key.0))
+-                .count()
+             + self
+                 .cursor_probe_block_cache
+                 .borrow()
+@@ -5209,9 +5195,6 @@ impl LayoutEngine {
+             self.table_nested_text_flag_cache
+                 .borrow_mut()
+                 .retain(|key, _| owned(key));
+-            self.nested_table_body_height_cache
+-                .borrow_mut()
+-                .retain(|key, _| owned(&key.0));
+             self.cursor_probe_block_cache
+                 .borrow_mut()
+                 .retain(|key, _| owned(key));
+diff --git a/src/renderer/layout/column_resume.rs b/src/renderer/layout/column_resume.rs
+index 8c7233bb..afa32ac1 100644
+--- a/src/renderer/layout/column_resume.rs
++++ b/src/renderer/layout/column_resume.rs
+@@ -162,7 +162,6 @@ impl LayoutEngine {
+             nested_table_ptrs: _,
+             stored_frame_row_plans: _,
+             table_nested_text_flag_cache: _,
+-            nested_table_body_height_cache: _,
+             table_row_heights: _,
+             table_row_index_cache: _,
+             cursor_probe_block_cache: _,
 diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
-index 06dbee8e..10478326 100644
+index 99814cc6..82e95809 100644
 --- a/src/renderer/layout/table_layout.rs
 +++ b/src/renderer/layout/table_layout.rs
-@@ -12995,20 +12995,7 @@ impl LayoutEngine {
+@@ -13544,22 +13544,7 @@ content_cell_y + pad_top + match cell.vertical_align {
          table: &crate::model::table::Table,
          styles: &ResolvedStyleSet,
      ) -> f64 {
@@ -49,15 +84,17 @@ index 06dbee8e..10478326 100644
 -            return height;
 -        }
 -        let height = self.nested_table_body_height_uncached(table, styles);
--        self.nested_table_body_height_cache
--            .borrow_mut()
--            .insert(key, height);
+-        if self.render_normalization.borrow().owns_source(table) {
+-            self.nested_table_body_height_cache
+-                .borrow_mut()
+-                .insert(key, height);
+-        }
 -        height
 +        self.nested_table_body_height_uncached(table, styles)
      }
  
      fn nested_table_body_height_uncached(
-@@ -15697,8 +15684,6 @@ impl LayoutEngine {
+@@ -16396,8 +16381,6 @@ content_cell_y + pad_top + match cell.vertical_align {
          local_after: bool,
          unit_fingerprint_unchanged: bool,
      ) {

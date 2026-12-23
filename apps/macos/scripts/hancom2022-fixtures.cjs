@@ -542,7 +542,7 @@ app.whenReady().then(async () => {
           sc.dispatchEvent(new MouseEvent('mousedown', { clientX: x, clientY: y, button: 0, bubbles: true }));
           sc.dispatchEvent(new MouseEvent('mousemove', { clientX: x + 150, clientY: y + 80, buttons: 1, bubbles: true }));
           document.dispatchEvent(new MouseEvent('mouseup', { clientX: x + 150, clientY: y + 80, button: 0, bubbles: true })); return true; })()`);
-        await wait(800);
+        await wait(800); await key('Escape'); // 그린 글상자는 안에 글을 쓰는 상태다. Esc로 개체를 고른다
       };
       await box(150); await key('Shift+End'); await wait(300); await key('Escape'); await focus();
       await box(400); await key('Shift+End'); await wait(300); await key('Shift+Home'); await wait(300); await key('Escape'); await focus();

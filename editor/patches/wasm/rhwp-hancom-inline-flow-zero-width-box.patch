@@ -1,5 +1,5 @@
 diff --git a/src/renderer/inline_flow.rs b/src/renderer/inline_flow.rs
-index bf698897..a805997d 100644
+index 98c8cb6a..722270b7 100644
 --- a/src/renderer/inline_flow.rs
 +++ b/src/renderer/inline_flow.rs
 @@ -22,6 +22,8 @@ pub(crate) use table_rows::{
@@ -28,10 +28,10 @@ index bf698897..a805997d 100644
                          && !keep_oversized_space)
 diff --git a/src/renderer/inline_flow/tests.rs b/src/renderer/inline_flow/tests.rs
 new file mode 100644
-index 00000000..3ddfeeaf
+index 00000000..faa7011a
 --- /dev/null
 +++ b/src/renderer/inline_flow/tests.rs
-@@ -0,0 +1,234 @@
+@@ -0,0 +1,235 @@
 +//! 저장 줄 없는 글자처럼 그림 문단의 끝 상자 줄 구성 시험.
 +
 +use super::*;
@@ -113,6 +113,7 @@ index 00000000..3ddfeeaf
 +        paragraph_y: 0.0,
 +        alignment: Alignment::Left,
 +        dpi: DPI,
++        page_number: 0,
 +    };
 +    let plan = plan(&para, 0, &styles, &[], &frame, &[]).expect("picture rows plan");
 +    (plan, column)

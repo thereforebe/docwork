@@ -1,18 +1,18 @@
 diff --git a/src/renderer/height_measurer.rs b/src/renderer/height_measurer.rs
-index f09e1a1e..7c7a2f2d 100644
+index 9ba89073..e08e5d83 100644
 --- a/src/renderer/height_measurer.rs
 +++ b/src/renderer/height_measurer.rs
-@@ -4521,6 +4521,9 @@ let body_height=match nested_body_heights
+@@ -4805,6 +4805,9 @@ let body_height=match nested_body_heights
                              {
                                  return Ok(spacing_before + extent + spacing_after);
                              }
 +                            if crate::renderer::w60_cell_last_empty_float_picture_para(p, is_last_para) {
 +                                return Ok(spacing_before + spacing_after);
 +                            }
-     Ok(if comp.lines.is_empty() {
-                                 // [#2169] NO_LS 순수 빈 문단 = em 줄박스 (한글 공식).
-                                 let h = if crate::renderer::para_has_no_stored_line_segs(p)
-@@ -5688,6 +5691,9 @@ let body_height=match nested_body_heights
+                             // [#10142] 합성 줄조차 없는 TAC 표만 담은 앵커 문단은 composer 가 개체 문자로
+                             // 줄 하나를 발행해도 그 줄은 표 자체다. 이런 문단의 표는 중첩 표 가산
+                             // (`unabsorbed_nested_tables_height`)이 줄 높이 0 기준으로 전량 더하므로
+@@ -6010,6 +6013,9 @@ let body_height=match nested_body_heights
                              } else {
                                  0.0
                              };
@@ -23,10 +23,10 @@ index f09e1a1e..7c7a2f2d 100644
                                  // [#2169] NO_LS 순수 빈 문단 = em 줄박스 (한글 공식).
                                  let h = if crate::renderer::para_has_no_stored_line_segs(p)
 diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
-index 7c143c02..1ed9b280 100644
+index 1cb9957e..8863312e 100644
 --- a/src/renderer/layout/table_layout.rs
 +++ b/src/renderer/layout/table_layout.rs
-@@ -6991,6 +6991,9 @@ impl LayoutEngine {
+@@ -7288,6 +7288,9 @@ impl LayoutEngine {
          } else {
              0.0
          };
@@ -34,9 +34,9 @@ index 7c143c02..1ed9b280 100644
 +            return spacing_before + spacing_after;
 +        }
          if lines.is_empty() {
-             // [#2169] NO_LS 순수 빈 문단 = em 줄박스 (한글 공식).
-             let h = if crate::renderer::para_has_no_stored_line_segs(para)
-@@ -32571,6 +32574,54 @@ mod row_cut_tests {
+             // [#10114] 줄이 없는 문단의 글자처럼 취급 그림·도형은 칸 그림 배치와 같은
+             // 합성 줄 구성(`for_each_tac_object_stack_slot`)으로 센다. 같은 줄의 그림은
+@@ -34078,6 +34081,54 @@ mod row_cut_tests {
          );
      }
  
@@ -75,7 +75,7 @@ index 7c143c02..1ed9b280 100644
 +
 +        let comp = crate::renderer::composer::compose_paragraph_in_context(&para, &styles);
 +        let line_h = LayoutEngine::new(96.0)
-+            .calc_para_lines_height(&comp.lines, &para, false, false, 0, 1, None, &styles);
++            .calc_para_lines_height(&comp.lines, &para, false, false, 0, 1, None, &styles, None);
 +        assert!(line_h.abs() < 0.01, "배치의 빈 줄 몫 {line_h} != 0");
 +
 +        let mut single = table(vec![cell(0, 0, vec![para])]);
@@ -92,11 +92,11 @@ index 7c143c02..1ed9b280 100644
          ComposedParagraph {
              lines: vec![ComposedLine {
 diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
-index 7800912f..e4f92de5 100644
+index 5f08df46..3e347ed3 100644
 --- a/src/renderer/mod.rs
 +++ b/src/renderer/mod.rs
-@@ -2111,6 +2111,24 @@ pub(crate) fn para_has_no_stored_line_segs(p: &crate::model::paragraph::Paragrap
-     p.line_segs.is_empty() || p.line_segs.iter().all(|s| s.tag & 0x8000_0000 != 0)
+@@ -2282,6 +2282,24 @@ pub(crate) fn is_single_blank_line_text(text: &str) -> bool {
+     text.trim().is_empty() && !text.contains('\n')
  }
  
 +pub(crate) fn w60_cell_last_empty_float_picture_para(

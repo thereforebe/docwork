@@ -1,9 +1,9 @@
 diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
-index 8d97baba..1fcc2d7b 100644
+index 00d11ca8..f78fdbb6 100644
 --- a/src/renderer/layout.rs
 +++ b/src/renderer/layout.rs
-@@ -2286,6 +2286,80 @@ pub(crate) fn native_hwp5_internal_reset_rowbreak_first_fragment_saved_top(
-         .then_some(top)
+@@ -2588,6 +2588,80 @@ pub(crate) fn native_hwp5_internal_reset_rowbreak_opening_frame(
+         })
  }
  
 +/// [W91 R1] 문단의 마지막 저장 줄이 이 TAC 표(문단의 마지막 개체)의 줄이고 음수 줄간격이며, 다음 문단의
@@ -83,19 +83,20 @@ index 8d97baba..1fcc2d7b 100644
  /// HWP5의 본문 포함 TopAndBottom 표 중, 여러 저장 줄보다 **짧은** 양수
  /// `vertical_offset`을 가진 형상은 offset의 기준이 host 본문 끝이다. 이를 para
  /// 시작점에만 더하면 그림이 아직 그려지는 본문 위에 놓인다 (1351000 p13).
-@@ -16631,8 +16705,11 @@ impl LayoutEngine {
-                         // 3.8px 위로 앉아 직전 표 괘선과 4.2px 겹친다 (156505870
-                         // 연달은 자리차지 표 4개 중 2~4번째, 한글 이중 괘선 간격
-                         // 0.4px vs rhwp 4.3px).
+@@ -17957,9 +18031,12 @@ impl LayoutEngine {
+                                     (y_offset, y_offset),
+                                 )
+                                 .is_some();
 +                        // [W91 R2] 다중 저장 줄 문단도 이 표를 소유한 줄이 정확히 바깥 위·아래 여백 + 선언
 +                        // 높이인 밴드이면 표 상단은 줄 상단 + om_top 이다(c9514956 문단 1: 14485 = 283 + 13919 + 283).
                          if Self::tac_stored_band_is_captioned_outer_box(para, t)
+                             || owns_first_line_band
                              || crate::renderer::para_has_no_stored_line_segs(para)
 +                            || w91_owned_band_is_outer_box(para, control_index, t)
                          {
                              y_offset += hwpunit_to_px(t.outer_margin_top as i32, self.dpi);
                          }
-@@ -17563,6 +17640,15 @@ impl LayoutEngine {
+@@ -18947,6 +19024,15 @@ impl LayoutEngine {
                              None
                          }
                      });
@@ -111,7 +112,7 @@ index 8d97baba..1fcc2d7b 100644
                  // [Task #2220] 저장 host lh 가 표 outer_margin 을 포함하는 증거
                  // (lh ≥ 표 선언높이 + om 상하합, 주보 p1: 24700 = 22996 + 852×2).
                  // 이 경우 저장 lh 기반 advance 는 문단 줄 상단(para_y) 기준이어야
-@@ -17673,8 +17759,11 @@ impl LayoutEngine {
+@@ -19083,8 +19169,11 @@ impl LayoutEngine {
                                  }
                                  _ => para_y_for_table,
                              };
@@ -125,13 +126,19 @@ index 8d97baba..1fcc2d7b 100644
                              {
                                  drawn_line_top
                              } else {
-@@ -17689,6 +17778,24 @@ impl LayoutEngine {
+@@ -19099,6 +19188,30 @@ impl LayoutEngine {
                          {
                              y_offset += hwpunit_to_px(lead, self.dpi);
                          }
 +                        // [W91 R3] 양수 간격 분기와 같이 표 줄 뒤 컨트롤 전용 저장 줄의 줄 상자를 쌓는다.
-+                        if stored_lh_covers_om
-+                            && std::ptr::eq(seg, &para.line_segs[0])
++                        let tail_line = control_line_seg_index(para, control_index).filter(|&line| {
++                            stored_lh_covers_om
++                                && para
++                                    .line_segs
++                                    .get(line)
++                                    .is_some_and(|table_line| std::ptr::eq(table_line, seg))
++                        });
++                        if tail_line.is_some()
 +                            && !para.stored_text_partition_is_dirty()
 +                            && !para.cell_format_vpos_dirty
 +                            && para
@@ -141,9 +148,9 @@ index 8d97baba..1fcc2d7b 100644
 +                                .count()
 +                                == 1
 +                        {
-+                            if let Some(tail) =
-+                                crate::renderer::tac_host_control_only_tail_hu(para, 0)
-+                            {
++                            if let Some(tail) = tail_line.and_then(|line| {
++                                crate::renderer::tac_host_control_only_tail_hu(para, line)
++                            }) {
 +                                y_offset += hwpunit_to_px(tail, self.dpi);
 +                            }
 +                        }
