@@ -251,6 +251,14 @@ jobs:
             .generated/editor/native
             apps/macos/static
             apps/ipad/web
+      # nas-deployer가 이 커밋을 배포할 때 받아 써서 엔진을 다시 컴파일하지 않는다(받지 못하면 컴파일한다).
+      - uses: actions/upload-artifact@v6
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: engine-wasm
+          include-hidden-files: true
+          retention-days: 3
+          path: .generated/editor/native/pkg
 
   # macOS 앱 규칙과 화면 점검(Electron)은 호스팅 macOS 실행기에서 `native` 작업의 자원으로 돈다.
   # Electron 점검은 두 묶음으로 나눠 동시에 돈다.

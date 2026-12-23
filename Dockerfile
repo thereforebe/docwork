@@ -20,11 +20,11 @@ COPY --link --from=locks /wasm/upstream.lock.json ./editor/
 COPY editor/pipeline.mjs editor/artifacts.mjs ./editor/
 RUN node editor/pipeline.mjs checkout
 COPY editor/patches/wasm ./editor/patches/wasm
-# Rust 패치를 적용한 원본. WASM 빌드(editor-toolchain)와 Rust 시험(rust-lib-tests)이 여기서 갈라져 서로 기다리지 않는다
+# Rust 패치를 적용한 원본. WASM 빌드(engine-build)와 Rust 시험(rust-lib-tests)이 여기서 갈라져 서로 기다리지 않는다
 # (CI는 두 쪽을 별도 작업으로 동시에 돌린다).
 RUN node editor/pipeline.mjs patch-wasm
 
-FROM rhwp-source AS editor-toolchain
+FROM rhwp-source AS engine-build
 # cargo 내려받기·target은 BuildKit 캐시에 둔다(이미지 층에 남지 않음). 패치가 바뀌면 rhwp만 다시 컴파일한다.
 # DOCWORK_WASM_BUILD=fast는 화면 확인용(LTO 끔·codegen-units 16·opt-level 1·증분·wasm-opt 생략, 별도 target). 표시 파일 때문에 앱 준비·검사가 거부한다.
 ARG DOCWORK_WASM_BUILD=release
@@ -32,6 +32,13 @@ ARG DOCWORK_WASM_BUILD=release
 # (2026-12-23 Mac: 815초 → 373초). node-wasm도 같은 값을 물려받아야 컴파일한 것을 다시 쓴다.
 ENV RHWP_WASM_CDYLIB_ONLY=1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 RUN --mount=type=cache,id=docwork-rhwp-target-fast,target=/build/rhwp/target-fast,sharing=locked --mount=type=cache,id=docwork-cargo-registry,target=/opt/cargo/registry,sharing=locked --mount=type=cache,id=docwork-cargo-git,target=/opt/cargo/git,sharing=locked --mount=type=cache,id=docwork-rhwp-target,target=/build/rhwp/target,sharing=locked --mount=type=cache,id=docwork-wasm-pack,target=/root/.cache/.wasm-pack,sharing=locked node editor/pipeline.mjs wasm
+
+# nas-deployer는 CI가 만든 엔진으로 이 단계를 바꿔 끼워(--build-context engine-web=<폴더>) 컴파일하지 않는다.
+FROM scratch AS engine-web
+COPY --from=engine-build /build/rhwp/pkg/ /
+
+FROM rhwp-source AS editor-toolchain
+COPY --link --from=engine-web / ./rhwp/pkg/
 WORKDIR /build/rhwp/rhwp-studio
 RUN npm ci
 
@@ -76,7 +83,7 @@ ARG DOCWORK_CLIPPY_SET=
 RUN --mount=type=cache,id=docwork-cargo-registry,target=/opt/cargo/registry,sharing=locked --mount=type=cache,id=docwork-cargo-git,target=/opt/cargo/git,sharing=locked --mount=type=cache,id=docwork-rhwp-target-lint,target=/build/rhwp/target,sharing=locked node /build/editor/rust-lint.mjs
 
 # Node용 WASM은 엔진 입력에만 달렸다. Studio 단계와 갈라 두어 Studio 패치만 바뀐 빌드는 이 층을 다시 쓴다.
-FROM editor-toolchain AS node-wasm
+FROM engine-build AS node-wasm
 WORKDIR /build/rhwp
 RUN --mount=type=cache,id=docwork-rhwp-target,target=/build/rhwp/target,sharing=locked --mount=type=cache,id=docwork-cargo-registry,target=/opt/cargo/registry,sharing=locked --mount=type=cache,id=docwork-cargo-git,target=/opt/cargo/git,sharing=locked --mount=type=cache,id=docwork-wasm-pack,target=/root/.cache/.wasm-pack,sharing=locked CARGO_BUILD_JOBS=6 sh scripts/wasm-pack-locked.sh --target nodejs --out-dir pkg-node --no-opt
 
