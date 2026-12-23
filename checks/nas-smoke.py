@@ -87,13 +87,14 @@ def main():
             subprocess.run(["npx", "electron", "scripts/nas-compose-check.cjs", url], cwd=macos, check=True,
                            env={**os.environ, "DOCWORK_TEST_PASSWORD": password})
             checks.append("compose")
-        print(json.dumps({"ok": True, "checks": checks, "container": name, "volumes": volumes}, ensure_ascii=False))
     except BaseException:
+        # 실패하면 진단하도록 컨테이너와 가상 자료를 남기고 실행만 종료한다.
         print(docker("logs", name), file=sys.stderr)
-        raise
-    finally:
-        # 진단·복구용 컨테이너와 가상 자료는 보존하며, 실행만 종료한다.
         docker("stop", name)
+        raise
+    docker("rm", "-f", name, name + "-setup")
+    docker("volume", "rm", *volumes)
+    print(json.dumps({"ok": True, "checks": checks}, ensure_ascii=False))
 
 
 if __name__ == "__main__":

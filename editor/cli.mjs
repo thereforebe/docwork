@@ -37,7 +37,7 @@ const GATES={
   'app-checks':async()=>{run(process.execPath,[fileURLToPath(import.meta.url),'check-native']);await runAppChecks(root);},
   'ipad-build':()=>run('xcodebuild',['-quiet','-project','apps/ipad/HwpEditor.xcodeproj','-scheme','HwpEditor','-configuration','Debug','-destination','generic/platform=iOS Simulator','-derivedDataPath',join(root,'output/editor-consolidation/DerivedData'),'build']),
   'studio-node-tests':()=>dockerBuild('studio-node-tests'),
-  nas:()=>{run('npm',['run','editor:nas']);dockerBuild('runtime','-t','docwork-web:verify');try{run(python,['checks/nas-smoke.py','docwork-web:verify']);}finally{run('docker',['image','rm','docwork-web:verify']);}},
+  nas:()=>{run('npm',['run','editor:nas']);dockerBuild('runtime','-t','docwork-web:verify');run(python,['checks/nas-smoke.py','docwork-web:verify']);run('docker',['image','rm','docwork-web:verify']);},
   'rust-lint':()=>dockerBuild('rust-lint'),
   'rust-tests':()=>dockerBuild('rust-tests'),
 };
