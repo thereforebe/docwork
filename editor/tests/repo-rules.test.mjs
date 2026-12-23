@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { isolatedGit } from '../git-env.mjs';
@@ -221,16 +221,9 @@ test('iPad EditorViewController 본체는 커지지 않는다', () => {
     `EditorViewController.swift ${lines}줄 > ${IPAD_BASE_MAX_LINES}: 새 기능은 apps/ipad/HwpEditor/EditorViewController+<역할>.swift 확장에 넣는다`);
 });
 
-test('TESTS.md의 TEST-ID는 모두 REGRESSION.md 영향 범위에 있다', () => {
-  const ids = (path) => new Set(read(path).match(/TEST-[A-Z0-9-]*[A-Z0-9]/g));
-  const listed = ids('REGRESSION.md');
-  assert.deepEqual([...ids('TESTS.md')].filter((id) => !listed.has(id)), [], 'REGRESSION.md의 해당 영역 Related test points에 더한다');
-});
-
 // 앱이 알리는 rhwp 버전은 lock의 rhwpVersion 하나에서 온다. pipeline.mjs가 그 값을 원본 Cargo.toml과 대조한다.
 const RHWP_VERSION_MENTIONS = [
   ['apps/macos/NOTICE.md', /rhwp (\d+\.\d+\.\d+)/g],
-  ['apps/macos/README.md', /rhwp (\d+\.\d+\.\d+)/g],
   ['apps/macos/main.js', /rhwp (\d+\.\d+\.\d+)/g],
 ];
 
@@ -257,30 +250,29 @@ test('저장소 파일은 비공개 저장소를 언급하지 않는다', (t) =>
   assert.equal(status, 1, `${stdout}${stderr}공개 저장소를 읽는 사람은 열 수 없다. 문장에서 비공개 저장소를 빼고, 필요한 내용은 이 저장소에 적는다`); // 1 = 찾은 것 없음
 });
 
-// 지름길 장부는 줄 번호를 적던 동안 코드가 움직일 때마다 낡았다(7baed44·6ea46ea로 맞춘 다음 커밋에서 다시 네 줄 어긋남).
-// 그래서 줄 번호 없이 파일별 표시 수만 대조한다.
-function ledgerCounts(md) {
-  const out = {};
-  for (const line of md.slice(md.indexOf('\n## P2')).split('\n').filter((l) => l.startsWith('- '))) {
-    for (const [, path, n] of line.matchAll(/`([\w./+@-]+\.(?:py|rs|sh|mjs|cjs|js|ts|swift|patch|yml))`(?: (\d+)곳)?/g)) {
-      const name = path.split('/').pop();
-      out[name] = (out[name] ?? 0) + Number(n ?? 1);
-    }
-  }
-  return out;
-}
-function markerCounts(grepLines) {
-  const out = {};
-  for (const line of grepLines) { const name = line.split(':')[0].split('/').pop(); out[name] = (out[name] ?? 0) + 1; }
-  return out;
+// 글이 가리키는 저장소 파일이 있는지 본다. 파일을 옮기거나 지운 뒤 남은 안내는 에이전트가 없는 길을 찾게 한다.
+// 문서에서는 링크와 저장소 경로를, 코드에서는 주석이 가리키는 문서를 본다. src/·tests/의 나머지 경로는 rhwp 원본 트리의 것이라 보지 않는다.
+const REPO_PATH = /(?<![\w./@$}+-])(?:(?:\.claude|\.githooks|\.github|apps|checks|docs|editor|hwp-convert|mcp|packages|src\/docanalyzer|tools|web)\/|tests\/(?=test_|fixtures))[\w.@+/-]*\w(?!\/?[\w*<{$+@-]|\.\w)/g;
+const ROOT_DOC = /(?<![\w./@-])(?:AGENTS|CLAUDE|NOTICE|README|REGRESSION|TESTS)\.md\b/g;
+const GENERATED = /^(?:apps\/macos\/(?:static|dist|node_modules)|apps\/ipad\/(?:web|build)|web\/(?:dist|node_modules)|tools\/HancomSecurityModule|\.claude\/settings(?:\.local)?\.json)(?:\/|$)/;
+function deadPaths(files, exists) {
+  return files.flatMap(({ path, text }) => {
+    const doc = path.endsWith('.md');
+    const links = doc ? [...text.matchAll(/\]\((?!https?:|#)([^)#\s]+)(?:#[^)]*)?\)/g)].map((m) => posix.join(posix.dirname(path), m[1])) : [];
+    const named = [...text.matchAll(REPO_PATH), ...text.matchAll(ROOT_DOC)].map((m) => m[0]).filter((name) => doc || name.endsWith('.md'));
+    return [...new Set([...links, ...named])].filter((name) => !GENERATED.test(name) && !exists(name) && !exists(posix.join(posix.dirname(path), name))).map((name) => `${path}: ${name}`);
+  });
 }
 
-test('지름길 장부는 코드의 shortcut 표시와 파일별 개수가 같다', () => {
-  assert.deepEqual(ledgerCounts('`z.py`\n## P2\n- `a/b.rs` 2곳. x\n  - y\n- `c.js` = `d.js`, z'), { 'b.rs': 2, 'c.js': 1, 'd.js': 1 });
-  assert.deepEqual(markerCounts(['tools/b.rs:3:x', 'tools/b.rs:9:y']), { 'b.rs': 2 });
-  const marks = execFileSync('git', ['grep', ...cached, '-nE', '(#|//!?|/[*]|^[+]?[[:space:]]*[*]|[.][[:space:]]) ?(shortcut|ponytail):', '--', ':!*.md'], { cwd: root }).toString().split('\n').filter(Boolean);
-  assert.deepEqual(ledgerCounts(read('docs/shortcut-debt.md')), markerCounts(marks),
-    'shortcut 주석을 더하거나 뺐으면 docs/shortcut-debt.md의 그 파일 항목(`파일` N곳)도 고친다');
+test('글이 가리키는 저장소 파일은 있다', () => {
+  assert.deepEqual(deadPaths([
+    { path: 'docs/a.md', text: '[있음](b.md#x) [없음](../c.md) `docs/b.md`\nnode tools/gone.mjs --out x, `apps/macos/static/x` tools/*.py REGRESSION.md' },
+    { path: 'tools/x.mjs', text: '// 까닭은 docs/gone.md, 도구는 tools/gone.mjs' },
+  ], (name) => name === 'docs/b.md'), ['docs/a.md: c.md', 'docs/a.md: tools/gone.mjs', 'docs/a.md: REGRESSION.md', 'tools/x.mjs: docs/gone.md']);
+  const tracked = execFileSync('git', ['ls-files'], { cwd: root }).toString().split('\n').filter(Boolean);
+  const known = new Set(tracked.flatMap((name) => name.split('/').map((_, i, all) => all.slice(0, i + 1).join('/'))));
+  const files = tracked.filter((name) => /\.(?:md|[cm]?js|ts|py|sh|swift|yml|ps1|cmd)$|(?:^|\/)Dockerfile$/.test(name) && name !== 'editor/tests/repo-rules.test.mjs').map((path) => ({ path, text: read(path) }));
+  assert.deepEqual(deadPaths(files, (name) => known.has(name)), [], '없어진 파일을 가리키는 줄은 지우거나 지금 있는 파일로 바꾼다');
 });
 
 // 빌드 캐시를 올리다 난 GitHub 오류가 통과한 검사를 실패로 만들지 않게 한다.

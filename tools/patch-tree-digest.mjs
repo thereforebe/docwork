@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 고정 rhwp 원본에 패치 스택 전체를 적용한 소스 트리의 파일 목록(SHA-256·실행 권한·경로)을 낸다.
-// 패치 스택을 재구성할 때 변경 전후 목록을 diff로 비교해 최종 트리가 같은지 판정한다(docs/editor-refactor-design.md R0).
+// 패치 스택을 재구성할 때 변경 전후 목록을 diff로 비교해 최종 트리가 같은지 판정한다.
 // 사용법: node tools/patch-tree-digest.mjs [--editor <editor 폴더>] [--out <목록 파일>] [--keep <폴더>] [--until <패치 이름>]
 // 적용 순서는 editor/pipeline.mjs와 같다: wasmPatches → sdkPatches → studioPatches.
 // (sdkPatches가 없는 옛 editor 폴더는 그 자리에서 patch-rhwp.mjs를 실행한다. 재구성 전 기준선 비교용.)
