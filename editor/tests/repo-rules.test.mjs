@@ -107,7 +107,7 @@ const MANUAL_TESTS = { 'checks/ipad-ui/EditorUITests.swift': 'apps/ipad/scripts/
 test('시험 파일은 모두 CI가 돌린다', () => {
   const ci = read('.github/workflows/ci.yml');
   const files = execFileSync('git', ['ls-files', ...(STAGED ? [] : ['-co', '--exclude-standard'])], { cwd: root }).toString().split('\n')
-    .filter((path) => /(^|\/)test_\w+\.py$|\.test\.[cm]?[jt]s$|Tests\.swift$|\/Checks\/(\w+\/)?main\.swift$/.test(path));
+    .filter((path) => /(^|\/)test_\w+\.py$|-check\.(py|mjs)$|\.test\.[cm]?[jt]s$|Tests\.swift$|\/Checks\/(\w+\/)?main\.swift$/.test(path));
   assert.deepEqual(files.filter((path) => !MANUAL_TESTS[path] && !CI_TESTS.some(([pattern, command]) => pattern.test(path) && ci.includes(command))), [],
     'ci.yml에 이 시험을 돌리는 단계를 두고 CI_TESTS에 적는다. 기기가 필요한 시험만 MANUAL_TESTS에 실행 명령과 함께 적는다');
   const checks = files.filter((path) => path.endsWith('/main.swift')).map((path) => path.replace('apps/ipad/', '../'));
