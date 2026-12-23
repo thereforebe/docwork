@@ -9,7 +9,8 @@ import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 // Codex는 제목 앞에 배지 그림을, Claude Duet은 [Low]·[낮음] 같은 등급을 둔다. Duet 재리뷰의 '남음 — '은 세고 '해결 확인 — '은 세지 않는다.
-const titles = body => [...body.replace(/<[^>]*>/g, '').matchAll(/\*\*(?:남음 — )?(?:!\[[^\]]*Badge\]\([^)]*\)|\[(?:[A-Z][a-z]+|높음|중간|낮음)\])\s*(.+?)\*\*/g)].map(m => m[1].trim());
+// Duet이 등급만 굵게 적으면(**낮음:** 설명, **중간** — 설명) 제목이 없으므로 설명의 앞 40자를 제목으로 본다.
+const titles = body => [...body.replace(/<[^>]*>/g, '').matchAll(/\*\*(?:(?:남음 — )?(?:!\[[^\]]*Badge\]\([^)]*\)|\[(?:[A-Z][a-z]+|높음|중간|낮음)\])\s*(.+?)\*\*|(?:높음|중간|낮음)(?::\*\*|\*\* —)\s*(.{1,40}))/g)].map(m => (m[1] ?? m[2]).trim());
 const isDuet = ({body}) => body.startsWith('[Claude Duet 자동 리뷰]');
 
 /** 아직 끝나지 않은 것의 목록. 비었으면 병합해도 된다. */

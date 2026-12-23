@@ -89,8 +89,9 @@ def main():
             checks.append("compose")
     except BaseException:
         # 실패하면 진단하도록 컨테이너와 가상 자료를 남기고 실행만 종료한다.
-        print(docker("logs", name), file=sys.stderr)
-        docker("stop", name)
+        # 여기서 난 실패가 원래 예외를 가리지 않게 결과를 묻지 않는다.
+        subprocess.run(["docker", "stop", name], stdout=subprocess.DEVNULL)
+        subprocess.run(["docker", "logs", name], stdout=sys.stderr)
         raise
     docker("rm", "-f", name, name + "-setup")
     docker("volume", "rm", *volumes)

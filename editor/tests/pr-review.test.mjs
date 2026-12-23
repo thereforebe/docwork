@@ -35,6 +35,9 @@ test('Claude Duet이 본문에 적은 지적은 마지막 리뷰의 것을 센�
   const again = duet('b', '**해결 확인 — [Medium] First**: 설명\n\n**남음 — [Low] Second**: 설명\n\n**[Low] Third**\n설명');
   assert.deepEqual(openItems({...passed, reviews: [first]}), ['리뷰 본문: First', '리뷰 본문: Second']);
   assert.deepEqual(openItems({...passed, reviews: [first, again]}), ['리뷰 본문: Second', '리뷰 본문: Third']);
+  // PR #88: 등급만 굵게 적은 재리뷰의 본문 지적을 세지 못했다. 제목이 없으므로 앞 40자를 제목으로 본다.
+  const plain = duet('c', '재리뷰: 앞서 단 중간 지적 해결. 새 지적 1건(낮음).\n\n- **해결:** 설명\n- **낮음:** PR 제목이 첫 커밋 기준');
+  assert.deepEqual(openItems({...passed, reviews: [plain]}), ['리뷰 본문: PR 제목이 첫 커밋 기준']);
 });
 
 test('Claude Duet이 최신 커밋을 다시 보지 않았으면 알린다', () => {
