@@ -1,4 +1,4 @@
-"""NAS compose 설정 변경용 ZIP(compose.yaml 하나)을 만든다. 코드 배포는 nas-deployer가 한다.
+"""NAS compose 설정 변경용 ZIP(compose.yaml 하나)을 만든다.
 
 Git 제외 private/nas.env의 경로·UID/GID·바인딩을 compose.yaml에 고정값으로 넣는다.
 비밀번호 해시는 ZIP에 넣지 않고 NAS의 private/nas.env에서 env_file로 읽는다.

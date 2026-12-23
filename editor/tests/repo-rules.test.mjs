@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -142,13 +142,13 @@ function personalLines(files) {
 
 test('Git 제외 목록의 비공개 경로는 추적하지 않는다', () => {
   const tracked = execFileSync('git', ['ls-files', '-ci', '--exclude-standard'], { cwd: root }).toString().split('\n').filter(Boolean);
-  assert.deepEqual(tracked, [], '비공개 경로가 추적됨: agent-memory projects/docwork/로 옮기고 git rm --cached 한다');
+  assert.deepEqual(tracked, [], '공개하지 않는 경로가 추적됨: Git 제외 폴더로 옮기고 git rm --cached 한다');
 });
 
 test('추적하는 텍스트에 개인 이메일·홈 경로·기기 이름을 적지 않는다', () => {
   const paths = execFileSync('git', ['ls-files', '-z', '--', ':!editor/tests/repo-rules.test.mjs'], { cwd: root }).toString().split('\0').filter(Boolean);
   const files = paths.flatMap((path) => { const buf = readBuffer(path); return buf.includes(0) ? [] : [{ path, text: buf.toString('utf8') }]; });
-  assert.deepEqual(personalLines(files), [], '개인 정보는 agent-memory projects/docwork/에 둔다');
+  assert.deepEqual(personalLines(files), [], '개인 정보는 저장소에 두지 않는다');
   assert.deepEqual(personalLines([{ path: 'a.md', text: 'x\nkim@icloud.com' }, { path: 'b.md', text: '/Users/kim/x' }, { path: 'c.yml', text: '/Users/runner/x' }, { path: 'd.md', text: 'ssh windows-f' }]), ['a.md:2', 'b.md:1', 'd.md:1']);
 });
 
@@ -212,11 +212,12 @@ test('앱·문서의 rhwp 버전 표기는 lock의 rhwpVersion과 같다', () =>
   assert.deepEqual(staleRhwpVersions(rhwpVersion, files), [], `rhwp 버전 표기를 editor/upstream.lock.json의 rhwpVersion(${rhwpVersion})으로 고친다`);
 });
 
-test('공개 문서는 비공개 저장소를 언급하지 않는다', () => {
-  const mention = /agent-memory|nas-deployer|docwork-archive|claude-workspace|~\/rea\b|비공개: ?`/;
-  const docs = execFileSync('git', ['ls-files', '-z', '--', '*.md', ':!editor/patches'], { cwd: root }).toString().split('\0').filter(Boolean);
-  const found = docs.flatMap((path) => read(path).split('\n').flatMap((line, i) => (mention.test(line) ? [`${path}:${i + 1}`] : [])));
-  assert.deepEqual(found, [], '공개 저장소를 읽는 사람은 열 수 없다. 문장에서 비공개 저장소를 빼고, 필요한 내용은 이 저장소에 적는다');
+// 이름을 여기 적으면 그것이 공개되므로 로컬 Git 설정에서 읽는다. 커밋 훅이 이 시험을 돌린다(설정이 없는 CI에서는 건너뜀).
+test('저장소 파일은 비공개 저장소를 언급하지 않는다', (t) => {
+  const names = spawnSync('git', ['config', 'docwork.privateNames'], { cwd: root, encoding: 'utf8' }).stdout.trim();
+  if (!names) { t.skip('git config docwork.privateNames 없음'); return; }
+  const found = spawnSync('git', ['grep', ...cached, '-nE', names], { cwd: root, encoding: 'utf8' }).stdout;
+  assert.equal(found, '', '공개 저장소를 읽는 사람은 열 수 없다. 문장에서 비공개 저장소를 빼고, 필요한 내용은 이 저장소에 적는다');
 });
 
 // 지름길 장부는 줄 번호를 적던 동안 코드가 움직일 때마다 낡았다(7baed44·6ea46ea로 맞춘 다음 커밋에서 다시 네 줄 어긋남).
@@ -281,7 +282,7 @@ test('앱 빌드와 화면 점검은 앱이 읽지 않는 파일만 바뀐 PR에
   assert.equal(app('pull_request', web), 'false');
   assert.equal(app('pull_request', web, 'packages/host.js'), 'true', '앱 파일을 web/로 옮긴 PR');
   for (const path of ['apps/macos/main.js', 'packages/native-host/host.js', 'editor/cli.mjs', 'src/docanalyzer/parsers/hwpx.py', 'src/constraints.txt', 'pyproject.toml', 'Dockerfile', '.github/workflows/ci.yml']) assert.equal(app('pull_request', [...web, path]), 'true', path);
-  assert.equal(app('push', web), 'true', 'nas-deployer는 건너뛴 작업을 통과로 치지 않는다. main push는 모두 돌린다');
+  assert.equal(app('push', web), 'true', 'NAS 배포기는 건너뛴 작업을 통과로 치지 않는다. main push는 모두 돌린다');
   assert.match(ci, /^ {2}native:\n {4}needs: changes\n {4}if: .*needs\.changes\.outputs\.app != 'false'/m, 'macos는 needs: native라 함께 건너뛴다');
 });
 
@@ -290,7 +291,7 @@ test('건너뛰는 경로 목록은 main push 필터와 PR의 정규식이 같�
   const filter = [...ci.match(/paths-ignore: \[(.+)\]/)[1].matchAll(/'([^']+)'/g)].map(([, glob]) => glob.startsWith('**/*') ? `\\${glob.slice(4)}$` : glob.endsWith('/**') ? `^${glob.slice(0, -2)}` : `^${glob}$`).join('|');
   const lists = [...ci.matchAll(/grep -qvE '\(([^']+)\)'; then (code|app)=false/g)].map(([, list, name]) => [name, list]);
   assert.deepEqual(lists.map(([name]) => name), ['code', 'app']);
-  assert.equal(lists[0][1], filter, '한쪽만 고치면 문서만 바뀐 main push가 건너뛴 작업뿐인 실행을 만들어 nas-deployer가 통과한 실행을 놓친다');
+  assert.equal(lists[0][1], filter, '한쪽만 고치면 문서만 바뀐 main push가 건너뛴 작업뿐인 실행을 만들어 NAS 배포기가 통과한 실행을 놓친다');
   assert.ok(lists[1][1].startsWith(filter + '|'), 'app 목록은 문서 목록을 모두 담는다');
 });
 
@@ -312,7 +313,7 @@ test('AGENTS.md 절을 가리키는 글은 있는 절 이름을 쓴다', () => {
   const agents = '# 문서\n## 있는 절\n';
   assert.deepEqual(missingAgentsSections([{ path: 'a', text: "`AGENTS.md`의 '있는 절'·'없는 절'" }], agents), ["a: '없는 절'"]);
   const paths = execFileSync('git', ['ls-files', '*.md', '*.mjs', '*.py', '*.sh', ':!editor/patches', ':!editor/tests/repo-rules.test.mjs'], { cwd: root }).toString().split('\n').filter(Boolean);
-  const files = paths.map((path) => ({ path, text: read(path).replaceAll(/agent-memory[^\n]{0,40}AGENTS\.md/g, '') }));
+  const files = paths.map((path) => ({ path, text: read(path) }));
   assert.deepEqual(missingAgentsSections(files, read('AGENTS.md')), [], 'AGENTS.md 절 이름을 바꾸거나 지우면 가리키는 줄도 고친다');
 });
 
