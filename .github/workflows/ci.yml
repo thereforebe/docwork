@@ -253,7 +253,7 @@ jobs:
             apps/ipad/web
 
   # macOS 앱 규칙과 화면 점검(Electron)은 호스팅 macOS 실행기에서 `native` 작업의 자원으로 돈다.
-  # Electron 점검은 두 묶음으로 나눠 동시에 돈다(app 약 5분, long 약 12분. 필수 검사 test가 16분이라 전체 시간은 늘지 않는다).
+  # Electron 점검은 두 묶음으로 나눠 동시에 돈다(둘 다 10분 안팎).
   # 넷으로 나누면 호스팅 macOS 실행기 부족 때 배정을 못 받아 취소된다(48076346096: 셋이 15분 대기 뒤 취소). 셋 이상으로 늘리지 않는다(repo-rules.test.mjs).
   macos:
     strategy:
