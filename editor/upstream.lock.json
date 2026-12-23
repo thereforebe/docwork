@@ -11,6 +11,11 @@
     "rustupSha256": {
       "x86_64": "dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71",
       "aarch64": "15f6e4ce9f583b929c996c91562bad6d4454f3281de858b02cdfdef615fac433"
+    },
+    "binaryen": "133",
+    "binaryenSha256": {
+      "x86_64": "2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489",
+      "aarch64": "89c07ea56faf38d0fbecf36ca8ec0721756716185f265b568e133d427f299bf8"
     }
   },
   "wasmPatches": [

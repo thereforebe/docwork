@@ -28,6 +28,9 @@ FROM rhwp-source AS editor-toolchain
 # cargo 내려받기·target은 BuildKit 캐시에 둔다(이미지 층에 남지 않음). 패치가 바뀌면 rhwp만 다시 컴파일한다.
 # DOCWORK_WASM_BUILD=fast는 화면 확인용(LTO 끔·codegen-units 16·opt-level 1·증분·wasm-opt 생략, 별도 target). 표시 파일 때문에 앱 준비·검사가 거부한다.
 ARG DOCWORK_WASM_BUILD=release
+# release WASM은 .wasm만 만들고 rhwp를 16개로 나눠 컴파일한다. 원본 기본값(rlib까지, 한 덩어리)은 CPU 하나만 써서 2배 걸린다
+# (2026-12-23 Mac: 815초 → 373초). node-wasm도 같은 값을 물려받아야 컴파일한 것을 다시 쓴다.
+ENV RHWP_WASM_CDYLIB_ONLY=1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 RUN --mount=type=cache,id=docwork-rhwp-target-fast,target=/build/rhwp/target-fast,sharing=locked --mount=type=cache,id=docwork-cargo-registry,target=/opt/cargo/registry,sharing=locked --mount=type=cache,id=docwork-cargo-git,target=/opt/cargo/git,sharing=locked --mount=type=cache,id=docwork-rhwp-target,target=/build/rhwp/target,sharing=locked --mount=type=cache,id=docwork-wasm-pack,target=/root/.cache/.wasm-pack,sharing=locked node editor/pipeline.mjs wasm
 WORKDIR /build/rhwp/rhwp-studio
 RUN npm ci
