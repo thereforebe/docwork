@@ -153,10 +153,19 @@ index b1beb69b..502a7acb 100644
      }
  
 diff --git a/rhwp-studio/src/ui/spelling-dialog.ts b/rhwp-studio/src/ui/spelling-dialog.ts
-index f12b6935..ef2f6fba 100644
+index f12b6935..50700f52 100644
 --- a/rhwp-studio/src/ui/spelling-dialog.ts
 +++ b/rhwp-studio/src/ui/spelling-dialog.ts
-@@ -41,6 +41,7 @@ export class SpellingDialog {
+@@ -27,6 +27,8 @@ export class SpellingDialog {
+   private askWrap = false;
+   private range: { from: Key; to: Key } | null = null;
+   private current: DocSpellIssue | null = null;
++  /** 찾은 말이 문서의 같은 말 가운데 몇 번째인지. 본문이 바뀐 뒤 옮겨 간 그 말을 다시 찾는 데 쓴다. */
++  private nth = 0;
+   private editing = false;
+   private selfEdit = false;
+ 
+@@ -41,6 +43,7 @@ export class SpellingDialog {
      document.body.appendChild(this.wrap);
      const changed = () => { if (!this.selfEdit && this.current) { this.editing = true; this.mainBtn.textContent = '재시작'; } };
      this.offs = ['document-mutated', 'history-jumped'].map((e) => this.services.eventBus.on(e, changed));
@@ -164,7 +173,7 @@ index f12b6935..ef2f6fba 100644
      this.reset();
    }
  
-@@ -51,10 +52,10 @@ export class SpellingDialog {
+@@ -51,10 +54,10 @@ export class SpellingDialog {
      this.wrap?.remove();
    }
  
@@ -178,7 +187,18 @@ index f12b6935..ef2f6fba 100644
      const keyOf = (pos: any): Key | null => {
        const i = targets.findIndex((t) => samePlace(t, pos));
        return i < 0 ? null : [i, pos.charOffset];
-@@ -140,13 +141,25 @@ export class SpellingDialog {
+@@ -82,7 +85,9 @@ export class SpellingDialog {
+   private nextIssue(): DocSpellIssue | null {
+     const issues = documentSpellIssues(this.services.wasm);
+     const limit = this.range?.to ?? (this.wrapped && !(this.origin[0] === 0 && this.origin[1] === 0) ? this.origin : null);
+-    return issues.find((i) => !before([i.index, i.start], this.from) && (!limit || before([i.index, i.start], limit))) ?? null;
++    const at = issues.findIndex((i) => !before([i.index, i.start], this.from) && (!limit || before([i.index, i.start], limit)));
++    this.nth = issues.slice(0, Math.max(at, 0)).filter((i) => i.wrong === issues[at].wrong).length;
++    return issues[at] ?? null;
+   }
+ 
+   private step(): void {
+@@ -140,13 +145,25 @@ export class SpellingDialog {
      if (!cur) { this.step(); return; }
      if (cur.target.cellPath) { this.status.textContent = '표 안 표의 글은 본문에서 직접 고치세요.'; return; }
      const text = this.input.value;
@@ -187,7 +207,7 @@ index f12b6935..ef2f6fba 100644
 +    if (!now) {
 +      // 본문이 바뀌어 그 말이 그 자리에 없다. 그대로 바꾸면 다른 글자를 덮어쓰므로 옮겨 간 말을 다시 찾아 보여 준다.
 +      const same = found.filter((i) => i.wrong === cur.wrong);
-+      const moved = same.find((i) => i.index >= cur.index) ?? same.at(-1);
++      const moved = same[this.nth] ?? same.at(-1);
 +      this.from = moved ? [moved.index, moved.start] : [cur.index, 0];
 +      this.step();
 +      if (this.current?.wrong === cur.wrong) this.input.value = text;
@@ -221,7 +241,7 @@ index 231ec614..88382495 100644
      const result = spawnSync(process.execPath, ['--experimental-transform-types', '--no-warnings',
        fileURLToPath(new URL('./support/find-wasm.runner.mjs', import.meta.url)), mode], { encoding: 'utf8', timeout: 30000 });
 diff --git a/rhwp-studio/tests/support/find-wasm.runner.mjs b/rhwp-studio/tests/support/find-wasm.runner.mjs
-index ffbca519..50d69822 100644
+index ffbca519..f2d2246f 100644
 --- a/rhwp-studio/tests/support/find-wasm.runner.mjs
 +++ b/rhwp-studio/tests/support/find-wasm.runner.mjs
 @@ -18,9 +18,12 @@ initSync({ module: readFileSync(join(repo, 'pkg/rhwp_bg.wasm')) });
@@ -237,7 +257,7 @@ index ffbca519..50d69822 100644
  const findAgain = editCommands.find((c) => c.id === 'edit:find-again');
  
  const word = (name) => `<CHAR>연구${name}</CHAR>`;
-@@ -106,6 +109,110 @@ if (mode === 'walk') {
+@@ -106,6 +109,126 @@ if (mode === 'walk') {
    assert.equal(e.again(), '05');
    assert.equal(e.again(), '06');
    assert.equal(e.again(), '08');
@@ -331,6 +351,22 @@ index ffbca519..50d69822 100644
 +  assert.equal(d.current?.wrong, '할수', '앞 문단을 합친 뒤');
 +  d.replace(false);
 +  assert.equal(h.wasm.getTextRange(0, 1, 0, 40), '네, 우리는 할 수 있다');
++  // 같은 말이 여럿이면 옮겨 간 그 말을 찾는다: 뒤 문단에도 있을 때, 같은 문단에서 앞의 것을 지나간 뒤.
++  const m = open([word('01'), `<CHAR>${text}</CHAR>`, '<CHAR>그래서 할수 있다</CHAR>']);
++  const first = spelling(m);
++  first.step();
++  m.wasm.mergeParagraph(0, 1);
++  first.replace(false);
++  assert.equal(first.current.index, 0, '합쳐진 문단의 말');
++  const twice = open(['<CHAR>할수 없고 할수 있다</CHAR>']);
++  const second = spelling(twice);
++  second.step();
++  second.main();
++  twice.wasm.insertText(0, 0, 0, '내일 ');
++  second.replace(false);
++  assert.equal(second.current.start, 9, '지나간 말로 돌아갔다');
++  second.replace(false);
++  assert.equal(twice.wasm.getTextRange(0, 0, 0, 40), '내일 할수 없고 할 수 있다');
 +  // 다른 문서를 열면 그 문서의 처음부터 찾는다.
 +  const o = open([word('01'), `<CHAR>${text}</CHAR>`]);
 +  const p = spelling(o);
