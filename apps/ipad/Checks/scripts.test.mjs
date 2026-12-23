@@ -191,7 +191,7 @@ test('TEST-IPAD-RECENT: 기억한 파일만 네이티브 재열기로 넘기고 
   assert.strictEqual(win.posted.length, count);
 });
 
-// ── 공유 host.js와 두 앱·Studio 패치 사이의 계약(docs/editor-refactor-design.md R4) ──
+// ── 공유 host.js와 두 앱·Studio 패치 사이의 계약 ──
 // host.js는 DOM 없이 실행할 수 없어 소스 글자로 확인한다. 한쪽만 바뀌면 여기서 걸린다.
 const repoFile = (path) => fs.readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8');
 const hostJs = repoFile('packages/native-host/host.js');
@@ -337,4 +337,9 @@ test('실기기 시험이 잠금 때문에 시작하지 못하면 test-ui.sh가 
     '{ platform:iOS, arch:arm64, error:패드 may need to be unlocked to recover from previously reported preparation errors }',
   ]) assert.match(line, pattern);
   assert.match(script, /iPad 잠금을 풀고/);
+});
+
+test('iPad 앱 이름은 영문이고 표시 이름을 따로 두지 않는다', () => {
+  const settings = repoFile('apps/ipad/Info.plist') + repoFile('apps/ipad/HwpEditor.xcodeproj/project.pbxproj');
+  assert.doesNotMatch(settings, /CFBundleDisplayName|(?:PRODUCT_NAME|TARGET_NAME) = [^;]*[^\x00-\x7F]/, '사이드로딩 도구가 앱 이름을 App ID 이름으로 보내는데 Apple이 한글을 거부한다: 영문 CFBundleName만 쓴다');
 });

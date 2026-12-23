@@ -70,3 +70,16 @@ test('SDK 패치는 Studio 진입점·embed 라우팅·capability 목록을 함�
   assert.ok(caps(read('npm/editor/transport.js')));
   assert.ok(caps(read('npm/editor/tests/transport.test.mjs')));
 });
+
+// 원본을 갱신해 이 이름들이 바뀌면 앱이 오류 없이 어긋난다(열기 선택기·창 제목·복구본·취소 판정·시작 화면·인쇄).
+test('앱이 이름으로 기대는 Studio 내부가 원본에 있다', { skip }, () => {
+  for (const [file, name, user] of [
+    ['index.html', 'id="file-input"', 'apps/ipad/HwpEditor/studio-hooks.js의 isDocumentInput'],
+    ['src/ui/document-title.ts', ' - rhwp-studio`', 'packages/native-host/host.js의 창 제목 읽기'],
+    ['src/recovery/autosave-store.ts', "'rhwpStudioAutosave'", 'apps/ipad/HwpEditor/host-adapter.js의 __draftsSince'],
+    ['src/recovery/autosave-store.ts', "'drafts'", 'apps/ipad/HwpEditor/host-adapter.js의 __draftsSince'],
+    ['src/ui/dialog.ts', "'modal-overlay'", 'packages/native-host/host.js의 시작 화면 닫기'],
+    ['src/command/commands/file.ts', "'rhwp-print-preview'", 'apps/macos/preload.cjs의 PDF 내보내기'],
+    ['src/main.ts', "'문서 열기가 취소되었습니다.'", 'packages/native-host/host.js와 apps/ipad/HwpEditor/host-adapter.js의 OPEN_CANCELLED'],
+  ]) assert.ok(readFileSync(join(root, 'rhwp-studio', file), 'utf8').includes(name), `원본 rhwp-studio/${file}에 ${name}이 없다: ${user}를 새 이름에 맞춘다`);
+});

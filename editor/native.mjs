@@ -12,10 +12,11 @@ export function pruneBackups(root){
   for(const old of tasks.slice(KEEP_BACKUPS))rmSync(old.path,{recursive:true,force:true});
 }
 export function checkNativeDirectory(root,directory,{editorDir=EDITOR_DIR}={}){
-  const manifest=verifyArtifacts(directory,{profile:'native',kind:'native',editorDir});
   for(const file of HOST_FILES){
-    if(sha256(readFileSync(join(root,'packages/native-host',file)))!==sha256(readFileSync(join(directory,file))))throw new Error(`native host 변경: prepare:native 필요 (${file})`);
+    if(existsSync(join(directory,file))&&sha256(readFileSync(join(root,'packages/native-host',file)))!==sha256(readFileSync(join(directory,file))))
+      throw new Error(`${file}이 packages/native-host/${file}과 다르다: 원본을 고치고 npm run prepare:native로 넣는다(앱 폴더의 사본은 생성물이다)`);
   }
+  const manifest=verifyArtifacts(directory,{profile:'native',kind:'native',editorDir});
   const fontDir=join(root,'local/hancom-fonts');
   if(existsSync(fontDir)){
     const sourceFonts=[...inventory(fontDir),...(existsSync(join(fontDir,'manifest.json'))?[{path:'manifest.json',sha256:sha256(readFileSync(join(fontDir,'manifest.json')))}]:[])];

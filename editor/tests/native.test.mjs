@@ -35,6 +35,11 @@ test('공유 호스트 변경 뒤 이전 준비 결과를 그대로 사용하지
   writeFileSync(join(options.root,'packages/native-host/host.js'),'new host');
   assert.throws(()=>checkNativeDirectory(options.root,join(options.root,'apps/ipad/web')),/host/);
 });
+test('앱 폴더의 호스트 사본을 고치면 고칠 원본을 알려 준다',()=>{
+  const options=fixture();prepareNative(options);
+  const mac=join(options.root,'apps/macos/static');writeFileSync(join(mac,'host.js'),'edited copy');
+  assert.throws(()=>checkNativeDirectory(options.root,mac),/packages\/native-host\/host\.js/);
+});
 test('로컬 원본에서 빠진 글꼴을 포함한 이전 준비 결과를 거부한다',()=>{
   const options=fixture(), fonts=join(options.root,'local/hancom-fonts');
   mkdirSync(fonts,{recursive:true});writeFileSync(join(fonts,'old.ttf'),'font');
