@@ -1,4 +1,4 @@
-// 한글 2022 Windows 검증용 픽스처 묶음(agent-memory projects/docwork/docs/hancom2022-windows-verification.md 2.1·3절)을 실제 앱 페이지로 만든다.
+// 한글 2022 Windows 검증용 픽스처 묶음을 실제 앱 페이지로 만든다.
 // 기능마다 가짜 문서를 편집기 명령 경로(hancom2022-check.cjs와 같은 조작)로 만들어 HWPX·HWP로 저장하고,
 // 편집기가 센 쪽 수와 표식 글자를 manifest.json에 적은 뒤 zip으로 묶는다. 만들다 실패한 항목은 manifest의 errors에 남기고 넘어간다.
 // 실행: npx electron scripts/hancom2022-fixtures.cjs  → ../../output/hancom2022-verify/fixtures-<날짜>.zip

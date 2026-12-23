@@ -14,7 +14,7 @@ NAS Docker 문서 검색·편집 웹앱(`src/docanalyzer/web`, `web/`): LLM 없�
 | `tools/HancomSecurityModule/` | (Git 제외) 한컴 공식 보안 모듈 DLL을 받아 두는 자리. [한컴 개발자 센터](https://developer.hancom.com/)의 한/글 자동화 보안 모듈 예제에서 받는다 |
 | `src/docanalyzer/`, `tests/` | NAS 서버·문서 파서 Python 패키지와 테스트 |
 | `tools/audit_git_documents.py` | 현재·과거 Git 문서 추적 검사 |
-| `tools/package_nas.py` | NAS compose 설정 변경용 ZIP 생성(코드 배포는 nas-deployer 자동 배포) |
+| `tools/package_nas.py` | NAS compose 설정 변경용 ZIP 생성 |
 | `docs/` | [설계서](docs/design.md), [패치 스택](docs/patch-stack.md) |
 | `work/`, `input/`, `private/`, `output/` | Git 제외 로컬 폴더 |
 
@@ -88,9 +88,6 @@ python -m venv .\output\ponytail-audit\offline-venv
 
 wheel·환경·검증 출력은 Git 제외 `output/ponytail-audit/`에만 보관한다. 2026-10-10 Windows BC의 기존 wheel·환경·검증 출력은 정리했으므로 오프라인 설치가 필요하면 온라인에서 wheel을 다시 받는다.
 
-## HFT 읽기 전용 분석
-
-HMKSM.HFT에서 관찰한 HFT 1.0 구조와 윤곽선은 분석 보고서(비공개: `agent-memory projects/docwork/docs/hft-hmksm-analysis.md`)에 정리한다. `tools/hft_inspect.py`는 표준 라이브러리만 사용하여 JSON과 소수 글자 SVG를 생성하는 분석 도구이며 웹 폰트 변환 도구는 아니다(변환은 `tools/hft_convert.py`·`tools/hft_build.py`). HMKSM 현대 한글의 윤곽·조합·전진폭과 정해진 크기의 힌팅은 한글 2022 출력과 대조했다. 다른 HFT와 화면 전체·재조판의 일치 범위는 보고서와 한글 2022 검증 문서(비공개: `agent-memory projects/docwork/docs/hancom2022-windows-verification.md`)를 따른다. 원본과 결과는 Git에 포함하지 않는다.
 ## 편집기 구성
 
 - `editor/`: rhwp 고정 커밋·패치·공통 Docker 빌드·자원 manifest 검사 원본.
@@ -100,4 +97,4 @@ HMKSM.HFT에서 관찰한 HFT 1.0 구조와 윤곽선은 분석 보고서(비공
 - `.generated/`: 프로필별 빌드·공통 자원·교체 전 백업(Git 제외).
 - `local/hancom-fonts/`: 개인 기기의 한컴 글꼴(Git·NAS 빌드 제외).
 
-공통 엔진/앱 빌드는 [editor/README.md](editor/README.md), 운영 전환 상태와 미완료 검증은 작업노트(비공개: `agent-memory projects/docwork/worklog/editor-consolidation.md`)가 원본이다. HFT 변환 도구는 `tools/hft_*.py`에 있고, REA(한컴 바이너리 분석) 도구는 이 저장소에 두지 않는다.
+공통 엔진/앱 빌드는 [editor/README.md](editor/README.md)가 원본이다. HFT 변환 도구는 `tools/hft_*.py`에 있다.

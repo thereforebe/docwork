@@ -1,5 +1,5 @@
 ﻿<#
- 한글 2022 실기기 검증(agent-memory projects/docwork/docs/hancom2022-windows-verification.md 2.2 자동 검사, 2.3 판정).
+ 한글 2022 실기기 검증(자동 검사와 판정).
  manifest 항목마다 별도 powershell.exe(STA)에서 COM 검사를 하고, 제한 시간을 넘으면
  그 프로세스와 그 실행이 띄운 Hwp.exe(이전에 없던 것, 부모가 svchost인 COM 실행)만 끝낸다.
  암호는 입력하지 않는다(Open 인자 고정). 암호 확인은 수동 항목이다.
@@ -214,7 +214,7 @@ try {
 function Cell($s) { ([string]$s).Replace('|', '\|') }
 $out = @("# 한글 2022 자동 검사 결과", '',
  "- 실행: $(Get-Date -Format 'yyyy-MM-dd HH:mm') · $env:COMPUTERNAME · 한글 $((Get-Item 'C:\Program Files (x86)\HNC\Office 2022\HOffice120\Bin\Hwp.exe' -ErrorAction SilentlyContinue).VersionInfo.FileVersion)",
- "- 기준: agent-memory projects/docwork/docs/hancom2022-windows-verification.md 2.2·2.3, manifest $($manifest.created), 제한 시간 ${TimeoutSeconds}초",
+ "- 기준: manifest $($manifest.created), 제한 시간 ${TimeoutSeconds}초",
  ("- 판정 수: " + ((@('통과', '실패', '확인 필요', 'timeout') | ForEach-Object { $k = $_; "$k $(@($rows | Where-Object { $_.r.verdict -eq $k }).Count)" }) -join ' · ')),
  '- CtrlID 불일치는 확인 필요로 두고 실패로 세지 않음. manual 항목은 manual-checklist.md에서 사람이 판정.', '',
  '| ID | 판정 | open | 쪽 | 왕복 쪽·글자 | CtrlID 실측 | PDF 표식(쪽:표식) | 초 | 사유 |', '|---|---|---|---|---|---|---|---|---|')

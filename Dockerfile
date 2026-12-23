@@ -33,7 +33,7 @@ ARG DOCWORK_WASM_BUILD=release
 ENV RHWP_WASM_CDYLIB_ONLY=1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 RUN --mount=type=cache,id=docwork-rhwp-target-fast,target=/build/rhwp/target-fast,sharing=locked --mount=type=cache,id=docwork-cargo-registry,target=/opt/cargo/registry,sharing=locked --mount=type=cache,id=docwork-cargo-git,target=/opt/cargo/git,sharing=locked --mount=type=cache,id=docwork-rhwp-target,target=/build/rhwp/target,sharing=locked --mount=type=cache,id=docwork-wasm-pack,target=/root/.cache/.wasm-pack,sharing=locked node editor/pipeline.mjs wasm
 
-# nas-deployer는 CI가 만든 엔진으로 이 단계를 바꿔 끼워(--build-context engine-web=<폴더>) 컴파일하지 않는다.
+# NAS 배포기는 CI가 만든 엔진으로 이 단계를 바꿔 끼워(--build-context engine-web=<폴더>) 컴파일하지 않는다.
 FROM scratch AS engine-web
 COPY --from=engine-build /build/rhwp/pkg/ /
 

@@ -47,7 +47,7 @@ def main():
     if blocked or ignored:
         # CI 기록은 공개라 경로는 내지 않고 볼 명령과 고칠 방법만 알린다.
         print("추적하면 안 되는 파일이 있다: python3 tools/audit_git_documents.py --show-paths 로 경로를 보고 "
-              "git rm --cached <경로> 로 추적에서 뺀다(파일은 input/·private/·output/ 등 Git 제외 폴더나 agent-memory projects/docwork/로 옮긴다). "
+              "git rm --cached <경로> 로 추적에서 뺀다(파일은 input/·private/·output/ 등 Git 제외 폴더로 옮긴다). "
               "합성 시험 자료만 ALLOWED에 더한다", file=sys.stderr)
     return 1 if blocked or ignored else 0
 

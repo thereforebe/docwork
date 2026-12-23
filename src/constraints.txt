@@ -1,5 +1,5 @@
 # Exact versions for the NAS image and CI, so a push that does not touch dependencies cannot change them.
-# Kept under src/ because the deploy policy (nas-deployer nas/policy.mjs inputs) watches src/ but not new root files.
+# Kept under src/ because the deploy policy watches src/ but not new root files.
 # Refresh: install '.[web]' in python:3.13-slim-bookworm without this file, then `pip freeze --exclude docanalyzer`.
 # pdfminer.six and charset-normalizer are the dev extra's test dependency (tests/test_hancom_pdf_crosscheck.py); the NAS image does not install them.
 # fonttools and brotli are the dev extra's test dependency for the HFT font tools (tests/test_hft_*.py; brotli writes WOFF2); the NAS image does not install them.

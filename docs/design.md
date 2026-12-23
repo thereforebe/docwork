@@ -5,15 +5,10 @@
 | 주제 | 정본 |
 |---|---|
 | 저장소 구성·보안 모듈 경로 | `README.md`, `AGENTS.md` |
-| 한/글 COM 일괄 변환 | `hwp-convert/README.md`, 검증 보고서는 agent-memory `projects/docwork/docs/hwp-convert/` |
-| NAS 문서 작업실(서버·화면·배포) | `agent-memory projects/docwork/docs/docwork-web.md`, `agent-memory projects/docwork/worklog/docwork-web.md` |
+| 한/글 COM 일괄 변환 | `hwp-convert/README.md` |
 | 편집기 빌드·패치 스택 | `editor/README.md`, `docs/patch-stack.md`, `editor/upstream.lock.json` |
-| 한/글 2022 실측·판정 | `agent-memory projects/docwork/docs/hancom2022-windows-verification.md`(절 번호 5.N으로 인용) |
-| HFT 글꼴 구조 | `agent-memory projects/docwork/docs/hft-hmksm-analysis.md` |
 | macOS·iPad 앱 | `apps/macos/README.md`, `apps/ipad/README.md`, `docs/apps/ipad-design.md`, `docs/apps/security-responsiveness.md` |
 | 시험·회귀 검사 | `TESTS.md`, `REGRESSION.md` |
-| 다른 기기 적용 프롬프트 | `agent-memory projects/docwork/docs/handoff.md` |
-| 진행 상태 | `agent-memory projects/docwork/worklog/*.md`의 현재 상태 |
 
 ## 1. 목적과 범위
 
@@ -29,7 +24,7 @@
 - **경로 계산.** 설치 위치를 하드코딩하지 않는다(PowerShell `$PSScriptRoot`, Python `__file__`). 한글이 든 `.ps1`은 UTF-8 BOM으로 저장하고 PowerShell 5.1·7에서 검사한다(CI는 pwsh 구문 분석과 BOM 확인, `hwp-convert/`가 바뀌면 Windows에서 5.1·7로 COM 대역 회귀).
 - **정답은 한/글 2022 실측.** 조판·글꼴·저장 판정은 Windows 한/글 2022(12.0.0.4605)에서 만든 저장본·PDF·COM 값과 대조한다. Mac은 입력 생성기·해시를 담은 요청 묶음을 만들고, Windows 세션이 결과 묶음을 돌려준다. 정적 계산값이나 구현 결과로 기대값을 정하지 않는다. REA(한컴 바이너리 분석)는 보조 근거로만 쓰고 파생 사실만 기록한다(5.35). REA 확정사실과 설계서가 어긋나면 확정사실을 따른다(사용자 2026-11-10, 5.61). 확정사실이 '확인되지 않음'으로 둔 것은 실측 근거를 유지하되 그 한정을 함께 적는다.
 - **원본은 고치지 않고 패치로 얹는다.** 편집기 엔진 원본은 `editor/upstream.lock.json`의 rhwp `rhwpCommit`으로 고정하고 lock 순서의 패치로만 바꾼다. 생성물(`.generated/`, 앱의 `static`·`web`)은 직접 고치지 않는다.
-- **배포는 병합으로 일어난다.** `main`은 PR로만 바뀐다(ruleset). 병합 → CI → `nas-deployer`가 Mac에서 이미지를 빌드해 NAS에 교체한다. 그래서 제품 코드 push는 검증 뒤 사용자 승인으로 한다.
+- **배포는 병합으로 일어난다.** `main`은 PR로만 바뀐다(ruleset). 병합 → CI → Mac에서 이미지를 빌드해 NAS에 교체한다. 그래서 제품 코드 push는 검증 뒤 사용자 승인으로 한다.
 
 ## 3. 저장소 구성
 
@@ -46,7 +41,7 @@
 | `apps/ipad/` | WKWebView 앱(iPad Pro 13" M4) | Swift 검사, XCUITest(`npm run test:ipad`), 서명 없는 IPA |
 | `checks/` | NAS 이미지 저장 스모크, iPad UI 시험 | CI·`test:ipad` |
 | `.github/`·`.githooks/` | CI, 커밋 전 문서 감사 | `ci.yml`, `pre-commit` |
-| `Dockerfile`·`compose.yaml` | WASM·Rust 시험·Studio 시험·웹 런타임 다단계 빌드, NAS 서비스 | CI, `nas-deployer` |
+| `Dockerfile`·`compose.yaml` | WASM·Rust 시험·Studio 시험·웹 런타임 다단계 빌드, NAS 서비스 | CI, NAS 배포 |
 
 ## 4. 구성요소 설계
 
@@ -60,9 +55,9 @@
 
 ### 4.2 분석 도구(`tools/`)
 
-- **HFT 글꼴.** `hft_inspect.py`(HMKSM.HFT 구조·윤곽 읽기, 쓰기 없음), `hft_convert.py`(HFT → 개인용 OTF/WOFF), `hft_build.py`(윤곽 묶기), `hft_hint.py`(격자 맞춤), `hft_orient.py`(윤곽 방향), `hnc_code.py`(유니코드 → 한컴 문자 코드). 결과 글꼴은 사용자 기기에만 두고 Git·배포 묶음에 넣지 않는다. 구조와 대조 범위는 `agent-memory projects/docwork/docs/hft-hmksm-analysis.md`.
+- **HFT 글꼴.** `hft_inspect.py`(HMKSM.HFT 구조·윤곽 읽기, 쓰기 없음), `hft_convert.py`(HFT → 개인용 OTF/WOFF), `hft_build.py`(윤곽 묶기), `hft_hint.py`(격자 맞춤), `hft_orient.py`(윤곽 방향), `hnc_code.py`(유니코드 → 한컴 문자 코드). 결과 글꼴은 사용자 기기에만 두고 Git·배포 묶음에 넣지 않는다.
 - **폭 표 생성기.** `hancom_hft_widths.py`·`hancom_glyph_widths.py`·`hyhwpeq_advances.py`가 사용자 기기의 한컴 글꼴에서 글자 폭을 읽어 rhwp 패치용 Rust 표를 만든다. 패치에는 숫자 표만 들어가고 글꼴 파일은 들어가지 않는다.
-- **감사·포장.** `audit_git_documents.py`(현재·과거 추적 검사, `--history`), `package_nas.py`(NAS `compose.yaml` 변경용 ZIP, 코드 배포는 nas-deployer).
+- **감사·포장.** `audit_git_documents.py`(현재·과거 추적 검사, `--history`), `package_nas.py`(NAS `compose.yaml` 변경용 ZIP).
 
 ### 4.3 NAS 문서 작업실(`src/docanalyzer/`, `web/`)
 
@@ -154,7 +149,7 @@
 
 ## 8. 이력 요약
 
-- **2026-09-30** `claude-workspace`에서 한컴·PDF 도구를 분리해 저장소를 만들었다(`hwp-convert/`, `tools/HancomSecurityModule/`, 문서 감사·CI·훅). Windows·Mac 이관 검증.
+- **2026-09-30** 한컴·PDF 도구를 분리해 저장소를 만들었다(`hwp-convert/`, `tools/HancomSecurityModule/`, 문서 감사·CI·훅). Windows·Mac 이관 검증.
 - **2026-10-03** 변환본에 원본 수정 시각 보존.
 - **2026-10-08 이후** 프로젝트 설정 정리, 라이브러리 사본 제거(olefile은 의존성으로). 확장 순서는 NAS 문서 작업실(10-10) → macOS·iPad 앱(10-15) → 공통 편집기 `editor/`(10-18).
 - **2026-10-23~11-08** 한/글 2022 실측 대조(검증 문서 5.1~5.60): 저장 형식 → 글꼴·폭 → 4 HU 모델 → 수식·대체 글꼴 → 줄 폭 문턱·메뉴 글꼴 → 쪽 끝.
@@ -165,4 +160,4 @@
 1. 패치 수정 → `npm run editor:native`(engineId 출력) → `npm run prepare:native` → `node editor/cli.mjs check-native`.
 2. macOS 시험용: `npm ci --prefix apps/macos`(처음 한 번) → `npm run dist:mac --prefix apps/macos` → `apps/macos/dist/`(dmg·zip, 서명 없음). `predist:mac`이 자원 일치를 먼저 검사한다.
 3. iPad 시험용: 서명 없는 archive(Xcode가 빌드 전에 manifest·hash로 공통 자원 일치 검사) → `apps/ipad/build/HwpEditor.ipa` → Sideloadly 설치.
-4. NAS: PR 병합(`main` push 이벤트) → CI → `nas-deployer`가 Mac에서 빌드·NAS 교체(`agent-memory projects/docwork/docs/docwork-web.md` 'NAS 배포'). 상태 확인은 Mac 터미널 `cat /opt/nas-deployer/status/status.json`(sudo 불필요. 갱신 지연 시 판단과 대체 명령은 nas-deployer README '상태 확인').
+4. NAS: PR 병합(`main` push 이벤트) → CI → Mac에서 빌드·NAS 교체.

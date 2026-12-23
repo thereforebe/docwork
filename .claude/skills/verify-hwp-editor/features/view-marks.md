@@ -18,4 +18,4 @@ npx electron ../../.claude/skills/verify-hwp-editor/drive.cjs ../../output/verif
 
 ## Gotchas
 - 조판 부호를 켠 직후 CanvasKit이 다시 그리는 데 시간이 걸린다. `wait:3000` 뒤에 찍는다.
-- 한/글 쪽 기준 화면과 비교 기록은 `agent-memory projects/docwork/docs/hancom2022-windows-verification.md` §5.64와 `output/hancom2022-verify/marks-20261205/`에 있다.
+- 한/글 쪽 기준 화면과 비교 기록은 `output/hancom2022-verify/marks-20261205/`에 있다.
