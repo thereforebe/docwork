@@ -253,9 +253,10 @@ jobs:
             apps/ipad/web
 
   # macOS 앱 규칙과 화면 점검(Electron)은 호스팅 macOS 실행기에서 `native` 작업의 자원으로 돈다.
-  # Electron 점검은 두 묶음으로 나눠 동시에 돈다(둘 다 10분 안팎).
+  # Electron 점검은 두 묶음으로 나눠 동시에 돈다(app 8분, long은 Intel에서 15분).
   # 넷으로 나누면 호스팅 macOS 실행기 부족 때 배정을 못 받아 취소된다(48076346096: 셋이 15분 대기 뒤 취소). 셋 이상으로 늘리지 않는다(repo-rules.test.mjs).
-  # macos-latest(arm64)는 실행기가 모자라 배정 전에 취소되는 일이 잦아(2026-12-22~23: 54건 중 19건, actions/runner-images#15291) 따로 배정되는 Intel을 쓴다.
+  # macos-latest(arm64)는 실행기가 모자라 배정 전에 취소되는 일이 잦아(2026-12-22~23: 54건 중 19건, actions/runner-images#15291) long은 따로 배정되는 Intel에서 돈다.
+  # app은 Intel에서 file-dialog-check가 세 번 모두 멈춰(51302131991, 51314977474, 원인 모름) 옮기지 않는다.
   macos:
     strategy:
       fail-fast: false
@@ -263,7 +264,7 @@ jobs:
         group: [app, long]  # editor/app-checks.mjs의 묶음
     name: macos (${{ matrix.group }})
     needs: native
-    runs-on: macos-26-intel
+    runs-on: ${{ matrix.group == 'long' && 'macos-26-intel' || 'macos-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
