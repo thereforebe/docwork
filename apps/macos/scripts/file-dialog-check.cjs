@@ -173,8 +173,11 @@ app.whenReady().then(async () => {
     await until('다운로드 취소', () => cancelled, 10000);
     assert.deepStrictEqual([fs.existsSync(F), await dirty(first)], [false, true], '빈 파일 없음, 미저장 유지');
 
-    // 3. 같은 창에서 새 문서로 바꿈
+    // 3. 같은 창에서 새 문서로 바꿈. 창이 모두 숨으면 화면의 타이머가 크게 늦춰지므로, 그때도 제한 시간(60초) 안에 끝나는지 본다.
+    const windows = BrowserWindow.getAllWindows();
+    for (const w of windows) { w.webContents.setBackgroundThrottling(true); w.hide(); }
     await js(second, 'window.__hwpStudio.newDocument({ skipUnsavedGuard: true })');
+    for (const w of windows) w.webContents.setBackgroundThrottling(false);
     await until('파일에서 떨어짐', () => shown(second) === '', 5000);
     assert.strictEqual(prompts.length, 2, '다른 이름으로 저장한 파일은 묻지 않는다');
     console.log(JSON.stringify({ ok: true, saveDialogs: saveDialogs.length }));
