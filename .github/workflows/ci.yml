@@ -87,6 +87,9 @@ jobs:
       - name: Offline tests
         if: env.CODE != 'false'
         run: pytest -q
+      - name: MCP server tests
+        if: env.CODE != 'false'
+        run: sh mcp/test.sh
       - uses: actions/setup-node@v5
         with:
           node-version: '24.21.0'
@@ -290,10 +293,9 @@ jobs:
       # iPad 앱은 CI에서 xcodebuild로 빌드하지 않는다. 컴파일되지 않는 Swift가 병합되지 않게 타입 검사와 순수 규칙 시험만 돈다.
       - name: iPad Swift typecheck and rules
         if: matrix.group == 'app'
-        working-directory: apps/ipad/HwpEditor
         run: |
-          xcrun --sdk iphonesimulator swiftc -swift-version 5 -typecheck -target arm64-apple-ios17.0-simulator *.swift
-          swiftc SaveRules.swift ../Checks/saverules/main.swift -o "$RUNNER_TEMP/saverules" && "$RUNNER_TEMP/saverules"
+          xcrun --sdk iphonesimulator swiftc -swift-version 5 -typecheck -target arm64-apple-ios17.0-simulator apps/ipad/HwpEditor/*.swift
+          node editor/cli.mjs swift-checks
       # 저장 계약 점검과 한/글 대조 점검은 저장본을 Python으로 다시 읽는다.
       - name: Install app check tools
         run: |
