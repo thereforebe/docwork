@@ -81,7 +81,8 @@ app.whenReady().then(async () => {
 
     const file = path.join(os.tmpdir(), `nas-compose-${process.pid}.hwpx`);
     fs.writeFileSync(file, second);
-    const xml = execFileSync('unzip', ['-p', file, 'Contents/section0.xml'], { maxBuffer: 1 << 28 }).toString();
+    let xml;
+    try { xml = execFileSync('unzip', ['-p', file, 'Contents/section0.xml'], { maxBuffer: 1 << 28 }).toString(); } finally { fs.rmSync(file); }
     const paras = await hwpxTexts(win.webContents, xml);
     Object.assign(out, verify(xml, paras), { appended: paras.some((p) => p.includes('※ 문의')) });
     out.ok = out.ok && out.failed.length === 0 && out.pagesWritten >= 9 && out.saveDialog && out.created && out.picks === 1

@@ -65,7 +65,8 @@ app.whenReady().then(async () => {
     const b64 = await host(`(async () => { const b = await window.__hwpStudio.exportHwpx(); let s = ''; for (const x of b) s += String.fromCharCode(x); return btoa(s); })()`);
     const file = path.join(os.tmpdir(), `compose-${process.pid}.hwpx`);
     fs.writeFileSync(file, Buffer.from(b64, 'base64'));
-    const xml = execFileSync('unzip', ['-p', file, 'Contents/section0.xml'], { maxBuffer: 1 << 28 }).toString();
+    let xml;
+    try { xml = execFileSync('unzip', ['-p', file, 'Contents/section0.xml'], { maxBuffer: 1 << 28 }).toString(); } finally { fs.rmSync(file); }
     const paras = await hwpxTexts(win.webContents, xml);
     Object.assign(out, verify(xml, paras), { appended: paras.some((p) => p.includes('※ 문의')) });
     out.ok = out.ok && out.failed.length === 0 && out.pagesWritten >= 9 && out.picksAfterFirstSave === 1 && out.dirtyAfterFirstSave === false

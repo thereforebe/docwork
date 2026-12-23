@@ -878,8 +878,11 @@ def test_make_folder_inside_an_existing_one(storage, client):
     decomposed = unicodedata.normalize("NFD", "보고")
     assert storage.make_folder("새 폴더", decomposed) == {"path": "새 폴더/보고"}  # the new name is stored NFC
     assert client.post("/api/folders", params={"path": ".", "name": "새 폴더"}, headers=headers).status_code == 409
-    for name in ["", " ", ".hidden", "a.", "a ", "a/b", "a\\b", "a:b", 'a"b', "a?b", "#recycle", "@eaDir", "x" * 256]:
+    for name in ["", " ", ".hidden", "a.", "a ", "a/b", "a\\b", "a:b", 'a"b', "a?b", "#recycle", "@eaDir", "x" * 256,
+                 "CON", "nul", "aux.txt", "Com1", "LPT9.a.b", "COM¹", "conin$"]:
         assert client.post("/api/folders", params={"path": ".", "name": name}, headers=headers).status_code in (400, 403), name
+    for name in ["CONSOLE", "com10", "auxiliary"]:  # only the exact device names are reserved
+        assert client.post("/api/folders", params={"path": "새 폴더", "name": name}, headers=headers).status_code == 200, name
     assert client.post("/api/folders?path=missing&name=a", headers=headers).status_code == 404
     assert client.post("/api/folders?path=..&name=a", headers=headers).status_code == 403
     (storage.root / ".private").mkdir()

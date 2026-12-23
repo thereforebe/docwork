@@ -253,7 +253,7 @@ test('비공개 작업노트 참조는 있는 파일·절을 가리킨다', (t) 
 function ledgerCounts(md) {
   const out = {};
   for (const line of md.slice(md.indexOf('\n## P2')).split('\n').filter((l) => l.startsWith('- '))) {
-    for (const [, path, n] of line.matchAll(/`([\w./+@-]+\.(?:py|rs|sh|mjs|js|ts|swift|patch|yml))`(?: (\d+)곳)?/g)) {
+    for (const [, path, n] of line.matchAll(/`([\w./+@-]+\.(?:py|rs|sh|mjs|cjs|js|ts|swift|patch|yml))`(?: (\d+)곳)?/g)) {
       const name = path.split('/').pop();
       out[name] = (out[name] ?? 0) + Number(n ?? 1);
     }
