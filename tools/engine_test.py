@@ -33,7 +33,8 @@ SOURCES = ("src", "crates", "vendor", "data", "tests", "build.rs", "Cargo.toml",
 
 
 def volume(tree: Path) -> str:
-    return "dw-rhwp-target-probe-" + hashlib.sha256(str(tree.resolve()).encode()).hexdigest()[:12]
+    # 변이 실행(tools/patch_mutants.py)은 뒤끝을 붙여 따로 짓는다. 볼륨을 함께 쓰면 다음 시험이 변이를 넣은 빌드를 그대로 쓴다.
+    return "dw-rhwp-target-probe-" + hashlib.sha256(str(tree.resolve()).encode()).hexdigest()[:12] + os.environ.get("DOCWORK_TARGET_SUFFIX", "")
 
 
 def materials(tree: Path) -> Path | None:

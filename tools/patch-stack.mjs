@@ -113,6 +113,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     } else {
       const changed = exportStack(tree, lock.rhwpCommit, patches, names);
       console.log(changed.length ? `다시 쓴 패치:\n${changed.join('\n')}` : '바뀐 패치 없음');
+      const engine = changed.filter(name => lock.wasmPatches.includes(name));
+      if (engine.length) console.log(`시험이 고친 것을 모두 보는지 확인한다: python3 tools/patch_mutants.py ${folder} ${engine.length > 1 ? '<패치>' : engine[0]} -- <cargo test 인자>`);
     }
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

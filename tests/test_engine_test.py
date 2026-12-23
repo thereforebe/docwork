@@ -45,6 +45,12 @@ def test_each_tree_gets_its_own_target_volume(tmp_path):
     assert volume(tmp_path / "pure") == volume(tmp_path / "pure")
 
 
+def test_mutant_build_does_not_reuse_the_tree_volume(tmp_path, monkeypatch):
+    plain = volume(tmp_path)
+    monkeypatch.setenv("DOCWORK_TARGET_SUFFIX", "-mutant")
+    assert volume(tmp_path) == plain + "-mutant"
+
+
 def test_missing_stripped_include_fails_with_path(tmp_path, capsys, docker):
     # 2026-12-10: mydocs/를 뺀 원본 태그 트리 세 개가 빌드 몇 분 뒤 include_str! 오류로 멈췄다.
     tree = _tree(tmp_path / "t", with_doc=False)
