@@ -1200,6 +1200,7 @@ def test_read_token_allows_only_two_get_paths_from_one_address(storage, token_ap
 def test_read_token_is_off_without_settings_and_text_errors(storage, client):
     assert client.get("/api/search?q=a", headers=bearer()).status_code == 401
     headers = login(client)
+    assert client.get("/api/search?q=a", headers=bearer()).status_code == 200  # a proxy's own Authorization does not end the session
     (storage.root / "gone.hwpx").write_bytes(b"x")
     storage.index.upsert("gone.hwpx", "h", 1, "본문")
     storage.index.upsert("bad.hwpx", "", 1, "", "error", "읽기 실패")
@@ -1209,7 +1210,7 @@ def test_read_token_is_off_without_settings_and_text_errors(storage, client):
     (storage.root / "gone.hwpx").unlink()  # synthetic fixture only
     assert client.get(f"/api/documents/{document_id('gone.hwpx')}/text").status_code == 404
     assert client.get(f"/api/documents/{'0' * 64}/text").status_code == 404
-    for params in ({"limit": 0}, {"limit": 20001}, {"offset": -1}):
+    for params in ({"limit": 0}, {"limit": 20001}, {"offset": -1}, {"offset": 2**63}):
         assert client.get(f"/api/documents/{document_id('bad.hwpx')}/text", params=params).status_code == 400, params
     assert client.get("/api/documents/xyz/text").status_code == 400
 

@@ -24,6 +24,8 @@ def docwork(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"total": 12, "results": results, "limited": False, "offset": 0, "next_offset": None})
     if request.url.params.get("offset") == "9":
         return httpx.Response(404, json={"detail": "문서를 찾을 수 없습니다"})
+    if request.url.params.get("offset") == "7":
+        raise httpx.ReadTimeout("시간 초과", request=request)
     if request.url.params.get("offset") == "8":
         return httpx.Response(401, json={"detail": "읽기 토큰을 확인하세요"})
     return httpx.Response(200, json={"id": ID, "path": "a.hwpx", "name": "a.hwpx", "status": "ready", "error": "",
@@ -70,8 +72,10 @@ async def test_read_maps_max_chars_and_passes_errors():
         assert missing.is_error and "문서를 찾을 수 없습니다" in missing.content[0].text
         token = await client.call_tool("docwork_read", {"id": ID, "offset": 8})
         assert token.is_error and "읽기 토큰" in token.content[0].text
-        bad = await client.call_tool("docwork_read", {"id": "xyz"})
-        assert bad.is_error and not seen[3:]
+        down = await client.call_tool("docwork_read", {"id": ID, "offset": 7})
+        assert down.is_error and "docwork에 연결하지 못했습니다(ReadTimeout)" in down.content[0].text
+        for bad in ({"id": "xyz"}, {"id": ID, "offset": 100_000_001}):
+            assert (await client.call_tool("docwork_read", bad)).is_error and not seen[4:], bad
 
 
 def test_client_token_and_host_are_checked():

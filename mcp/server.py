@@ -32,7 +32,10 @@ mcp = MCPServer("docwork", instructions=(
 
 
 def get(path: str, params: dict) -> dict:
-    response = docwork.get(path, params=params)
+    try:
+        response = docwork.get(path, params=params)
+    except httpx.HTTPError as error:  # the SDK hides other exceptions from the model, which then repeats the call
+        raise ToolError(f"docwork에 연결하지 못했습니다({type(error).__name__}). 잠시 뒤 다시 시도하세요") from error
     if response.status_code == 401:
         raise ToolError("docwork 읽기 토큰·허용 주소 설정을 확인하세요")
     if response.status_code >= 400:
@@ -76,7 +79,7 @@ def docwork_search(query: Annotated[str, Field(min_length=1, max_length=200)], i
 
 
 @mcp.tool(annotations=READ_ONLY)
-def docwork_read(id: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")], offset: Annotated[int, Field(ge=0)] = 0,
+def docwork_read(id: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")], offset: Annotated[int, Field(ge=0, le=100_000_000)] = 0,
                  max_chars: Annotated[int, Field(ge=1, le=20_000)] = 8000) -> dict[str, Any]:
     """docwork_search가 준 id 문서의 추출 본문을 offset 글자부터 max_chars자 읽는다. 표는 칸 글자가 이어진 형태다.
     next_offset이 null이 아니면 그 값으로 이어 읽는다. status가 ready가 아니면 text는 비고 error에 사유가 있다."""

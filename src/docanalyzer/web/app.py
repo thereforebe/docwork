@@ -384,7 +384,7 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
                 return JSONResponse({"detail": "다른 출처의 요청은 허용하지 않습니다"}, status_code=403)
         if path.startswith(("/api/", "/rhwp/", "/hancom-fonts/")):
             authorization = request.headers.get("authorization")
-            if authorization is not None:
+            if read_network is not None and authorization is not None:
                 # A token request never falls through to the cookie session: every failure ends here.
                 if not read_allowed(request, path, authorization):
                     return JSONResponse({"detail": "읽기 토큰을 확인하세요"}, status_code=401,
@@ -625,7 +625,7 @@ def create_app(settings: Settings | None = None, remote_fetch=http_fetch) -> Fas
 
     @app.get("/api/documents/{id}/text")
     def text(id: str, offset: int = 0, limit: int = 20_000):
-        if not re.fullmatch(r"[0-9a-f]{64}", id) or offset < 0 or not 1 <= limit <= 20_000:
+        if not re.fullmatch(r"[0-9a-f]{64}", id) or not 0 <= offset <= 100_000_000 or not 1 <= limit <= 20_000:
             raise StorageError("위치·길이를 확인하세요")
         record = storage.index.text_slice(id, offset, limit)
         if not record:
