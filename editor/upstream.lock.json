@@ -176,7 +176,8 @@
     "studio/rhwp-nested-cell-line-keys-studio.patch",
     "studio/rhwp-search-jump-studio.patch",
     "studio/rhwp-find-document-order-studio.patch",
-    "studio/rhwp-replace-in-place-studio.patch"
+    "studio/rhwp-replace-in-place-studio.patch",
+    "studio/rhwp-snapshot-repaginate-studio.patch"
   ],
   "studioTests": [
     "tests/*.test.ts",

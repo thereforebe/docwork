@@ -1,0 +1,108 @@
+diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
+index 00fbd2fc..a6e2746e 100644
+--- a/rhwp-studio/src/engine/input-handler.ts
++++ b/rhwp-studio/src/engine/input-handler.ts
+@@ -4165,6 +4165,8 @@ export class InputHandler {
+                 desc.operation,
+                 desc.selectionBefore ?? null,
+               );
++          // docwork: 미룬 쪽 나누기를 남긴 채 되돌릴 사본을 뜨면 실행 취소 뒤 자란 표와 뒤 문단이 어긋난다.
++          this.flushDeferredPaginationIfNeeded('before-snapshot');
+           const newPos = this.history.execute(cmd, this.wasm);
+           const markPastedFieldEndOutside = this.pastedFieldEndOutsidePending;
+           // 무변경 경로에서도 pending 플래그는 소비한다 — 남겨 두면 다음 연산으로 샌다.
+@@ -4172,6 +4174,10 @@ export class InputHandler {
+           // [Task #2370] operation 이 무변경(null)을 알리면 기록도 리프레시도 없다.
+           // 문서가 그대로이므로 다시 그릴 것이 없고, 커서도 움직이지 않았다.
+           if (cmd.isNoOp()) break;
++          // docwork: 모두 바꾸기·책갈피 넣기 같은 엔진 함수는 쪽 나누기를 부르는 쪽에 맡긴다. 커서 자리를 묻기 전에 마친다.
++          // 남겨 두면 다음 편집까지 쪽 수가 옛값이고, 번호가 밀린 표가 화면에서 사라진다.
++          this.deferredPaginationPending = true;
++          this.flushDeferredPaginationIfNeeded(desc.operationType, false);
+           if (cmd instanceof SubmodeSelectionSnapshotCommand) {
+             this.restoreEditContextAfterHistory(cmd, newPos);
+             this.restoreSelectionAfterRedo(cmd);
+diff --git a/rhwp-studio/tests/find-wasm.test.ts b/rhwp-studio/tests/find-wasm.test.ts
+index 88382495..dce21493 100644
+--- a/rhwp-studio/tests/find-wasm.test.ts
++++ b/rhwp-studio/tests/find-wasm.test.ts
+@@ -2,7 +2,7 @@ import test from 'node:test';
+ import assert from 'node:assert/strict';
+ import { spawnSync } from 'node:child_process';
+ import { fileURLToPath } from 'node:url';
+-for (const mode of ['walk', 'jump', 'click', 'replace', 'cell', 'stale']) {
++for (const mode of ['walk', 'jump', 'click', 'replace', 'cell', 'stale', 'pages']) {
+   test(`TEST-STUDIO-FIND: 실제 WASM에서 찾기·바꾸기 (${mode})`, () => {
+     const result = spawnSync(process.execPath, ['--experimental-transform-types', '--no-warnings',
+       fileURLToPath(new URL('./support/find-wasm.runner.mjs', import.meta.url)), mode], { encoding: 'utf8', timeout: 30000 });
+diff --git a/rhwp-studio/tests/support/find-wasm.runner.mjs b/rhwp-studio/tests/support/find-wasm.runner.mjs
+index 50d69822..e75eb61d 100644
+--- a/rhwp-studio/tests/support/find-wasm.runner.mjs
++++ b/rhwp-studio/tests/support/find-wasm.runner.mjs
+@@ -22,6 +22,8 @@ const { SpellingDialog } = await load('ui/spelling-dialog.ts');
+ const { editCommands } = await load('command/commands/edit.ts');
+ const { replaceSpellIssue } = await load('engine/spelling-doc.ts');
+ const { cellPathOf } = await load('plugin/selection-text.ts');
++const { CommandHistory } = await load('engine/history.ts');
++const { InputHandler } = await load('engine/input-handler.ts');
+ const { EventBus } = await load('core/event-bus.ts');
+ const { searchHitRange } = await load('engine/search-hit.ts');
+ const findAgain = editCommands.find((c) => c.id === 'edit:find-again');
+@@ -213,6 +215,57 @@ if (mode === 'walk') {
+   assert.equal(p.current, null, '다른 문서를 연 뒤');
+   p.step();
+   assert.deepEqual([p.current?.index, p.current?.wrong], [0, '할수'], '다른 문서의 첫 말');
++} else if (mode === 'pages') {
++  // 모두 바꾸기·책갈피 넣기 같은 엔진 함수는 쪽을 다시 나누지 않는다. 편집 명령이 끝나면 쪽 수와 개체 자리가 바로 맞아야 한다.
++  const real = (e) => {
++    const seen = [];
++    e.ih = Object.assign(Object.create(InputHandler.prototype), {
++      wasm: e.wasm, history: new CommandHistory(), eventBus: { emit() {} }, caretLayoutReveal: { requestFor() {} },
++      deferredPaginationPending: false, deferredPaginationFlushTimer: null, deferredPaginationRunner: { cancel() {}, hasPendingWork: () => false },
++      isOperationAllowedInEditMode: () => true,
++      clearTableResizeRuntimeCache() {}, updateCaret() {},
++      cursor: { ...e.cursor, getPosition: e.ih.getCursorPosition, resetPreferredX() {}, invalidateFocusedCellCursorGeometry() {},
++        moveTo(p) { seen.push(e.wasm.pageCount); e.cursor.moveTo(p); } },
++    });
++    return seen;
++  };
++  const e = open(Array.from({ length: 40 }, (_, i) => word(String(10 + i))));
++  assert.equal(e.wasm.pageCount, 1);
++  const seen = real(e);
++  const d = e.dialog('가나다라마바사아자차카타파하'.repeat(8));
++  d.services = { wasm: e.wasm, getInputHandler: () => e.ih };
++  d.doReplaceAll();
++  const pages = e.wasm.pageCount;
++  e.wasm.runInBatch(() => {});
++  assert.ok(e.wasm.pageCount > 1);
++  assert.equal(pages, e.wasm.pageCount, '모두 바꾼 뒤 쪽 수');
++  assert.deepEqual(seen, [pages], '커서를 옮기기 전에 쪽을 나눈다');
++  // 표 앞에 책갈피가 끼어 개체 번호가 밀려도 그 표가 그대로 보인다.
++  const f = open([`<CHAR>앞</CHAR>${table(true, [[word('01')]])}`]);
++  real(f);
++  f.ih.executeOperation({ kind: 'snapshot', operationType: 'addBookmark', operation: (wasm) => {
++    assert.ok(wasm.addBookmark(0, 0, 0, '가').ok);
++    return f.ih.getCursorPosition();
++  } });
++  assert.match(f.wasm.doc.getPageRenderTree(0), /"type":"Table"/, '책갈피를 넣은 문단의 표');
++  // 되돌릴 사본은 미룬 쪽 나누기를 마친 뒤에 뜬다.
++  const g = open([word('01')]);
++  real(g);
++  const pending = [];
++  const save = g.wasm.saveSnapshot.bind(g.wasm);
++  g.wasm.saveSnapshot = () => { pending.push(g.ih.deferredPaginationPending); return save(); };
++  g.ih.deferredPaginationPending = true;
++  g.ih.executeOperation({ kind: 'snapshot', operationType: 'addBookmark', operation: (wasm) => {
++    wasm.addBookmark(0, 0, 0, '나');
++    return g.ih.getCursorPosition();
++  } });
++  assert.equal(pending[0], false, '사본을 뜰 때 미룬 쪽 나누기');
++  // 아무것도 바꾸지 않은 명령이어도 그때 마친 쪽 나누기는 화면에 알린다.
++  const events = [];
++  g.ih.eventBus.emit = (name) => events.push(name);
++  g.ih.deferredPaginationPending = true;
++  g.ih.executeOperation({ kind: 'snapshot', operationType: 'addBookmark', operation: () => null });
++  assert.deepEqual(events, ['document-changed'], '무변경 명령 뒤 화면');
+ } else {
+   // 칸 안에서 글자처럼 취급한 표 뒤의 낱말을 바꿔도 앞 글자와 표는 그대로다.
+   const inner = table(true, [['<CHAR>안쪽</CHAR>']]);
