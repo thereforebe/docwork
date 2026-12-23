@@ -1,0 +1,13 @@
+diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
+index 0f49804d..47c7a78f 100644
+--- a/rhwp-studio/src/main.ts
++++ b/rhwp-studio/src/main.ts
+@@ -655,6 +655,8 @@ function formatBytes(bytes: number): string {
+ }
+ 
+ function waitForNextPaint(): Promise<void> {
++  // 숨긴 화면은 그리지 않는다. macOS는 뒤로 밀린 화면의 타이머를 약 20초까지 늦춰, 기다리면 문서 열기가 제한 시간(60초)을 넘긴다.
++  if (document.hidden) return Promise.resolve();
+   return new Promise((resolve) => {
+     let done = false;
+     const finish = () => {
