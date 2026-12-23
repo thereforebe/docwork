@@ -113,7 +113,8 @@
     "wasm/rhwp-hancom-split-table-tail-line-floor.patch",
     "wasm/rhwp-find-document-order.patch",
     "wasm/rhwp-replace-in-place.patch",
-    "wasm/rhwp-negative-table-margin.patch"
+    "wasm/rhwp-negative-table-margin.patch",
+    "wasm/rhwp-edited-tac-table-growth.patch"
   ],
   "sdkPatches": [
     "sdk/rhwp-docwork-sdk.patch"
@@ -181,7 +182,8 @@
     "studio/rhwp-nested-cell-line-keys-studio.patch",
     "studio/rhwp-search-jump-studio.patch",
     "studio/rhwp-find-document-order-studio.patch",
-    "studio/rhwp-replace-in-place-studio.patch"
+    "studio/rhwp-replace-in-place-studio.patch",
+    "studio/rhwp-snapshot-repaginate-studio.patch"
   ],
   "studioTests": [
     "tests/*.test.ts",

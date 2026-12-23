@@ -71,7 +71,7 @@ index f3df0e4b..38b2d31d 100644
  
  export function spellIssueRects(wasm: WasmBridge, issue: DocSpellIssue): SelectionRect[] {
 diff --git a/rhwp-studio/src/ui/find-dialog.ts b/rhwp-studio/src/ui/find-dialog.ts
-index b1beb69b..d65bc66c 100644
+index b1beb69b..502a7acb 100644
 --- a/rhwp-studio/src/ui/find-dialog.ts
 +++ b/rhwp-studio/src/ui/find-dialog.ts
 @@ -1,6 +1,6 @@
@@ -82,7 +82,37 @@ index b1beb69b..d65bc66c 100644
  
  import { t } from '../i18n/index.ts';
  export type FindMode = 'find' | 'replace';
-@@ -439,36 +439,18 @@ export class FindDialog {
+@@ -72,6 +72,7 @@ export class FindDialog {
+   /** [Task #2339] history-jumped 구독 해제 핸들 (열려 있는 동안만 구독). */
+   private historyJumpOff: (() => void) | null = null;
+   private documentMutationOff: (() => void) | null = null;
++  private documentSwapOff: (() => void) | null = null;
+ 
+   constructor(services: CommandServices, mode: FindMode) {
+     this.services = services;
+@@ -102,6 +103,12 @@ export class FindDialog {
+       this.statusLabel.textContent = '';
+       this.refreshMatchCount();
+     });
++    // docwork: 창을 띄운 채 다른 문서를 열어도 찾은 자리를 버린다. 남겨 두면 바꾸기가 새 문서의 그 자리를 덮어쓴다.
++    this.documentSwapOff = this.services.eventBus.on('document-swapped', () => {
++      this.currentHit = null;
++      this.statusLabel.textContent = '';
++      this.refreshMatchCount();
++    });
+     this.focusInput();
+   }
+ 
+@@ -116,6 +123,8 @@ export class FindDialog {
+     this.historyJumpOff = null;
+     this.documentMutationOff?.();
+     this.documentMutationOff = null;
++    this.documentSwapOff?.();
++    this.documentSwapOff = null;
+     this.wrap?.remove();
+   }
+ 
+@@ -439,36 +448,18 @@ export class FindDialog {
      // 텍스트 치환도 undo 대상 — 편집 라우터의 snapshot 명령으로 기록한다
      // (#1320 계약, pasteImage/objectProps 와 동일 패턴). services 미주입
      // 환경에서만 직접 적용 fallback.
@@ -123,11 +153,74 @@ index b1beb69b..d65bc66c 100644
      }
  
 diff --git a/rhwp-studio/src/ui/spelling-dialog.ts b/rhwp-studio/src/ui/spelling-dialog.ts
-index f12b6935..7c2a54a1 100644
+index f12b6935..8b4d648a 100644
 --- a/rhwp-studio/src/ui/spelling-dialog.ts
 +++ b/rhwp-studio/src/ui/spelling-dialog.ts
-@@ -146,7 +146,7 @@ export class SpellingDialog {
-       : [cur];
+@@ -27,6 +27,8 @@ export class SpellingDialog {
+   private askWrap = false;
+   private range: { from: Key; to: Key } | null = null;
+   private current: DocSpellIssue | null = null;
++  /** 찾은 말 뒤에 남은 같은 말의 수. 앞을 고쳐도 그대로라, 옮겨 간 그 말을 다시 찾는 데 쓴다. */
++  private after = 0;
+   private editing = false;
+   private selfEdit = false;
+ 
+@@ -41,6 +43,7 @@ export class SpellingDialog {
+     document.body.appendChild(this.wrap);
+     const changed = () => { if (!this.selfEdit && this.current) { this.editing = true; this.mainBtn.textContent = '재시작'; } };
+     this.offs = ['document-mutated', 'history-jumped'].map((e) => this.services.eventBus.on(e, changed));
++    this.offs.push(this.services.eventBus.on('document-swapped', () => this.reset(null)));
+     this.reset();
+   }
+ 
+@@ -51,10 +54,10 @@ export class SpellingDialog {
+     this.wrap?.remove();
+   }
+ 
+-  private reset(): void {
+-    const ih = this.services.getInputHandler() as any;
++  /** 커서 자리(고른 글이 있으면 그 범위)부터 찾게 한다. `ih`가 null이면 문서 처음부터다. */
++  private reset(ih: any = this.services.getInputHandler()): void {
+     const issues = documentSpellIssues(this.services.wasm);
+-    const targets = this.services.wasm.spellTargets();
++    const targets = ih ? this.services.wasm.spellTargets() : [];
+     const keyOf = (pos: any): Key | null => {
+       const i = targets.findIndex((t) => samePlace(t, pos));
+       return i < 0 ? null : [i, pos.charOffset];
+@@ -82,7 +85,9 @@ export class SpellingDialog {
+   private nextIssue(): DocSpellIssue | null {
+     const issues = documentSpellIssues(this.services.wasm);
+     const limit = this.range?.to ?? (this.wrapped && !(this.origin[0] === 0 && this.origin[1] === 0) ? this.origin : null);
+-    return issues.find((i) => !before([i.index, i.start], this.from) && (!limit || before([i.index, i.start], limit))) ?? null;
++    const at = issues.findIndex((i) => !before([i.index, i.start], this.from) && (!limit || before([i.index, i.start], limit)));
++    this.after = issues.filter((i, n) => at >= 0 && n > at && i.wrong === issues[at].wrong).length;
++    return issues[at] ?? null;
+   }
+ 
+   private step(): void {
+@@ -140,13 +145,26 @@ export class SpellingDialog {
+     if (!cur) { this.step(); return; }
+     if (cur.target.cellPath) { this.status.textContent = '표 안 표의 글은 본문에서 직접 고치세요.'; return; }
+     const text = this.input.value;
++    const found = documentSpellIssues(this.services.wasm);
++    const now = found.find((i) => i.index === cur.index && i.start === cur.start && i.wrong === cur.wrong);
++    if (!now) {
++      // 본문이 바뀌어 그 말이 그 자리에 없다. 그대로 바꾸면 다른 글자를 덮어쓰므로 옮겨 간 말을 다시 찾아 보여 준다.
++      const moved = found.filter((i) => i.wrong === cur.wrong).at(-1 - this.after);
++      const rest = (i: DocSpellIssue) => [...i.target.text].slice(i.end).join('');
++      // 뒤에 이어지는 글까지 다르면 그 말이 아니다(그 말을 손으로 고친 뒤). 그 자리부터 찾는다.
++      this.from = moved && rest(moved) === rest(cur) ? [moved.index, moved.start] : [cur.index, cur.start];
++      this.step();
++      if (this.current?.wrong === cur.wrong) this.input.value = text;
++      this.status.textContent = `본문이 바뀌어 다시 찾았습니다. ${this.status.textContent}`.trim();
++      return;
++    }
+     const issues = all
+-      ? documentSpellIssues(this.services.wasm).filter((i) => i.wrong === cur.wrong && !i.target.cellPath && !before([i.index, i.start], [cur.index, cur.start])
++      ? found.filter((i) => i.wrong === cur.wrong && !i.target.cellPath && !before([i.index, i.start], [cur.index, cur.start])
+         && (!this.range || before([i.index, i.start], this.range.to)))
+-      : [cur];
++      : [now];
      const ih = this.services.getInputHandler();
      const run = (wasm: CommandServices['wasm']) => {
 -      for (const i of [...issues].reverse()) replaceSpellIssue(wasm, i, text);
@@ -136,7 +229,7 @@ index f12b6935..7c2a54a1 100644
      this.selfEdit = true;
      try {
 diff --git a/rhwp-studio/tests/find-wasm.test.ts b/rhwp-studio/tests/find-wasm.test.ts
-index 231ec614..723c027d 100644
+index 231ec614..88382495 100644
 --- a/rhwp-studio/tests/find-wasm.test.ts
 +++ b/rhwp-studio/tests/find-wasm.test.ts
 @@ -2,7 +2,7 @@ import test from 'node:test';
@@ -144,23 +237,28 @@ index 231ec614..723c027d 100644
  import { spawnSync } from 'node:child_process';
  import { fileURLToPath } from 'node:url';
 -for (const mode of ['walk', 'jump', 'click', 'replace']) {
-+for (const mode of ['walk', 'jump', 'click', 'replace', 'cell']) {
++for (const mode of ['walk', 'jump', 'click', 'replace', 'cell', 'stale']) {
    test(`TEST-STUDIO-FIND: 실제 WASM에서 찾기·바꾸기 (${mode})`, () => {
      const result = spawnSync(process.execPath, ['--experimental-transform-types', '--no-warnings',
        fileURLToPath(new URL('./support/find-wasm.runner.mjs', import.meta.url)), mode], { encoding: 'utf8', timeout: 30000 });
 diff --git a/rhwp-studio/tests/support/find-wasm.runner.mjs b/rhwp-studio/tests/support/find-wasm.runner.mjs
-index ffbca519..e0f34774 100644
+index ffbca519..8f57a48f 100644
 --- a/rhwp-studio/tests/support/find-wasm.runner.mjs
 +++ b/rhwp-studio/tests/support/find-wasm.runner.mjs
-@@ -21,6 +21,7 @@ const { FindDialog, navigateToSearchHit } = await load('ui/find-dialog.ts');
+@@ -18,9 +18,12 @@ initSync({ module: readFileSync(join(repo, 'pkg/rhwp_bg.wasm')) });
+ const load = (path) => import(pathToFileURL(join(src, path)));
+ const { WasmBridge } = await load('core/wasm-bridge.ts');
+ const { FindDialog, navigateToSearchHit } = await load('ui/find-dialog.ts');
++const { SpellingDialog } = await load('ui/spelling-dialog.ts');
  const { editCommands } = await load('command/commands/edit.ts');
  const { replaceSpellIssue } = await load('engine/spelling-doc.ts');
  const { cellPathOf } = await load('plugin/selection-text.ts');
++const { EventBus } = await load('core/event-bus.ts');
 +const { searchHitRange } = await load('engine/search-hit.ts');
  const findAgain = editCommands.find((c) => c.id === 'edit:find-again');
  
  const word = (name) => `<CHAR>연구${name}</CHAR>`;
-@@ -106,6 +107,25 @@ if (mode === 'walk') {
+@@ -106,6 +109,136 @@ if (mode === 'walk') {
    assert.equal(e.again(), '05');
    assert.equal(e.again(), '06');
    assert.equal(e.again(), '08');
@@ -183,6 +281,117 @@ index ffbca519..e0f34774 100644
 +      assert.deepEqual(bold, [...[...text].map(() => true), false], `${by}: '${text}'의 글자 모양`);
 +    }
 +  }
++} else if (mode === 'stale') {
++  // 창을 띄운 채 본문을 고치거나 다른 문서를 열면 찾은 자리가 어긋난다. [바꾸기]는 옛 자리를 덮어쓰지 않고 다시 찾는다.
++  const other = () => open(['<CHAR>가나다라마바사아자차카타파하</CHAR>']).wasm.doc;
++  const g = open([word('01')]);
++  const f = Object.assign(g.dialog('소개'), { build() {}, applyMode() {}, installKeyCaptureHandler() {}, focusInput() {} });
++  f.services.eventBus = new EventBus();
++  globalThis.document = { body: { appendChild() {} } };
++  f.show();
++  f.queryInput.value = '연구';
++  f.doSearch(true);
++  g.wasm.doc = other();
++  f.services.eventBus.emit('document-swapped');
++  f.doReplace();
++  assert.equal(g.wasm.getTextRange(0, 0, 0, 40), '가나다라마바사아자차카타파하', '찾아 바꾸기 창');
++  globalThis.Option = class {};
++  const text = '네, 우리는 할수 있다';
++  const spelling = (e) => Object.assign(Object.create(SpellingDialog.prototype), {
++    services: { wasm: e.wasm, getInputHandler: () => e.ih, eventBus: new EventBus() }, light: { style: {} }, wrongLabel: {}, input: {}, list: { replaceChildren() {} },
++    explain: {}, status: {}, mainBtn: {}, build() {}, from: [0, 0], origin: [0, 0], wrapped: true, range: null, current: null });
++  for (const place of ['본문', '칸']) {
++    const start = (body = text) => {
++      const line = `<CHAR>${body}</CHAR>`;
++      const e = open([place === '칸' ? table(true, [[line, word('21')]]) : line]);
++      const at = place === '칸' ? [0, 0, e.wasm.searchAllText(body, true, true)[0].cellContext.ctrlIdx, 0, 0] : [0, 0];
++      const edit = (name, ...rest) => e.wasm[place === '칸' ? `${name}InCell` : name](...at, ...rest);
++      const read = () => (place === '칸' ? e.wasm.getTextInCell(...at, 0, 40) : e.wasm.getTextRange(...at, 0, 40));
++      const d = spelling(e);
++      d.step();
++      assert.equal(d.current.wrong, '할수', place);
++      return { e, d, edit, read };
++    };
++    for (const all of [false, true]) {
++      const where = `${place}, ${all ? '모두 바꾸기' : '바꾸기'}`;
++      for (const [change, body, edit] of [
++        ['앞에 글을 넣음', text, (t) => t.edit('insertText', 7, '내일 ')],
++        ['앞의 글을 지움', '네, 우리는 내일 할수 있다', (t) => t.edit('deleteText', 7, 3)],
++      ]) {
++        const t = start(body);
++        edit(t);
++        const before = t.read();
++        t.d.input.value = '할 수가';
++        t.d.replace(all);
++        assert.equal(t.read(), before, `${where}, ${change}: 다른 글자를 덮어썼다`);
++        assert.equal(t.d.current?.wrong, '할수', `${where}, ${change}: 말을 다시 찾지 않았다`);
++        assert.equal(t.d.input.value, '할 수가', `${where}, ${change}: 적어 둔 말을 잃었다`);
++        assert.match(t.d.status.textContent, /본문이 바뀌어/);
++        t.d.replace(all);
++        assert.equal(t.read(), before.replace('할수', '할 수가'), `${where}, ${change}`);
++      }
++      // 찾은 말이 그 자리에 그대로 있으면 바로 바꾼다.
++      const t = start();
++      t.edit('insertText', 12, ' 정말');
++      t.d.replace(all);
++      assert.equal(t.read(), '네, 우리는 할 수 있다 정말', where);
++      // 창을 띄운 채 다른 문서를 열어도 그 문서의 글자를 덮어쓰지 않는다.
++      const u = start();
++      u.e.wasm.doc = other();
++      u.d.replace(all);
++      assert.equal(u.e.wasm.getTextRange(0, 0, 0, 40), '가나다라마바사아자차카타파하', where);
++    }
++  }
++  // 앞 문단이 없어져 말이 앞으로 옮겨 가도 찾는다.
++  const h = open([word('01'), word('02'), `<CHAR>${text}</CHAR>`]);
++  const d = spelling(h);
++  d.step();
++  assert.equal(d.current.index, 2);
++  h.wasm.mergeParagraph(0, 1);
++  d.replace(false);
++  assert.equal(d.current?.wrong, '할수', '앞 문단을 합친 뒤');
++  d.replace(false);
++  assert.equal(h.wasm.getTextRange(0, 1, 0, 40), '네, 우리는 할 수 있다');
++  // 같은 말이 여럿이면 옮겨 간 그 말을 찾는다: 뒤 문단에도 있을 때, 같은 문단에서 앞의 것을 지나간 뒤.
++  const m = open([word('01'), `<CHAR>${text}</CHAR>`, '<CHAR>그래서 할수 있다</CHAR>']);
++  const first = spelling(m);
++  first.step();
++  m.wasm.mergeParagraph(0, 1);
++  first.replace(false);
++  assert.equal(first.current.index, 0, '합쳐진 문단의 말');
++  const twice = open(['<CHAR>할수 없고 할수 있다</CHAR>']);
++  const second = spelling(twice);
++  second.step();
++  second.main();
++  twice.wasm.insertText(0, 0, 0, '내일 ');
++  second.replace(false);
++  assert.equal(second.current.start, 9, '지나간 말로 돌아갔다');
++  second.replace(false);
++  assert.equal(twice.wasm.getTextRange(0, 0, 0, 40), '내일 할수 없고 할 수 있다');
++  // 셋 중 둘째에서 첫째나 둘째를 손으로 고쳐도 건너뛰거나 되돌아가지 않는다.
++  for (const [fixed, next] of [[0, 7], [6, 13]]) {
++    const three = open(['<CHAR>할수 없고 할수 있고 할수 없다</CHAR>']);
++    const third = spelling(three);
++    third.step();
++    third.main();
++    three.wasm.insertText(0, 0, fixed + 1, ' ');
++    third.replace(false);
++    assert.equal(third.current.start, next, `${fixed}번째 글자의 말을 손으로 고친 뒤`);
++  }
++  // 다른 문서를 열면 그 문서의 처음부터 찾는다.
++  const o = open([word('01'), `<CHAR>${text}</CHAR>`]);
++  const p = spelling(o);
++  p.show();
++  p.step();
++  assert.equal(p.current.index, 1);
++  // 문서를 여는 도중에는 문서가 없을 때도 알림이 온다.
++  o.wasm.releaseDocument();
++  p.services.eventBus.emit('document-swapped');
++  o.wasm.doc = open([`<CHAR>${text}</CHAR>`, word('01')]).wasm.doc;
++  p.services.eventBus.emit('document-swapped');
++  assert.equal(p.current, null, '다른 문서를 연 뒤');
++  p.step();
++  assert.deepEqual([p.current?.index, p.current?.wrong], [0, '할수'], '다른 문서의 첫 말');
  } else {
    // 칸 안에서 글자처럼 취급한 표 뒤의 낱말을 바꿔도 앞 글자와 표는 그대로다.
    const inner = table(true, [['<CHAR>안쪽</CHAR>']]);
