@@ -4,6 +4,7 @@ from io import BytesIO
 from pathlib import Path
 import json
 import os
+import re
 import time
 import zipfile
 
@@ -12,6 +13,7 @@ pytest.importorskip("fastapi")
 pytest.importorskip("httpx")
 from fastapi.testclient import TestClient
 
+from docanalyzer.parsers.registry import supported_extensions
 from docanalyzer.web.app import Settings, create_app
 from docanalyzer.web.auth import password_hash
 from docanalyzer.web.index import LARGE_BYTES, Index, refresh, document_id
@@ -1219,6 +1221,12 @@ def test_read_token_is_off_without_settings_and_text_errors(storage, client):
 def test_read_token_settings_are_checked_at_start(storage, hash, allow):
     with pytest.raises(ValueError):
         create_app(Settings(storage.root, storage.data_dir, password_hash("x"), read_token_hash=hash, read_token_allow=allow))
+
+
+def test_format_filter_offers_every_indexed_format():
+    page = (Path(__file__).parents[1] / "web/index.html").read_text(encoding="utf-8")
+    options = re.search(r'<select id="filter-ext".*?</select>', page)[0]
+    assert {"." + value for value in re.findall(r'value="(\w+)"', options)} == set(supported_extensions())
 
 
 def test_search_only_formats_are_indexed_listed_but_not_saved(storage, client):

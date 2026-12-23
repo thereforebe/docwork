@@ -93,7 +93,7 @@ _WRAPPERS = {"sdt", "sdtContent", "customXml", "smartTag"}
 
 
 def _blocks(parent):
-    """Body-level paragraphs and tables, also inside content controls (w:sdt) and custom XML."""
+    """Direct children (body blocks, table rows, row cells), also inside content controls (w:sdt) and custom XML."""
     for node in parent:
         if _local(node) in _WRAPPERS:
             yield from _blocks(node)
@@ -111,9 +111,9 @@ def _docx(archive: _Archive) -> str:
         if _local(block) == "p":
             lines.append(_paragraph(block))
         elif _local(block) == "tbl":  # one table row per line, cells separated by tabs
-            for row in (r for r in block.iter() if _local(r) == "tr"):
+            for row in (r for r in _blocks(block) if _local(r) == "tr"):  # a nested table's rows are in their cell's text
                 lines.append("\t".join(" ".join(_paragraph(p) for p in cell.iter() if _local(p) == "p").strip()
-                                       for cell in row if _local(cell) == "tc"))
+                                       for cell in _blocks(row) if _local(cell) == "tc"))
     return "\n".join(line for line in lines if line.strip())
 
 
