@@ -55,6 +55,45 @@ def test_missing_stripped_include_fails_with_path(tmp_path, capsys, docker):
     assert not args.exists(), "빌드를 시작하기 전에 멈춰야 한다"
 
 
+@pytest.fixture
+def sparse_tree(tmp_path):
+    """patch-stack.mjs checkout처럼 표본 폴더를 뺀 희소 트리."""
+    tree = _tree(tmp_path / "sparse", with_doc=True)
+    (tree / "mydocs/unused.md").write_text("시험이 이름을 적지 않은 파일")
+    (tree / "samples").mkdir()
+    (tree / "samples/[1] a.hwp").write_text("hwp")
+    for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "base"],
+                 ["sparse-checkout", "set", "--no-cone", "/*", "!/mydocs/", "!/pdf/", "!/samples/"]):
+        subprocess.run(["git", "-C", str(tree), *args], check=True)
+    assert not (tree / "samples").exists() and not (tree / "mydocs").exists()
+    return tree
+
+
+def test_samples_come_from_the_commit_not_the_tree(sparse_tree, docker):
+    # 2026-12-21·23: 시험 중에 돌린 git rebase가 트리에 채워 둔 samples/를 치워 컴파일이 깨졌다. 그 전에는 세션마다 손으로 채웠다.
+    args = docker("test result: ok. 2 passed; 0 failed")
+    assert main(["", str(sparse_tree), "--", "--lib"]) == 0
+    mounts = dict(arg.removesuffix(":ro").rsplit(":", 1)[::-1] for arg in args.read_text().split("\n") if arg.endswith(":ro"))
+    assert Path(mounts["/src/samples"], "[1] a.hwp").read_text() == "hwp"
+    assert [str(path.relative_to(mounts["/src/mydocs"])) for path in Path(mounts["/src/mydocs"]).rglob("*.md")] == ["manual/a.md"]
+    assert not list((sparse_tree / "samples").iterdir()), "트리 안에는 채우지 않는다"
+
+
+def test_uncommitted_sample_is_not_silently_hidden(sparse_tree, docker, capsys):
+    # 손으로 채웠다 치운 표본은 git이 삭제로 보지만(' D') 커밋에 있으므로 막지 않는다.
+    (sparse_tree / "samples").mkdir()
+    (sparse_tree / "samples/[1] a.hwp").write_text("hwp")
+    subprocess.run(["git", "-C", str(sparse_tree), "status"], check=True, capture_output=True)
+    (sparse_tree / "samples/[1] a.hwp").unlink()
+    docker("test result: ok. 2 passed; 0 failed")
+    assert main(["", str(sparse_tree), "--", "--lib"]) == 0
+    (sparse_tree.parent / "args").unlink()
+    (sparse_tree / "samples/new.hwp").write_text("x")
+    args = docker("test result: ok. 2 passed; 0 failed")
+    assert main(["", str(sparse_tree), "--", "--lib"]) == 1
+    assert "samples/" in capsys.readouterr().err and not args.exists()
+
+
 def test_missing_image_fails_with_build_command(tmp_path, monkeypatch, capsys):
     stub = tmp_path / "bin/docker"
     stub.parent.mkdir()
