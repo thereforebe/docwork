@@ -28,8 +28,6 @@ dialog.showSaveDialog = async (_win, options) => { saveDialogs.push(options.defa
 dialog.showErrorBox = (title) => errors.push(title);
 dialog.showMessageBox = async (_win, options) => { prompts.push(options.message); return { response: answer }; };
 
-// main.js가 만드는 창은 checkWindow를 거치지 않는다. 화면에 가려진 창으로 취급되면 타이머가 늦춰져 문서 열기가 시간을 넘긴다(창을 숨기면 재현된다).
-app.on('browser-window-created', (_e, win) => win.webContents.setBackgroundThrottling(false));
 require(process.env.HWP_MAIN || '../main.js');
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
