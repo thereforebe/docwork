@@ -3,7 +3,7 @@
 // 2) 다른 이름으로 저장하면 그 뒤의 저장은 새 파일에 쓴다. 취소하거나 다른 창이 연 파일을 고르면 아무것도 쓰지 않고 미저장으로 남는다.
 // 3) 같은 창에서 새 문서로 바꾸면 앞 파일의 창이 아니다.
 // 4) 연 뒤 다른 곳에서 바뀐 파일은 저장 전에 묻는다. 다른 곳에 저장을 고르면 덮어쓰지 않고 저장 위치를 묻는다(다운로드 저장).
-// macOS 대화상자만 대역으로 바꾼다(실제 대화상자 조작은 사용자 확인). 실행: npx electron scripts/file-dialog-check.cjs
+// macOS 대화상자와 제목 막대의 파일 아이콘만 대역으로 바꾼다(실제 조작·표시는 사용자 확인). 실행: npx electron scripts/file-dialog-check.cjs
 'use strict';
 require('./check-env.cjs')('apps/macos/static', { override: null }); // main.js가 자기 자원을 띄운다
 const { app, BrowserWindow, dialog, session, ipcMain } = require('electron');
@@ -28,6 +28,10 @@ dialog.showSaveDialog = async (_win, options) => { saveDialogs.push(options.defa
 dialog.showErrorBox = (title) => errors.push(title);
 dialog.showMessageBox = async (_win, options) => { prompts.push(options.message); return { response: answer }; };
 
+// GitHub Intel 실행기는 아이콘 서비스가 답하지 않아 setRepresentedFilename이 주 프로세스를 몇 분씩 막는다(진단 실행 51327767072). 값만 기억한다.
+const represented = new WeakMap();
+BrowserWindow.prototype.setRepresentedFilename = function (file) { represented.set(this, file); };
+
 require(process.env.HWP_MAIN || '../main.js');
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -35,7 +39,7 @@ async function until(what, test, ms = 60000) {
   for (const end = Date.now() + ms; Date.now() < end; await wait(100)) { const v = await test(); if (v) return v; }
   throw new Error(`시간 초과: ${what}`);
 }
-const shown = (win) => win.getRepresentedFilename().normalize('NFC'); // macOS는 자모를 풀어 돌려준다
+const shown = (win) => represented.get(win) ?? '';
 const js = (win, code) => win.webContents.executeJavaScript(code);
 const ready = (win) => until('Studio 준비', () => js(win, 'Boolean(window.__hwpStudio)').catch(() => false), 90000);
 const command = (win, id) => { js(win, `void window.__hwpStudio.commands.execute(${JSON.stringify(id)}, undefined, { allowDialog: true })`); };
