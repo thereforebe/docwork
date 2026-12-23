@@ -5,60 +5,33 @@ description: docwork HWP/HWPX 편집기(macOS Electron 앱이 띄우는 rhwp Stu
 
 # verify-hwp-editor
 
-대상은 사용자가 만지는 macOS 앱 화면이다. `apps/macos/static/`(release 산출물)을 `apps/macos/server.js`로 띄우고, `apps/macos/preload.cjs`를 넣은 Electron 창에서 Studio(`window.__hwpStudio`)를 연다. 웹앱(`web/`, NAS)과 iPad 앱도 같은 엔진을 쓰지만 이 스킬은 macOS 화면만 다룬다.
+사용자가 만지는 macOS 앱 화면을 실제 경로로 움직여 증거를 남긴다. 웹앱과 iPad 앱은 다루지 않는다.
 
-## Launch
-1. 앱 자원(`apps/macos/static`, 직접 고치지 않음)이 지금 소스로 만든 것이어야 한다. 되풀이 확인은 빠른 빌드로 하고, 최종 증거만 release로 만든다(`editor/README.md` '빌드와 준비').
-   ```bash
-   npm run editor:native:fast   # 반복 확인용 빠른 빌드(준비 포함, 약 71초). 엔진·Studio를 바꾼 뒤에만
-   npm run editor:native        # 최종 증거용 release 빌드(약 720초)
-   npm run prepare:native       # release 빌드 뒤 앱 자원 생성
-   ```
-2. 구동은 한 번의 명령이다. 창을 띄우고, 단계를 실행하고, 증거를 쓰고, 자기 창과 서버만 닫고 끝난다. 따로 띄워 둘 서버는 없다.
-   ```bash
-   cd apps/macos
-   npx electron ../../.claude/skills/verify-hwp-editor/drive.cjs ../../output/verify-hwp-editor/<실행 이름> <문서 경로|new> <단계>...
-   ```
-   - 준비 판정: 구동기가 `window.__hwpStudio`를 최대 60초 기다린 뒤 문서를 연다. 못 열면 `log.json`의 `error`에 `Studio 준비 안 됨`이 남고 종료 코드 1이다.
-   - 마지막 줄 JSON(`{"out","pageCount","error","consoleErrors"}`)이 결과 요약이다.
-   - `Error occurred in handler for 'start-screen'` 경고는 무시한다. `main.js` 없이 페이지만 띄워서 나는 것이고 기존 점검(`apps/macos/scripts/*-check.cjs`)도 같다.
+## 구동
 
-## Doctor
-구동 전, 또는 결과가 이상할 때 먼저 돌린다(읽기만 함).
+창을 띄우고, 단계를 실행하고, 증거 폴더에 화면·`result.hwpx`·`result.txt`·`log.json`을 쓰고 끝난다.
+
 ```bash
-node editor/cli.mjs check-native macos   # '네이티브 자원 일치: <engineId>'면 통과
-lsof -nP -iTCP:47990-47999 -sTCP:LISTEN  # 구동기 포트. 끝난 뒤에도 남아 있으면 이전 실행이 비정상 종료한 것
+cd apps/macos
+npx electron ../../.claude/skills/verify-hwp-editor/drive.cjs ../../output/verify-hwp-editor/<실행 이름> new 'ime:ㅎ,하,한' 'ime:ㄱ,그,글' 'key:Enter' 'text:abc' 'shot:typed'
 ```
-- `artifact engine identity mismatch`면 release 빌드 뒤 `prepare:native`를 안 한 것이다. 지금 static은 이전 빌드라 새 변경을 증명하지 못한다.
-- 빠른 자원이면 `check-native`는 거부한다. 구동기(`drive.cjs`)가 시작 때 자원이 지금 소스와 맞는지 확인하므로 따로 돌리지 않는다.
-- 보고에는 어느 엔진(`check-native`의 engineId)으로 확인했는지 적는다. 빠른 빌드로 확인했으면 그렇다고 적는다.
 
-## Drive
-단계 문법은 `drive.cjs`의 `STEP_USAGE`가 원본이다. 인자 없이 실행하거나 모르는 단계를 주면 그 목록을 출력한다.
+- 단계 문법은 인자 없이 실행하면 나온다. 명령 id는 Studio 메뉴와 같다(예: `view:para-mark` 문단 부호, `view:ctrl-mark` 조판 부호). 점검이 쓰는 것은 `grep -oh "commands.execute('[a-z:-]*" apps/macos/scripts/*.cjs | sort -u`로 찾는다.
+- 문서는 `new`나 `apps/macos/static/studio/samples/`의 표본을 쓴다. 실제 업무 문서는 열지 않는다.
+- 앱 자원이 지금 소스와 다르면 구동기가 시작하지 않고 만들 명령을 알려 준다. 되풀이 확인은 빠른 빌드로, 마지막 증거는 릴리스로 남긴다. 어느 빌드였는지는 마지막 줄의 `engine`에 나온다.
+- 대화상자를 여는 명령은 `cmd:`로 열고 `click:<선택자>`로 고른다. 선택자의 예는 `apps/macos/scripts/hancom2022-check.cjs`에 있다.
+- 커서는 문서 첫 자리에 있다. 첫 문단이 표면 커서가 입력을 받지 않으니 표 위에 글 문단이 있는 문서를 쓴다. 다른 문단으로는 `key:ArrowDown`을 되풀이해 옮긴다.
+- 화면은 첫 쪽만 찍힌다(구동기가 스크롤하지 않음). 조판 부호를 켠 뒤에는 `wait:3000`을 넣고 찍는다.
+- 한글 조합(`ime:`)은 CDP가 만든 것이고, 실제 입력기와 저장 대화상자, Finder 열기는 거치지 않는다. 저장 처리는 `file-dialog-check.cjs`와 `menu-save-check.cjs`가 대화상자를 대신해 보고, 실제 조작은 사람이 확인한다.
 
-- 명령 id는 Studio 메뉴와 같다. 이 저장소에서 쓰이는 예: `view:para-mark`, `view:ctrl-mark`, `page:break`, `insert:bookmark`, `insert:hyperlink`, `insert:romanize`, `tool:sort`, `tool:personal-info-protect`, `security:password-set`. 전체 사용례는 `grep -oh "commands.execute('[a-z:-]*" apps/macos/scripts/*.cjs | sort -u`.
-- 문서를 연 직후 구동기는 열려 있는 안내 대화상자(`.modal-overlay`, 예: '로컬 글꼴 감지')를 닫기 단추로 닫는다. 닫은 제목은 `log.json`의 `closedDialogs`에 남는다.
-- 대화상자를 여는 명령은 `cmd:`로 열고 `click:<선택자>`로 고른 뒤 확인 단추를 누른다. 예: `cmd:insert:romanize` `click:input[name="char-convert-mode"][value="general"]` `click:.dialog-btn-primary`. 선택자는 `apps/macos/scripts/hancom2022-check.cjs`의 해당 부분에 있다.
-- 커서는 문서 첫 위치에 있다. 표가 첫 문단인 문서는 커서가 입력을 받지 않는 곳에 있을 수 있다(`apps/macos/scripts/edit-check.cjs` 주석).
+## 증명
 
-## Evidence
-증거 폴더(`output/verify-hwp-editor/<실행 이름>/`, Git 제외)에 남는다.
-- `shots/00-open.png`(연 직후), `shots/NN-<이름>.png`, `shots/99-final.png`
-- `result.hwpx`: 마지막 상태를 Studio `exportHwpx()`로 내보낸 문서(저장 경로와 같은 직렬화)
-- `result.txt`: `result.hwpx`의 `Contents/section*.xml` 글자. `apps/macos/scripts/hwpx-text.cjs`가 XML 파서로 뽑는다. 문단마다 한 줄이고, 탭은 `\t`로 적고, `&amp;` 같은 엔터티는 풀어서 적는다. 표 칸 문단은 그 표를 가진 문단 줄 다음에 온다.
-- `log.json`: 실행한 단계, `pageCount`, 경고·오류 콘솔, 닫은 대화상자, 오류
+- 입력은 키·조합으로, 기능은 메뉴 명령 id로 한다. 내부 API로 문서를 직접 바꾸지 않는다.
+- 조작 전후 화면을 모두 남긴다. 화면과 함께 `result.txt`와 쪽 수도 확인한다.
+- 저장 왕복은 `result.hwpx`를 다시 열어 두 `result.txt`를 `diff`한다.
+- 화면을 비교할 때는 같은 문서·같은 엔진으로 두 번 찍어 실행 사이 차이(커서 깜박임)를 먼저 본다. 같은 이름의 `.hwp`와 `.hwpx`가 한 폴더에 있으면 `log.json`의 `doc`으로 어느 파일을 열었는지 확인한다.
+- 닿지 못한 경로는 해 본 명령과 못 채운 전제를 적고 실패로 보고한다. 경로를 약하게 바꿔 통과시키지 않는다.
 
-증명 기준:
-- 사용자 경로로 조작한다. 내부 API로 문서 모델을 직접 바꾸지 않는다. 입력은 CDP 키·조합, 기능은 메뉴 명령 id로 한다.
-- 조작 전후 화면을 모두 남긴다(`00-open`과 `shot:` 단계). 마지막 화면만으로 판정하지 않는다.
-- 화면과 함께 부수 효과(`result.hwpx`·`result.txt`의 내용, `pageCount`)를 확인한다.
-- 화면 비교는 같은 문서·같은 엔진에서 두 번 이상 찍어 실행 사이 차이(커서 깜박임 4×26 화소)를 먼저 본다. 같은 이름의 `.hwp`와 `.hwpx`가 한 폴더에 있으면 어느 파일을 열었는지 `log.json`의 `doc`으로 확인한다(공유 메모리 `auto:docwork:capture-same-stem-hwp-hwpx`).
+## 정리
 
-## Cleanup
-- 구동기는 끝날 때 자기가 띄운 창과 서버만 닫는다(`win.destroy()`, `server.close()`). 다른 Electron·앱 프로세스를 이름으로 끄지 않는다.
-- 비정상 종료로 Doctor의 `lsof`에 포트가 남았으면 그 PID만 끝낸다(`kill <PID>`). 그 PID가 이 구동기(`drive.cjs`)인지 `ps -p <PID> -o command=`로 먼저 확인한다.
-- 증거 폴더는 지우지 않는다. 다 쓴 증거 정리는 저장소 doc-sync 규칙(휴지통으로 이동)을 따른다.
-
-## Helpers
-- `drive.cjs`(이 폴더, 실행 권한 있음): 위 Launch·Drive·Evidence를 한 번에 한다. 사용법은 Launch 2.
-- 기능별 구동 예는 `features/README.md`.
+구동기는 자기 창과 서버만 닫는다. 비정상으로 끝나 다음 실행이 포트를 못 잡으면 `lsof -nP -iTCP:47990-47999 -sTCP:LISTEN`에서 찾은 PID가 `drive.cjs`인지 확인하고 그것만 끝낸다. 다른 Electron을 이름으로 끄지 않는다. 증거 폴더는 지우지 않는다.

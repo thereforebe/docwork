@@ -4,7 +4,7 @@
 // 증거: <증거 폴더>/log.json(단계·쪽 수·콘솔 오류), shots/*.png, result.hwpx(내보낸 문서), result.txt.
 // result.txt는 section*.xml의 문단마다 한 줄이고, 탭은 \t로 적는다.
 'use strict';
-const { app } = require('electron');
+const { app, ipcMain } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
@@ -14,6 +14,8 @@ const MAC = path.join(ROOT, 'apps/macos');
 const { checkWindow, staticDir } = require(path.join(MAC, 'scripts/check-env.cjs'))('apps/macos/static');
 const { listen } = require(path.join(MAC, 'server.js'));
 const { hwpxTexts } = require(path.join(MAC, 'scripts/hwpx-text.cjs'));
+const manifest = JSON.parse(fs.readFileSync(path.join(staticDir, 'manifest.json'), 'utf8'));
+const ENGINE = manifest.engineId.slice(0, 12) + (manifest.files.some((f) => f.path.endsWith('/DOCWORK-FAST-WASM.txt')) ? ' 빠른 빌드' : ' 릴리스');
 const STEP_USAGE = `단계(순서대로 실행):
   text:<글>                       조합 없이 글 입력(CDP Input.insertText)
   ime:<조합1>,<조합2>,<확정>        한글 조합 단계를 거쳐 확정(예: ime:ㅎ,하,한)
@@ -40,9 +42,11 @@ async function shot(win, name) {
   fs.writeFileSync(path.join(OUT, 'shots', name + '.png'), (await win.webContents.capturePage()).toPNG());
 }
 
+ipcMain.handle('start-screen', () => false); // main.js 없이 띄우므로 시작 화면 요청에 여기서 답한다
+
 app.whenReady().then(async () => {
   fs.mkdirSync(path.join(OUT, 'shots'), { recursive: true });
-  const log = { doc: DOC, steps: [], console: [], startedAt: new Date().toISOString() };
+  const log = { doc: DOC, engine: ENGINE, steps: [], console: [], startedAt: new Date().toISOString() };
   const { server, origin } = await listen(staticDir, 47990);
   log.origin = origin;
   const win = checkWindow({ show: false, width: 1400, height: 1000, webPreferences: { preload: path.join(MAC, 'preload.cjs') } });
@@ -106,7 +110,7 @@ app.whenReady().then(async () => {
     log.finishedAt = new Date().toISOString();
     fs.writeFileSync(path.join(OUT, 'log.json'), JSON.stringify(log, null, 2));
     win.destroy(); server.close(); // 이 실행이 띄운 창과 서버만 닫는다
-    console.log(JSON.stringify({ out: OUT, pageCount: log.pageCount, error: log.error, consoleErrors: log.console.length }));
+    console.log(JSON.stringify({ out: OUT, engine: ENGINE, pageCount: log.pageCount, error: log.error, consoleErrors: log.console.length }));
     app.exit(code);
   }
 });
