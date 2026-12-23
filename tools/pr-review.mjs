@@ -18,7 +18,10 @@ export function openItems({checks, threads, reviews, comments, truncated}) {
   // shortcut: 목록마다 100개까지만 본다, 넘는 PR이 생기면 cursor로 이어 읽는다(그때까지는 통과로 알리지 않는다)
   if (truncated) items.push('목록이 100개를 넘어 다 보지 못함: GitHub에서 직접 본다');
   for (const {name, conclusion, detailsUrl} of checks) if (!['SUCCESS', 'SKIPPED', 'NEUTRAL'].includes(conclusion)) items.push(`CI ${name}: ${conclusion || '진행 중'}${detailsUrl ? ' ' + detailsUrl : ''}`);
-  for (const {isResolved, path, body} of threads) if (!isResolved) items.push(`대화 ${path}: ${titles(body)[0] ?? body.slice(0, 80)}`);
+  for (const {isResolved, path, body, last = body} of threads) {
+    if (!isResolved) items.push(`대화 ${path}: ${titles(body)[0] ?? body.slice(0, 80)}`);
+    else if (last !== body && isDuet({body: last}) && !last.includes('해결 확인')) items.push(`대화 ${path}(닫은 뒤에 온 답): ${last.split('\n').filter(Boolean)[1]?.slice(0, 80)}`);
+  }
   // Claude Duet은 재리뷰에 남은 지적을 다시 적으므로 마지막 것만 센다.
   const lastDuet = reviews.findLast(isDuet);
   for (const review of reviews.filter(review => !isDuet(review) || review === lastDuet)) for (const title of titles(review.body)) {
@@ -49,7 +52,7 @@ export function duetNote({head, reviews}) {
 
 const FIELDS = `number
   commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{... on CheckRun{name conclusion detailsUrl} ... on StatusContext{name:context conclusion:state detailsUrl:targetUrl}}}}}}}
-  reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved path comments(first:1){nodes{body}}}}
+  reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved path comments(first:1){nodes{body}} last:comments(last:1){nodes{body}}}}
   reviews(first:100){pageInfo{hasNextPage} nodes{body submittedAt commit{oid}}}
   comments(first:100){pageInfo{hasNextPage} nodes{author{login} body createdAt}}`;
 // shortcut: 마지막으로 바뀐(늦은 지적도 바꾼다) 30개만 본다, 답 없는 지적이 그보다 밀리면 쪽을 넘긴다.
@@ -62,7 +65,7 @@ function read(pr) {
     number: pr.number, head: oid,
     truncated: [checks, pr.reviewThreads, pr.reviews, pr.comments].some(list => list?.pageInfo.hasNextPage),
     checks: checks?.nodes ?? [],
-    threads: pr.reviewThreads.nodes.map(({isResolved, path, comments}) => ({isResolved, path, body: comments.nodes[0]?.body ?? ''})),
+    threads: pr.reviewThreads.nodes.map(({isResolved, path, comments, last}) => ({isResolved, path, body: comments.nodes[0]?.body ?? '', last: last.nodes[0]?.body})),
     reviews: pr.reviews.nodes,
     comments: pr.comments.nodes,
   };

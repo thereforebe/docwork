@@ -12,6 +12,13 @@ test('CI가 통과해도 남은 지적이 있으면 끝난 것이 아니다', ()
   assert.deepEqual(openItems({...passed, threads: [{isResolved: true, path: 'a', body: finding('x')}]}), []);
 });
 
+test('해결로 닫은 뒤에 리뷰어가 남은 것을 적으면 끝난 것이 아니다', () => {
+  // PR #84: 답하면서 닫은 대화에 '부분 해결'이 달렸는데 '남은 지적 없음'으로 알렸다
+  const thread = last => ({...passed, threads: [{isResolved: true, path: 'a', body: finding('x'), last: `[Claude Duet 자동 리뷰]\n\n${last}`}]});
+  assert.deepEqual(openItems(thread('f340448로 **부분 해결**입니다.\n\n남는 경우')), ['대화 a(닫은 뒤에 온 답): f340448로 **부분 해결**입니다.']);
+  assert.deepEqual(openItems(thread('**해결 확인** 고침')), []);
+});
+
 test('리뷰 본문에만 적힌 지적은 제목을 적은 댓글로 답해야 끝난다', () => {
   // PR #18: 대화가 없어 GitHub ruleset이 막지 못한 지적
   const reviews = [{submittedAt: '2026-12-11T07:40:11Z', body: `### Codex Review\n${finding('First')}\n---\n${finding('Second')}`}];
