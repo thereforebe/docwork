@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {codexNote, duetNote, openItems} from '../../tools/pr-review.mjs';
+import {codexNote, duetNote, lateItems, openItems} from '../../tools/pr-review.mjs';
 
 const finding = title => `**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  ${title}**\n\n설명`;
 const passed = {checks: [{name: 'test', conclusion: 'SUCCESS'}], threads: [], reviews: [], comments: []};
@@ -35,6 +35,15 @@ test('Claude Duet이 최신 커밋을 다시 보지 않았으면 알린다', () 
   assert.match(duetNote({head, reviews: [duet(old, '')]}), /9526428 재리뷰 전.*40db7a9/);
   assert.equal(duetNote({head, reviews: [duet(old, ''), duet(head, '')]}), '');
   assert.equal(duetNote({head, reviews: [{body: '### Codex Review', commit: {oid: old}}]}), '');
+});
+
+test('병합한 뒤에 달린 지적도 답할 때까지 알린다', () => {
+  // PR #52: 병합 6시간 뒤에 온 대화 4건을 아무도 보지 않았다. 병합된 PR의 CI는 보지 않는다.
+  const merged = {number: 52, checks: [], reviews: [], comments: [], threads: [{isResolved: false, path: 'mcp/Dockerfile', body: '**[낮음] 하는 일이 없음**'}]};
+  const answered = {number: 53, checks: [], threads: [{isResolved: true, path: 'a', body: finding('x')}], reviews: [], comments: []};
+  assert.deepEqual(lateItems([merged, answered]), ['PR #52 대화 mcp/Dockerfile: 하는 일이 없음']);
+  // PR #66: 병합 이튿날 본문에만 온 지적
+  assert.deepEqual(lateItems([{...answered, number: 66, reviews: [duet('a', '**[Medium] First**')]}]), ['PR #66 리뷰 본문: First']);
 });
 
 test('다 읽지 못한 목록이 있으면 끝났다고 하지 않는다', () => {
