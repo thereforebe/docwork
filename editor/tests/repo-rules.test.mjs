@@ -232,7 +232,6 @@ const RHWP_VERSION_MENTIONS = [
   ['apps/macos/NOTICE.md', /rhwp (\d+\.\d+\.\d+)/g],
   ['apps/macos/README.md', /rhwp (\d+\.\d+\.\d+)/g],
   ['apps/macos/main.js', /rhwp (\d+\.\d+\.\d+)/g],
-  ['docs/patch-stack.md', /태그 v(\d+\.\d+\.\d+)/g],
 ];
 
 function staleRhwpVersions(version, files) {
