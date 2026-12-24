@@ -10,6 +10,8 @@ import sys
 from pathlib import Path
 
 import pytest
+
+pytest.importorskip("fontTools")
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 
@@ -40,6 +42,7 @@ def font(path, family, ko=None, weight=400, italic=False):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="실제 C:\\에 쓰게 된다")
+@pytest.mark.skipif(not shutil.which("node"), reason="node가 없다")
 def test_folder_order_and_names(tmp_path):
     app = tmp_path / "apps" / "macos" / "scripts"
     app.mkdir(parents=True)

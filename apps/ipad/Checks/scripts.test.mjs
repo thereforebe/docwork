@@ -342,4 +342,5 @@ test('실기기 시험이 잠금 때문에 시작하지 못하면 test-ui.sh가 
 test('iPad 앱 이름은 영문이고 표시 이름을 따로 두지 않는다', () => {
   const settings = repoFile('apps/ipad/Info.plist') + repoFile('apps/ipad/HwpEditor.xcodeproj/project.pbxproj');
   assert.doesNotMatch(settings, /CFBundleDisplayName|(?:PRODUCT_NAME|TARGET_NAME) = [^;]*[^\x00-\x7F]/, '사이드로딩 도구가 앱 이름을 App ID 이름으로 보내는데 Apple이 한글을 거부한다: 영문 CFBundleName만 쓴다');
+  assert.match(settings, /<key>CFBundleName<\/key>\s*<string>\$\(PRODUCT_NAME\)<\/string>/);
 });
