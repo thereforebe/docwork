@@ -47,13 +47,13 @@ test('a draft already open in a tab is shown again, not opened twice', async () 
 
 /** The functions with a server that no longer has the original until `server.status` says so, and what they stored on the device. */
 function device() {
-  const server = {status: 404}, stored = [], tabs = [], editor = {loadFile: async () => {}, exportWithReport: async format => ({bytes: `edited ${format}`})};
+  const server = {status: 404}, stored = [], recent = [], tabs = [], editor = {loadFile: async () => {}, exportWithReport: async format => ({bytes: `edited ${format}`})};
   const run = new Function('fetch', 'element', 'tabs', 'newTab', 'activate', 'loading', 'ensureEditor', 'updateControls', 'message', 'renderDrafts',
-    'formatOf', 'lossy', 'toBuffer', 'putDraft', `let csrf = ''; ${code}; ${take('open')}; return {open, openDraft, saveDraft};`);
-  return {server, stored, tabs, editor, ...run(async () => new Response('{}', {status: server.status}), () => ({}), tabs,
+    'formatOf', 'lossy', 'toBuffer', 'putDraft', 'rememberOpened', `let csrf = ''; ${code}; ${take('open')}; return {open, openDraft, saveDraft};`);
+  return {server, stored, recent, tabs, editor, ...run(async () => new Response('{}', {status: server.status}), () => ({}), tabs,
     doc => {const tab = {doc, etag: '', draftKey: `doc:${doc?.id}`}; tabs.push(tab); return tab;}, async () => {}, async (tab, work) => work(),
     async tab => (tab.editor = editor), () => {}, () => {}, async () => {},
-    name => name?.endsWith('.hwp') ? 'hwp' : 'hwpx', () => false, bytes => bytes, async record => {stored.push(record); return true;})};
+    name => name?.endsWith('.hwp') ? 'hwp' : 'hwpx', () => false, bytes => bytes, async record => {stored.push(record); return true;}, doc => {recent.push(doc);})};
 }
 
 test('autosave after opening keeps the name, format and original of a draft whose original is gone', async () => {
@@ -77,13 +77,14 @@ test('autosave leaves an offered draft alone until the user restores or discards
 
 const original = {id: 'd1', path: '보고서.hwpx', name: '보고서.hwpx'};
 test('opening the original once it is back joins it to the tab that already holds its draft', async () => {
-  const {server, open, openDraft, saveDraft, stored, tabs} = device();
+  const {server, open, openDraft, saveDraft, stored, recent, tabs} = device();
   await openDraft(draft);
   server.status = 200;
   await open(original);
   // One tab, still unsaved and still on the draft's version, so saving over an original that changed since is refused.
   assert.deepEqual(tabs.map(({doc, etag, dirty, creating, restored}) => ({doc, etag, dirty, creating, restored})),
     [{doc: original, etag: '"e"', dirty: true, creating: false, restored: true}]);
+  assert.deepEqual(recent, [original]);  // listed under recent documents like any other open
   await saveDraft(tabs[0]);
   assert.deepEqual(stored.map(({key, docId}) => ({key, docId})), [{key: 'doc:d1', docId: 'd1'}]);
 });

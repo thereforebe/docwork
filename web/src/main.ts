@@ -248,6 +248,7 @@ async function open(doc: Doc, jump: Jump | null = null) {
     // the original's, as after '복구'. A list from before the rename still shows a missing one: this request then fails.
     await api(`/api/documents/${doc.id}/text?limit=1`);
     lost.doc = doc; lost.lost = null; lost.creating = false; lost.restored = true;
+    rememberOpened(doc);
     message('열려 있던 임시저장본을 이 원본에 연결했습니다. 원본 내용은 더보기의 다시 열기로 봅니다');
   }
   const tab = tabs.find(tab => tab.doc?.id === doc.id) ?? newTab(doc);
