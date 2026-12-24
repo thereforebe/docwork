@@ -6,7 +6,7 @@
 // macOS 대화상자와 제목 막대의 파일 아이콘만 대역으로 바꾼다(실제 조작·표시는 사용자 확인). 실행: npx electron scripts/file-dialog-check.cjs
 'use strict';
 require('./check-env.cjs')('apps/macos/static', { override: null }); // main.js가 자기 자원을 띄운다
-const { app, BrowserWindow, dialog, session, ipcMain } = require('electron');
+const { app, BrowserWindow, dialog, session } = require('electron');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -43,6 +43,7 @@ const shown = (win) => represented.get(win) ?? '';
 const js = (win, code) => win.webContents.executeJavaScript(code);
 const ready = (win) => until('Studio 준비', () => js(win, 'Boolean(window.__hwpStudio)').catch(() => false), 90000);
 const command = (win, id) => { js(win, `void window.__hwpStudio.commands.execute(${JSON.stringify(id)}, undefined, { allowDialog: true })`); };
+const attached = (win) => js(win, 'window.__hwpStudio.element.contentWindow.rhwpStudio.files.getHandle()?.name'); // 문서에 붙은 파일
 const dirty = (win) => js(win, 'window.__hwpStudio.commands.context().then((c) => c.isDirty)');
 const text = async (win, f) => (await hwpxTexts(win.webContents, execFileSync('unzip', ['-p', f, 'Contents/section0.xml'], { encoding: 'utf8' }), { unit: null }))[0];
 async function type(win, value) {
@@ -68,11 +69,6 @@ app.whenReady().then(async () => {
     const blank = Buffer.from(await until('빈 문서', () => js(first, 'window.__hwpStudio.exportHwpx().then((b) => Array.from(b), () => null)')));
     fs.writeFileSync(A, blank);
     fs.writeFileSync(B, blank);
-
-    // 저장한 파일을 1초마다 보는 확인을 기다리지 않고 알려야, 저장하고 바로 종료해도 새 파일을 기억한다.
-    let reportedAt = 0;
-    ipcMain.on('set-file', () => { reportedAt = Date.now(); });
-    const reported = (file) => { const ms = reportedAt - fs.statSync(file).mtimeMs; assert.ok(ms > -1 && ms < 300, `저장 ${Math.round(ms)}ms 뒤에 알림(음수면 이 저장을 알리지 않음)`); };
 
     // 1. 같은 이름의 두 파일
     toOpen = A;
@@ -117,9 +113,11 @@ app.whenReady().then(async () => {
     assert.strictEqual(BrowserWindow.getAllWindows().length, 2, '이미 연 파일은 새 창에 열지 않는다');
 
     // 2. 다른 이름으로 저장.
+    // 저장한 파일은 1초마다 보는 확인(host.js)을 기다리지 않고 알려야, 저장하고 바로 종료해도 새 파일을 기억한다.
+    // 그 확인을 멈춰 두면 저장할 때 알리지 않는 한 아래의 '새 파일의 창'이 오지 않는다.
+    await js(first, 'for (let id = setInterval(() => {}, 1e9); id > 0; id--) clearInterval(id)');
     await saveAs(first, 'file:save-as', C);
     await until('새 파일의 창', () => shown(first) === C, 10000);
-    reported(C);
     assert.strictEqual(saveDialogs[0], A, '지금 문서의 폴더에서 시작한다');
     await type(first, '셋째');
     await save(first);
@@ -127,7 +125,7 @@ app.whenReady().then(async () => {
     await type(first, '넷째');
     await saveAs(first, 'file:save-as', null);
     await wait(1500);
-    assert.deepStrictEqual([await dirty(first), shown(first)], [true, C], '취소');
+    assert.deepStrictEqual([await dirty(first), await attached(first)], [true, path.basename(C)], '취소');
     // 고른 파일에 쓰지 못하면 다운로드로 저장한다. 그 뒤의 저장은 앞 파일을 덮어쓰지 않고 위치를 다시 묻는다.
     fs.writeFileSync(R, blank, { mode: 0o444 });
     session.defaultSession.once('will-download', (_e, item) => item.setSavePath(Z));
@@ -140,16 +138,14 @@ app.whenReady().then(async () => {
     assert.ok(kept.equals(fs.readFileSync(C)), '앞 파일은 그대로');
     assert.ok((await text(first, E)).includes('덧붙임'), '새로 고른 파일에 저장');
     await until('새 파일의 창', () => shown(first) === E, 5000);
-    reported(E);
     await type(first, '넷째');
     const other = fs.readFileSync(B);
     await saveAs(first, 'file:save-as', B);
     await wait(1500);
-    assert.deepStrictEqual([await dirty(first), shown(first), errors.length], [true, E, 1], '다른 창이 연 파일');
+    assert.deepStrictEqual([await dirty(first), await attached(first), errors.length], [true, path.basename(E), 1], '다른 창이 연 파일');
     assert.ok(other.equals(fs.readFileSync(B)), '다른 창의 파일은 그대로');
     await saveAs(first, 'file:save-as-hwp', D);
     await until('HWP 저장', () => shown(first) === D, 10000);
-    reported(D);
     assert.strictEqual(fs.readFileSync(D).subarray(0, 4).toString('hex'), 'd0cf11e0');
     assert.strictEqual(await dirty(first), false);
     const hwp = fs.readFileSync(D);
@@ -164,14 +160,15 @@ app.whenReady().then(async () => {
     assert.strictEqual(await js(first, `window.hwpHost.reopenRecent('같은 이름.hwpx')`), false, '이름이 같은 파일이 둘이면 사용자가 고른다');
 
     // 새로 고른 파일에 쓰다 실패하면 빈 파일을 남기지 않는다(다운로드로 넘어간 저장도 취소).
-    const fsp = require('node:fs/promises'), rename = fsp.rename, F = file('c', '실패.hwpx');
-    fsp.rename = async () => { fsp.rename = rename; throw new Error('쓰기 실패(점검)'); };
+    const fsp = require('node:fs/promises'), rename = fsp.rename, F = file('c', '실패.hwp');
+    let failed = false;
+    fsp.rename = async () => { fsp.rename = rename; failed = true; throw new Error('쓰기 실패(점검)'); };
     let cancelled = false;
     session.defaultSession.once('will-download', (_e, item) => { item.cancel(); cancelled = true; });
     await type(first, '다섯째');
     await saveAs(first, 'file:save-as', F);
     await until('다운로드 취소', () => cancelled, 10000);
-    assert.deepStrictEqual([fs.existsSync(F), await dirty(first)], [false, true], '빈 파일 없음, 미저장 유지');
+    assert.deepStrictEqual([failed, fs.existsSync(F), await dirty(first)], [true, false, true], '쓰기 실패 뒤 빈 파일 없음, 미저장 유지');
 
     // 3. 같은 창에서 새 문서로 바꿈. 창이 모두 숨으면 화면의 타이머가 크게 늦춰지므로, 그때도 제한 시간(60초) 안에 끝나는지 본다.
     const windows = BrowserWindow.getAllWindows();

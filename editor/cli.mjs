@@ -27,6 +27,8 @@ function swiftChecks(){
 const checkout=dirname(spawnSync('git',['rev-parse','--path-format=absolute','--git-common-dir'],{cwd:root,encoding:'utf8'}).stdout?.trim()||join(root,'.git'));
 const python=process.env.DOCWORK_PYTHON||=[root,checkout].map(dir=>join(dir,'.venv/bin/python')).find(existsSync)??'python3';
 const dockerBuild=(target,...args)=>run('docker',['build','--target',target,...args,'.']);
+// 시험만 돌리는 단계는 이미지를 내보내지 않는다. 내보내면 돌 때마다 이름 없는 4~9GB 이미지가 남는다. 결과는 빌드 캐시에 남는다.
+const dockerCheck=target=>dockerBuild(target,'--output','type=cacheonly');
 const dot={env:{...process.env,NODE_OPTIONS:[process.env.NODE_OPTIONS,'--test-reporter=dot'].filter(Boolean).join(' ')}};
 const GATES={
   docs:()=>run(python,['tools/audit_git_documents.py']),
@@ -36,10 +38,10 @@ const GATES={
   native:()=>{run('npm',['run','editor:native']);run('npm',['run','prepare:native']);},
   'app-checks':async()=>{run(process.execPath,[fileURLToPath(import.meta.url),'check-native']);await runAppChecks(root);},
   'ipad-build':()=>run('xcodebuild',['-quiet','-project','apps/ipad/HwpEditor.xcodeproj','-scheme','HwpEditor','-configuration','Debug','-destination','generic/platform=iOS Simulator','-derivedDataPath',join(root,'output/editor-consolidation/DerivedData'),'build']),
-  'studio-node-tests':()=>dockerBuild('studio-node-tests'),
+  'studio-node-tests':()=>dockerCheck('studio-node-tests'),
   nas:()=>{run('npm',['run','editor:nas']);dockerBuild('runtime','-t','docwork-web:verify');run(python,['checks/nas-smoke.py','docwork-web:verify']);run('docker',['image','rm','docwork-web:verify']);},
-  'rust-lint':()=>dockerBuild('rust-lint'),
-  'rust-tests':()=>dockerBuild('rust-tests'),
+  'rust-lint':()=>dockerCheck('rust-lint'),
+  'rust-tests':()=>dockerCheck('rust-tests'),
 };
 const cacheArgs=scope=>process.env.DOCWORK_DOCKER_CACHE==='gha'
   ?[...['nas','native','rust','runtime'].flatMap(s=>['--cache-from','type=gha,scope='+s]),...(process.env.DOCWORK_CACHE_SAVE?['--cache-to','type=gha,mode=max,ignore-error=true,scope='+scope]:[])]:[];
