@@ -71,7 +71,6 @@
     "wasm/rhwp-hancom-cell-squeeze.patch",
     "wasm/rhwp-hancom-float-after-tac.patch",
     "wasm/rhwp-hancom-reflow-control-line-owner.patch",
-    "wasm/rhwp-hancom-stored-text-center-baseline.patch",
     "wasm/rhwp-hancom-script-scale-064.patch",
     "wasm/rhwp-hancom-script-spacing-body-size.patch",
     "wasm/rhwp-hancom-pdf-text-layer.patch",
