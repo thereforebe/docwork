@@ -13,6 +13,8 @@ PAIRS=$(cd "${1:-$R/input/public-pairs/rhwp-upstream}" && pwd)
 OUT=${2:-$R/output/hancom-fidelity/p1/engine}
 GRADE=${3:-A}
 TREE=$(cd "${PROBE_TREE:-$R/output/rhwp-upstream-20261112/next}" && pwd)
+# 아래에서 목록과 트리를 고치므로, 도는 실행이 있으면 여기서 멈춘다(engine_test.py의 CONTAINER).
+if docker container inspect dw-engine-test > /dev/null 2>&1; then echo "다른 엔진 시험이 돌고 있다(dw-engine-test). 끝난 뒤 다시 돌린다" >&2; exit 1; fi
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 

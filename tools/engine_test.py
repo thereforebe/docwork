@@ -23,6 +23,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 IMAGE = "docwork-editor-toolchain:latest"
@@ -102,6 +103,12 @@ def touch_changed(tree: Path) -> list[str]:
     return changed
 
 
+def changed_since(tree: Path, started: float) -> list[Path]:
+    # 내용을 견주면 바꿨다가 되돌린 것을 놓친다. 폴더도 봐야 지운 파일이 드러난다.
+    return [path for name in SOURCES for path in (tree / name, *(tree / name).rglob("*"))
+            if path.exists() and path.stat().st_ctime > started]
+
+
 def registered_manifest(tree: Path, cargo: list[str]) -> list[str]:
     manifest, text = tree / "Cargo.toml", ""
     for name in (cargo[i + 1] for i, arg in enumerate(cargo[:-1]) if arg == "--test"):
@@ -110,7 +117,6 @@ def registered_manifest(tree: Path, cargo: list[str]) -> list[str]:
     if not text:
         return []
     copy = tree / "target" / "Cargo.toml"  # Docker가 볼 수 있는 폴더이고 Git이 보지 않는다
-    copy.parent.mkdir(exist_ok=True)
     copy.write_text(manifest.read_text(encoding="utf-8") + text, encoding="utf-8")
     return ["-v", f"{copy}:/src/Cargo.toml:ro"]
 
@@ -137,7 +143,8 @@ def main(argv: list[str]) -> int:
         print(f"Docker 이미지 {IMAGE}가 없다. 저장소 루트에서 만든다: {BUILD_IMAGE}", file=sys.stderr)
         return 1
     if subprocess.run(["docker", "container", "inspect", CONTAINER], capture_output=True).returncode == 0:
-        print(f"다른 엔진 시험이 돌고 있다({CONTAINER}). 끝난 뒤 다시 돌린다. 그때까지 그 트리의 소스도 고치지 않는다", file=sys.stderr)
+        print(f"다른 엔진 시험이 돌고 있다({CONTAINER}). 끝난 뒤 다시 돌린다. 그때까지 그 트리의 소스도 고치지 않는다. "
+              f"부른 쪽이 죽어 남은 것이면 docker rm -f {CONTAINER}", file=sys.stderr)
         return 1
     touch_changed(tree)
     check = cargo[:1] == ["check"]  # 컴파일만 본다(패치 스택 다시 얹기)
@@ -149,15 +156,17 @@ def main(argv: list[str]) -> int:
                "-v", "dw-cargo-reg:/opt/cargo/registry", "-v", f"{volume(tree)}:/src/target", "-w", "/src",
                *(x for name in sorted(os.environ) if name.startswith("RHWP_") for x in ("-e", name)),
                *registered_manifest(tree, cargo), *options, IMAGE, "cargo", *(["check"] if check else ["test", "--profile", "release-test"]), "-p", "rhwp", *cargo[check:]]
-    ran = 0
+    ran, started = 0, time.time()
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
         for line in process.stdout:
             sys.stdout.buffer.write(line)
             sys.stdout.buffer.flush()
             if m := RESULT.match(line):
                 ran += int(m[1]) + int(m[2])
-    if changed := touch_changed(tree):
-        print("도는 사이에 소스가 바뀌어 결과를 쓸 수 없다. 다시 돌린다: " + ", ".join(changed[:5]), file=sys.stderr)
+    if changed := changed_since(tree, started):
+        for path in changed:
+            os.utime(path)  # 다음 실행이 다시 짓게 한다
+        print("도는 사이에 소스가 바뀌어 결과를 쓸 수 없다. 다시 돌린다: " + ", ".join(map(str, changed[:5])), file=sys.stderr)
         return 1
     if process.returncode == 0 and ran == 0 and not check:
         print("시험이 하나도 돌지 않았다: 시험 이름을 확인한다", file=sys.stderr)

@@ -116,3 +116,11 @@ def test_failing_baseline_stops(tree, monkeypatch, capsys):
     monkeypatch.setattr(patch_mutants, "run_engine", lambda *_: (101, "test result: FAILED. 0 passed; 1 failed"))
     assert patch_mutants.main(["", str(tree), "wasm/a.patch", "--", "--lib"]) == 2
     assert "고치지 않은 엔진" in capsys.readouterr().err
+
+
+def test_run_that_never_started_is_not_a_verdict(tree, monkeypatch, capsys):
+    # 다른 실행이 돌고 있어 거절된 것을 "빼면 컴파일되지 않는다"로 읽으면 0으로 끝난다.
+    results = iter([(0, "test result: ok. 1 passed; 0 failed"), (101, "test result: FAILED. 0 passed; 1 failed"), (1, "다른 엔진 시험이 돌고 있다")])
+    monkeypatch.setattr(patch_mutants, "run_engine", lambda *_: next(results))
+    assert patch_mutants.main(["", str(tree), "wasm/a.patch", "--", "--lib"]) == 2
+    assert "다른 엔진 시험이 돌고 있다" in capsys.readouterr().err

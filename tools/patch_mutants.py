@@ -96,6 +96,9 @@ def main(argv: list[str]) -> int:
                     print("고치지 않은 엔진에서 시험이 통과하지 않아 견줄 수 없다:\n" + log[-2000:], file=sys.stderr)
                     return 2
                 continue
+            if code != 0 and "test result: FAILED" not in log and "could not compile" not in log:
+                print(f"{name}:{line}에서 시험을 돌리지 못했다:\n" + log[-2000:], file=sys.stderr)
+                return 2
             if code == 0:
                 unseen += 1
                 print(f"안 보는 변경  {name}:{line}\n" + diff[diff.index("@@ "):])

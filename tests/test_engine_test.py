@@ -13,15 +13,15 @@ PROBE = Path(__file__).parents[1] / "tools/hancom_layout_probe.sh"
 @pytest.fixture
 def docker(tmp_path, monkeypatch):
     """받은 인자를 적고 정해 준 출력·summary.tsv만 내는 가짜 docker."""
-    def install(output, summary=None, running=False, edits=None):
+    def install(output, summary=None, running=False, edits="pass"):
         stub = tmp_path / "bin/docker"
         stub.parent.mkdir(exist_ok=True)
         stub.write_text(f"""#!{sys.executable}
 import sys, pathlib
 if sys.argv[1:3] == ["container", "inspect"]:
     sys.exit({0 if running else 1})
-if {str(edits or '')!r} and sys.argv[1] == "run":
-    pathlib.Path({str(edits or '')!r}).write_text("// 도는 사이에 고침")
+if sys.argv[1] == "run":
+    {edits}
 pathlib.Path({str(tmp_path / 'args')!r}).write_text("\\n".join(sys.argv[1:]))
 out = [a[:-5] for a in sys.argv if a.endswith(":/out")]
 if {summary!r} is not None and out:
@@ -136,6 +136,7 @@ def test_run_that_tests_nothing_is_a_failure(tmp_path, monkeypatch, docker):
     docker("test result: ok. 2 passed; 0 failed; 0 ignored")
     assert main(["", str(tree), "-v", "/a:/b:ro", "--", "--lib", "--", "name"]) == 0
     got = args.read_text().split("\n")
+    assert got[got.index("--name") + 1] == "dw-engine-test"  # 이 이름이 겹친 실행을 막는다
     assert f"{volume(tree)}:/src/target" in got and "/a:/b:ro" in got and "RHWP_AB_X" in got
     assert got[-3:] == ["--lib", "--", "name"]
 
@@ -189,11 +190,13 @@ def test_second_run_is_refused_while_one_is_running(tmp_path, docker, capsys):
     assert not (tree / "target").exists() and "run" not in args.read_text().split("\n")
 
 
-def test_source_changed_during_the_run_fails(tmp_path, docker, capsys):
+@pytest.mark.parametrize("edits", ["p.write_text('// 옛 소스'); p.write_text(old)", "p.unlink()"])
+def test_source_changed_during_the_run_fails(tmp_path, docker, capsys, edits):
+    # 옛 소스로 바꿨다가 되돌리면 끝난 뒤의 내용은 같다.
     tree = _tree(tmp_path / "t", with_doc=True)
-    docker("test result: ok. 1 passed; 0 failed", edits=tree / "src/main.rs")
+    docker("test result: ok. 1 passed; 0 failed", edits=f"p = pathlib.Path({str(tree / 'src/main.rs')!r}); old = p.read_text(); {edits}")
     assert main(["", str(tree), "--", "--lib"]) == 1
-    assert "src/main.rs" in capsys.readouterr().err
+    assert "도는 사이에" in capsys.readouterr().err
 
 
 def test_new_case_runs_without_editing_the_manifest(tmp_path, docker):
@@ -209,3 +212,16 @@ def test_new_case_runs_without_editing_the_manifest(tmp_path, docker):
     assert [Path(m).read_text().count('name = "new"') for m in mounted] == [1]
     assert Path(mounted[0]).read_text().count('name = "old"') == 1
     assert "new" not in (tree / "Cargo.toml").read_text()
+
+
+def test_refused_probe_leaves_the_running_one_alone(tmp_path, docker):
+    # 같은 명령을 또 돌리면 도는 탐침의 목록과 트리를 바꿔 그 결과까지 버리게 했다.
+    tree, out = _tree(tmp_path / "t", with_doc=True), tmp_path / "out"
+    out.mkdir()
+    (out / "list.tsv").write_text("앞 목록")
+    (tmp_path / "list").write_text("a\t/pairs/a\n")
+    docker("", running=True)
+    done = subprocess.run(["bash", str(PROBE), str(tmp_path), str(out)], capture_output=True, encoding="utf-8",
+                          env={**os.environ, "PROBE_TREE": str(tree), "PROBE_LIST_FILE": str(tmp_path / "list")})
+    assert done.returncode != 0 and "dw-engine-test" in done.stderr
+    assert (out / "list.tsv").read_text() == "앞 목록" and not (tree / "tests/cases").exists()
