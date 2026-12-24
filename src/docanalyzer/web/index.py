@@ -599,7 +599,7 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
                 try:
                     info = path.stat()
                 except FileNotFoundError:
-                    continue  # Deleted since os.walk listed its folder; the cleanup below drops its row.
+                    continue  # Deleted since os.walk listed its folder; the first pass that reads every folder drops its row.
                 seen.add(relative)
                 old = known.get(relative)
                 if info.st_size > LARGE_BYTES:
