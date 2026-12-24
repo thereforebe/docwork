@@ -1,8 +1,16 @@
 diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
-index c2861ded..2ab9b387 100644
+index c2861ded..19326b87 100644
 --- a/src/renderer/float_placement.rs
 +++ b/src/renderer/float_placement.rs
-@@ -12641,7 +12641,11 @@ fn next_text_paragraph_vpos(next_para: Option<&Paragraph>) -> Option<i32> {
+@@ -12548,6 +12548,7 @@ pub(crate) fn stored_empty_anchor_band_host_line_advance_hu(
+     // 다음 본문 줄의 저장 시작점이 표 밴드 아래 호스트 진행량을 증명해야 한다.
+     // 개체 없는 빈 후속 문단도 자기 줄 상자로 흐름을 잇는 저장 줄이라 같은 증거가 된다.
+     // 개체를 가진 빈 후속 문단(앵커 스택)의 사다리는 개체-개체 간격이라 제외한다.
++    // 글자처럼 취급 표 하나뿐인 문단은 예외다(W97, `next_text_paragraph_vpos`).
+     // 후속 본문에 표가 있어도 같은 글줄 증거와 마지막 개체의 단일 종료를 따른다.
+     stored_anchor_band_host_line_from_ladder(
+         para,
+@@ -12641,7 +12642,11 @@ fn next_text_paragraph_vpos(next_para: Option<&Paragraph>) -> Option<i32> {
      let next = next_para?;
      // 빈 앵커 스택의 뒤 문단은 개체-개체 간격이라 증거가 아니다. 개체 없는 빈 문단은
      // 글자가 없어도 자기 줄 상자로 흐름을 잇는 저장 줄이므로 증거가 된다.
