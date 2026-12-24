@@ -453,7 +453,8 @@ async function persist(path: string, original: boolean) {
   const format = formatOf(path);
   const closeAfter = closeAfterSave; closeAfterSave = false;
   // The server refuses a path that has a file. When that file is gone but a tab still holds it, both tabs would share its id and draft key.
-  if (!original && tabs.some(other => other !== tab && (other.doc ?? other.lost)?.path === path))
+  const target = path.normalize('NFC').split('/').filter(part => part && part !== '.').join('/');  // as the server stores it
+  if (!original && tabs.some(other => other !== tab && (other.doc ?? other.lost)?.path === target))
     throw new Error('다른 탭에 열린 문서와 같은 이름입니다. 다른 이름으로 저장하거나 그 탭을 먼저 닫으세요');
   // Prevent editing during export/commit, so notifySaved cannot clear newer edits.
   tab.pane.inert = true;

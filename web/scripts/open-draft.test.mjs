@@ -116,7 +116,8 @@ test('a new file is not saved at the path of a document another tab holds', asyn
     `let closeAfterSave = false; ${take('persist')}; return persist(${JSON.stringify(path)}, false);`)(tab, [{doc: null, lost: draft}, tab],
     async url => {requests.push(decodeURIComponent(url)); return {saved: true, id: 'd2', hash: 'h', name: path};}, () => 'hwpx', () => false, bytes => bytes, () => {},
     async () => {}, () => ({close() {}}), async () => {}, () => {}, {});
-  await assert.rejects(persist('보고서.hwpx'), /다른 탭/);
+  // The server rewrites these to the same path, so they are the same document.
+  for (const path of ['보고서.hwpx', './보고서.hwpx', './/보고서.hwpx', '보고서.hwpx'.normalize('NFD')]) await assert.rejects(persist(path), /다른 탭/, path);
   assert.deepEqual(requests, []);
   await persist('다른 보고서.hwpx');
   assert.deepEqual(requests, ['/api/documents?path=다른 보고서.hwpx']);
