@@ -18,7 +18,7 @@ index afc5f7d2..c5969b08 100644
        <div class="menu-item" data-menu="table">
          <span class="menu-title" data-i18n="menu.table">표</span>
 diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
-index 019e8aae..aad59eb7 100644
+index 019e8aae..3e6310fa 100644
 --- a/rhwp-studio/src/command/commands/file.ts
 +++ b/rhwp-studio/src/command/commands/file.ts
 @@ -1,4 +1,5 @@
@@ -27,19 +27,62 @@ index 019e8aae..aad59eb7 100644
  import type { CommandDef, CommandServices } from '../types';
  import {
    buildHtmlExportFile,
-@@ -444,7 +445,10 @@ function startDownload(payload: SavePayload, downloadName: string): void {
+@@ -398,7 +399,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
+     persistDownloadWithContentLoss(
+       payload.contentLoss,
+       () => startDownload(payload, downloadName),
+-      () => {
++      whenDownloadSaved(services, generation, payload, password, recoveryCipher, (password, recoveryCipher) => {
+         publishSaveProtection(services, password !== null, recoveryCipher, generation);
+         // download 시작이 실패하면 현재 backing copy의 보호 의도를 유지한다 (#5986).
+         services.wasm.fileName = downloadName;
+@@ -411,9 +412,10 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
+         services.wasm.requiresPasswordForSave = password !== null;
+         services.wasm.rememberSavePassword(password);
+         if (!hostConfirmsDownloadSave()) services.documentState.markCleanIf(payload.snapshot, 'save-as');
+-      },
++      }),
+       showExportContentLoss,
+     );
++    if (hostConfirmsDownloadSave()) recoveryCipher = null; // 저장이 확인될 때 쓰므로 여기서 버리지 않는다
+   } catch (error) {
+     reportSaveError('file:save-as', error);
+   } finally {
+@@ -440,11 +442,31 @@ function hostConfirmsDownloadSave(): boolean {
+ }
+ 
+ function startDownload(payload: SavePayload, downloadName: string): void {
+-  if (hostConfirmsDownloadSave()) registerHostSave(payload.blob, payload.snapshot);
    downloadBlob(payload.blob, downloadName);
  }
  
 -export async function saveCurrentDocument(services: CommandServices): Promise<SaveCurrentDocumentResult> {
++/**
++ * 내려받기로 저장한 문서의 상태(이름·파일 연결·암호 보호)를 바꾸는 때. 호스트가 저장을 확인해 주면 그때까지 미룬다. 시작할 때 바꾸면
++ * 저장 창에서 취소해도 원래 파일과 끊기고, 암호를 푼 채 취소하면 다음 저장이 암호 없이 된다.
++ */
++function whenDownloadSaved(
++  services: CommandServices,
++  generation: number,
++  payload: SavePayload,
++  password: string | null,
++  recoveryCipher: RecoveryCipher | null,
++  publish: (password: string | null, recoveryCipher: RecoveryCipher | null) => void,
++): () => void {
++  if (!hostConfirmsDownloadSave()) return () => publish(password, recoveryCipher);
++  return () => registerHostSave(payload.blob, payload.snapshot, () => {
++    if (services.wasm.documentGeneration === generation) publish(password, recoveryCipher);
++  });
++}
++
 +export async function saveCurrentDocument(
 +  services: CommandServices,
-+  options: { openPassword?: string } = {},
++  options: { openPassword?: string; onSaved?: () => void } = {},
 +): Promise<SaveCurrentDocumentResult> {
    let password: string | null = null;
    let recoveryCipher: RecoveryCipher | null = null;
    const generation = services.wasm.documentGeneration;
-@@ -473,7 +477,8 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
+@@ -473,7 +495,8 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
      }
      if (services.wasm.requiresPasswordForSave) {
        const passwordFormat = requirePasswordSaveFormat(target.format);
@@ -49,7 +92,33 @@ index 019e8aae..aad59eb7 100644
        if (password === null) return 'cancelled';
      }
      recoveryCipher = password !== null ? await RecoveryCipher.create(password) : null;
-@@ -540,13 +545,32 @@ async function saveWithProtection(services: CommandServices, protect: boolean):
+@@ -512,14 +535,16 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
+     persistDownloadWithContentLoss(
+       payload.contentLoss,
+       () => startDownload(payload, downloadName),
+-      () => {
++      whenDownloadSaved(services, generation, payload, password, recoveryCipher, (password, recoveryCipher) => {
+         publishSaveProtection(services, password !== null, recoveryCipher, generation);
+         services.wasm.requiresPasswordForSave = password !== null;
+         services.wasm.rememberSavePassword(password);
++        options.onSaved?.();
+         if (!pending) services.documentState.markCleanIf(payload.snapshot, 'save');
+-      },
++      }),
+       showExportContentLoss,
+     );
++    if (pending) recoveryCipher = null; // 저장이 확인될 때 쓰므로 여기서 버리지 않는다
+     return pending ? 'pending' : 'saved';
+   } catch (error) {
+     reportSaveError('file:save', error);
+@@ -535,18 +560,42 @@ async function saveWithProtection(services: CommandServices, protect: boolean):
+   const doc = services.documentState.snapshot();
+   services.wasm.requiresPasswordForSave = protect;
+   const result = await saveCurrentDocument(services);
+-  if (result !== 'saved' && result !== 'pending' && services.documentState.isSameDocument(doc)) {
++  // 'pending'은 호스트의 저장 창이 떠 있는 상태다. 저장이 확인되면 그때 새 값이 된다.
++  if (result !== 'saved' && services.documentState.isSameDocument(doc)) {
+     services.wasm.requiresPasswordForSave = previous;
    }
  }
  
@@ -63,10 +132,14 @@ index 019e8aae..aad59eb7 100644
 +  const previousWrite = services.wasm.writePasswordInfo();
 +  const doc = services.documentState.snapshot();
 +  services.wasm.setWritePassword(passwords.write);
++  const nextWrite = services.wasm.writePasswordInfo();
 +  services.documentState.markDirty('write-password');
 +  services.wasm.requiresPasswordForSave = passwords.open !== null;
-+  const result = await saveCurrentDocument(services, passwords.open === null ? {} : { openPassword: passwords.open });
-+  if (result === 'saved' || result === 'pending' || !services.documentState.isSameDocument(doc)) return;
++  const result = await saveCurrentDocument(services, {
++    ...(passwords.open === null ? {} : { openPassword: passwords.open }),
++    onSaved: () => services.wasm.setWritePasswordInfo(nextWrite),
++  });
++  if (result === 'saved' || !services.documentState.isSameDocument(doc)) return;
 +  services.wasm.requiresPasswordForSave = previousProtect;
 +  services.wasm.setWritePasswordInfo(previousWrite);
 +}
@@ -83,7 +156,7 @@ index 019e8aae..aad59eb7 100644
    services.wasm.fileName = downloadName;
    if (target.forceSaveAs) services.wasm.currentFileHandle = null;
    return downloadName;
-@@ -1027,6 +1051,11 @@ export const fileCommands: CommandDef[] = [
+@@ -1027,6 +1076,11 @@ export const fileCommands: CommandDef[] = [
      label: '문서 암호 설정',
      canExecute: (ctx) => ctx.hasDocument,
      async execute(services) {
@@ -95,7 +168,7 @@ index 019e8aae..aad59eb7 100644
        await saveWithProtection(services, true);
      },
    },
-@@ -1036,9 +1065,31 @@ export const fileCommands: CommandDef[] = [
+@@ -1036,9 +1090,31 @@ export const fileCommands: CommandDef[] = [
      label: '문서 암호 변경/해제',
      canExecute: (ctx) => ctx.hasDocument,
      execute(services) {
@@ -128,7 +201,7 @@ index 019e8aae..aad59eb7 100644
    },
    {
 diff --git a/rhwp-studio/src/command/commands/tool.ts b/rhwp-studio/src/command/commands/tool.ts
-index c5d3cd81..8a425116 100644
+index c5d3cd81..ce26fffa 100644
 --- a/rhwp-studio/src/command/commands/tool.ts
 +++ b/rhwp-studio/src/command/commands/tool.ts
 @@ -83,7 +83,44 @@ function tocRefreshCommand(id: string, labelKey: string, all: boolean): CommandD
@@ -165,7 +238,7 @@ index c5d3cd81..8a425116 100644
 +          return { sectionIndex: 0, paragraphIndex: 0, charOffset: 0 };
 +        },
 +      });
-+      showToast({ message: `${label}했습니다` });
++      showToast({ message: services.wasm.hasTrackChanges() ? '메모·바탕쪽처럼 처리하지 못하는 곳의 변경 내용이 남아 있습니다' : `${label}했습니다` });
 +    },
 +  };
 +}
@@ -491,7 +564,7 @@ index 3dd9bb02..8deccd76 100644
      if (!fi?.editableInForm) return false;
      const start = fi.startCharIdx ?? -1;
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index 60dc2924..aa767e2e 100644
+index 5c48783e..2aff12c2 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
 @@ -66,6 +66,7 @@ import { addRecentDoc, listRecentDocs } from '@/recent/recent-store';
@@ -502,7 +575,7 @@ index 60dc2924..aa767e2e 100644
  import {
    EMBED_HIDDEN_EDIT_COMMAND_IDS,
    EMBED_HIDDEN_FILE_COMMAND_IDS,
-@@ -349,7 +350,8 @@ function getContext(): EditorContext {
+@@ -350,7 +351,8 @@ function getContext(): EditorContext {
      inTableObjectSelection: inputHandler?.isInTableObjectSelection() ?? false,
      inPictureObjectSelection: inputHandler?.isInPictureObjectSelection() ?? false,
      inField: inputHandler?.isInField() ?? false,
@@ -512,7 +585,7 @@ index 60dc2924..aa767e2e 100644
      editMode,
      isFormMode,
      canEditFormField,
-@@ -1835,8 +1837,11 @@ async function openPasswordProtectedDocument(
+@@ -1840,8 +1842,11 @@ async function openPasswordProtectedDocument(
        if (validateBeforeOpen) await validateBeforeOpen();
        signal.throwIfAborted();
        if (wasm.documentGeneration !== generation) throw new DocumentOpenCancelledError();
@@ -525,7 +598,7 @@ index 60dc2924..aa767e2e 100644
        cipher = null;
        return;
      } catch (error) {
-@@ -1880,7 +1885,10 @@ async function loadDocumentForOpen(
+@@ -1885,7 +1890,10 @@ async function loadDocumentForOpen(
      return imported;
    }
    try {
@@ -537,7 +610,7 @@ index 60dc2924..aa767e2e 100644
    } catch (error) {
      if (!isPasswordRequiredError(error)) throw error;
      await openPasswordProtectedDocument(data, fileName, openSignal, validateBeforeOpen);
-@@ -2091,6 +2099,8 @@ async function loadBytes(
+@@ -2096,6 +2104,8 @@ async function loadBytes(
          suppressDialogs: options.suppressDialogs,
        });
        retireViewportSession();
@@ -739,12 +812,15 @@ index dc172b3f..2ccafec5 100644
  
    const openPath = between(mainSource, 'async function loadDocumentForOpen', 'function showLoadErrorUnlessCancelled');
 diff --git a/rhwp-studio/tests/hwp-password-save.test.ts b/rhwp-studio/tests/hwp-password-save.test.ts
-index 3bfc600d..74831bdd 100644
+index 3bfc600d..72fe7177 100644
 --- a/rhwp-studio/tests/hwp-password-save.test.ts
 +++ b/rhwp-studio/tests/hwp-password-save.test.ts
-@@ -165,6 +165,7 @@ test('[docwork] 보안-문서 암호 설정·변경/해제는 보호 여부만 
+@@ -163,8 +163,9 @@ test('[docwork] 보안-문서 암호 설정·변경/해제는 보호 여부만 
+   assert.match(helper, /const previous = services\.wasm\.requiresPasswordForSave/);
+   assert.match(helper, /await saveCurrentDocument\(services\)/);
    // 다른 문서로 바뀐 뒤에는 되돌리지 않는다(새 문서의 보호 상태를 건드리지 않음).
-   assert.match(helper, /result !== 'saved' && result !== 'pending' && services\.documentState\.isSameDocument\(doc\)\) \{\s*services\.wasm\.requiresPasswordForSave = previous/);
+-  assert.match(helper, /result !== 'saved' && result !== 'pending' && services\.documentState\.isSameDocument\(doc\)\) \{\s*services\.wasm\.requiresPasswordForSave = previous/);
++  assert.match(helper, /result !== 'saved' && services\.documentState\.isSameDocument\(doc\)\) \{\s*services\.wasm\.requiresPasswordForSave = previous/);
    assert.match(commandSource, /id: 'security:password-set'[\s\S]*?saveWithProtection\(services, true\)/);
 +  assert.match(commandSource, /id: 'security:password-change'[\s\S]*?choice === 'remove'[\s\S]*?saveWithProtection\(services, false\)[\s\S]*?saveWithProtection\(services, true\)/);
    assert.match(indexSource, /data-cmd="security:password-set"/);
@@ -797,10 +873,10 @@ index 00000000..195ee40c
 +});
 diff --git a/rhwp-studio/tests/write-password-readonly.test.ts b/rhwp-studio/tests/write-password-readonly.test.ts
 new file mode 100644
-index 00000000..902e7f14
+index 00000000..e72b4b5d
 --- /dev/null
 +++ b/rhwp-studio/tests/write-password-readonly.test.ts
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,61 @@
 +import test from 'node:test';
 +import assert from 'node:assert/strict';
 +import { readFileSync } from 'node:fs';
@@ -851,9 +927,13 @@ index 00000000..902e7f14
 +  const dialog = read('../src/ui/write-password-dialog.ts');
 +  assert.match(file, /if \(savesAsHwpx\(services\)\) \{\s*const passwords = await showOpenWritePasswordDialog\(\);/);
 +  assert.match(file, /services\.wasm\.setWritePassword\(passwords\.write\);/);
-+  assert.match(file, /saveCurrentDocument\(services, passwords\.open === null \? \{\} : \{ openPassword: passwords\.open \}\)/);
++  assert.match(file, /passwords\.open === null \? \{\} : \{ openPassword: passwords\.open \}/);
 +  assert.match(file, /const previousWrite = services\.wasm\.writePasswordInfo\(\);/);
 +  assert.match(file, /services\.wasm\.setWritePasswordInfo\(previousWrite\);/, '저장 안 하면 이전 쓰기 암호(없으면 없음)로 되돌린다');
++  // iPad는 저장 창에서 취소할 수 있다. 그때까지는 이전 값이고, 저장이 확인되면 저장한 값을 다시 넣는다(#111).
++  assert.match(file, /onSaved: \(\) => services\.wasm\.setWritePasswordInfo\(nextWrite\)/);
++  assert.match(file, /if \(result === 'saved' \|\| !services\.documentState\.isSameDocument\(doc\)\) return;\n {2}services\.wasm\.requiresPasswordForSave = previousProtect;\n {2}services\.wasm\.setWritePasswordInfo\(previousWrite\);/);
++  assert.match(file, /options\.onSaved\?\.\(\);/);
 +  assert.match(dialog, /input\.value\.length < MIN_PASSWORD_LENGTH/, '각 암호 5자 이상');
 +  assert.match(dialog, /if \(!open\.value && !write\.value\)/, '둘 중 하나 이상');
 +  assert.match(dialog, /읽기 전용\(R\)/);

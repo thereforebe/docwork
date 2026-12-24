@@ -1,5 +1,5 @@
 diff --git a/src/document_core/queries/search_query.rs b/src/document_core/queries/search_query.rs
-index 7ee2dc0e..a971da66 100644
+index 84058b0f..63a90e95 100644
 --- a/src/document_core/queries/search_query.rs
 +++ b/src/document_core/queries/search_query.rs
 @@ -189,7 +189,7 @@ fn push_container_hits(
@@ -54,15 +54,15 @@ index 7ee2dc0e..a971da66 100644
  
  /// 문서 전체를 순회하며 `matcher` 가 찾은 모든 위치를 문서 순서로 반환한다.
  fn search_all_with(doc: &DocumentCore, matcher: Matcher<'_>) -> Vec<SearchHit> {
-@@ -359,6 +367,7 @@ fn search_all_with(doc: &DocumentCore, matcher: Matcher<'_>) -> Vec<SearchHit> {
- /// 본문·표 셀·글상자에서 문서 순서로 찾는다(수식 스크립트 제외). 종류는 `pii_scan::detect_editor_spans`.
- fn personal_info_hits(doc: &DocumentCore, kinds: &[&str], custom: &str) -> Vec<(SearchHit, &'static str)> {
+@@ -368,6 +376,7 @@ struct PersonalInfo {
+ fn personal_info(doc: &DocumentCore, kinds: &[&str], custom: &str) -> PersonalInfo {
+     let searched = std::cell::RefCell::new(std::collections::HashSet::new());
      let found_kinds = std::cell::RefCell::new(Vec::new());
 +    let matcher = |text: &str, _: &[u32]| -> Vec<(usize, usize)> {
          let spans = crate::document_core::queries::pii_scan::detect_editor_spans(text, kinds, custom);
+         searched.borrow_mut().insert(text.as_ptr() as usize);
          found_kinds.borrow_mut().extend(spans.iter().map(|&(k, _, _)| k));
-         spans.into_iter().map(|(_, s, l)| (s, l)).collect()
-@@ -371,6 +380,34 @@ fn personal_info_hits(doc: &DocumentCore, kinds: &[&str], custom: &str) -> Vec<(
+@@ -416,6 +425,34 @@ fn masked(value: &str, mask: char) -> String {
  }
  
  impl DocumentCore {
@@ -95,9 +95,9 @@ index 7ee2dc0e..a971da66 100644
 +    }
 +
      /// [docwork] 개인 정보 찾기. `kinds_csv` 는 `ssn,phone,…`. 반환은 `searchAllText` 와 같은
-     /// 주소 JSON 에 `kind` 를 더한 배열이다.
+     /// 주소 JSON 에 `kind` 를 더한 배열이다. 본문 밖의 값은 뒤에 `"outside":true` 와 `text` 로 잇는다.
      pub fn find_personal_info_native(&self, kinds_csv: &str, custom: &str) -> Result<String, HwpError> {
-@@ -1011,6 +1048,79 @@ fn format_search_hit(hit: &SearchHit, wrapped: bool, total_match_count: usize) -
+@@ -1149,6 +1186,79 @@ fn format_search_hit(hit: &SearchHit, wrapped: bool, total_match_count: usize) -
  mod tests {
      use super::*;
  
@@ -177,16 +177,16 @@ index 7ee2dc0e..a971da66 100644
      #[test]
      fn find_in_text_case_sensitive() {
          assert_eq!(find_in_text("hello world", "world", true), vec![(6, 5)]);
-@@ -1049,3 +1159,4 @@ mod tests {
+@@ -1187,3 +1297,4 @@ mod tests {
          assert_eq!(find_in_text("가나가나", "가나", true), vec![(0, 2), (2, 2)]);
      }
  }
 +
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 4ae438af..9d9c8f4a 100644
+index 8dfee730..94e5f22a 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -7648,6 +7648,11 @@ impl HwpDocument {
+@@ -8250,6 +8250,11 @@ impl HwpDocument {
          crate::document_core::DocumentCore::mail_merge_records_from_document(data).map_err(|e| e.into())
      }
  

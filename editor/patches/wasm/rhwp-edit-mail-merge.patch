@@ -1,15 +1,53 @@
+diff --git a/src/document_core/commands/foreign_paste.rs b/src/document_core/commands/foreign_paste.rs
+index ef2792e8..0a0b380f 100755
+--- a/src/document_core/commands/foreign_paste.rs
++++ b/src/document_core/commands/foreign_paste.rs
+@@ -800,6 +800,31 @@ impl RemapCtx<'_> {
+     }
+ }
+ 
++impl crate::document_core::DocumentCore {
++    /// 같은 서식에서 만든 문서의 구역을 문서 끝에 더한다(메일 머지). DocInfo가 같은 문서에만 쓴다. 조판은 부르는 쪽이 한다.
++    pub(crate) fn append_template_sections(&mut self, mut foreign: Document) {
++        use crate::model::identity::walk::{walk, Node};
++        // 여러 문단에 걸친 필드는 끝 표지가 시작의 번호를 가리키므로, 번호마다 같은 차이를 더해 짝을 지킨다.
++        let shift = next_free_field_id(&self.document);
++        for section in &mut foreign.sections {
++            crate::document_core::queries::memo_query::drop_memo_fields(&mut section.paragraphs);
++            let _ = walk(&mut section.paragraphs, |node| {
++                match node {
++                    Node::Control(Control::Field(field)) => field.field_id = field.field_id.saturating_add(shift),
++                    Node::Paragraph(para) => {
++                        for end in para.orphan_field_ends.iter_mut().filter(|end| end.begin_id_ref != 0) {
++                            end.begin_id_ref = end.begin_id_ref.saturating_add(shift);
++                        }
++                    }
++                    _ => {}
++                }
++                Ok(())
++            });
++        }
++        self.document.sections.append(&mut foreign.sections);
++    }
++}
++
+ /// 현재 문서에서 아직 쓰지 않은 누름틀 필드 id.
+ fn next_free_field_id(doc: &Document) -> u32 {
+     let mut max_id = 0u32;
 diff --git a/src/document_core/commands/mail_merge.rs b/src/document_core/commands/mail_merge.rs
 new file mode 100644
-index 00000000..8dc16086
+index 00000000..9fc91e9f
 --- /dev/null
 +++ b/src/document_core/commands/mail_merge.rs
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,208 @@
 +//! [docwork] 한글 2022 [도구-메일 머지](도움말 `tools/mail_merge/`): 서식 문서의 `{{필드}}`(번호 또는 이름)를
 +//! 레코드마다 바꾸고 쪽을 나눠 이은 새 문서를 만든다. 서식 문서는 바꾸지 않는다.
 +//! ponytail: 메일 머지 필드(`FieldType::MailMerge`)가 아닌 `{{…}}` 글자만 맞춘다, 출력은 화면(새 문서)만.
 +
 +use std::collections::BTreeMap;
 +
++use crate::document_core::queries::memo_query::delete_text_at_keeping_memos;
++use crate::document_core::queries::search_query::find_matches;
 +use crate::document_core::DocumentCore;
 +use crate::error::HwpError;
 +
@@ -28,12 +66,32 @@ index 00000000..8dc16086
 +        let filled = |record: &BTreeMap<String, String>| -> Result<Vec<u8>, HwpError> {
 +            let mut doc = DocumentCore::from_bytes(&template)?;
 +            for (key, value) in record {
-+                doc.replace_all_native(&format!("{{{{{key}}}}}"), value, true)?;
++                let field = format!("{{{{{key}}}}}");
++                doc.replace_all_native(&field, value, true)?;
++                doc.replace_all_in_notes_headers_native(&field, value, true)?;
++                // 위 둘이 보지 않는 캡션·묶음 안 글상자·숨은 설명.
++                let value = crate::model::paragraph::normalize_text_newlines(value);
++                doc.edit_frame_paragraphs(&|para| para.text.contains(&field), |list, at| {
++                    for (start, length) in find_matches(&list[at].text, &field, true).into_iter().rev() {
++                        if value.is_empty() {
++                            delete_text_at_keeping_memos(&mut list[at], start, length);
++                        } else {
++                            list[at].replace_text_inheriting_char_shapes(start, length, &value);
++                        }
++                    }
++                })?;
 +            }
 +            doc.export_hwpx_native()
 +        };
 +        let mut out = DocumentCore::from_bytes(&filled(&records[0])?)?;
 +        for record in &records[1..] {
++            let foreign = crate::parser::parse_document(&filled(record)?).map_err(HwpError::from)?;
++            // 구역이 여럿이면 이어 붙이지 않고 구역째 더한다. 붙이기는 구역의 용지·바탕쪽을 버린다. 모두 한 서식에서 나와
++            // 글자 모양·그림 번호가 같으므로 옮길 것은 필드 번호뿐이다.
++            if foreign.sections.len() > 1 {
++                out.append_template_sections(foreign);
++                continue;
++            }
 +            let sec = out.document.sections.len() - 1;
 +            let para = out.document.sections[sec].paragraphs.len() - 1;
 +            let p = &out.document.sections[sec].paragraphs[para];
@@ -41,9 +99,9 @@ index 00000000..8dc16086
 +            let r: serde_json::Value = serde_json::from_str(&out.insert_page_break_native(sec, para, end)?)
 +                .map_err(|e| merge_err(e.to_string()))?;
 +            let (at_para, at_off) = (r["paraIdx"].as_u64().unwrap_or(para as u64 + 1) as usize, r["charOffset"].as_u64().unwrap_or(0) as usize);
-+            let foreign = crate::parser::parse_document(&filled(record)?).map_err(HwpError::from)?;
 +            out.paste_foreign_document_native(sec, at_para, at_off, foreign)?;
 +        }
++        out.rebuild_derived_state();
 +        out.document.doc_info.raw_stream_dirty = true;
 +        out.export_hwpx_native()
 +    }
@@ -89,6 +147,92 @@ index 00000000..8dc16086
 +        assert!(core.mail_merge_native("[]").is_err());
 +    }
 +
++    fn walked(bytes: &[u8]) -> Vec<String> {
++        use crate::model::identity::walk::{walk_ref, RefNode};
++        let doc = DocumentCore::from_bytes(bytes).unwrap();
++        let mut out = Vec::new();
++        for section in &doc.document.sections {
++            walk_ref(&section.paragraphs, &crate::storage::Unbounded, |node| {
++                if let RefNode::Paragraph(p) = node {
++                    let text = p.text.replace(|c: char| c.is_control(), "");
++                    if !text.trim().is_empty() {
++                        out.push(text.trim().to_string());
++                    }
++                }
++                Ok::<_, std::convert::Infallible>(())
++            })
++            .unwrap();
++        }
++        out
++    }
++
++    /// 머리말·각주의 필드도 레코드마다 바뀐다(#110).
++    #[test]
++    fn mail_merge_fills_headers_and_notes() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "안내").unwrap();
++        core.create_header_footer_native(0, true, 0).unwrap();
++        core.insert_text_in_header_footer_native(0, true, 0, 0, 0, "머리{{이름}}").unwrap();
++        core.insert_footnote_native(0, 0, 2).unwrap();
++        let control = core.document.sections[0].paragraphs[0].controls.iter().position(|c| matches!(c, crate::model::control::Control::Footnote(_))).unwrap();
++        core.insert_text_in_footnote_native(0, 0, control, 0, 0, "각주{{이름}}").unwrap();
++        let mut hidden = crate::model::paragraph::Paragraph::new_empty();
++        hidden.insert_text_at(0, "설명{{이름}}");
++        let comment = crate::model::control::HiddenComment { paragraphs: vec![hidden] };
++        core.document.sections[0].paragraphs[0].controls.push(crate::model::control::Control::HiddenComment(Box::new(comment)));
++        let out = core.mail_merge_native(r#"[{"이름":"홍길동"},{"이름":"김철수"}]"#).unwrap();
++        let texts = walked(&out);
++        assert!(texts.iter().all(|t| !t.contains("{{")), "{texts:?}");
++        for expected in ["머리홍길동", "머리김철수", "각주홍길동", "각주김철수"] {
++            assert_eq!(texts.iter().filter(|t| t.contains(expected)).count(), 1, "{expected}: {texts:?}");
++        }
++    }
++
++    /// 구역이 여럿인 서식은 레코드마다 구역과 용지 설정을 그대로 잇는다.
++    #[test]
++    fn mail_merge_keeps_every_section_page_setup() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "앞{{이름}}뒤{{이름}}").unwrap();
++        core.split_section_native(0, 0, 7).unwrap();
++        core.document.sections[1].section_def.page_def.landscape = true;
++        crate::model::master_edit::sync_section_def_controls(&mut core.document.sections[1]);
++        let out = core.mail_merge_native(r#"[{"이름":"홍길동"},{"이름":"김철수"}]"#).unwrap();
++        let doc = DocumentCore::from_bytes(&out).unwrap();
++        let sections: Vec<(String, bool)> = doc
++            .document
++            .sections
++            .iter()
++            .map(|s| (s.paragraphs.iter().map(|p| p.text.as_str()).collect(), s.section_def.page_def.landscape))
++            .collect();
++        let expected = [("앞홍길동", false), ("뒤홍길동", true), ("앞김철수", false), ("뒤김철수", true)];
++        assert_eq!(sections, expected.map(|(t, l)| (t.to_string(), l)));
++        assert!(doc.page_count() >= 4);
++    }
++
++    /// 문단을 넘는 필드(차례 등)의 끝 표지는 더한 구역에서도 제 시작을 가리킨다.
++    #[test]
++    fn appended_sections_keep_field_pairs() {
++        use crate::model::control::{Control, Field};
++        use crate::model::paragraph::OrphanFieldEnd;
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        let para = &mut core.document.sections[0].paragraphs[0];
++        para.controls.push(Control::Field(Field { field_id: 7, ..Default::default() }));
++        para.orphan_field_ends.push(OrphanFieldEnd { begin_id_ref: 7, ..Default::default() });
++        let foreign = core.document.clone();
++        core.append_template_sections(foreign);
++        let pair = |section: usize| {
++            let para = &core.document.sections[section].paragraphs[0];
++            let Some(Control::Field(field)) = para.controls.last() else { panic!("필드") };
++            (field.field_id, para.orphan_field_ends[0].begin_id_ref)
++        };
++        assert_eq!(pair(0), (7, 7));
++        assert_eq!(pair(1).0, pair(1).1);
++        assert_ne!(pair(1).0, 7);
++    }
++
 +    #[test]
 +    fn mail_merge_reads_hwp_data_file() {
 +        let mut d = DocumentCore::new_empty();
@@ -105,10 +249,10 @@ index 00000000..8dc16086
 +    }
 +}
 diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
-index 196a2120..bae5bd05 100644
+index 4da30682..fbbe36f2 100644
 --- a/src/document_core/commands/mod.rs
 +++ b/src/document_core/commands/mod.rs
-@@ -25,6 +25,7 @@ mod doc_summary;
+@@ -27,6 +27,7 @@ mod doc_summary;
  mod drop_cap;
  mod font_replace;
  mod footnote_ops;
@@ -117,10 +261,10 @@ index 196a2120..bae5bd05 100644
  mod formatting;
  mod formatting_runs;
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 72c7f88c..ad95c2fd 100644
+index c67f0a3b..5742937f 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -7597,6 +7597,17 @@ impl HwpDocument {
+@@ -8199,6 +8199,17 @@ impl HwpDocument {
              .map_err(|e| e.into())
      }
  

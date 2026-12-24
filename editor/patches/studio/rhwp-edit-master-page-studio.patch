@@ -235,7 +235,7 @@ index 1c67c7c1..019e8aae 100644
      id: 'file:preview',
      opensDialog: true,
 diff --git a/rhwp-studio/src/command/commands/page.ts b/rhwp-studio/src/command/commands/page.ts
-index 5d383b24..559dc06e 100644
+index 5d383b24..99039af7 100644
 --- a/rhwp-studio/src/command/commands/page.ts
 +++ b/rhwp-studio/src/command/commands/page.ts
 @@ -10,6 +10,8 @@ import { NewNumberDialog } from '@/ui/new-number-dialog';
@@ -369,6 +369,15 @@ index 5d383b24..559dc06e 100644
    {
      // [docwork] 한글 2022 쪽-줄 번호-줄 번호 표시(도움말 view/line_number_show.htm): 커서 구역의 본문 줄 왼쪽에 번호.
      id: 'page:line-number-toggle',
+@@ -566,6 +682,8 @@ export const pageCommands: CommandDef[] = [
+       if (!ih) return;
+       const pos = ih.getCursorPosition();
+       if (pos.parentParaIndex !== undefined) return;
++      // 엔진도 거절하지만, 그 오류는 까닭을 감춘 일반 안내가 되고 편집이 잠길 수 있다.
++      if (services.wasm.masterPageEditingSection() >= 0) { showToast({ message: '바탕쪽을 닫은 뒤 구역을 나누세요' }); return; }
+       try {
+         ih.executeOperation({
+           kind: 'snapshot',
 diff --git a/rhwp-studio/src/core/mutation-method-registry.ts b/rhwp-studio/src/core/mutation-method-registry.ts
 index 03843f60..da22674c 100755
 --- a/rhwp-studio/src/core/mutation-method-registry.ts
