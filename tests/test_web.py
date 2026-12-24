@@ -131,6 +131,21 @@ def test_upload_during_refresh_survives_cleanup(storage, monkeypatch):
     assert storage.path_for_id(document_id("during.hwpx"))[0].is_file()
 
 
+def test_refresh_goes_on_when_a_listed_file_is_gone(storage, monkeypatch):
+    storage.save("b.hwpx", hwpx("지울 본문"), report=REPORT)
+    (storage.root / "c.hwpx").write_bytes(hwpx("뒤에 읽을 본문"))
+    listed = os.walk
+
+    def walk(*args, **kwargs):
+        for entry in listed(*args, **kwargs):
+            (storage.root / "b.hwpx").unlink(missing_ok=True)  # deleted over SMB after its folder was listed
+            yield entry
+    monkeypatch.setattr("docanalyzer.web.index.os.walk", walk)
+    refresh(str(storage.root), str(storage.data_dir), "gone")
+    assert storage.index.job("gone")["state"] == "completed"
+    assert storage.index.search("뒤에 읽을")["total"] == 1 and storage.index.search("지울")["total"] == 0
+
+
 def save_during_parse(path):  # runs in the parse worker; saves a newer version mid-refresh
     from docanalyzer.web.storage import validated_text
     text = validated_text(path)
