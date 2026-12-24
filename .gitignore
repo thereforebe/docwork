@@ -13,8 +13,14 @@ Thumbs.db
 .vs/
 .vscode/
 .claude/*
+# 에이전트와 스킬은 기본으로 추적하지 않는다. 저장소 코드와 함께 바뀌고 공개해도 되는 것만 연다.
 !.claude/agents/
+.claude/agents/*
+!.claude/agents/fidelity-tool-builder.md
+!.claude/agents/rhwp-stack-rebaser.md
 !.claude/skills/
+.claude/skills/*
+!.claude/skills/verify-hwp-editor/
 /output/
 /work/
 /input/
@@ -68,4 +74,3 @@ apps/**/*.xcuserstate
 /docs/ipad-remote-verification.md
 /hwp-convert/verification/*_REPORT.md
 /hwp-convert/verification/REPORT.md
-/.claude/skills/hancom-win-request/
