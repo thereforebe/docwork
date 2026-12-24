@@ -2,6 +2,7 @@ from hashlib import sha256
 from html.parser import HTMLParser
 from io import BytesIO
 from pathlib import Path
+import errno
 import json
 import os
 import re
@@ -428,6 +429,31 @@ def test_deleted_document_backups_stay_listable_and_restorable(storage, client):
     assert client.post(base + "/restore", headers={**headers, "If-None-Match": "*"}).status_code == 409
     assert client.get(f"/api/documents/{'0' * 64}/versions").status_code == 404
     assert client.get("/api/documents/abc/versions").status_code == 404
+
+
+def test_an_unfinished_backup_does_not_hide_the_others(storage, client, monkeypatch):
+    login(client)
+    first = storage.save("a.hwpx", hwpx("첫 본문"), report=REPORT)
+    write = Storage._write
+
+    def full_disk(path, data):
+        if path.name == "metadata.json":
+            write(path, b"")
+            raise OSError(errno.ENOSPC, "No space left on device")
+        write(path, data)
+    backups = storage.data_dir / "versions" / first["id"]
+    with monkeypatch.context() as patch:
+        patch.setattr(Storage, "_write", staticmethod(full_disk))
+        with pytest.raises(OSError):
+            storage.save("a.hwpx", hwpx("둘째 본문"), first["hash"], REPORT)
+    assert list(backups.iterdir()) == []  # no copy that nothing would ever prune
+    (backups / ("0" * 32)).mkdir()
+    (backups / ("0" * 32) / "metadata.json").write_bytes(b"")  # the power went out during a save
+    second = storage.save("a.hwpx", hwpx("둘째 본문"), first["hash"], REPORT)
+    storage.delete(first["id"], second["hash"])
+    versions = client.get(f"/api/documents/{first['id']}/versions")
+    assert versions.status_code == 200 and [v["hash"] for v in versions.json()] == [second["hash"], first["hash"]]
+    assert [item["path"] for item in client.get("/api/deleted-documents").json()["items"]] == ["a.hwpx"]
 
 
 def test_deleted_documents_list_only_files_now_missing(storage, client):
