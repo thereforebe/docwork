@@ -116,9 +116,11 @@ def test_error_notice_is_not_kept_without_expiry(law):
 def test_search_notice_is_an_error_and_keeps_the_last_answer(law):
     real, notice = law.fetch, json.dumps({"result": "가상 오류 안내"}, ensure_ascii=False).encode("utf-8")
     law.fetch = lambda url: notice
-    for search in (law.search, law.admrul_search):
-        with pytest.raises(LawError):  # not "0 laws"
-            search("가상기술 진흥법")
+    for ask in (law.search, law.admrul_search, law.delegated):
+        with pytest.raises(LawError):  # not "0 laws" or "nothing delegated"
+            ask("900001")
+    law.fetch = lambda url: b'{"Law": "none"}'
+    assert law.delegated("900001")["articles"] == {}
     law.fetch = real
     found = law.search("가상기술 진흥법")
     assert len(found["laws"]) == 3 and not found["stale"]
@@ -143,6 +145,11 @@ def test_search_reads_every_page_and_tells_when_some_are_left_out(law):
     found = law.search("가상법")
     assert [call.get("page") for call in law.calls] == [None, "2"]
     assert len({row["mst"] for row in found["laws"]}) == found["total"] == 126
+    with law.index.connection() as db:  # only the first page is fetched again, and by then one version more is out
+        db.execute("UPDATE law_cache SET fetched_at=0 WHERE key NOT LIKE '%page=%'")
+    total = 127
+    found = law.search("가상법")
+    assert found["total"] == 127 and len(found["laws"]) == 126
     total = 2000
     found = law.search("법")
     assert len(found["laws"]) == 500 and found["total"] == 2000
@@ -157,6 +164,12 @@ def test_admrul_in_force_flag_is_checked_again_after_a_day(law):
     with law.index.connection() as db:
         db.execute("UPDATE law_cache SET fetched_at=fetched_at-90000")
     assert law.admrul_text("9001")["current"] is False
+    with law.index.connection() as db:
+        db.execute("UPDATE law_cache SET fetched_at=0")
+    def offline(url):
+        raise OSError("offline")
+    law.fetch = offline
+    assert law.admrul_text("9001")["stale"] is True
 
 
 def test_broken_off_answer_falls_back_to_the_last_one(law):

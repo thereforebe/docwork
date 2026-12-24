@@ -221,6 +221,7 @@ async function renderAdmrul(pane: HTMLElement, rule: LawRef) {
   header.append(el('h2', text.name), el('p', [text.kind, text.number, `시행 ${ymd(text.effective)}`, `발령 ${ymd(text.promulgated)}`,
     text.department || text.ministry].filter(Boolean).join(' · ')));
   if (!text.current) header.append(el('p', '현행이 아닌 판입니다', 'warning'));
+  if (text.stale) header.append(el('p', '연결 실패로 저장된 내용입니다. 지금도 현행인지는 확인하지 못했습니다', 'warning'));
   if (text.effective > base) header.append(el('p', `기준일(${ymd(base)}) 이후 시행되는 판입니다`, 'warning'));
   const body = el('div', '', 'law-articles');
   for (const line of text.articles as string[]) {

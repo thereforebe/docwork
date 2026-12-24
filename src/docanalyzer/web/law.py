@@ -65,7 +65,7 @@ class LawClient:
     def _search(self, params: dict, key: str, item: str) -> tuple[list[dict], dict]:
         """All result pages. A version missing from the rows would make another one look in force, so `total` tells
         the page when some were left out."""
-        rows, stale = [], False
+        rows, total, stale = [], 0, False
         for page in range(1, MAX_PAGES + 1):
             body = self._get("lawSearch.do", {**params, "display": "100", **({"page": str(page)} if page > 1 else {})}, DAY, key)
             answer = body.get(key)
@@ -74,8 +74,8 @@ class LawClient:
             found = as_list(answer.get(item))
             rows += found
             stale = stale or body.get("_stale", False)
-            total = str(answer.get("totalCnt", ""))
-            total = int(total) if total.isdigit() else len(rows)
+            count = str(answer.get("totalCnt", ""))
+            total = max(total, int(count) if count.isdigit() else 0)  # pages kept on different days may disagree
             if not found or len(rows) >= total:
                 break
         return rows, {"total": max(total, len(rows)), "stale": stale}
@@ -195,6 +195,8 @@ class LawClient:
 
     def delegated(self, law_id: str) -> dict:
         body = self._get("lawService.do", {"target": "lsDelegated", "ID": law_id}, DAY, "lsDelegated")
+        if "lsDelegated" not in body and "result" in body:  # the notice of a refused call, not "nothing delegated"
+            raise LawError("법령 API가 위임법령 대신 안내를 보냈습니다")
         by_article: dict[str, list] = {}
         for entry in as_list(body.get("lsDelegated", {}).get("법령", {}).get("위임조문정보")):
             article = entry.get("조정보", {})
@@ -236,7 +238,8 @@ class LawClient:
 
     def admrul_text(self, serial: str) -> dict:
         # The text of one issued version never changes, but the answer also says whether it is still in force.
-        body = self._get("lawService.do", {"target": "admrul", "ID": serial}, DAY, "AdmRulService").get("AdmRulService")
+        body = self._get("lawService.do", {"target": "admrul", "ID": serial}, DAY, "AdmRulService")
+        stale, body = body.get("_stale", False), body.get("AdmRulService")
         if not body:
             raise LawError("행정규칙 본문이 없습니다", 404)
         info = body.get("행정규칙기본정보", {})
@@ -248,7 +251,7 @@ class LawClient:
         return {"name": info.get("행정규칙명", ""), "kind": info.get("행정규칙종류", ""), "mst": serial,
                 "effective": info.get("시행일자", ""), "promulgated": info.get("발령일자", ""),
                 "number": info.get("발령번호", ""), "ministry": info.get("소관부처명", ""),
-                "department": info.get("담당부서기관명", ""), "current": info.get("현행여부", "") == "Y",
+                "department": info.get("담당부서기관명", ""), "current": info.get("현행여부", "") == "Y", "stale": stale,
                 "articles": [flatten(line) for line in as_list(body.get("조문내용")) if flatten(line)],
                 "appendix": [text for text in appendix if text], "attachments": attachments}
 
