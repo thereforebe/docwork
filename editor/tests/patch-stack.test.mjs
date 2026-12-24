@@ -55,11 +55,12 @@ test('Studio 회귀 명령은 SDK 시험도 실행하고 SDK 패치가 그 기�
   assert.match(sdk, /^\+\+\+ b\/npm\/editor\/tests\/transport\.test\.mjs$/m);
 });
 
-test('lock의 모든 패치가 docs/patch-stack.md에 적혀 있다', () => {
+test('docs/patch-stack.md 표는 lock의 패치마다 한 줄이다', () => {
   const lock = readLock();
   const doc = readFileSync(new URL('../../docs/patch-stack.md', import.meta.url), 'utf8');
-  const missing = [...lock.wasmPatches, ...lock.sdkPatches, ...lock.studioPatches].filter(name => !doc.includes(name.split('/').pop()));
-  assert.deepEqual(missing, [], '문서에 없는 패치: docs/patch-stack.md 표에 lock의 패치마다 한 줄을 적는다');
+  const rows = [...doc.matchAll(/^\|[^|]*`([\w.-]+\.patch)`[^|]*\|/gm)].map(row => row[1]).sort();
+  assert.deepEqual(rows, [...lock.wasmPatches, ...lock.sdkPatches, ...lock.studioPatches].map(name => name.split('/').pop()).sort(),
+    'docs/patch-stack.md 표: 패치를 더하면 한 줄을 더하고, 빼거나 합치면 그 줄을 지운다');
 });
 
 // git apply는 이진 패치의 index 줄에 전체 해시가 없으면 적용하지 못한다(2026-12-11 한자 패치를 손으로 내보내다 생김).

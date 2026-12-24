@@ -20,13 +20,4 @@ powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File .\Register-HwpSecur
 - 종료 코드 0: 검증 성공 또는 WhatIf/승인 거절, 1: 파일·등록 오류, 2: COM 검증 오류.
 - Codex 도구에서 실행한 HKCU는 실제 Windows와 분리될 수 있다. Windows 탐색기에서 직접 실행할 것. COM 성공은 실제 모듈 적용을 확인하지만 등록 쓰기가 어느 저장소에 도달했는지 단독으로 입증하지는 않는다.
 
-## 검증 — 2026-09-13
-
-- Windows PowerShell 5.1: VerifyOnly 및 COM 적용 True, WhatIf 종료 0.
-- PowerShell 7: 동일 값 재실행 RegistryChanged=False 및 COM 적용 True.
-- 잘못된 DLL 해시: 등록 전 종료 1.
-- 임시 키를 사용한 동일 코드의 등록 경로 시험: 기존 값과 종류 백업, 새 경로 기록 확인, 시험 키 삭제 완료. 실제 한/글 키는 교체하지 않았다. 증거: output/hwp-convert/registration-script-20260913-005305.
-- UTF-8 BOM, 구문 검사 및 지침 파일 일치 확인.
-- 검증 중 발견한 PS5.1 매개변수 기본 경로 초기화 문제와 WhatIf 영향으로 인한 Get-FileHash 실패를 수정했다(수정 전 예상 심각도 중간, 확신도 높음).
-
-알려진 제한: COM 호출 시간 제한 미구현(예상 심각도 중간, 확신도 높음). 한/글이 멈추면 검증도 대기할 수 있다. 기존 한/글 프로세스가 있으면 사용자 창 보호를 위해 Quit을 호출하지 않아 자동화 프로세스가 남을 수 있다(예상 심각도 낮음, 확신도 중간). 이번 작성 과정에서 .cmd의 실제 탐색기 더블클릭은 자동 실행하지 않았다.
+알려진 제한: COM 호출 시간 제한 미구현. 한/글이 멈추면 검증도 대기할 수 있다. 기존 한/글 프로세스가 있으면 사용자 창 보호를 위해 Quit을 호출하지 않아 자동화 프로세스가 남을 수 있다.

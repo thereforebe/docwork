@@ -1,6 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
+const fs = require('node:fs');
 const path = require('node:path');
 const { resolveRequest, isOriginUrl, CSP, MIME } = require('../server');
 
@@ -26,7 +27,6 @@ test('CSP·MIME이 공통 규칙과 같다', () => {
 test('Host가 실제 주소가 아니거나 Origin이 앱 origin이 아니면 403, 정상 GET/HEAD는 200', async () => {
   const http = require('node:http');
   const { listen } = require('../server');
-  const fs = require('node:fs');
   const os = require('node:os');
   // Host/Origin 검사는 개인 글꼴·생성 앱 자원 설치 여부와 독립적이다.
   const static_ = fs.mkdtempSync(path.join(os.tmpdir(), 'hwp-host-boundary-'));
@@ -56,7 +56,6 @@ test('Host가 실제 주소가 아니거나 Origin이 앱 origin이 아니면 40
 });
 
 test('stat 뒤 파일을 읽지 못해도(권한 없음) 서버는 죽지 않고 다음 요청을 처리한다', async () => {
-  const fs = require('node:fs');
   const os = require('node:os');
   const http = require('node:http');
   const { listen } = require('../server');
@@ -89,4 +88,12 @@ test('Electron 권한 확인의 끝 / 붙은 origin도 앱 주소로 본다', ()
   assert.strictEqual(isOriginUrl('http://127.0.0.1:478230/', origin), false);
   assert.strictEqual(isOriginUrl('http://127.0.0.1:47823.evil/', origin), false);
   assert.strictEqual(isOriginUrl('http://127.0.0.1:47823/', null), false);
+});
+
+test('앱 창은 웹 내용을 Node·기기 파일과 떼어 놓는다', () => {
+  const loosened = (text) => text.match(/['"]?(?:contextIsolation|sandbox|webSecurity)['"]?\s*:\s*false|['"]?(?:nodeIntegration|allowRunningInsecureContent)['"]?\s*:\s*true|no-sandbox/g) ?? [];
+  assert.strictEqual(loosened(`{ contextIsolation:false, "sandbox": false, nodeIntegration : true, nodeIntegrationInSubFrames: true } '--no-sandbox'`).length, 4);
+  const dir = path.join(__dirname, '..');
+  const found = fs.readdirSync(dir).filter((name) => /\.c?js$/.test(name)).flatMap((name) => loosened(fs.readFileSync(path.join(dir, name), 'utf8')).map((text) => `${name}: ${text}`));
+  assert.deepStrictEqual(found, [], '문서와 웹 내용은 믿지 않는다: 필요한 기능은 preload.cjs의 IPC로 연다');
 });

@@ -1,6 +1,6 @@
 // 한글 입력 점검(Electron, 실제 앱 페이지): CDP로 macOS 한글 IME처럼 조합(ㅎ→하→한)·확정을 보내
 // 입력 순서와 글자당 처리 시간을 잰다. 실행: npx electron scripts/typing-check.cjs [문서] [글자 수]
-// 환경변수 TYPING_GAP_MS(기본 0: 처리 완료를 기다리지 않고 연달아 보냄), TYPING_RENDERER(canvaskit|canvas2d).
+// 환경변수 TYPING_GAP_MS(기본 0: 처리 완료를 기다리지 않고 연달아 보냄), TYPING_RENDERER(canvaskit|canvas2d), TYPING_PROFILE=1(CPU 상위 함수).
 'use strict';
 const { checkWindow, staticDir } = require('./check-env.cjs')('apps/macos/static');
 const { app } = require('electron');

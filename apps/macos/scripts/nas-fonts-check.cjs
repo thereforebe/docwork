@@ -1,4 +1,5 @@
 // 합성 NAS 서버에서 개인 글꼴 목록→CanvasKit→실제 글꼴 바이트 공급을 확인한다.
+// 실행: npx electron scripts/nas-fonts-check.cjs <NAS 편집기 주소>
 const {app}=require('electron');
 const {checkWindow}=require('./check-env.cjs')();
 const assert=require('node:assert/strict');
