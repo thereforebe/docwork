@@ -41,6 +41,19 @@ process.exit(1);
   assert.match(lines[0], /^build --target native-assets /);
 });
 
+test('시험만 돌리는 docker 단계는 이미지를 남기지 않는다', () => {
+  // 이름 없는 4~9GB 이미지가 돌 때마다 쌓여 Docker 디스크 125GB가 찼다(2026-12-24).
+  const bin = mkdtempSync(join(tmpdir(), 'fake-docker-'));
+  const calls = join(bin, 'calls');
+  writeFileSync(join(bin, 'docker'), `#!${process.execPath}\nrequire('fs').appendFileSync(${JSON.stringify(calls)},process.argv.slice(2).join(' ')+'\\n');\n`);
+  chmodSync(join(bin, 'docker'), 0o755);
+  const r = run(['verify-local', 'studio-node-tests', 'rust-lint', 'rust-tests'], { PATH: bin + delimiter + process.env.PATH });
+  assert.equal(r.status, 0, r.stderr);
+  const lines = readFileSync(calls, 'utf8').trim().split('\n');
+  assert.equal(lines.length, 3, lines.join(' | '));
+  for (const line of lines) assert.match(line, /--output type=cacheonly/);
+});
+
 test('prepare는 마지막 빌드 뒤 Dockerfile이 바뀌었거나, 빌드 기록이 없거나 산출물과 맞지 않으면 옛 산출물을 앱에 넣지 않는다', () => {
   // 엔진 식별자는 Dockerfile을 해시하지 않는다(Studio 사슬 캐시 보호). 빌드 명령만 바뀐 뒤의 옛 산출물은 이 기록으로 막는다.
   const temp = mkdtempSync(join(tmpdir(), 'cli-recipe-'));
