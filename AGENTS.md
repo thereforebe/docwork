@@ -34,15 +34,16 @@
 | 규칙 | 강제 수단 |
 |---|---|
 | `main`에 직접 push하지 않는다 | GitHub ruleset(필수 검사 `test`) |
-| PR을 병합해도 된다고 알리기 전에 `node tools/pr-review.mjs <번호>`로 CI와 남은 리뷰 지적을 함께 본다. 지적은 고치거나 까닭을 답한다(본문에만 적힌 지적은 제목을 적은 댓글로). Codex가 최신 커밋을 검토하지 못했다고 나오면 그것도 알린다 | 도구가 남은 것이 있으면 실패함. 줄에 단 지적은 GitHub ruleset이 병합을 막음(대화 해결 필수) |
+| PR을 병합해도 된다고 알리기 전에 `node tools/pr-review.mjs <번호>`로 CI와 남은 리뷰 지적을 함께 본다. 지적은 고치거나 까닭을 답한다(본문에만 적힌 지적은 제목을 적은 댓글로). Codex가 최신 커밋을 검토하지 못했다고 나오면 그것도 알린다 | 도구가 남은 것이 있으면 실패함(최근 병합된 PR에 뒤늦게 온 지적도 셈). 줄에 단 지적은 GitHub ruleset이 병합을 막음(대화 해결 필수) |
 | GitHub 조회와 `git push` 인증은 gh로 한다 | 기기 설정 `gh auth setup-git`(README 새 PC 절차, 확인 2026-12-11 Mac) |
 | 두 앱의 호스트 페이지는 `packages/native-host/`에서 고친다(생성물 `apps/macos/static/`·`apps/ipad/web/` 아님) | `.gitignore`(커밋 불가), `npm run prepare:native`가 덮어씀 |
-| 패치는 `tools/patch-stack.mjs`로 펼쳐 고치고 내보낸다(손으로 고치거나 일회용 스크립트로 내보내지 않음) | 내보내기가 전체 재적용 결과를 대조하고 다르면 되돌림, `editor/tests/patch-stack.test.mjs`(이진 패치의 전체 해시) |
-| rhwp 엔진 트리의 cargo 시험은 `tools/engine_test.py`로만 돌린다. `docker run`을 손으로 쓰지 않는다 | 도구가 트리별 target 볼륨, 바뀐 소스의 수정 시각, 빠진 include 대상을 맡고 시험이 0개면 실패함(`tests/test_engine_test.py`, CI `test`) |
+| 패치는 `tools/patch-stack.mjs`로 펼치고(`checkout`), 고친 것을 그 패치에 합치고(`fold`), 내보낸다(`export`). 손으로 고치거나 `git rebase`·일회용 스크립트로 하지 않는다 | 합치기는 작업 트리를 건드리지 않고 부딪치면 멈춤. 내보내기는 전체 재적용 결과를 대조하고 다르면 되돌림(`editor/tests/patch-stack.test.mjs`) |
+| rhwp 엔진 트리의 cargo 시험은 `tools/engine_test.py`로만 돌린다. `docker run`을 손으로 쓰거나 트리에 표본을 채우지 않는다 | 도구가 트리별 target 볼륨, 바뀐 소스의 수정 시각, 표본(커밋에서 꺼내 얹음)을 맡고 시험이 0개면 실패함(`tests/test_engine_test.py`, CI `test`) |
 | 탐침은 `tools/hancom_layout_probe.sh` 하나로 돌린다(목록 파일·경로·RHWP_ 진단 변수는 환경 변수로) | 문서 × 경로만큼 줄이 없거나 읽힌 문서가 없으면 도구가 실패로 끝남(같은 시험) |
 | 파일은 영구 삭제(`rm` 등)하지 않고 휴지통으로 옮긴다(`trash`) | 사용자 설정 PreToolUse 훅(Bash, 대안을 알리며 거부, Git 제외라 기기마다 넣음, 확인 2026-12-09 Mac) |
 | output/ rhwp 사본의 지침 파일(약 3만 토큰)을 문맥에 싣지 않는다 | 로컬 `.claude/settings.json` `claudeMdExcludes`(`**/docwork/output/**/CLAUDE.md`·`AGENTS.md`, Git 제외라 기기마다 넣음, 확인 2026-12-09 Mac) |
 | CI를 돌리는 push는 모아서 하고, 다음 push·새 PR은 앞 CI가 끝난 뒤에 한다 | 없음(판단): 같은 PR의 연속 실행은 CI `concurrency`(cancel-in-progress)가 앞 실행을 취소한다 |
-| 회귀 시험은 수정 전 코드에서 실패하는 것을 확인한다 | 없음(판단): 커밋 메시지나 PR에 수정 전 실패를 적는다 |
+| 회귀 시험은 수정 전 코드에서 실패하는 것을 확인한다. 엔진 패치는 `tools/patch_mutants.py`로 고친 자리마다 확인한다 | 빼도 시험이 통과하는 변경이 있으면 도구가 실패함(`tests/test_patch_mutants.py`). 돌리는 것은 판단: 커밋 메시지나 PR에 수정 전 실패를 적는다 |
+| push 전에 `npm run verify:local`을 돌린다. 일부만 돌렸으면 돌리지 않은 검사를 보고에 적는다 | 도구가 돌리지 않은 검사를 끝에 적음. CI가 부르는 스크립트·npm 명령·Docker 단계가 목록에 없으면 `repo-rules.test.mjs`가 실패함 |
 | HWP·HWPX 저장 형식을 바꾸면 한/글 2022가 저장한 파일의 구조(스트림·요소 이름, 값 단위)와 대조한다. 우리 엔진으로 다시 읽은 결과는 근거가 아니다 | 없음(판단): CI에 한/글이 없다. 찾은 차이는 저장본 구조를 보는 회귀 시험으로 남긴다(예: 요약 스트림 이름 `\x05HwpSummaryInformation`) |
 | 사전 등록 문턱은 등록 전에 지금 자료로 계산해, 두 예측을 가르고 닿을 수 있는 값인지 본다. 한/글 쪽 기대값은 한/글 파일에서 센다(엔진 값을 옮겨 적지 않음) | 없음(판단): 단위마다 지표가 달라 공통 검사로 만들지 못함 |

@@ -7,5 +7,4 @@ RUN pip install --no-cache-dir --root-user-action=ignore --require-hashes -r req
 COPY server.py .
 USER 1000:1000
 EXPOSE 8790
-CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8790", "--workers", "1", "--no-access-log", \
-     "--proxy-headers", "--forwarded-allow-ips", "127.0.0.1"]
+CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8790", "--workers", "1", "--no-access-log"]

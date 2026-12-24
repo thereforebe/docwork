@@ -210,22 +210,14 @@ SDK 단계는 `newDocument`·`exportWithReport` capability와 embed 라우팅, S
 ## 앞으로의 수정·검증·복구 절차
 
 1. 상태·다른 세션·기준 커밋을 확인하고 패치와 SDK 변환을 포함한 입력을 백업한다. 전체 이력 복구가 필요하면 `git bundle create <Git 제외 경로> --all` 후 `git bundle verify`로 확인한다. 복구 때 현재 작업에 reset하지 말고 별도 폴더에 bundle을 clone해 필요한 파일을 대조한다.
-2. 기존 목적 단위에서 수정 가능한지 먼저 검토한다. 새 기능은 독립 단위로 두되 동일 결함의 세 번째 수정부터 원인과 경계를 재검토한다. 패치 파일을 손으로 고치거나 따로 만든 스크립트로 내보내지 않는다. `node tools/patch-stack.mjs checkout output/<폴더>`로 패치마다 커밋 하나인 트리를 펼치고, 고친 내용을 그 패치의 커밋에 합친 뒤 `node tools/patch-stack.mjs export output/<폴더>`로 되돌린다. 내보내기는 바뀐 패치만 다시 쓰고 전체 재적용 결과가 폴더와 같은지 확인한다.
+2. 기존 목적 단위에서 수정 가능한지 먼저 검토한다. 새 기능은 독립 단위로 두되 동일 결함의 세 번째 수정부터 원인과 경계를 재검토한다. 패치 파일을 손으로 고치거나 따로 만든 스크립트로 내보내지 않는다. `node tools/patch-stack.mjs checkout output/<폴더>`로 패치마다 커밋 하나인 트리를 펼친다. 한 패치에 넣을 파일만 `git add`하고 `node tools/patch-stack.mjs fold output/<폴더> <패치 이름>`으로 그 커밋에 합친다. 작업 트리의 파일을 건드리지 않아 시험이 도는 중에도 된다(손으로 한 `git rebase`는 시험 중인 소스와 표본을 바꾼다). 다 합친 뒤 `node tools/patch-stack.mjs export output/<폴더>`로 되돌린다. 내보내기는 바뀐 패치만 다시 쓰고 전체 재적용 결과가 폴더와 같은지 확인한다.
 3. 같은 원본의 별도 트리 두 개에 정비 전후 전체 스택을 적용한다. 경로·바이트·실행 권한·추가/삭제 파일을 비교한다. 적용에 필요 없는 다른 파일도 같은 원본인지 확인한다. 변경 목적이 통합뿐이면 차이는 0이어야 한다. 목록은 `node tools/patch-tree-digest.mjs --editor <editor 폴더> --out <목록 파일>`로 만들고 두 목록을 `diff`로 비교한다(원본은 Git 제외 `output/patch-tree/`에 한 번만 받는다).
 4. 아래 검사를 수행한다. CI는 기존 `editor/tests/*.test.mjs` glob으로 새 목록 검사를 자동 실행한다. 목록 검사는 미등록·누락·중복 이름·동일 내용 및 Docker WASM COPY 불일치를 잡는다. 의미 중복·기능 보존은 전체 재적용과 회귀가 판정한다.
 
 ```bash
-node --test editor/tests/*.test.mjs web/scripts/*.test.mjs apps/ipad/Checks/scripts.test.mjs
-docker build --target rust-tests .
-docker build --target rust-lint .   # clippy -D warnings(원본 rhwp CI와 같은 세 명령)
-docker build --target studio-node-tests .
-npm run editor:nas
-docker build --target runtime -t docwork-web:validation .   # 웹 이미지 조립(배포 글꼴 폴더 구성 변화 확인)
-npm run editor:native
-python3 tools/audit_git_documents.py
+npm run verify:local                                # CI가 돌리는 검사(목록은 editor/cli.mjs GATES)
+npm run verify:local -- node rust-lint app-checks   # 고른 것만. 돌리지 않은 것을 끝에 적는다
 ```
-
-`docker build --target runtime`이 끝나면 `python3 checks/nas-smoke.py docwork-web:validation`으로 그 이미지를 독립 컨테이너로 띄워 로그인·저장·복원을 확인한다. 끝나면 검증 이미지와 smoke 컨테이너·볼륨을 지운다. 2026-11-14 이관에서 원본 글꼴 산출물에 `licenses/` 폴더가 생겨 Dockerfile의 복사가 runtime 단계에서만 실패했고, 위 목록에 이 단계가 없어 늦게 발견했다.
 
 5. 실제 입력·글꼴·저장 동작이 바뀌면 해당 TESTS.md·REGRESSION.md 관문을 추가 실행한다. 순수 통합에서 소스가 같더라도 빌드 입력 해시(engineId)는 달라지므로 산출물을 재생성한다. 기존 `.generated` manifest를 손으로 고치지 않는다.
 6. 공용 스택 재구성 승인 뒤 패치·lock·목록 문서·관련 시험을 한 논리 단위로 커밋한다. 제품 push와 NAS 자동 배포는 별도 승인 범위를 확인한다. 실패 시 원본 버전을 바꾸거나 검사를 느슨하게 하지 말고, 백업과 새 정비 커밋의 역변경을 검토한다.

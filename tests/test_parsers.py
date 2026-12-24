@@ -362,6 +362,16 @@ def test_docx_reads_content_controls_and_custom_xml(tmp_path: Path):
     assert parse_document(_zip(tmp_path / "a.docx", {"word/document.xml": body})).text == "바깥\n목차\n입력란\n양식"
 
 
+def test_docx_nested_table_text_once_and_wrapped_rows_and_cells(tmp_path: Path):
+    def cell(text, inner=""):
+        return f"<w:tc><w:p><w:r><w:t>{text}</w:t></w:r></w:p>{inner}</w:tc>"
+    def wrapped(inner):
+        return f"<w:sdt><w:sdtPr/><w:sdtContent>{inner}</w:sdtContent></w:sdt>"
+    body = (f'<w:document {W}><w:body><w:tbl><w:tr>{cell("바깥", "<w:tbl><w:tr>" + cell("안쪽") + "</w:tr></w:tbl>")}</w:tr>'
+            f'{wrapped("<w:tr>" + cell("감싼 행") + "</w:tr>")}<w:tr>{cell("가")}{wrapped(cell("감싼 칸"))}</w:tr></w:tbl></w:body></w:document>')
+    assert parse_document(_zip(tmp_path / "a.docx", {"word/document.xml": body})).text == "바깥 안쪽\n감싼 행\n가\t감싼 칸"
+
+
 def test_pptx_slides_in_number_order(tmp_path: Path):
     slide = lambda text: f'<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" {A}><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:sld>'
     path = _zip(tmp_path / "a.pptx", {"ppt/slides/slide10.xml": slide("열"), "ppt/slides/slide2.xml": slide("둘")})

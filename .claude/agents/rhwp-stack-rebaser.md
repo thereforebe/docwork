@@ -23,7 +23,7 @@ effort: high
 3. 새 원본이 같은 기능·같은 판정 자리를 이미 고친 것 같으면 docwork 쪽을 지우거나 원본 채택을 정하지 않는다. 패치 동작을 유지하는 쪽으로 풀고 '정책 D 후보'로 보고만 한다(채택 결정은 주 세션이 advisor 검토 뒤에 한다).
 4. 내용이 0줄이 된 패치는 `--allow-empty` 빈 커밋으로 남기고 보고한다. 패치를 빼거나 합치지 않는다.
 5. 패치 하나를 얹을 때마다 해소 기록 TSV(열: patch, status[clean|resolved|empty|compile-fix], 풀이 요약, 정책 D 후보 여부·근거)에 바로 한 줄을 쓴다. 기록은 끝에 몰아서 쓰지 않는다.
-6. Rust 패치를 다 얹으면 docwork 체크아웃에서 `python3 tools/engine_test.py <트리> -- check`로 컴파일을 확인한다. 컴파일 오류는 원인 패치 커밋에 `git commit --fixup=<커밋>`으로 고친 뒤 `GIT_SEQUENCE_EDITOR=: git rebase -q --autosquash <새 기준>`으로 합친다. 대화식 `-i`는 쓸 수 없다. 합친 뒤 커밋 수와 제목 순서가 스택 브랜치와 같은지 확인한다.
+6. Rust 패치를 다 얹으면 docwork 체크아웃에서 `python3 tools/engine_test.py <트리> -- check`로 컴파일을 확인한다. 컴파일 오류는 고친 파일을 `git add`하고 `node tools/patch-stack.mjs fold <트리> <원인 패치>`로 그 커밋에 합친다. 합친 뒤 커밋 수와 제목 순서가 스택 브랜치와 같은지 확인한다.
 7. Studio(TypeScript) 패치는 브리프가 요구할 때만 tsc를 돌린다. 기본은 충돌 해소까지다.
 
 ## 문맥 예산(2026-11-19 교훈)

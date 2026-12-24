@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // 패치를 고치는 한 가지 길: 패치마다 커밋 하나인 원본 트리로 펼치고, 커밋을 고친 뒤 패치 파일로 되돌린다.
 //   node tools/patch-stack.mjs checkout <새 폴더>   고정 원본 위에 lock 순서대로 커밋한다(커밋 제목 = lock의 패치 이름)
-//   (폴더에서 고쳐 그 패치의 커밋에 합친다. 예: git commit --fixup=<커밋> 뒤 git rebase -i --autosquash)
+//   (폴더에서 고치고, 한 패치에 넣을 파일만 git add 한다)
+//   node tools/patch-stack.mjs fold <폴더> <패치>   스테이징한 변경을 그 패치의 커밋에 합친다. 작업 트리의 파일은 건드리지 않는다
 //   node tools/patch-stack.mjs export <폴더>        내용이 바뀐 패치 파일만 다시 쓰고, 다시 적용한 트리가 폴더와 같은지 본다
 import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
@@ -36,6 +37,27 @@ export function commitStack(tree, base, patches, names) {
   } finally { rmSync(dir, {recursive: true}); }
 }
 
+/** 스테이징한 변경을 제목이 name인 커밋에 합친다. 작업 트리의 파일은 건드리지 않는다. */
+export function foldStack(tree, name) {
+  const history = text(tree, ['log', '--format=%H %s']).split('\n').map(line => ({commit: line.slice(0, 40), subject: line.slice(41)}));
+  const at = history.findIndex(({subject}) => subject === name);
+  if (at < 0) throw new Error(`제목이 ${name}인 커밋이 없다`);
+  const head = text(tree, ['rev-parse', 'HEAD^{tree}']), staged = text(tree, ['write-tree']);
+  if (staged === head) throw new Error('스테이징한 변경이 없다: 그 패치에 넣을 파일만 git add 한 뒤 부른다');
+  const env = Object.fromEntries(['AUTHOR', 'COMMITTER'].flatMap(who => [[`GIT_${who}_NAME`, 'patch-stack'], [`GIT_${who}_EMAIL`, 'patch-stack@example.invalid']]));
+  let parent = text(tree, ['rev-parse', history[at].commit + '^']), previous;
+  for (const {commit, subject} of history.slice(0, at + 1).reverse()) {
+    const [base, ours, theirs] = previous ? [previous, parent, commit] : [head, commit, staged];
+    const merge = spawnSync('git', ['merge-tree', '--write-tree', '--name-only', '--no-messages', '--merge-base=' + base, ours, theirs], {cwd: tree, env: isolatedGit, encoding: 'utf8'});
+    const [merged, ...conflicts] = merge.stdout.split('\n').filter(Boolean);
+    if (merge.status !== 0) throw new Error(`${subject}에서 부딪친다(${conflicts.join(', ') || merge.stderr}): 뒤 패치가 만든 줄은 그 패치에 합친다`);
+    parent = text(tree, ['commit-tree', merged, '-p', parent, '-m', subject], {env});
+    previous = commit;
+  }
+  if (text(tree, ['rev-parse', parent + '^{tree}']) !== staged) throw new Error('합친 결과가 스테이징한 내용과 다르다');
+  git(tree, ['update-ref', '-m', 'fold: ' + name, 'HEAD', parent, history[0].commit]); // 도는 사이에 생긴 커밋을 잃지 않는다
+}
+
 // 앞 패치가 줄 수를 바꾸면 뒤 패치의 줄 번호와 blob 해시만 달라진다. 그런 패치는 다시 쓰지 않는다.
 const content = patch => patch.toString('latin1').split('\n').filter(line => !/^(index |@@ )/.test(line)).join('\n');
 
@@ -68,9 +90,9 @@ export function exportStack(tree, base, patches, names) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [command, folder] = process.argv.slice(2);
+  const [command, folder, patch] = process.argv.slice(2);
   try {
-    if (!['checkout', 'export'].includes(command) || !folder) throw new Error('사용법: node tools/patch-stack.mjs checkout|export <폴더>');
+    if (!['checkout', 'fold', 'export'].includes(command) || !folder || (command === 'fold') !== !!patch) throw new Error('사용법: node tools/patch-stack.mjs checkout|export <폴더>, fold <폴더> <패치 이름>');
     const lock = JSON.parse(readFileSync(join(repo, 'editor/upstream.lock.json'), 'utf8'));
     const names = [...lock.wasmPatches, ...lock.sdkPatches, ...lock.studioPatches];
     const patches = join(repo, 'editor/patches'), tree = resolve(folder);
@@ -84,9 +106,14 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       git(tree, ['update-ref', 'refs/heads/docwork', commitStack(tree, lock.rhwpCommit, patches, names)]);
       git(tree, ['checkout', '-q', 'docwork']);
       console.log(`${names.length}개 패치를 커밋으로 펼침: ${tree}`);
+    } else if (command === 'fold') {
+      foldStack(tree, patch);
+      console.log('합침: ' + patch);
     } else {
       const changed = exportStack(tree, lock.rhwpCommit, patches, names);
       console.log(changed.length ? `다시 쓴 패치:\n${changed.join('\n')}` : '바뀐 패치 없음');
+      const engine = changed.filter(name => lock.wasmPatches.includes(name));
+      if (engine.length) console.log(`시험이 고친 것을 모두 보는지 확인한다: python3 tools/patch_mutants.py ${folder} ${engine.length > 1 ? '<패치>' : engine[0]} -- <cargo test 인자>`);
     }
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

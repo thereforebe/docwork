@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {readLock, sha256} from '../artifacts.mjs';
 import {isolatedGit} from '../git-env.mjs';
-import {commitStack, exportStack} from '../../tools/patch-stack.mjs';
+import {commitStack, exportStack, foldStack} from '../../tools/patch-stack.mjs';
 
 const AREAS = {wasmPatches: 'wasm', sdkPatches: 'sdk', studioPatches: 'studio'};
 
@@ -109,5 +109,35 @@ test('patch-stack: 펼친 커밋을 고쳐 내보내면 바뀐 패치만 다시 
     commitAll('이름 없는 커밋');
     assert.throws(() => exportStack(tree, base, patches, names), /이름 없는 커밋/);
     assert.deepEqual(readFileSync(join(patches, names[0])), kept);
+  } finally { rmSync(dir, {recursive: true}); }
+});
+
+test('patch-stack fold: 스테이징한 변경만 그 패치에 합치고 작업 트리는 건드리지 않는다', () => {
+  // 2026-12-21·23: 합치려고 돌린 git rebase가 시험 중인 폴더의 표본과 소스를 바꾸었다.
+  const dir = mkdtempSync(join(tmpdir(), 'patch-stack-fold-')), tree = join(dir, 'tree'), f = join(tree, 'f.txt'), g = join(tree, 'g.txt');
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {cwd: tree, env: isolatedGit, stdio: ['ignore', 'pipe', 'pipe']}).toString().trim();
+  const commit = name => { git('add', '.'); git('commit', '-qm', name); };
+  try {
+    mkdirSync(tree); git('init', '-q');
+    writeFileSync(f, '1\n2\n3\n4\n5\n6\n7\n8\n9\n'); writeFileSync(g, 'g\n'); commit('base');
+    writeFileSync(f, 'A\n1\n2\n3\n4\n5\n6\n7\n8\n9\n'); commit('wasm/a.patch');
+    writeFileSync(f, 'A\n1\n2\n3\n4\n5\n6\n7\n8\nB\n'); commit('wasm/b.patch');
+    writeFileSync(g, 'g\nC\n'); commit('studio/c-studio.patch');
+    assert.throws(() => foldStack(tree, 'wasm/a.patch'), /스테이징한 변경이 없다/);
+
+    writeFileSync(f, 'A\nA2\n1\n2\n3\n4\n5\n6\n7\n8\nB\n'); writeFileSync(g, 'g\nC\nC2\n'); git('add', 'f.txt');
+    const before = statSync(f).mtimeMs;
+    foldStack(tree, 'wasm/a.patch');
+    assert.equal(git('log', '--reverse', '--format=%s'), 'base\nwasm/a.patch\nwasm/b.patch\nstudio/c-studio.patch');
+    assert.equal(git('show', 'HEAD~2:f.txt'), 'A\nA2\n1\n2\n3\n4\n5\n6\n7\n8\n9');
+    assert.equal(git('show', '--format=', '--name-only', 'HEAD~1'), 'f.txt');
+    assert.equal(git('status', '--porcelain'), 'M g.txt');
+    assert.equal(statSync(f).mtimeMs, before);
+
+    git('commit', '-qam', 'studio/d-studio.patch'); writeFileSync(f, 'A\nA2\n1\n2\n3\n4\n5\n6\n7\n8\nB2\n'); git('add', '.');
+    const head = git('rev-parse', 'HEAD');
+    assert.throws(() => foldStack(tree, 'wasm/a.patch'), /f\.txt/);
+    assert.equal(git('rev-parse', 'HEAD'), head);
+    assert.throws(() => foldStack(tree, 'wasm/none.patch'), /wasm\/none\.patch/);
   } finally { rmSync(dir, {recursive: true}); }
 });

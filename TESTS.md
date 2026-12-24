@@ -7,15 +7,16 @@
 | 자산 | 수준 | 목적 | 실행 그룹·명령 | 실제/대체 경계·의존성 | 평가 |
 |---|---|---|---|---|---|
 | `tests/` Python 파서·웹 | unit, integration | rule protection | 기본: `.venv/bin/pytest -q` | 오프라인 fixture·ASGI | required |
+| `mcp/test_server.py` | unit | rule protection | `sh mcp/test.sh`(CI `test`, `npm run verify:local`) | 가짜 docwork 응답, 실제 MCP 서버 | required |
 | `editor/tests/`, `web/scripts/*.test.mjs` | unit, integration | rule protection | 기본: `npm test --prefix web` | manifest·패치·글꼴 계약, Node·로컬 자원 | required |
 | `editor/patches/*studio.patch`의 `rhwp-studio/tests/` | unit, integration | regression protection | `docker build --target editor-tested .`, Node WASM: `docker build --target studio-node-tests .` | 고정 원본·패치 전체 적용, Node·실제 WASM. 화면/폰트 준비 경계 일부 대체 | required |
 | `apps/macos/test/` | unit, integration | rule protection | 기본: `npm test --prefix apps/macos` | 실제 로컬 서버·가상 파일, Node | required |
-| `apps/ipad/Checks/` Swift·Node | unit, integration | rule protection, regression protection | 로컬: `npm run verify:local` | 실제 경로·저장 규칙·서버, JS 호스트는 fake window | required |
+| `apps/ipad/Checks/` Swift·Node | unit, integration | rule protection, regression protection | `node editor/cli.mjs swift-checks`, `node --test apps/ipad/Checks/scripts.test.mjs`(CI, `npm run verify:local`) | 실제 경로·저장 규칙·서버, JS 호스트는 fake window | required |
 | `apps/macos/scripts/*check.cjs`, `apps/ipad/Checks/*electron.cjs` | integration | regression protection | 로컬: `npm run verify:local` | 실제 Studio/WASM·Chromium. iPad 키보드·선택기 일부 대체 | required |
 | `checks/ipad-ui/` | E2E | critical path, regression protection | 전용: `HWP_SIMULATOR_UDID=<ID> npm run test:ipad` | 실제 앱·WKWebView·로컬 서버·시뮬레이터, 가상 문서 | required |
 | `checks/nas-smoke.py`, Rust toolchain 검사 | integration | specialized protection | CI: `.github/workflows/ci.yml` | Docker 격리 볼륨·실제 runtime/패치 엔진. 운영 NAS 아님 | required |
 
-현재 자산 평가: required 8개 묶음, missing 0개 묶음, possibly duplicate 0개, possibly stale 0개. 이는 자동 검증의 충분성을 뜻하지 않으며 아래 누락 검증점과 구분한다. CI는 Node·Python·Docker 검사를 실행하지만 XCUITest는 별도 실행이다.
+현재 자산 평가: required 9개 묶음, missing 0개 묶음, possibly duplicate 0개, possibly stale 0개. 이는 자동 검증의 충분성을 뜻하지 않으며 아래 누락 검증점과 구분한다. CI는 Node·Python·Docker 검사를 실행하지만 XCUITest는 별도 실행이다.
 
 ## iPadOS 필수 검증점
 

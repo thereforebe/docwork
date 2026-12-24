@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {codexNote, duetNote, openItems} from '../../tools/pr-review.mjs';
+import {codexNote, duetNote, lateItems, openItems} from '../../tools/pr-review.mjs';
 
 const finding = title => `**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  ${title}**\n\n설명`;
 const passed = {checks: [{name: 'test', conclusion: 'SUCCESS'}], threads: [], reviews: [], comments: []};
@@ -10,6 +10,13 @@ test('CI가 통과해도 남은 지적이 있으면 끝난 것이 아니다', ()
   // PR #14: 해결하지 않은 대화를 두고 CI 통과만 알렸다
   assert.deepEqual(openItems({...passed, threads: [{isResolved: false, path: 'apps/macos/main.js', body: finding('Include HML')}]}), ['대화 apps/macos/main.js: Include HML']);
   assert.deepEqual(openItems({...passed, threads: [{isResolved: true, path: 'a', body: finding('x')}]}), []);
+});
+
+test('해결로 닫은 뒤에 리뷰어가 남은 것을 적으면 끝난 것이 아니다', () => {
+  // PR #84: 답하면서 닫은 대화에 '부분 해결'이 달렸는데 '남은 지적 없음'으로 알렸다
+  const thread = last => ({...passed, threads: [{isResolved: true, path: 'a', body: finding('x'), last: `[Claude Duet 자동 리뷰]\n\n${last}`}]});
+  assert.deepEqual(openItems(thread('f340448로 **부분 해결**입니다.\n\n남는 경우')), ['대화 a(닫은 뒤에 온 답): f340448로 **부분 해결**입니다.']);
+  assert.deepEqual(openItems(thread('**해결 확인** 고침')), []);
 });
 
 test('리뷰 본문에만 적힌 지적은 제목을 적은 댓글로 답해야 끝난다', () => {
@@ -28,6 +35,9 @@ test('Claude Duet이 본문에 적은 지적은 마지막 리뷰의 것을 센�
   const again = duet('b', '**해결 확인 — [Medium] First**: 설명\n\n**남음 — [Low] Second**: 설명\n\n**[Low] Third**\n설명');
   assert.deepEqual(openItems({...passed, reviews: [first]}), ['리뷰 본문: First', '리뷰 본문: Second']);
   assert.deepEqual(openItems({...passed, reviews: [first, again]}), ['리뷰 본문: Second', '리뷰 본문: Third']);
+  // PR #88: 등급만 굵게 적은 재리뷰의 본문 지적을 세지 못했다. 제목이 없으므로 앞 40자를 제목으로 본다.
+  const plain = duet('c', '재리뷰: 앞서 단 중간 지적 해결. 새 지적 1건(낮음).\n\n- **해결:** 설명\n- **낮음:** PR 제목이 첫 커밋 기준');
+  assert.deepEqual(openItems({...passed, reviews: [plain]}), ['리뷰 본문: PR 제목이 첫 커밋 기준']);
 });
 
 test('Claude Duet이 최신 커밋을 다시 보지 않았으면 알린다', () => {
@@ -35,6 +45,15 @@ test('Claude Duet이 최신 커밋을 다시 보지 않았으면 알린다', () 
   assert.match(duetNote({head, reviews: [duet(old, '')]}), /9526428 재리뷰 전.*40db7a9/);
   assert.equal(duetNote({head, reviews: [duet(old, ''), duet(head, '')]}), '');
   assert.equal(duetNote({head, reviews: [{body: '### Codex Review', commit: {oid: old}}]}), '');
+});
+
+test('병합한 뒤에 달린 지적도 답할 때까지 알린다', () => {
+  // PR #52: 병합 6시간 뒤에 온 대화 4건을 아무도 보지 않았다.
+  const merged = {number: 52, checks: [], reviews: [], comments: [], threads: [{isResolved: false, path: 'mcp/Dockerfile', body: '**[낮음] 하는 일이 없음**'}]};
+  const answered = {number: 53, checks: [], threads: [{isResolved: true, path: 'a', body: finding('x')}], reviews: [], comments: []};
+  assert.deepEqual(lateItems([merged, answered]), ['PR #52 대화 mcp/Dockerfile: 하는 일이 없음']);
+  // PR #66: 병합 이튿날 본문에만 온 지적
+  assert.deepEqual(lateItems([{...answered, number: 66, reviews: [duet('a', '**[Medium] First**')]}]), ['PR #66 리뷰 본문: First']);
 });
 
 test('다 읽지 못한 목록이 있으면 끝났다고 하지 않는다', () => {

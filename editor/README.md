@@ -51,12 +51,8 @@ Rust 패치는 `rhwp-source` 단계(`pipeline.mjs patch-wasm`)에서 적용하�
 검증점·미검증 경계는 [TESTS.md](../TESTS.md), 모듈별 하위 전파와 실행 명령은 [REGRESSION.md](../REGRESSION.md)를 따른다.
 
 ```bash
-node --test editor/tests/*.test.mjs web/scripts/*.test.mjs apps/ipad/Checks/scripts.test.mjs
-npm run verify:local
-docker build --target rust-tests .
-docker build --target rust-lint .   # 원본 rhwp CI와 같은 clippy 세 명령(-D warnings), editor/rust-lint.mjs
-docker build --target runtime -t docwork-web:consolidation .
-python3 checks/nas-smoke.py docwork-web:consolidation
+npm run verify:local                                # CI가 돌리는 검사(목록은 editor/cli.mjs GATES)
+npm run verify:local -- node rust-lint app-checks   # 고른 것만. 돌리지 않은 것을 끝에 적는다
 ```
 
 Python 가상환경이 다른 경로면 `DOCWORK_PYTHON=/경로/python npm run verify:local`을 쓴다. CI는 `test`(Python·manifest·NAS 프로필·NAS 합성 문서 저장/충돌/복원), `rust`·`rust-lint`(Rust), `native`(native 프로필), `macos`(Mac 앱·Electron 점검) 작업으로 나눠 검사한다. Linux Node 검사는 WKWebView·실제 한글 입력기·저장 대화상자를 검증하지 않는다. Mac의 Electron 검사와 iPad WebKit XCTest, 실제 입력기·실기기·패키징 앱 확인을 별도로 남긴다. 상세 앱별 명령은 각 앱 README에 있다.

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from tools.engine_test import main, missing_includes, touch_changed, volume
+from tools.engine_test import main, materials, missing_includes, touch_changed, volume
 
 PROBE = Path(__file__).parents[1] / "tools/hancom_layout_probe.sh"
 
@@ -45,6 +45,12 @@ def test_each_tree_gets_its_own_target_volume(tmp_path):
     assert volume(tmp_path / "pure") == volume(tmp_path / "pure")
 
 
+def test_mutant_build_does_not_reuse_the_tree_volume(tmp_path, monkeypatch):
+    plain = volume(tmp_path)
+    monkeypatch.setenv("DOCWORK_TARGET_SUFFIX", "-mutant")
+    assert volume(tmp_path) == plain + "-mutant"
+
+
 def test_missing_stripped_include_fails_with_path(tmp_path, capsys, docker):
     # 2026-12-10: mydocs/를 뺀 원본 태그 트리 세 개가 빌드 몇 분 뒤 include_str! 오류로 멈췄다.
     tree = _tree(tmp_path / "t", with_doc=False)
@@ -53,6 +59,57 @@ def test_missing_stripped_include_fails_with_path(tmp_path, capsys, docker):
     assert main(["", str(tree), "--", "--lib"]) == 1
     assert "mydocs/manual/a.md" in capsys.readouterr().err
     assert not args.exists(), "빌드를 시작하기 전에 멈춰야 한다"
+
+
+@pytest.fixture
+def sparse_tree(tmp_path):
+    """patch-stack.mjs checkout이 펼친 것과 같은 트리."""
+    tree = _tree(tmp_path / "sparse", with_doc=True)
+    (tree / "mydocs/unused.md").write_text("시험이 이름을 적지 않은 파일")
+    (tree / "samples").mkdir()
+    (tree / "samples/[1] a.hwp").write_text("hwp")
+    (tree / "pdf/keys").mkdir(parents=True)
+    (tree / "pdf/keys/가.pdf").write_text("pdf")
+    (tree / "pdf/이름 빈칸.pdf").write_text("pdf")
+    (tree / "src/keys.rs").write_text('fn a(key: &str) { read(format!("pdf/keys/{key}.pdf")); read("pdf/이름 빈칸.pdf"); }')
+    for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "base"],
+                 ["sparse-checkout", "set", "--no-cone", "/*", "!/mydocs/", "!/pdf/", "!/samples/"]):
+        subprocess.run(["git", "-C", str(tree), *args], check=True)
+    assert not (tree / "samples").exists() and not (tree / "mydocs").exists()
+    return tree
+
+
+def test_samples_come_from_the_commit_not_the_tree(sparse_tree, docker):
+    # 2026-12-21·23: 시험 중에 돌린 git rebase가 트리에 채워 둔 samples/를 치워 컴파일이 깨졌다.
+    args = docker("test result: ok. 2 passed; 0 failed")
+    assert main(["", str(sparse_tree), "--", "--lib"]) == 0
+    mounts = dict(arg.removesuffix(":ro").rsplit(":", 1)[::-1] for arg in args.read_text().split("\n") if arg.endswith(":ro"))
+    assert Path(mounts["/src/samples"], "[1] a.hwp").read_text() == "hwp"
+    assert [str(path.relative_to(mounts["/src/mydocs"])) for path in Path(mounts["/src/mydocs"]).rglob("*.md")] == ["manual/a.md"]
+    assert sorted(path.name for path in Path(mounts["/src/pdf"]).rglob("*.pdf")) == ["가.pdf", "이름 빈칸.pdf"]
+    assert not list((sparse_tree / "samples").iterdir()), "트리 안에는 채우지 않는다"
+
+
+def test_tree_whose_repository_is_gone_is_a_plain_folder(tmp_path):
+    # 탐침의 기본 트리는 지운 저장소의 worktree라 .git이 없는 곳을 가리킨다.
+    tree = _tree(tmp_path / "gone", with_doc=True)
+    (tree / ".git").write_text("gitdir: /없는/곳")
+    assert materials(tree) is None
+
+
+def test_uncommitted_sample_is_not_silently_hidden(sparse_tree, docker, capsys):
+    # 치운 표본은 git이 삭제(' D')로 보지만 커밋에 있으므로 막지 않는다.
+    (sparse_tree / "samples").mkdir()
+    (sparse_tree / "samples/[1] a.hwp").write_text("hwp")
+    subprocess.run(["git", "-C", str(sparse_tree), "status"], check=True, capture_output=True)
+    (sparse_tree / "samples/[1] a.hwp").unlink()
+    docker("test result: ok. 2 passed; 0 failed")
+    assert main(["", str(sparse_tree), "--", "--lib"]) == 0
+    (sparse_tree.parent / "args").unlink()
+    (sparse_tree / "samples/new.hwp").write_text("x")
+    args = docker("test result: ok. 2 passed; 0 failed")
+    assert main(["", str(sparse_tree), "--", "--lib"]) == 1
+    assert "samples/" in capsys.readouterr().err and not args.exists()
 
 
 def test_missing_image_fails_with_build_command(tmp_path, monkeypatch, capsys):

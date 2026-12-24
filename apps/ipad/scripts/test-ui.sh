@@ -12,7 +12,9 @@ node editor/cli.mjs check-native ipad
 mkdir -p output/ipad-ui
 result_dir=$(mktemp -d "$PWD/output/ipad-ui/run.XXXXXX")
 echo "iPad UI 검사 결과: $result_dir"
+# 멈춘 UI 시험은 스스로 끝나지 않는다(2026-12-18~20 실기기에서 174분). 통과한 시험은 길어야 16분이다.
 xcodebuild -quiet -project apps/ipad/HwpEditor.xcodeproj -scheme EditorUITests \
+  -test-timeouts-enabled YES -default-test-execution-time-allowance 600 -maximum-test-execution-time-allowance 1800 \
   "${destination[@]}" \
   -derivedDataPath output/ipad-ui/DerivedData -resultBundlePath "$result_dir/tests.xcresult" \
   -parallel-testing-enabled NO test "$@" 2>&1 | tee "$result_dir/xcodebuild.log" || {

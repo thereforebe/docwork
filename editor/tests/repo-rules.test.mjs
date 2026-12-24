@@ -92,6 +92,44 @@ test('앱 화면 점검은 모두 실행 목록이나 수동 목록에 있고 CI
   assert.ok(groups.length <= 2, 'macOS 작업이 셋이면 실행기를 배정받지 못해 취소된다(CI 48076346096). 새 점검은 있는 묶음에 넣는다');
 });
 
+// CI가 돌리지 않아 고장을 몰랐다: 컴파일되지 않는 Swift(PR #43), 패치 통합 시험 3개(PR #79).
+const CI_TESTS = [
+  [/^tests\/test_\w+\.py$/, 'run: pytest -q'],
+  [/^mcp\/test_server\.py$/, 'run: sh mcp/test.sh'],
+  [/^editor\/tests\/[\w-]+\.test\.mjs$/, ' editor/tests/*.test.mjs'],
+  [/^web\/scripts\/[\w-]+\.test\.mjs$/, ' web/scripts/*.test.mjs'],
+  [/^apps\/ipad\/Checks\/scripts\.test\.mjs$/, ' apps/ipad/Checks/scripts.test.mjs'],
+  [/^apps\/macos\/test\/[\w-]+\.test\.m?js$/, 'run: npm test --prefix apps/macos'],
+  [/^apps\/ipad\/Checks\/(\w+\/)?main\.swift$/, 'node editor/cli.mjs swift-checks'],
+];
+const MANUAL_TESTS = { 'checks/ipad-ui/EditorUITests.swift': 'apps/ipad/scripts/test-ui.sh' };
+
+test('시험 파일은 모두 CI가 돌린다', () => {
+  const ci = read('.github/workflows/ci.yml');
+  const files = execFileSync('git', ['ls-files', ...(STAGED ? [] : ['-co', '--exclude-standard'])], { cwd: root }).toString().split('\n')
+    .filter((path) => /(^|\/)test_\w+\.py$|\.test\.[cm]?[jt]s$|Tests\.swift$|\/Checks\/(\w+\/)?main\.swift$/.test(path));
+  assert.deepEqual(files.filter((path) => !MANUAL_TESTS[path] && !CI_TESTS.some(([pattern, command]) => pattern.test(path) && ci.includes(command))), [],
+    'ci.yml에 이 시험을 돌리는 단계를 두고 CI_TESTS에 적는다. 기기가 필요한 시험만 MANUAL_TESTS에 실행 명령과 함께 적는다');
+  const checks = files.filter((path) => path.endsWith('/main.swift')).map((path) => path.replace('apps/ipad/', '../'));
+  assert.deepEqual(checks.filter((path) => !read('editor/cli.mjs').includes(`'${path}'`)), [], 'editor/cli.mjs SWIFT_CHECKS에 점검과 함께 컴파일할 앱 소스를 적는다');
+});
+
+const ciChecks = (text) => [...new Set([...text.matchAll(/--target[ =]([\w-]+)|npm run ([\w:]+)|npm test --prefix ([\w/]+)|cli\.mjs ([\w-]+)|(?:python3?|sh|node) (?!editor\/cli\.)([\w/.-]+\.(?:py|sh|mjs))|run: (pytest)/g)]
+  .map((match) => match.slice(1).find(Boolean)))];
+
+// 빠진 검사가 push 뒤에 실패했다(2026-11-14 runtime 이미지, 12-17 clippy, 12-22 앱 점검). PowerShell 검사는 Mac에 pwsh가 없어 뺀다.
+test('verify:local은 CI가 돌리는 검사를 모두 돈다', () => {
+  const gates = read('editor/cli.mjs').match(/^const GATES=\{$[\s\S]+?^\};$/m)?.[0] ?? '';
+  assert.deepEqual(ciChecks(read('.github/workflows/ci.yml')).filter((name) => !gates.includes(`'${name}'`)), [],
+    'CI에 더한 검사를 editor/cli.mjs GATES에도 더한다');
+  assert.deepEqual(ciChecks('run: python3 tools/a.py\nrun: node tools/b.mjs\nrun: docker build --target=c .\nrun: docker build . --target d\nrun: node editor/cli.mjs e'), ['tools/a.py', 'tools/b.mjs', 'c', 'd', 'e']);
+});
+
+test('한글이 든 .ps1은 UTF-8 BOM으로 저장한다', () => {
+  const files = execFileSync('git', ['ls-files', '*.ps1'], { cwd: root }).toString().split('\n').filter(Boolean);
+  assert.deepEqual(files.filter((path) => /^(?!\ufeff)[^]*[^\0-\x7f]/.test(read(path))), [], 'BOM이 없으면 PowerShell 5.1이 한글을 깨뜨린다');
+});
+
 // 점검이 환경을 직접 만든 자리. 화면이 작은 CI에서만 깨지거나(2026-12-11 memo-check·hancom2022-check의 창 크기),
 // 앞 실행이 남긴 자료로 로컬에서만 통과했다(같은 날 window-check의 자동 저장 복구).
 function ownEnvironment(text) {
