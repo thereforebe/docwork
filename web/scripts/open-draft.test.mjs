@@ -45,17 +45,32 @@ test('a draft already open in a tab is shown again, not opened twice', async () 
   assert.deepEqual(await choose(404, [tab]), {originals: [], active: tab, tabs: [tab], error: null});
 });
 
-test('autosave after opening keeps the name, format and original of a draft whose original is gone', async () => {
-  const old = {...draft, path: '사업/보고서.hwp', name: '보고서.hwp'}, stored = [], tabs = [];
-  const editor = {loadFile: async () => {}, exportWithReport: async format => ({bytes: `edited ${format}`})};
+/** The two functions with a server that no longer has the original, and what they stored on the device. */
+function device() {
+  const stored = [], tabs = [], editor = {loadFile: async () => {}, exportWithReport: async format => ({bytes: `edited ${format}`})};
   const run = new Function('fetch', 'element', 'tabs', 'newTab', 'activate', 'loading', 'ensureEditor', 'updateControls', 'message', 'renderDrafts',
     'formatOf', 'lossy', 'toBuffer', 'putDraft', `let csrf = ''; ${code}; return {openDraft, saveDraft};`);
-  const {openDraft, saveDraft} = run(async () => new Response('{}', {status: 404}), () => ({}), tabs,
+  return {stored, tabs, editor, ...run(async () => new Response('{}', {status: 404}), () => ({}), tabs,
     () => {const tab = {doc: null, etag: ''}; tabs.push(tab); return tab;}, async () => {}, async (tab, work) => work(),
     async tab => (tab.editor = editor), () => {}, () => {}, async () => {},
-    name => name?.endsWith('.hwp') ? 'hwp' : 'hwpx', () => false, bytes => bytes, async record => {stored.push(record); return true;});
-  await openDraft(old);
+    name => name?.endsWith('.hwp') ? 'hwp' : 'hwpx', () => false, bytes => bytes, async record => {stored.push(record); return true;})};
+}
+
+test('autosave after opening keeps the name, format and original of a draft whose original is gone', async () => {
+  const {openDraft, saveDraft, stored, tabs} = device();
+  await openDraft({...draft, path: '사업/보고서.hwp', name: '보고서.hwp'});
   await saveDraft(tabs[0]);
   assert.deepEqual(stored.map(({savedAt, ...record}) => record),
     [{key: 'doc:d1', docId: 'd1', path: '사업/보고서.hwp', name: '보고서.hwp', etag: '"e"', bytes: 'edited hwp'}]);
+});
+
+test('autosave leaves an offered draft alone until the user restores or discards it', async () => {
+  const {saveDraft, stored, tabs, editor} = device();
+  const tab = {doc: {id: 'd1', path: '보고서.hwpx', name: '보고서.hwpx'}, draftKey: 'doc:d1', etag: '"e"', editor, dirty: true, offered: draft};
+  tabs.push(tab);
+  await saveDraft(tab);
+  assert.deepEqual(stored, []);
+  tab.offered = null;
+  await saveDraft(tab);
+  assert.deepEqual(stored.map(({key, bytes}) => ({key, bytes})), [{key: 'doc:d1', bytes: 'edited hwpx'}]);
 });

@@ -73,7 +73,7 @@ function updateControls() {
   documentArea.classList.toggle('no-doc', !active); documentArea.classList.toggle('dirty', !!active?.dirty);
   document.querySelector<HTMLElement>('.dirty-label')!.hidden = !active?.dirty;
   const autosave = element('autosave');
-  autosave.textContent = active?.draftNote || (active?.draftAt ? `· 이 기기에 임시저장 ${shortTime(active.draftAt).split(' ').pop()}` : '');
+  autosave.textContent = active?.offered ? '· 임시저장 멈춤(복구·버리기 선택 필요)' : active?.draftNote || (active?.draftAt ? `· 이 기기에 임시저장 ${shortTime(active.draftAt).split(' ').pop()}` : '');
   autosave.hidden = !active?.dirty || !autosave.textContent;
   element('draft-bar').hidden = !active?.offered;
   if (active?.offered) element('draft-text').textContent = `이 기기에 임시저장본이 있습니다 · ${shortTime(active.offered.savedAt)}`
@@ -766,6 +766,7 @@ function scheduleDraft(tab: Tab) {
 async function saveDraft(tab: Tab) {
   clearTimeout(tab.draftTimer);
   if (!tab.editor || !tab.dirty || !tabs.includes(tab)) return;
+  if (tab.offered) return;  // the stored draft is the one still offered in the bar; saving now would replace it unanswered
   const doc = tab.doc ?? tab.lost, format = formatOf(doc?.name);
   try {
     const exported = await tab.editor.exportWithReport(format);
@@ -793,7 +794,12 @@ element('draft-restore').onclick = action(async () => {
   tab.etag = draft.etag; tab.restored = true; tab.dirty = true; tab.offered = null; tab.draftAt = draft.savedAt;
   message(changed ? '임시저장본 복구 · 그 뒤 원본이 바뀌어 원본에 저장하면 충돌로 거절됩니다. 다른 이름으로 저장하세요' : '임시저장본을 복구했습니다');
 }, '임시저장본 여는 중');
-element('draft-drop').onclick = action(async () => {if (active) {await dropDraft(active); message('임시저장본을 버렸습니다');}});
+element('draft-drop').onclick = action(async () => {
+  const tab = active;
+  if (!tab) return;
+  await dropDraft(tab); if (tab.dirty) scheduleDraft(tab);  // changes made while the bar was open were not saved yet
+  message('임시저장본을 버렸습니다');
+});
 async function openDraft(draft: Draft) {
   const opened = tabs.find(tab => tab.draftKey === draft.key);
   if (opened) {await activate(opened); return;}
