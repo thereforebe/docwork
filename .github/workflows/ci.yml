@@ -265,7 +265,7 @@ jobs:
     name: macos (${{ matrix.group }})
     needs: native
     runs-on: macos-26-intel
-    timeout-minutes: 60
+    timeout-minutes: 25  # 점검 하나가 멈춰 10분에 끊겨도 22분이면 끝난다. 더 걸리면 둘 이상이 멈췄거나 실행기가 답하지 않는 것이다
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
