@@ -89,7 +89,7 @@ test('앱 화면 점검은 모두 실행 목록이나 수동 목록에 있고 CI
     '점검을 더하거나 빼면 editor/app-checks.mjs의 APP_CHECKS(자동)나 MANUAL_CHECKS(까닭과 함께)를 고친다');
   const groups = read('.github/workflows/ci.yml').match(/^ +group: \[([^\]]+)\]/m)?.[1].split(/,\s*/);
   assert.deepEqual(groups, Object.keys(APP_CHECKS), 'ci.yml macos 작업의 group을 editor/app-checks.mjs APP_CHECKS의 묶음과 맞춘다');
-  assert.ok(groups.length <= 2, 'macOS 작업이 셋이면 실행기를 배정받지 못해 취소된다(CI 48076346096). 새 점검은 있는 묶음에 넣는다');
+  assert.ok(groups.length <= 3, '계정의 macOS 동시 실행 한도가 5개라 묶음을 더 늘리면 겹친 실행이 줄을 선다. 새 점검은 있는 묶음에 넣는다');
 });
 
 // CI가 돌리지 않아 고장을 몰랐다: 컴파일되지 않는 Swift(PR #43), 패치 통합 시험 3개(PR #79).

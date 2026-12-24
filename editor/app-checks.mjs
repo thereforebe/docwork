@@ -9,11 +9,10 @@ import {basename,dirname,join} from 'node:path';
 export const APP_CHECKS={
   app:[
     'apps/macos/scripts/window-check.cjs','apps/macos/scripts/menu-save-check.cjs','apps/macos/scripts/file-dialog-check.cjs',
-    'apps/macos/scripts/memo-check.cjs','apps/macos/scripts/error-panel-check.cjs','apps/macos/scripts/edit-check.cjs',
-    'apps/macos/scripts/compose-check.cjs',
-    'apps/ipad/Checks/harness-electron.cjs','apps/ipad/Checks/save-contract-electron.cjs',
+    'apps/macos/scripts/memo-check.cjs','apps/macos/scripts/hwpx-text.cjs','apps/macos/scripts/hancom2022-check.cjs',
   ],
-  long:['apps/ipad/Checks/ios-input-electron.cjs','apps/macos/scripts/hwpx-text.cjs','apps/macos/scripts/hancom2022-check.cjs'],
+  edit:['apps/macos/scripts/error-panel-check.cjs','apps/macos/scripts/edit-check.cjs','apps/macos/scripts/compose-check.cjs'],
+  ipad:['apps/ipad/Checks/harness-electron.cjs','apps/ipad/Checks/save-contract-electron.cjs','apps/ipad/Checks/ios-input-electron.cjs'],
 };
 
 // 사람이 입력을 주어야 해서 자동으로 돌지 않는 점검과 그 까닭.
