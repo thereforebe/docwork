@@ -287,12 +287,13 @@ jobs:
         run: |
           xcrun --sdk iphonesimulator swiftc -swift-version 5 -typecheck -target arm64-apple-ios17.0-simulator apps/ipad/HwpEditor/*.swift
           node editor/cli.mjs swift-checks
-      # 저장 계약 점검과 한/글 대조 점검은 저장본을 Python으로 다시 읽는다.
+      # 저장 계약 점검과 한/글 대조 점검은 저장본을 Python으로 다시 읽는다. 의존성을 다 넣으면 Intel macOS용 wheel이 없는
+      # cryptography를 매번 컴파일하므로(작업마다 159~261초) HWP·HWPX 읽기에 쓰는 것만 넣는다.
       - name: Install app check tools
         run: |
           npm ci --prefix apps/macos
           python -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --quiet -c src/constraints.txt .
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --no-deps -c src/constraints.txt . olefile pypdf
           echo "DOCWORK_PYTHON=$RUNNER_TEMP/venv/bin/python" >> "$GITHUB_ENV"
       - name: App screen checks (Electron)
         run: node editor/cli.mjs app-checks ${{ matrix.group }}
