@@ -13,11 +13,15 @@ PROBE = Path(__file__).parents[1] / "tools/hancom_layout_probe.sh"
 @pytest.fixture
 def docker(tmp_path, monkeypatch):
     """받은 인자를 적고 정해 준 출력·summary.tsv만 내는 가짜 docker."""
-    def install(output, summary=None):
+    def install(output, summary=None, running=False, edits=None):
         stub = tmp_path / "bin/docker"
         stub.parent.mkdir(exist_ok=True)
         stub.write_text(f"""#!{sys.executable}
 import sys, pathlib
+if sys.argv[1:3] == ["container", "inspect"]:
+    sys.exit({0 if running else 1})
+if {str(edits or '')!r} and sys.argv[1] == "run":
+    pathlib.Path({str(edits or '')!r}).write_text("// 도는 사이에 고침")
 pathlib.Path({str(tmp_path / 'args')!r}).write_text("\\n".join(sys.argv[1:]))
 out = [a[:-5] for a in sys.argv if a.endswith(":/out")]
 if {summary!r} is not None and out:
@@ -174,3 +178,19 @@ def test_probe_fails_when_nothing_was_measured(tmp_path, docker, docs, modes, su
     run = subprocess.run(["sh", str(PROBE), str(tmp_path / "pairs"), str(tmp_path / "out")], capture_output=True, text=True,
                          env={**os.environ, "PROBE_TREE": str(tree), "PROBE_LIST_FILE": str(tmp_path / "list.tsv"), "PROBE_MODES": modes})
     assert run.returncode == code, run.stdout + run.stderr
+
+
+def test_second_run_is_refused_while_one_is_running(tmp_path, docker, capsys):
+    # 2026-12-24: 앞 실행이 끝나기 전에 소스를 옛 것으로 바꾸고 또 돌려, 어느 소스의 결과인지 모르게 됐다.
+    tree = _tree(tmp_path / "t", with_doc=True)
+    args = docker("test result: ok. 1 passed; 0 failed", running=True)
+    assert main(["", str(tree), "--", "--lib"]) == 1
+    assert "dw-engine-test" in capsys.readouterr().err
+    assert not (tree / "target").exists() and "run" not in args.read_text().split("\n")
+
+
+def test_source_changed_during_the_run_fails(tmp_path, docker, capsys):
+    tree = _tree(tmp_path / "t", with_doc=True)
+    docker("test result: ok. 1 passed; 0 failed", edits=tree / "src/main.rs")
+    assert main(["", str(tree), "--", "--lib"]) == 1
+    assert "src/main.rs" in capsys.readouterr().err
