@@ -5,7 +5,7 @@ import {stripTypeScriptTypes} from 'node:module';
 
 // main.ts runs the page when loaded, so only the functions a draft goes through are taken out of it.
 const source = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-const take = name => stripTypeScriptTypes(source.match(new RegExp(`async function ${name}\\([\\s\\S]*?\\n\\}`))[0]);
+const take = name => stripTypeScriptTypes(source.match(new RegExp(`(?:async )?function ${name}\\([\\s\\S]*?\\n\\}`))[0]);
 const code = ['api', 'openDraft', 'saveDraft'].map(take).join('\n');
 const draft = {key: 'doc:d1', docId: 'd1', path: '보고서.hwpx', name: '보고서.hwpx', etag: '"e"', savedAt: 5, bytes: 'unsaved work'};
 
@@ -94,4 +94,30 @@ test('a list from before the rename does not join a draft to an original that is
   await openDraft(draft);
   await assert.rejects(open(original));
   assert.deepEqual(tabs.map(({doc, creating}) => ({doc, creating})), [{doc: null, creating: true}]);
+});
+
+test('discarding the offered draft saves what was typed while the bar was open', async () => {
+  const click = source.match(/element\('draft-drop'\)\.onclick = action\(([\s\S]*?\n\})\);/)[1];
+  const stored = [], timers = [], editor = {exportWithReport: async () => ({bytes: 'typed since'})};
+  const tab = {doc: original, draftKey: 'doc:d1', etag: '"e"', editor, dirty: true, offered: draft};
+  const names = ['saveDraft', 'scheduleDraft', 'dropDraft'].map(take).join('\n');
+  await new Function('active', 'tabs', 'window', 'clearTimeout', 'deleteDraft', 'putDraft', 'formatOf', 'lossy', 'toBuffer', 'updateControls', 'renderDrafts',
+    'message', `const DRAFT_DELAY_MS = 30000; ${names}; return (${click})();`)(tab, [tab], {setTimeout: work => timers.push(work)}, () => {}, async () => {},
+    async record => {stored.push(record.bytes); return true;}, () => 'hwpx', () => false, bytes => bytes, () => {}, async () => {}, () => {});
+  for (const work of timers) work();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(stored, ['typed since']);
+});
+
+test('a new file is not saved at the path of a document another tab holds', async () => {
+  const requests = [], tab = {doc: null, pane: {}, editor: {element: {blur() {}}, exportWithReport: async () => ({bytes: '', contentLoss: {}}), notifySaved: async () => {}}};
+  // The original is gone, so the server would accept the path and both tabs would then use one draft key.
+  const persist = path => new Function('active', 'tabs', 'json', 'formatOf', 'lossy', 'toBuffer', 'storeTabs', 'dropDraft', 'element', 'reload', 'message', 'PHONE',
+    `let closeAfterSave = false; ${take('persist')}; return persist(${JSON.stringify(path)}, false);`)(tab, [{doc: null, lost: draft}, tab],
+    async url => {requests.push(decodeURIComponent(url)); return {saved: true, id: 'd2', hash: 'h', name: path};}, () => 'hwpx', () => false, bytes => bytes, () => {},
+    async () => {}, () => ({close() {}}), async () => {}, () => {}, {});
+  await assert.rejects(persist('보고서.hwpx'), /다른 탭/);
+  assert.deepEqual(requests, []);
+  await persist('다른 보고서.hwpx');
+  assert.deepEqual(requests, ['/api/documents?path=다른 보고서.hwpx']);
 });
