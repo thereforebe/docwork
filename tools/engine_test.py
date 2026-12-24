@@ -13,6 +13,7 @@
 - 저장소가 아닌 트리에 mydocs/·pdf/ include 대상이 없으면 빌드 전에 경로를 알리고 멈춘다. 고르기는 editor/rust-source.mjs includedDocs와 같다.
 - 시험이 하나도 돌지 않으면(이름 오타, 등록 안 된 시험) 성공으로 끝내지 않는다.
 - 한 번에 하나만 돈다(컨테이너 이름이 같다). 도는 사이에 소스가 바뀌면 어느 소스의 결과인지 모르므로 실패로 끝낸다.
+- `--test`로 부른 tests/cases/의 시험이 Cargo.toml에 없으면 등록한 사본을 컨테이너에만 얹는다. 트리의 Cargo.toml은 고치지 않는다.
 """
 from __future__ import annotations  # macOS의 python3은 3.9다
 
@@ -101,6 +102,19 @@ def touch_changed(tree: Path) -> list[str]:
     return changed
 
 
+def registered_manifest(tree: Path, cargo: list[str]) -> list[str]:
+    manifest, text = tree / "Cargo.toml", ""
+    for name in (cargo[i + 1] for i, arg in enumerate(cargo[:-1]) if arg == "--test"):
+        if (tree / f"tests/cases/{name}.rs").exists() and f'name = "{name}"' not in manifest.read_text(encoding="utf-8"):
+            text += f'\n[[test]]\nname = "{name}"\npath = "tests/cases/{name}.rs"\n'
+    if not text:
+        return []
+    copy = tree / "target" / "Cargo.toml"  # Docker가 볼 수 있는 폴더이고 Git이 보지 않는다
+    copy.parent.mkdir(exist_ok=True)
+    copy.write_text(manifest.read_text(encoding="utf-8") + text, encoding="utf-8")
+    return ["-v", f"{copy}:/src/Cargo.toml:ro"]
+
+
 def main(argv: list[str]) -> int:
     if len(argv) < 3 or "--" not in argv:
         print(__doc__, file=sys.stderr)
@@ -134,7 +148,7 @@ def main(argv: list[str]) -> int:
                "-v", f"{tree}:/src:ro", *(x for name in MATERIALS if place for x in ("-v", f"{place / name}:/src/{name}:ro")),
                "-v", "dw-cargo-reg:/opt/cargo/registry", "-v", f"{volume(tree)}:/src/target", "-w", "/src",
                *(x for name in sorted(os.environ) if name.startswith("RHWP_") for x in ("-e", name)),
-               *options, IMAGE, "cargo", *(["check"] if check else ["test", "--profile", "release-test"]), "-p", "rhwp", *cargo[check:]]
+               *registered_manifest(tree, cargo), *options, IMAGE, "cargo", *(["check"] if check else ["test", "--profile", "release-test"]), "-p", "rhwp", *cargo[check:]]
     ran = 0
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
         for line in process.stdout:
@@ -146,7 +160,7 @@ def main(argv: list[str]) -> int:
         print("도는 사이에 소스가 바뀌어 결과를 쓸 수 없다. 다시 돌린다: " + ", ".join(changed[:5]), file=sys.stderr)
         return 1
     if process.returncode == 0 and ran == 0 and not check:
-        print("시험이 하나도 돌지 않았다: 시험 이름과 Cargo.toml [[test]] 등록을 확인한다", file=sys.stderr)
+        print("시험이 하나도 돌지 않았다: 시험 이름을 확인한다", file=sys.stderr)
         return 1
     return process.returncode
 

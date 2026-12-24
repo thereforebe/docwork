@@ -194,3 +194,18 @@ def test_source_changed_during_the_run_fails(tmp_path, docker, capsys):
     docker("test result: ok. 1 passed; 0 failed", edits=tree / "src/main.rs")
     assert main(["", str(tree), "--", "--lib"]) == 1
     assert "src/main.rs" in capsys.readouterr().err
+
+
+def test_new_case_runs_without_editing_the_manifest(tmp_path, docker):
+    # tests/cases/의 새 시험은 등록해야 돈다. 손으로 등록한 줄이 트리에 남아 패치 내보내기를 막았다.
+    tree = _tree(tmp_path / "t", with_doc=True)
+    (tree / "Cargo.toml").write_text('[[test]]\nname = "old"\npath = "tests/cases/old.rs"\n')
+    (tree / "tests/cases").mkdir(parents=True)
+    for name in ("old", "new"):
+        (tree / f"tests/cases/{name}.rs").write_text("")
+    args = docker("test result: ok. 1 passed; 0 failed")
+    assert main(["", str(tree), "--", "--test", "old", "--test", "new"]) == 0
+    mounted = [a[: -len(":/src/Cargo.toml:ro")] for a in args.read_text().split("\n") if a.endswith(":/src/Cargo.toml:ro")]
+    assert [Path(m).read_text().count('name = "new"') for m in mounted] == [1]
+    assert Path(mounted[0]).read_text().count('name = "old"') == 1
+    assert "new" not in (tree / "Cargo.toml").read_text()

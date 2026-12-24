@@ -26,9 +26,6 @@ fi
 
 mkdir -p "$TREE/tests/cases"
 cp "$R/tools/hancom_layout_probe.rs" "$TREE/tests/cases/hancom_layout_probe.rs"
-if ! grep -q 'name = "hancom_layout_probe"' "$TREE/Cargo.toml"; then
-  printf '\n[[test]]\nname = "hancom_layout_probe"\npath = "tests/cases/hancom_layout_probe.rs"\n' >> "$TREE/Cargo.toml"
-fi
 
 python3 "$R/tools/engine_test.py" "$TREE" -v "$PAIRS:/pairs:ro" -v "$OUT:/out" \
   -e PROBE_LIST=/out/list.tsv -e PROBE_OUT=/out -e PROBE_JOBS="${PROBE_JOBS:-6}" -e PROBE_MODES="${PROBE_MODES:-}" \
