@@ -21,6 +21,7 @@ Thumbs.db
 !.claude/skills/
 .claude/skills/*
 !.claude/skills/verify-hwp-editor/
+!.claude/skills/verify-web-drafts/
 /output/
 /work/
 /input/
