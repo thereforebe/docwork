@@ -39,7 +39,7 @@ export function checkFailure({status,stdout,stderr,timedOut}){
   return null;
 }
 
-// 가장 긴 점검(hancom2022-check)이 CI에서 5분 반이다. 멈춘 점검이 작업 제한 60분까지 실행기를 붙잡지 않게 한다.
+// 가장 긴 점검(compose-check)이 CI에서 8분까지 걸린다. 멈춘 점검이 작업 제한까지 실행기를 붙잡지 않게 한다.
 const CHECK_LIMIT_MS=600_000;
 
 async function runCheck(root,file,limitMs){
