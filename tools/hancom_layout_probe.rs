@@ -10,10 +10,18 @@
 //!   편집은 공개 편집 함수로 하고 batch 모드(`begin_batch_native`~`end_batch_native`)로 쪽 나눔을 끝에 한 번만 돌린다.
 //!   편집 함수가 오류를 내면 그 문단을 건너뛰고 edit_fail로 센다. 넣고 지운 뒤 글자열이 처음과 다르면
 //!   출력은 그대로 내되 error를 edit-text-changed로 한다.
+//! - type1·grow: edit1과 같은 문단에 "가" 하나(type1)나 "가나다라마바사 "를 열두 번(grow, 한 줄을 넘는 길이) 넣고 남긴 것.
+//!   비우면 도는 네 경로에는 들지 않는다.
+//! - local1·localtype: edit1·type1과 같은 편집을 편집기(Studio command.ts)가 타자 때 부르는 길로 한 것. 개체 없는 본문 문단은
+//!   `replace_body_text_local_native`, 나머지는 edit1과 같은 함수로 하고, batch 없이 편집마다 미룬 쪽 나눔을 끝낸다.
+//!   비우면 도는 네 경로에는 들지 않는다.
+//! - cell1·nested1: local1과 같은 편집을 첫 표 칸 문단(cell1)이나 표 안의 표 칸 문단(nested1, 한 줄이어도 됨)에 한 것.
+//!   celltype·nestedtype은 넣은 글자를 남긴 것이다. 칸은 지우면 엔진이 연 상태를 되살려, 지운 뒤만 보면 결함이 가려진다.
+//!   대상이 없으면 편집 없이 내고 edits가 0이다. 비우면 도는 네 경로에는 들지 않는다.
 //!
 //! 환경 변수: PROBE_LIST(한 줄에 `<id>\t<문서 경로>`), PROBE_OUT(출력 폴더), PROBE_JOBS(스레드 수, 기본 6),
-//! PROBE_MODES(쉼표로 고른 경로만, 비우면 네 경로 모두).
-//! 출력: `<id>.<open|reflow|edit1|edit>.json` = {"pages", "size": [[쪽 폭 px, 높이 px]...], "overflow": [[쪽, px]...],
+//! PROBE_MODES(쉼표로 고른 경로만, 비우면 open·reflow·edit1·edit).
+//! 출력: `<id>.<경로>.json` = {"pages", "size": [[쪽 폭 px, 높이 px]...], "overflow": [[쪽, px]...],
 //! "layout": [쪽별 엔진 JSON], "baselines", "lines", "rects", "images"},
 //! 위치 지표(M7~M9)용 쪽별 배열(좌표는 px, 쪽 왼쪽 위 원점):
 //! - baselines: 쪽의 TextRun마다 그리는 기준선 y. 렌더 트리를 `get_page_text_layout_native`와 같은 전위 순회로 돌아
@@ -598,8 +606,8 @@ fn target_text(doc: &DocumentCore, (s, p, cell): Target) -> String {
     }
 }
 
-/// 대상마다 가운데에 "가"를 넣고 곧바로 지운다. 반환: (성공 수, 오류로 건너뛴 수, 글자열이 달라졌는지).
-fn insert_delete(doc: &mut DocumentCore, targets: &[Target]) -> Result<(usize, usize, bool), &'static str> {
+/// 대상마다 가운데에 글을 넣고, keep이 아니면 곧바로 지운다. 반환: (성공 수, 오류로 건너뛴 수, 글자열이 달라졌는지).
+fn insert_delete(doc: &mut DocumentCore, targets: &[Target], text: &str, keep: bool) -> Result<(usize, usize, bool), &'static str> {
     let (mut edits, mut fail, mut changed) = (0, 0, false);
     // batch 모드에서는 편집마다의 쪽 나눔(paginate_if_needed)을 건너뛰고 end_batch_native가 한 번 돌린다.
     doc.begin_batch_native().map_err(|_| "batch-error")?;
@@ -608,11 +616,15 @@ fn insert_delete(doc: &mut DocumentCore, targets: &[Target]) -> Result<(usize, u
         let before = target_text(doc, target);
         let at = before.chars().count() / 2;
         let inserted = match cell {
-            None => doc.insert_text_native(s, p, at, "가"),
-            Some((c, k, q)) => doc.insert_text_in_cell_native(s, p, c, k, q, at, "가"),
+            None => doc.insert_text_native(s, p, at, text),
+            Some((c, k, q)) => doc.insert_text_in_cell_native(s, p, c, k, q, at, text),
         };
         if inserted.is_err() {
             fail += 1;
+            continue;
+        }
+        if keep {
+            edits += 1;
             continue;
         }
         let deleted = match cell {
@@ -630,7 +642,74 @@ fn insert_delete(doc: &mut DocumentCore, targets: &[Target]) -> Result<(usize, u
     Ok((edits, fail, changed))
 }
 
-const MODES: [&str; 4] = ["open", "reflow", "edit1", "edit"];
+/// 편집기의 타자 한 번(`local1`·`localtype`). 반환은 insert_delete와 같다.
+fn type_like_editor(doc: &mut DocumentCore, targets: &[Target], keep: bool) -> (usize, usize, bool) {
+    let Some(&target) = targets.first() else { return (0, 0, false) };
+    let (s, p, cell) = target;
+    let before = target_text(doc, target);
+    let at = before.chars().count() / 2;
+    let plain = cell.is_none() && doc.document().sections[s].paragraphs[p].controls.is_empty();
+    for (delete, text) in [(0, "가"), (1, "")] {
+        if keep && delete > 0 {
+            break;
+        }
+        let done = match cell {
+            None if plain => doc.replace_body_text_local_native(s, p, at, delete, text),
+            None if delete > 0 => doc.delete_text_native(s, p, at, 1),
+            None => doc.insert_text_native(s, p, at, text),
+            Some((c, k, q)) if delete > 0 => doc.delete_text_in_cell_native(s, p, c, k, q, at, 1),
+            Some((c, k, q)) => doc.insert_text_in_cell_native(s, p, c, k, q, at, text),
+        };
+        if done.is_err() {
+            return (0, 1, false);
+        }
+        doc.flush_deferred_pagination();
+    }
+    (1, 0, !keep && target_text(doc, target) != before)
+}
+
+/// 표 안의 표에서 글자가 있는 첫 칸 문단의 (구역, 문단, 칸 경로).
+fn nested_target(doc: &DocumentCore) -> Option<(usize, usize, Vec<(usize, usize, usize)>)> {
+    fn find(paras: &[Paragraph], path: &mut Vec<(usize, usize, usize)>) -> bool {
+        paras.iter().enumerate().any(|(q, para)| {
+            if let Some(last) = path.last_mut() {
+                last.2 = q;
+            }
+            if path.len() >= 2 && !para.line_segs.is_empty() && !para.text.trim().is_empty() {
+                return true;
+            }
+            para.controls.iter().enumerate().any(|(c, control)| {
+                let Control::Table(t) = control else { return false };
+                t.cells.iter().enumerate().any(|(k, cell)| {
+                    path.push((c, k, 0));
+                    find(&cell.paragraphs, path) || {
+                        path.pop();
+                        false
+                    }
+                })
+            })
+        })
+    }
+    doc.document().sections.iter().enumerate().find_map(|(s, section)| {
+        section.paragraphs.iter().enumerate().find_map(|(p, para)| {
+            let mut path = Vec::new();
+            find(std::slice::from_ref(para), &mut path).then_some((s, p, path))
+        })
+    })
+}
+
+/// 표 안의 표 칸에서 타자 한 번(`nested1`·`nestedtype`). 편집기는 경로로 부른다(command.ts insertTextInCellByPath).
+fn type_nested(doc: &mut DocumentCore, keep: bool) -> (usize, usize, bool) {
+    let Some((s, p, path)) = nested_target(doc) else { return (0, 0, false) };
+    if doc.insert_text_in_cell_by_path(s, p, &path, 1, "가").is_err() || (!keep && doc.delete_text_in_cell_by_path(s, p, &path, 1, 1).is_err()) {
+        return (0, 1, false);
+    }
+    doc.flush_deferred_pagination();
+    (1, 0, false)
+}
+
+const MODES: [&str; 12] =
+    ["open", "reflow", "edit1", "edit", "type1", "grow", "local1", "localtype", "cell1", "celltype", "nested1", "nestedtype"];
 
 fn probe_one(id: &str, path: &str, out: &str) -> Vec<String> {
     // 앞 실행의 segs.json이 남으면 읽기 실패 문서에서 줄 지표가 옛 값을 쓰므로 먼저 지운다.
@@ -638,7 +717,7 @@ fn probe_one(id: &str, path: &str, out: &str) -> Vec<String> {
     let want = std::env::var("PROBE_MODES").unwrap_or_default();
     let modes: Vec<&str> = MODES
         .into_iter()
-        .filter(|m| want.is_empty() || want.split(',').any(|w| w == *m))
+        .filter(|m| if want.is_empty() { MODES[..4].contains(m) } else { want.split(',').any(|w| w == *m) })
         .collect();
     let Ok(bytes) = std::fs::read(path) else {
         return modes.iter().map(|m| format!("{id}\t{m}\t-\t-\t-\t-\t-\tread-error")).collect();
@@ -666,14 +745,23 @@ fn probe_one(id: &str, path: &str, out: &str) -> Vec<String> {
                 doc = DocumentCore::from_bytes(&hwpx).map_err(|_| "reopen-error")?;
             }
             let (mut edits, mut fail, mut changed) = (0, 0, false);
-            if mode.starts_with("edit") {
+            if !matches!(mode, "open" | "reflow") {
                 let mut targets = edit_targets(&doc);
-                if mode == "edit1" {
+                if mode.starts_with("cell") {
+                    targets.retain(|t| t.2.is_some());
+                }
+                if mode != "edit" {
                     // 본문 문단을 먼저 고르고, 없을 때만 칸 문단을 고른다.
                     let first = targets.iter().find(|t| t.2.is_none()).or(targets.first()).copied();
                     targets = first.into_iter().collect();
                 }
-                (edits, fail, changed) = insert_delete(&mut doc, &targets)?;
+                (edits, fail, changed) = if mode.starts_with("nested") {
+                    type_nested(&mut doc, mode == "nestedtype")
+                } else if mode.starts_with("local") || mode.starts_with("cell") {
+                    type_like_editor(&mut doc, &targets, mode.ends_with("type"))
+                } else {
+                    insert_delete(&mut doc, &targets, &if mode == "grow" { "가나다라마바사 ".repeat(12) } else { "가".into() }, matches!(mode, "type1" | "grow"))?
+                };
             }
             let mut nat = (mode == "open").then(Natural::default);
             let (json, cols) = export(&doc, nat.as_mut())?;
@@ -736,7 +824,7 @@ fn hancom_layout_probe() {
     let picked: Vec<&str> = want.split(',').filter(|w| !w.is_empty()).collect();
     assert!(want.is_empty() || !picked.is_empty(), "PROBE_MODES: 고른 경로가 없음 {want:?}");
     for w in picked {
-        assert!(MODES.contains(&w), "PROBE_MODES: 알 수 없는 경로 {w:?} (open·reflow·edit1·edit 중에서)");
+        assert!(MODES.contains(&w), "PROBE_MODES: 알 수 없는 경로 {w:?} ({MODES:?} 중에서)");
     }
     let jobs: usize = std::env::var("PROBE_JOBS").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
     let items: Vec<(String, String)> = std::fs::read_to_string(list)
