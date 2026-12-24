@@ -255,14 +255,13 @@ jobs:
           path: .generated/editor/native/pkg
 
   # macOS 앱 규칙과 화면 점검(Electron)은 호스팅 macOS 실행기에서 `native` 작업의 자원으로 돈다.
-  # Electron 점검은 두 묶음으로 나눠 동시에 돈다.
-  # 넷으로 나누면 호스팅 macOS 실행기 부족 때 배정을 못 받아 취소된다(48076346096: 셋이 15분 대기 뒤 취소). 셋 이상으로 늘리지 않는다(repo-rules.test.mjs).
+  # Electron 점검은 시간이 비슷한 세 묶음으로 나눠 동시에 돈다. 계정의 macOS 동시 실행 한도가 5개라 넷 이상으로 늘리지 않는다(repo-rules.test.mjs).
   # macos-latest(arm64)는 실행기가 모자라 배정 전에 취소되는 일이 잦아(2026-12-22~23: 54건 중 19건, actions/runner-images#15291) 따로 배정되는 Intel을 쓴다.
   macos:
     strategy:
       fail-fast: false
       matrix:
-        group: [app, long]  # editor/app-checks.mjs의 묶음
+        group: [app, edit, ipad]  # editor/app-checks.mjs의 묶음
     name: macos (${{ matrix.group }})
     needs: native
     runs-on: macos-26-intel
@@ -283,7 +282,7 @@ jobs:
         run: npm test --prefix apps/macos
       # iPad 앱은 CI에서 xcodebuild로 빌드하지 않는다. 컴파일되지 않는 Swift가 병합되지 않게 타입 검사와 순수 규칙 시험만 돈다.
       - name: iPad Swift typecheck and rules
-        if: matrix.group == 'app'
+        if: matrix.group == 'ipad'
         run: |
           xcrun --sdk iphonesimulator swiftc -swift-version 5 -typecheck -target arm64-apple-ios17.0-simulator apps/ipad/HwpEditor/*.swift
           node editor/cli.mjs swift-checks
