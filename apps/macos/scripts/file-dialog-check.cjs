@@ -115,6 +115,7 @@ app.whenReady().then(async () => {
     // 2. 다른 이름으로 저장.
     // 저장한 파일은 1초마다 보는 확인(host.js)을 기다리지 않고 알려야, 저장하고 바로 종료해도 새 파일을 기억한다.
     // 그 확인을 멈춰 두면 저장할 때 알리지 않는 한 아래의 '새 파일의 창'이 오지 않는다.
+    // 이 창의 호스트 타이머가 모두 멈춘다(편집 상태 알림 followEdited 포함). 앱이 아는 편집 상태에 기대는 단계는 다른 창에 둔다.
     await js(first, 'for (let id = setInterval(() => {}, 1e9); id > 0; id--) clearInterval(id)');
     await saveAs(first, 'file:save-as', C);
     await until('새 파일의 창', () => shown(first) === C, 10000);
