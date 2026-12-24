@@ -5,8 +5,8 @@ import {stripTypeScriptTypes} from 'node:module';
 
 // main.ts runs the page when loaded, so only the functions a draft goes through are taken out of it.
 const source = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-const code = [/async function api\([\s\S]*?\n\}/, /async function openDraft\([\s\S]*?\n\}/, /async function saveDraft\([\s\S]*?\n\}/]
-  .map(part => stripTypeScriptTypes(source.match(part)[0])).join('\n');
+const take = name => stripTypeScriptTypes(source.match(new RegExp(`async function ${name}\\([\\s\\S]*?\\n\\}`))[0]);
+const code = ['api', 'openDraft', 'saveDraft'].map(take).join('\n');
 const draft = {key: 'doc:d1', docId: 'd1', path: '보고서.hwpx', name: '보고서.hwpx', etag: '"e"', savedAt: 5, bytes: 'unsaved work'};
 
 /** Opens the draft from the list while the server answers `status` for its original. Returns what is on screen after. */
@@ -45,13 +45,13 @@ test('a draft already open in a tab is shown again, not opened twice', async () 
   assert.deepEqual(await choose(404, [tab]), {originals: [], active: tab, tabs: [tab], error: null});
 });
 
-/** The two functions with a server that no longer has the original, and what they stored on the device. */
+/** The functions with a server that no longer has the original until `server.status` says so, and what they stored on the device. */
 function device() {
-  const stored = [], tabs = [], editor = {loadFile: async () => {}, exportWithReport: async format => ({bytes: `edited ${format}`})};
+  const server = {status: 404}, stored = [], tabs = [], editor = {loadFile: async () => {}, exportWithReport: async format => ({bytes: `edited ${format}`})};
   const run = new Function('fetch', 'element', 'tabs', 'newTab', 'activate', 'loading', 'ensureEditor', 'updateControls', 'message', 'renderDrafts',
-    'formatOf', 'lossy', 'toBuffer', 'putDraft', `let csrf = ''; ${code}; return {openDraft, saveDraft};`);
-  return {stored, tabs, editor, ...run(async () => new Response('{}', {status: 404}), () => ({}), tabs,
-    () => {const tab = {doc: null, etag: ''}; tabs.push(tab); return tab;}, async () => {}, async (tab, work) => work(),
+    'formatOf', 'lossy', 'toBuffer', 'putDraft', `let csrf = ''; ${code}; ${take('open')}; return {open, openDraft, saveDraft};`);
+  return {server, stored, tabs, editor, ...run(async () => new Response('{}', {status: server.status}), () => ({}), tabs,
+    doc => {const tab = {doc, etag: '', draftKey: `doc:${doc?.id}`}; tabs.push(tab); return tab;}, async () => {}, async (tab, work) => work(),
     async tab => (tab.editor = editor), () => {}, () => {}, async () => {},
     name => name?.endsWith('.hwp') ? 'hwp' : 'hwpx', () => false, bytes => bytes, async record => {stored.push(record); return true;})};
 }
@@ -73,4 +73,24 @@ test('autosave leaves an offered draft alone until the user restores or discards
   tab.offered = null;
   await saveDraft(tab);
   assert.deepEqual(stored.map(({key, bytes}) => ({key, bytes})), [{key: 'doc:d1', bytes: 'edited hwpx'}]);
+});
+
+const original = {id: 'd1', path: '보고서.hwpx', name: '보고서.hwpx'};
+test('opening the original once it is back joins it to the tab that already holds its draft', async () => {
+  const {server, open, openDraft, saveDraft, stored, tabs} = device();
+  await openDraft(draft);
+  server.status = 200;
+  await open(original);
+  // One tab, still unsaved and still on the draft's version, so saving over an original that changed since is refused.
+  assert.deepEqual(tabs.map(({doc, etag, dirty, creating, restored}) => ({doc, etag, dirty, creating, restored})),
+    [{doc: original, etag: '"e"', dirty: true, creating: false, restored: true}]);
+  await saveDraft(tabs[0]);
+  assert.deepEqual(stored.map(({key, docId}) => ({key, docId})), [{key: 'doc:d1', docId: 'd1'}]);
+});
+
+test('a list from before the rename does not join a draft to an original that is still missing', async () => {
+  const {open, openDraft, tabs} = device();
+  await openDraft(draft);
+  await assert.rejects(open(original));
+  assert.deepEqual(tabs.map(({doc, creating}) => ({doc, creating})), [{doc: null, creating: true}]);
 });
