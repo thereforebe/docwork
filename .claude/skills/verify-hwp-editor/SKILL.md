@@ -20,8 +20,8 @@ npx electron ../../.claude/skills/verify-hwp-editor/drive.cjs ../../output/verif
 - 문서는 `new`나 `apps/macos/static/studio/samples/`의 표본을 쓴다. 실제 업무 문서는 열지 않는다.
 - 앱 자원이 지금 소스와 다르면 구동기가 시작하지 않고 만들 명령을 알려 준다. 되풀이 확인은 빠른 빌드로, 마지막 증거는 릴리스로 남긴다. 어느 빌드였는지는 마지막 줄의 `engine`에 나온다.
 - 대화상자를 여는 명령은 `cmd:`로 열고 `click:<선택자>`로 고른다. 선택자의 예는 `apps/macos/scripts/hancom2022-check.cjs`에 있다.
-- 커서는 문서 첫 자리에 있다. 첫 문단이 표면 커서가 입력을 받지 않으니 표 위에 글 문단이 있는 문서를 쓴다. 다른 문단으로는 `key:ArrowDown`을 되풀이해 옮긴다.
-- 화면은 첫 쪽만 찍힌다(구동기가 스크롤하지 않음). 조판 부호를 켠 뒤에는 `wait:3000`을 넣고 찍는다.
+- 커서는 문서에 저장된 자리에서 시작한다(`new`는 첫 자리). 다른 문단으로는 `key:ArrowDown`을 되풀이해 옮기고, 글이 어디에 들어갔는지는 `result.txt`로 확인한다.
+- 화면은 커서를 따라간다. 뒤쪽을 찍으려면 커서를 그리로 옮긴다. `shot:`은 화면이 멈출 때까지 스스로 기다린다.
 - 한글 조합(`ime:`)은 CDP가 만든 것이고, 실제 입력기와 저장 대화상자, Finder 열기는 거치지 않는다. 저장 처리는 `file-dialog-check.cjs`와 `menu-save-check.cjs`가 대화상자를 대신해 보고, 실제 조작은 사람이 확인한다.
 
 ## 증명
@@ -29,6 +29,9 @@ npx electron ../../.claude/skills/verify-hwp-editor/drive.cjs ../../output/verif
 - 입력은 키·조합으로, 기능은 메뉴 명령 id로 한다. 내부 API로 문서를 직접 바꾸지 않는다.
 - 조작 전후 화면을 모두 남긴다. 화면과 함께 `result.txt`와 쪽 수도 확인한다.
 - 저장 왕복은 `result.hwpx`를 다시 열어 두 `result.txt`를 `diff`한다.
+- 타자 결함은 글을 넣은 상태와 지운 상태를 모두 본다. 칸은 지우면 엔진이 연 상태를 되살려 결함이 가려진다. 이 편집기로 저장해 다시 연 파일도 하나 본다(원본과 다른 처리를 탄다).
+- 엔진 탐침으로 타자나 저장을 재면 Studio가 부르는 함수를 쓴다(엔진 트리의 `rhwp-studio/src/engine/command.ts`, 저장은 `rhwp-studio/src/main.ts`).
+- 고치기 전과 견주려면 기준 커밋의 worktree에서 같은 단계를 한 번 더 돌린다. 새 worktree에는 `apps/macos/node_modules`가 없으니 복사하고, 자원은 빠른 빌드로 만든다.
 - 화면을 비교할 때는 같은 문서·같은 엔진으로 두 번 찍어 실행 사이 차이(커서 깜박임)를 먼저 본다. 같은 이름의 `.hwp`와 `.hwpx`가 한 폴더에 있으면 `log.json`의 `doc`으로 어느 파일을 열었는지 확인한다.
 - 닿지 못한 경로는 해 본 명령과 못 채운 전제를 적고 실패로 보고한다. 경로를 약하게 바꿔 통과시키지 않는다.
 

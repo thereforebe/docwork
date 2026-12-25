@@ -1,3 +1,4 @@
+from http.client import IncompleteRead
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 import json
@@ -110,6 +111,77 @@ def test_error_notice_is_not_kept_without_expiry(law):
     assert failed.value.status == 502
     law.fetch = real
     assert law.text("1001", "20260101")["name"] == "가상기술 진흥법"
+
+
+def test_search_notice_is_an_error_and_keeps_the_last_answer(law):
+    real, notice = law.fetch, json.dumps({"result": "가상 오류 안내"}, ensure_ascii=False).encode("utf-8")
+    law.fetch = lambda url: notice
+    for ask in (law.search, law.admrul_search, law.delegated):
+        with pytest.raises(LawError):  # not "0 laws" or "nothing delegated"
+            ask("900001")
+    law.fetch = lambda url: b'{"Law": "none"}'
+    assert law.delegated("900001")["articles"] == {}
+    law.fetch = real
+    found = law.search("가상기술 진흥법")
+    assert len(found["laws"]) == 3 and not found["stale"]
+    with law.index.connection() as db:
+        db.execute("UPDATE law_cache SET fetched_at=0")
+    law.fetch = lambda url: notice
+    kept = law.search("가상기술 진흥법")
+    assert kept["laws"] == found["laws"] and kept["stale"] is True
+    law.fetch = real
+    assert not law.search("가상기술 진흥법")["stale"]
+
+
+def test_search_reads_every_page_and_tells_when_some_are_left_out(law):
+    total = 126
+    def fetch(url):
+        params = {key: values[0] for key, values in parse_qs(urlsplit(url).query).items()}
+        law.calls.append(params)
+        rows = [{"법령ID": "1", "법령일련번호": str(i), "법령명한글": "가상법", "시행일자": str(19000101 + i * 10000)} for i in range(total)]
+        start = (int(params.get("page", "1")) - 1) * 100
+        return json.dumps({"LawSearch": {"totalCnt": str(total), "law": rows[start:start + 100]}}).encode()
+    law.fetch = fetch
+    found = law.search("가상법")
+    assert [call.get("page") for call in law.calls] == [None, "2"]
+    assert len({row["mst"] for row in found["laws"]}) == found["total"] == 126
+    with law.index.connection() as db:  # only the first page is fetched again, and by then one version more is out
+        db.execute("UPDATE law_cache SET fetched_at=0 WHERE key NOT LIKE '%page=%'")
+    total = 127
+    found = law.search("가상법")
+    assert found["total"] == 127 and len(found["laws"]) == 126
+    total = 2000
+    found = law.search("법")
+    assert len(found["laws"]) == 500 and found["total"] == 2000
+
+
+def test_admrul_in_force_flag_is_checked_again_after_a_day(law):
+    flag = "Y"
+    law.fetch = lambda url: json.dumps({"AdmRulService": {"행정규칙기본정보": {"행정규칙명": "가상 고시", "현행여부": flag}}}).encode()
+    assert law.admrul_text("9001")["current"] is True
+    flag = "N"
+    assert law.admrul_text("9001")["current"] is True  # kept for the day
+    with law.index.connection() as db:
+        db.execute("UPDATE law_cache SET fetched_at=fetched_at-90000")
+    assert law.admrul_text("9001")["current"] is False
+    with law.index.connection() as db:
+        db.execute("UPDATE law_cache SET fetched_at=0")
+    def offline(url):
+        raise OSError("offline")
+    law.fetch = offline
+    assert law.admrul_text("9001")["stale"] is True
+
+
+def test_broken_off_answer_falls_back_to_the_last_one(law):
+    found = law.search("가상기술 진흥법")
+    with law.index.connection() as db:
+        db.execute("UPDATE law_cache SET fetched_at=0")
+    def broken(url):
+        raise IncompleteRead(b"{", 100)
+    law.fetch = broken
+    assert law.search("가상기술 진흥법") == {**found, "stale": True}
+    with pytest.raises(LawError):
+        law.search("가상기술 진흥법 시행령")
 
 
 def test_api_requires_setting_and_validates(tmp_path):

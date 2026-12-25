@@ -199,6 +199,17 @@ def test_stats_csv_keeps_screen_checks(tmp_path):
     assert "확인: 연결 실패로 저장된 결과" in exported and "확인: 모집단" in exported
 
 
+def test_pubmed_error_text_is_an_error(tmp_path):
+    index = Index(tmp_path)
+    for answer in (b'{"error": "API rate limit exceeded"}', b'{"esearchresult": {"ERROR": "Search Backend failed"}}'):
+        papers = Papers(index, lambda url: answer)
+        project = papers.create("가상 프로젝트")["id"]
+        with pytest.raises(RemoteError, match="rate limit|Backend"):  # not "0 found", kept for a day
+            papers.import_(project, "pubmed", "virtual")
+    papers = Papers(index, research_fetch)
+    assert papers.import_(project, "pubmed", "virtual")["found"] > 0
+
+
 def test_import_and_enrich_report_stale_cache_per_request(tmp_path):
     """리뷰 4: 기간이 지난 캐시를 연결 실패로 다시 쓰면 그 요청의 응답만 stale=true다(배치 하나만 실패해도)."""
     down = set()  # 실패시킬 호출 경로 조각

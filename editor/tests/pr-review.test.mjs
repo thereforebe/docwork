@@ -17,6 +17,10 @@ test('해결로 닫은 뒤에 리뷰어가 남은 것을 적으면 끝난 것이
   const thread = last => ({...passed, threads: [{isResolved: true, path: 'a', body: finding('x'), last: `[Claude Duet 자동 리뷰]\n\n${last}`}]});
   assert.deepEqual(openItems(thread('f340448로 **부분 해결**입니다.\n\n남는 경우')), ['대화 a(닫은 뒤에 온 답): f340448로 **부분 해결**입니다.']);
   assert.deepEqual(openItems(thread('**해결 확인** 고침')), []);
+  // PR #102: 다 고친 대화를 문장으로 확인했는데 남은 지적으로 셌다
+  assert.deepEqual(openItems(thread('ced79db에서 해결된 것을 확인했습니다. 설명')), []);
+  assert.deepEqual(openItems(thread('#116의 faee1f0에서 해결된 것을 확인했습니다. 설명')), []); // 다른 PR에서 고침(#103)
+  assert.equal(openItems(thread('일부는 해결된 것을 확인했습니다. 남는 경우')).length, 1);
 });
 
 test('리뷰 본문에만 적힌 지적은 제목을 적은 댓글로 답해야 끝난다', () => {

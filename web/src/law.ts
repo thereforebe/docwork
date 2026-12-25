@@ -112,13 +112,15 @@ async function searchLaw(query: string) {
   const base = baseDate();
   // One law keeps its ID across renames (e.g. spacing changes), so versions are grouped by ID.
   const groups = new Map<string, Version[]>();
+  const cut = data.total > data.laws.length;
   for (const law of data.laws as Version[]) groups.set(law.id, [...groups.get(law.id) ?? [], law]);
   const rank = (kind: string) => ({'법률': 0, '대통령령': 1}[kind] ?? 2);
   const sorted = [...groups.values()].map(versions => versions.sort((a, b) => b.effective.localeCompare(a.effective)))
     .sort((a, b) => rank(a[0].kind) - rank(b[0].kind) || a[0].name.localeCompare(b[0].name));
   for (const versions of sorted) {
-    // The version in force on the base date is the latest one whose effective date has arrived.
-    const applies = versions.find(v => v.effective <= base);
+    // The version in force on the base date is the latest one whose effective date has arrived. With rows left out it may
+    // not be in the list, and the mark would go to another version.
+    const applies = cut ? undefined : versions.find(v => v.effective <= base);
     const latest = versions[0];
     const group = el('section', '', 'law-group');
     group.append(el('strong', latest.name), el('small', [latest.kind, latest.ministry].filter(Boolean).join(' · ')));
@@ -134,7 +136,7 @@ async function searchLaw(query: string) {
     }
     list.append(group);
   }
-  deps.message(`${groups.size}개 법령 · ${data.laws.length}개 판${data.stale ? ' · 연결 실패로 저장된 결과 표시' : ''}`, !!data.stale);
+  deps.message(`${groups.size}개 법령 · ${data.laws.length}개 판${cut ? ` · 전체 ${data.total}개 가운데 일부라 '기준일 적용'을 표시하지 않음. 법령 이름을 더 적어 찾으세요` : ''}${data.stale ? ' · 연결 실패로 저장된 결과 표시' : ''}`, cut || !!data.stale);
 }
 
 export async function renderLaw(pane: HTMLElement, law: LawRef) {
@@ -219,6 +221,7 @@ async function renderAdmrul(pane: HTMLElement, rule: LawRef) {
   header.append(el('h2', text.name), el('p', [text.kind, text.number, `시행 ${ymd(text.effective)}`, `발령 ${ymd(text.promulgated)}`,
     text.department || text.ministry].filter(Boolean).join(' · ')));
   if (!text.current) header.append(el('p', '현행이 아닌 판입니다', 'warning'));
+  if (text.stale) header.append(el('p', '연결 실패로 저장된 내용입니다. 지금도 현행인지는 확인하지 못했습니다', 'warning'));
   if (text.effective > base) header.append(el('p', `기준일(${ymd(base)}) 이후 시행되는 판입니다`, 'warning'));
   const body = el('div', '', 'law-articles');
   for (const line of text.articles as string[]) {

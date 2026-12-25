@@ -21,10 +21,10 @@ index aa2c74e6..825cb92e 100644
      })
  }
 diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
-index 316443c2..00d11ca8 100644
+index 38eb0e84..c3d7c722 100644
 --- a/src/renderer/layout.rs
 +++ b/src/renderer/layout.rs
-@@ -12942,7 +12942,8 @@ impl LayoutEngine {
+@@ -12959,7 +12959,8 @@ impl LayoutEngine {
                      .contains(&(*para_index, *control_index))
                      || col_content
                          .inline_placements
@@ -34,7 +34,7 @@ index 316443c2..00d11ca8 100644
                  {
                      let content_bottom = self.last_item_content_bottom.get();
                      if content_bottom.is_finite() {
-@@ -18933,7 +18934,11 @@ impl LayoutEngine {
+@@ -18950,7 +18951,11 @@ impl LayoutEngine {
                  } else {
                      None
                  };
@@ -46,7 +46,7 @@ index 316443c2..00d11ca8 100644
                      .or_else(|| para.line_segs.get(control_index))
                      .or_else(|| {
                          if only_invisible_before_tac {
-@@ -19089,6 +19094,11 @@ impl LayoutEngine {
+@@ -19106,6 +19111,11 @@ impl LayoutEngine {
                          } else {
                              tac_table_y_before + advance
                          };
@@ -59,10 +59,10 @@ index 316443c2..00d11ca8 100644
                  } else if crate::renderer::para_has_no_stored_line_segs(para) {
                      // [#5788] 저장 lineseg 가 없는(기계생성) 문서는 앵커 줄의 trailing
 diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
-index 3e347ed3..d45d8dcb 100644
+index 3e347ed3..dc40a60e 100644
 --- a/src/renderer/mod.rs
 +++ b/src/renderer/mod.rs
-@@ -2320,6 +2320,82 @@ pub(crate) fn para_has_composed_object_rows(p: &crate::model::paragraph::Paragra
+@@ -2320,6 +2320,78 @@ pub(crate) fn para_has_composed_object_rows(p: &crate::model::paragraph::Paragra
      p.text.is_empty() && p.line_segs.len() >= 2 && para_has_no_stored_line_segs(p)
  }
  
@@ -122,15 +122,11 @@ index 3e347ed3..d45d8dcb 100644
 +            .get(crate::renderer::layout::control_line_seg_index(para, control_index)?)?;
 +        let next_vp = i64::from(next?.line_segs.first().filter(|s| stored(s))?.vertical_pos);
 +        let vp = i64::from(seg.vertical_pos);
-+        // 표가 여럿인 host 는 범위 밖이다(뒤 문단이 밀리는 폭이 정적 겹침과 다른 별개 기제).
-+        let single_table = para
-+            .controls
-+            .iter()
-+            .filter(|c| matches!(c, Control::Table(_)))
-+            .count()
-+            == 1;
++        // 다음 문단과 겹치는 것은 문단의 마지막 표다. 앞 표들의 하한은 그대로 둔다.
++        let last_table =
++            !para.controls[control_index + 1..].iter().any(|c| matches!(c, Control::Table(_)));
 +        Some(
-+            single_table
++            last_table
 +                && t.common.treat_as_char
 +                && t.common.height < 0x8000_0000
 +                && stored(seg)
@@ -326,10 +322,10 @@ index 88324460..8ed4eb1c 100644
              .first()
 diff --git a/tests/cases/w88_tac_lead_rows.rs b/tests/cases/w88_tac_lead_rows.rs
 new file mode 100644
-index 00000000..a8c7cee8
+index 00000000..b2fd11e7
 --- /dev/null
 +++ b/tests/cases/w88_tac_lead_rows.rs
-@@ -0,0 +1,268 @@
+@@ -0,0 +1,283 @@
 +//! [W88] 글자 없는 TAC 표 host 의 앞 조판 부호 줄 진행량(R1)과 열기 흐름 하한(R2) 합성 모형.
 +//!
 +//! host = [구역 정의, 단 정의, 쪽 번호 위치, 글자처럼 취급 1×1 표], 뒤 문단 = 글줄 하나.
@@ -570,6 +566,21 @@ index 00000000..a8c7cee8
 +    check("R1 unstored", unstored, 3567, &mut failures);
 +    check_table("R1 unstored 표", unstored, 120 + OM as i32 + (4047 - 2 * OM as i32), &mut failures);
 +    check("R2 overlap", flow(stored_host), 3585, &mut failures);
++
++    // R2 표 둘(069630be형): 표가 줄마다 하나씩이고 마지막 줄이 음수 줄간격으로 닫힌다.
++    let two_tables = || {
++        let mut core = host_doc(TABLE_H, vec![seg(0, 0, 4125, -600, 0)], vec![seg(0, 7050, 1000, 600, 0)], None, None);
++        let mut doc = core.document().clone();
++        let host = &mut doc.sections[0].paragraphs[0];
++        let table = host.controls.last().cloned().expect("표");
++        let second = host.controls.len() as u32 * 8;
++        host.controls.push(table);
++        host.char_count += 8;
++        host.line_segs = vec![seg(0, 0, 4125, -600, 0), seg(second, 3525, 4125, -600, 0)];
++        core.set_document(doc);
++        core
++    };
++    check("R2 표 둘", flow(two_tables), 3525 + 4125 - 600, &mut failures);
 +
 +    // 음성 대조 1: 양수 줄간격 host(b59d717f형)는 이 수정 전과 같은 자리(수정 전 191.533px)다.
 +    let got = flow(positive);

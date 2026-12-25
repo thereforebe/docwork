@@ -219,10 +219,14 @@ class Storage:
         directory = self.data_dir / "versions" / document_id(relative) / version
         directory.mkdir(parents=True)
         content = directory / ("content" + Path(relative).suffix.lower())
-        self._write(content, data)
         metadata = {"id": version, "path": relative, "hash": digest,
                     "size": len(data), "created_at": time.time(), "content": content.name}
-        self._write(directory / "metadata.json", json.dumps(metadata, ensure_ascii=False).encode("utf-8"))
+        try:
+            self._write(content, data)
+            self._write(directory / "metadata.json", json.dumps(metadata, ensure_ascii=False).encode("utf-8"))
+        except OSError:
+            shutil.rmtree(directory, ignore_errors=True)  # _prune_versions never finds a copy without its metadata.
+            raise
         self._sync_directory(directory)
         self._sync_directory(directory.parent)
         self._sync_directory(directory.parent.parent)
@@ -412,9 +416,12 @@ class Storage:
             raise StorageError("문서를 찾을 수 없습니다", 404)
         results = []
         for metadata in directory.glob("*/metadata.json"):
-            record = json.loads(metadata.read_text(encoding="utf-8"))
-            if (metadata.parent / record["content"]).is_file():
-                results.append(record)
+            try:
+                record = json.loads(metadata.read_text(encoding="utf-8"))
+                if (metadata.parent / record["content"]).is_file():
+                    results.append(record)
+            except (FileNotFoundError, ValueError):
+                continue  # Pruned since the listing, or cut off by a power loss; the other backups stay listed.
         return sorted(results, key=lambda record: record["created_at"], reverse=True)
 
     def deleted(self, limit: int = 200) -> dict:

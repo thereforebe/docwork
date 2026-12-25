@@ -2,6 +2,7 @@ from hashlib import sha256
 from html.parser import HTMLParser
 from io import BytesIO
 from pathlib import Path
+import errno
 import json
 import os
 import re
@@ -129,6 +130,21 @@ def test_upload_during_refresh_survives_cleanup(storage, monkeypatch):
     refresh(str(storage.root), str(storage.data_dir), "concurrent")
     assert storage.index.search("생성")["total"] == 1
     assert storage.path_for_id(document_id("during.hwpx"))[0].is_file()
+
+
+def test_refresh_goes_on_when_a_listed_file_is_gone(storage, monkeypatch):
+    storage.save("b.hwpx", hwpx("지울 본문"), report=REPORT)
+    (storage.root / "c.hwpx").write_bytes(hwpx("뒤에 읽을 본문"))
+    listed = os.walk
+
+    def walk(*args, **kwargs):
+        for entry in listed(*args, **kwargs):
+            (storage.root / "b.hwpx").unlink(missing_ok=True)  # deleted over SMB after its folder was listed
+            yield entry
+    monkeypatch.setattr("docanalyzer.web.index.os.walk", walk)
+    refresh(str(storage.root), str(storage.data_dir), "gone")
+    assert storage.index.job("gone")["state"] == "completed"
+    assert storage.index.search("뒤에 읽을")["total"] == 1 and storage.index.search("지울")["total"] == 0
 
 
 def save_during_parse(path):  # runs in the parse worker; saves a newer version mid-refresh
@@ -413,6 +429,31 @@ def test_deleted_document_backups_stay_listable_and_restorable(storage, client):
     assert client.post(base + "/restore", headers={**headers, "If-None-Match": "*"}).status_code == 409
     assert client.get(f"/api/documents/{'0' * 64}/versions").status_code == 404
     assert client.get("/api/documents/abc/versions").status_code == 404
+
+
+def test_an_unfinished_backup_does_not_hide_the_others(storage, client, monkeypatch):
+    login(client)
+    first = storage.save("a.hwpx", hwpx("첫 본문"), report=REPORT)
+    write = Storage._write
+
+    def full_disk(path, data):
+        if path.name == "metadata.json":
+            write(path, b"")
+            raise OSError(errno.ENOSPC, "No space left on device")
+        write(path, data)
+    backups = storage.data_dir / "versions" / first["id"]
+    with monkeypatch.context() as patch:
+        patch.setattr(Storage, "_write", staticmethod(full_disk))
+        with pytest.raises(OSError):
+            storage.save("a.hwpx", hwpx("둘째 본문"), first["hash"], REPORT)
+    assert list(backups.iterdir()) == []  # no copy that nothing would ever prune
+    (backups / ("0" * 32)).mkdir()
+    (backups / ("0" * 32) / "metadata.json").write_bytes(b"")  # the power went out during a save
+    second = storage.save("a.hwpx", hwpx("둘째 본문"), first["hash"], REPORT)
+    storage.delete(first["id"], second["hash"])
+    versions = client.get(f"/api/documents/{first['id']}/versions")
+    assert versions.status_code == 200 and [v["hash"] for v in versions.json()] == [second["hash"], first["hash"]]
+    assert [item["path"] for item in client.get("/api/deleted-documents").json()["items"]] == ["a.hwpx"]
 
 
 def test_deleted_documents_list_only_files_now_missing(storage, client):
