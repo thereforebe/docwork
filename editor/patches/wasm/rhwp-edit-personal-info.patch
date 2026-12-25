@@ -12,7 +12,7 @@ index 271ae9ef..a78e2cff 100644
              .document
              .sections
 diff --git a/src/document_core/queries/note_search.rs b/src/document_core/queries/note_search.rs
-index 66570d33..385692d3 100644
+index 66570d33..656b8bf1 100644
 --- a/src/document_core/queries/note_search.rs
 +++ b/src/document_core/queries/note_search.rs
 @@ -6,8 +6,8 @@
@@ -148,8 +148,61 @@ index 66570d33..385692d3 100644
          for (section_idx, section) in self.document.sections.iter().enumerate() {
              for (host, para) in section.paragraphs.iter().enumerate() {
                  search.section = section_idx;
+@@ -296,3 +345,52 @@ impl DocumentCore {
+         reflow_line_segs(para, paragraph_box, &styles, dpi);
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::model::image::Picture;
++    use crate::model::shape::{Caption, GroupShape, RectangleShape, ShapeObject, TextBox};
++
++    /// 표·그림·도형의 캡션과 묶음 안의 둘째 글상자도 고친다.
++    #[test]
++    fn frame_edits_reach_captions_and_grouped_text_boxes() {
++        let para = |text: &str| {
++            let mut para = Paragraph::new_empty();
++            para.insert_text_at(0, text);
++            para
++        };
++        let caption = |text: &str| Some(Caption { paragraphs: vec![para(text)], ..Default::default() });
++        let boxed = |text: &str| {
++            let mut shape = RectangleShape::default();
++            shape.drawing.text_box = Some(TextBox { paragraphs: vec![para(text)], ..Default::default() });
++            ShapeObject::Rectangle(shape)
++        };
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.create_table_native(0, 0, 0, 1, 1).unwrap();
++        for para in &mut core.document.sections[0].paragraphs {
++            for control in &mut para.controls {
++                if let Control::Table(table) = control {
++                    table.caption = caption("표 옛말");
++                }
++            }
++        }
++        let host = &mut core.document.sections[0].paragraphs[0];
++        host.controls.push(Control::Picture(Box::new(Picture { caption: caption("그림 옛말"), ..Default::default() })));
++        host.controls.push(Control::Shape(Box::new(ShapeObject::Group(GroupShape {
++            children: vec![boxed("하나"), boxed("둘째 옛말")],
++            caption: caption("묶음 옛말"),
++            ..Default::default()
++        }))));
++        let mut seen = Vec::new();
++        core.edit_frame_paragraphs(&|para| para.text.contains("옛말"), |list, at| {
++            seen.push(list[at].text.clone());
++            list[at].text = list[at].text.replace("옛말", "새말");
++        })
++        .unwrap();
++        seen.sort();
++        assert_eq!(seen, ["그림 옛말", "둘째 옛말", "묶음 옛말", "표 옛말"]);
++        assert!(core.find_area_paragraphs(&|para| find_matches(&para.text, "옛말", true), true).is_empty());
++    }
++}
 diff --git a/src/document_core/queries/pii_scan.rs b/src/document_core/queries/pii_scan.rs
-index 30abd7af..b5b852a4 100644
+index 30abd7af..c5457b47 100644
 --- a/src/document_core/queries/pii_scan.rs
 +++ b/src/document_core/queries/pii_scan.rs
 @@ -39,6 +39,13 @@ pub enum PiiKind {
@@ -404,7 +457,7 @@ index 30abd7af..b5b852a4 100644
  /// 문단·표 셀·글상자 텍스트를 문서 순서로 모은다 (읽기 전용).
  fn collect_texts(doc: &DocumentCore) -> Vec<String> {
      let mut texts: Vec<String> = Vec::new();
-@@ -770,4 +987,255 @@ mod tests {
+@@ -770,4 +987,305 @@ mod tests {
          assert_eq!(mask_value("900101-1234568", '*'), "******-*******");
          assert_eq!(mask_value("hong@example.com", '*'), "****@*******.***");
      }
@@ -537,6 +590,56 @@ index 30abd7af..b5b852a4 100644
 +        assert!(!holds(&saved, "010-1111-1111") && !holds(&saved, "010-5555-5555"));
 +    }
 +
++    /// 메모 목록과 섞인 바탕쪽은 원본을 버리지 못한다. 나머지는 가리고 남은 수를 알린다.
++    #[test]
++    fn protect_masks_the_rest_when_a_master_page_cannot_change() {
++        use crate::model::control::Control;
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "본문 010-1111-1111").unwrap();
++        core.begin_master_page_edit_native(0, 0, 0, false).unwrap();
++        core.insert_text_native(0, 0, 0, "바탕 010-5555-5555").unwrap();
++        core.end_master_page_edit_native().unwrap();
++        let mut core = DocumentCore::from_bytes(&core.export_hwp_native().unwrap()).unwrap();
++        let section = &mut core.document.sections[0];
++        let mut memo_list = section.section_def.extra_child_records.iter()
++            .find(|raw| raw.tag_id == crate::parser::tags::HWPTAG_LIST_HEADER).unwrap().clone();
++        memo_list.data[8..16].fill(0);
++        section.section_def.extra_child_records.push(memo_list);
++        for control in &mut section.paragraphs[0].controls {
++            if let Control::SectionDef(def) = control {
++                def.extra_child_records.clone_from(&section.section_def.extra_child_records);
++            }
++        }
++        let r: serde_json::Value = serde_json::from_str(&core.protect_personal_info_native("phone", "", "*", -1).unwrap()).unwrap();
++        assert_eq!((&r["count"], &r["left"]), (&1.into(), &1.into()));
++        let left = core.find_personal_info_native("phone", "").unwrap();
++        assert!(!left.contains("1111") && left.contains("010-5555-5555"), "{left}");
++        let saved = DocumentCore::from_bytes(&core.export_hwp_native().unwrap()).unwrap();
++        assert_eq!(saved.find_personal_info_native("phone", "").unwrap(), left);
++    }
++
++    /// 메모의 번호, 문서 정보의 마지막 저장한 사람, UTF-16 두 자리 글자도 저장 파일에 남지 않는다.
++    #[test]
++    fn protect_masks_memos_last_saver_and_wide_characters() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "\u{20BB7}野 010-1111-1111").unwrap();
++        core.insert_memo_json_native(0, 0, 0, 2, r#"{"author":"a","text":"메모 010-6666-6666"}"#).unwrap();
++        core.set_document_summary_native(r#"{"lastSavedBy":"\ud842\udfb7野"}"#);
++        core.protect_personal_info_native("phone", "\u{20BB7}野", "*", -1).unwrap();
++        let hwp = DocumentCore::from_bytes(&core.export_hwp_native().unwrap()).unwrap();
++        for saved in [&core, &hwp] {
++            let summary: serde_json::Value = serde_json::from_str(&saved.document_summary_native()).unwrap();
++            assert_eq!(summary["lastSavedBy"], "\u{1F7B6}*");
++            let bytes = unpacked(&saved.export_hwpx_native().unwrap());
++            for text in ["010-1111-1111", "010-6666-6666", "\u{20BB7}"] {
++                assert!(!holds(&bytes, text), "{text}");
++            }
++            assert!(holds(&bytes, "메모 ***-****-****") && holds(&bytes, "\u{1F7B6}*"));
++        }
++    }
++
 +    /// HWP에서 읽은 바탕쪽은 원본 레코드를 그대로 다시 쓴다. 가린 뒤에는 글도 링크 대상도 모델에서 저장한다.
 +    #[test]
 +    fn protect_reaches_raw_hwp_master_pages_and_links() {
@@ -661,7 +764,7 @@ index 30abd7af..b5b852a4 100644
 +    }
  }
 diff --git a/src/document_core/queries/search_query.rs b/src/document_core/queries/search_query.rs
-index c6b84e4b..f9d5d319 100644
+index c6b84e4b..1f15f4bf 100644
 --- a/src/document_core/queries/search_query.rs
 +++ b/src/document_core/queries/search_query.rs
 @@ -186,8 +186,7 @@ fn push_container_hits(
@@ -767,7 +870,7 @@ index c6b84e4b..f9d5d319 100644
                  &mut results,
              );
          }
-@@ -347,6 +355,263 @@ fn search_all(doc: &DocumentCore, query: &str, case_sensitive: bool) -> Vec<Sear
+@@ -347,6 +355,286 @@ fn search_all(doc: &DocumentCore, query: &str, case_sensitive: bool) -> Vec<Sear
      results
  }
  
@@ -836,10 +939,11 @@ index c6b84e4b..f9d5d319 100644
 +    changed
 +}
 +
-+/// 가린 글자로 바꾼다. 글자마다 UTF-16 길이가 같아야 줄 정보와 원본 레코드의 위치가 그대로다.
++/// 가린 글자로 바꾼다. 글자마다 UTF-16 길이가 같아야 줄 정보와 원본 레코드의 위치가 그대로다. 확장 한자처럼 두 자리인 글자에는
++/// 두 자리 별표를 쓴다.
 +fn masked(value: &str, mask: char) -> String {
 +    let next = crate::document_core::queries::pii_scan::mask_value(value, mask);
-+    value.chars().zip(next.chars()).map(|(old, new)| if old.len_utf16() == new.len_utf16() { new } else { old }).collect()
++    value.chars().zip(next.chars()).map(|(old, new)| if old.len_utf16() == new.len_utf16() { new } else { '\u{1F7B6}' }).collect()
 +}
 +
 +impl DocumentCore {
@@ -871,7 +975,7 @@ index c6b84e4b..f9d5d319 100644
 +    }
 +
 +    /// 찾은 개인 정보를 가린다. `index` 는 `find_personal_info_native` 배열의 차례이고 음수면 모두다. 가린 값이 파일에 남지 않게
-+    /// 원본 미리 보기를 버리고, 링크 대상·문서 정보에 있는 같은 값도 가린다.
++    /// 원본 미리 보기를 버리고, 링크 대상·문서 정보에 있는 같은 값도 가린다. `left` 는 가리지 못한 바탕쪽 값의 수다.
 +    pub fn protect_personal_info_native(
 +        &mut self,
 +        kinds_csv: &str,
@@ -892,9 +996,9 @@ index c6b84e4b..f9d5d319 100644
 +        self.document.preview = None;
 +        self.document.hwpx_aux_entries.retain(|(path, _)| !path.starts_with("Preview/"));
 +        let mut count = outside.len();
-+        let mut links = outside.clone();
++        let mut values = outside.clone();
 +        // 본문의 자리는 글자 수를 바꾸지 않으므로 본문 밖을 먼저 고쳐도 어긋나지 않는다.
-+        self.mask_outside_body(&outside, mask, &searched, &|text| {
++        let mut all_masked = self.mask_outside_body(&outside, mask, &searched, &|text| {
 +            crate::document_core::queries::pii_scan::detect_editor_spans(text, &kinds, custom)
 +        })?;
 +        for (h, kind) in hits {
@@ -918,21 +1022,20 @@ index c6b84e4b..f9d5d319 100644
 +            };
 +            let hidden = masked(&raw, mask);
 +            self.overwrite_chars_native(h.sec, h.para, &path_json, logical, &hidden)?;
-+            links.push((kind, raw));
++            values.push((kind, raw));
 +            count += 1;
 +        }
-+        // 메일·전화 링크는 보이는 글과 별도로 대상에 같은 값을 지닌다. 사용자가 적은 말은 명령 문법과 겹칠 수 있어 뺀다.
-+        links.retain(|(kind, _)| *kind != "custom");
-+        self.release_masters_holding(&links)?;
 +        // HWPX 링크의 매개 변수는 XML 원문 그대로 저장된다.
 +        let link_mask = if "<>&\"'".contains(mask) { '*' } else { mask };
-+        let replace = |text: &str| {
-+            links.iter().fold(text.to_string(), |text, (_, value)| text.replace(value.as_str(), &masked(value, link_mask)))
++        let hide = |values: &[(&'static str, String)], text: &str| {
++            values.iter().fold(text.to_string(), |text, (_, value)| text.replace(value.as_str(), &masked(value, link_mask)))
 +        };
-+        crate::model::identity::walk::every_paragraph_mut(&mut self.document, |para| {
++        // 메일·전화 링크는 보이는 글과 별도로 대상에 같은 값을 지닌다. 사용자가 적은 말은 명령 문법과 겹칠 수 있어 뺀다.
++        let links: Vec<_> = values.iter().filter(|(kind, _)| *kind != "custom").cloned().collect();
++        all_masked &= self.edit_saved_paragraphs(&links, |para| {
 +            for control in &mut para.controls {
 +                if let Control::Field(field) = control {
-+                    replace_in_field(field, &replace);
++                    replace_in_field(field, &|text| hide(&links, text));
 +                }
 +            }
 +        });
@@ -942,7 +1045,7 @@ index c6b84e4b..f9d5d319 100644
 +                .into_iter()
 +                .filter_map(|(key, value)| {
 +                    let text = value.as_str()?;
-+                    let next = replace(text);
++                    let next = hide(&values, text);
 +                    (next != text).then(|| (key, next.into()))
 +                })
 +                .collect();
@@ -954,12 +1057,33 @@ index c6b84e4b..f9d5d319 100644
 +            self.document.sections[section_idx].raw_stream = None;
 +        }
 +        self.rebuild_derived_state();
-+        Ok(format!("{{\"ok\":true,\"count\":{}}}", count))
++        let left = if all_masked {
++            0
++        } else {
++            let after = personal_info(self, &kinds, custom).outside;
++            outside.iter().filter(|value| after.contains(value)).count()
++        };
++        Ok(format!("{{\"ok\":true,\"count\":{},\"left\":{left}}}", count - left))
 +    }
 +
-+    /// `values` 가 든 바탕쪽의 원본 레코드를 버려 모델에서 저장하게 한다. 원본을 다시 쓰면 가린 값이 되살아난다.
-+    fn release_masters_holding(&mut self, values: &[(&'static str, String)]) -> Result<(), HwpError> {
++    /// 문서의 모든 문단에 `edit` 을 부른다. `values` 가 든 바탕쪽은 먼저 원본 레코드를 버린다. 원본을 버리지 못하는 바탕쪽은
++    /// 건너뛰고 거짓을 돌려준다. 모델만 고치면 저장본에는 원본이 남는다.
++    fn edit_saved_paragraphs(&mut self, values: &[(&'static str, String)], edit: impl FnMut(&mut Paragraph)) -> bool {
++        let kept = self.release_masters_holding(values);
++        let pages: Vec<_> =
++            kept.iter().map(|&at| std::mem::take(&mut self.document.sections[at].section_def.master_pages)).collect();
++        crate::model::identity::walk::every_paragraph_mut(&mut self.document, edit);
++        for (&at, pages) in kept.iter().zip(pages) {
++            self.document.sections[at].section_def.master_pages = pages;
++        }
++        kept.is_empty()
++    }
++
++    /// `values` 가 든 바탕쪽의 원본 레코드를 버려 모델에서 저장하게 한다. 원본을 다시 쓰면 가린 값이 되살아난다. 다른 목록과
++    /// 섞여 버리지 못한 구역의 번호를 돌려준다.
++    fn release_masters_holding(&mut self, values: &[(&'static str, String)]) -> Vec<usize> {
 +        use crate::model::identity::walk::{walk_ref, RefNode};
++        let mut kept = Vec::new();
 +        for section_idx in 0..self.document.sections.len() {
 +            let mut held = false;
 +            for master in &self.document.sections[section_idx].section_def.master_pages {
@@ -976,7 +1100,10 @@ index c6b84e4b..f9d5d319 100644
 +                });
 +            }
 +            if held {
-+                self.release_raw_master_pages(section_idx)?;
++                if self.release_raw_master_pages(section_idx).is_err() {
++                    kept.push(section_idx);
++                    continue;
++                }
 +                // 문단이 지닌 구역 정의의 사본. HWPX는 한 구역에 용지가 다른 정의를 여럿 두므로 통째로 덮어쓰지 않는다.
 +                let section = &mut self.document.sections[section_idx];
 +                for control in section.paragraphs.iter_mut().flat_map(|para| &mut para.controls) {
@@ -986,20 +1113,20 @@ index c6b84e4b..f9d5d319 100644
 +                }
 +            }
 +        }
-+        Ok(())
++        kept
 +    }
 +
++    /// 본문 밖의 `values` 를 가린다. 가리지 못한 바탕쪽이 있으면 거짓이다.
 +    fn mask_outside_body(
 +        &mut self,
 +        values: &[(&'static str, String)],
 +        mask: char,
 +        searched: &std::collections::HashSet<usize>,
 +        detect: &dyn Fn(&str) -> Vec<(&'static str, usize, usize)>,
-+    ) -> Result<(), HwpError> {
++    ) -> Result<bool, HwpError> {
 +        if values.is_empty() {
-+            return Ok(());
++            return Ok(true);
 +        }
-+        self.release_masters_holding(values)?;
 +        let covered = |para: &Paragraph| -> Option<String> {
 +            if searched.contains(&(para.text.as_ptr() as usize)) {
 +                return None;
@@ -1023,8 +1150,7 @@ index c6b84e4b..f9d5d319 100644
 +        };
 +        // 줄을 다시 나눌 폭을 아는 곳(머리말·주석·캡션)부터, 나머지(메모·바탕쪽)는 글자만 바꾼다.
 +        self.edit_frame_paragraphs(&|para| covered(para).is_some(), |list, at| cover(&mut list[at]))?;
-+        crate::model::identity::walk::every_paragraph_mut(&mut self.document, cover);
-+        Ok(())
++        Ok(self.edit_saved_paragraphs(values, cover))
 +    }
 +}
 +

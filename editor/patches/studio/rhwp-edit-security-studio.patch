@@ -18,7 +18,7 @@ index afc5f7d2..c5969b08 100644
        <div class="menu-item" data-menu="table">
          <span class="menu-title" data-i18n="menu.table">표</span>
 diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
-index 019e8aae..3e6310fa 100644
+index 4e673477..546cca00 100644
 --- a/rhwp-studio/src/command/commands/file.ts
 +++ b/rhwp-studio/src/command/commands/file.ts
 @@ -1,4 +1,5 @@
@@ -27,7 +27,7 @@ index 019e8aae..3e6310fa 100644
  import type { CommandDef, CommandServices } from '../types';
  import {
    buildHtmlExportFile,
-@@ -398,7 +399,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
+@@ -405,7 +406,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
      persistDownloadWithContentLoss(
        payload.contentLoss,
        () => startDownload(payload, downloadName),
@@ -36,7 +36,7 @@ index 019e8aae..3e6310fa 100644
          publishSaveProtection(services, password !== null, recoveryCipher, generation);
          // download 시작이 실패하면 현재 backing copy의 보호 의도를 유지한다 (#5986).
          services.wasm.fileName = downloadName;
-@@ -411,9 +412,10 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
+@@ -418,9 +419,10 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
          services.wasm.requiresPasswordForSave = password !== null;
          services.wasm.rememberSavePassword(password);
          if (!hostConfirmsDownloadSave()) services.documentState.markCleanIf(payload.snapshot, 'save-as');
@@ -48,7 +48,7 @@ index 019e8aae..3e6310fa 100644
    } catch (error) {
      reportSaveError('file:save-as', error);
    } finally {
-@@ -440,11 +442,31 @@ function hostConfirmsDownloadSave(): boolean {
+@@ -447,11 +449,33 @@ function hostConfirmsDownloadSave(): boolean {
  }
  
  function startDownload(payload: SavePayload, downloadName: string): void {
@@ -70,9 +70,11 @@ index 019e8aae..3e6310fa 100644
 +  publish: (password: string | null, recoveryCipher: RecoveryCipher | null) => void,
 +): () => void {
 +  if (!hostConfirmsDownloadSave()) return () => publish(password, recoveryCipher);
++  const discard = () => recoveryCipher?.dispose();
 +  return () => registerHostSave(payload.blob, payload.snapshot, () => {
 +    if (services.wasm.documentGeneration === generation) publish(password, recoveryCipher);
-+  });
++    else discard();
++  }, discard);
 +}
 +
 +export async function saveCurrentDocument(
@@ -82,7 +84,7 @@ index 019e8aae..3e6310fa 100644
    let password: string | null = null;
    let recoveryCipher: RecoveryCipher | null = null;
    const generation = services.wasm.documentGeneration;
-@@ -473,7 +495,8 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
+@@ -480,7 +504,8 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
      }
      if (services.wasm.requiresPasswordForSave) {
        const passwordFormat = requirePasswordSaveFormat(target.format);
@@ -92,13 +94,19 @@ index 019e8aae..3e6310fa 100644
        if (password === null) return 'cancelled';
      }
      recoveryCipher = password !== null ? await RecoveryCipher.create(password) : null;
-@@ -512,14 +535,16 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
+@@ -516,17 +541,22 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
+     if (!downloadName) return 'cancelled';
+     if (!services.documentState.isSameDocument(payload.snapshot)) return 'cancelled';
+     const pending = hostConfirmsDownloadSave();
++    const renames = services.wasm.isNewDocument || target.forceSaveAs;
      persistDownloadWithContentLoss(
        payload.contentLoss,
        () => startDownload(payload, downloadName),
 -      () => {
 +      whenDownloadSaved(services, generation, payload, password, recoveryCipher, (password, recoveryCipher) => {
          publishSaveProtection(services, password !== null, recoveryCipher, generation);
++        if (renames) services.wasm.fileName = downloadName;
++        if (target.forceSaveAs) services.wasm.currentFileHandle = null;
          services.wasm.requiresPasswordForSave = password !== null;
          services.wasm.rememberSavePassword(password);
 +        options.onSaved?.();
@@ -111,7 +119,7 @@ index 019e8aae..3e6310fa 100644
      return pending ? 'pending' : 'saved';
    } catch (error) {
      reportSaveError('file:save', error);
-@@ -535,18 +560,42 @@ async function saveWithProtection(services: CommandServices, protect: boolean):
+@@ -542,20 +572,42 @@ async function saveWithProtection(services: CommandServices, protect: boolean):
    const doc = services.documentState.snapshot();
    services.wasm.requiresPasswordForSave = protect;
    const result = await saveCurrentDocument(services);
@@ -152,11 +160,13 @@ index 019e8aae..3e6310fa 100644
 +  const doc = services.documentState.snapshot();
    const downloadName = await promptFallbackName(target.suggestedName, target.format);
 -  if (!downloadName) return null;
+-  services.wasm.fileName = downloadName;
+-  if (target.forceSaveAs) services.wasm.currentFileHandle = null;
 +  if (!downloadName || !services.documentState.isSameDocument(doc)) return null;
-   services.wasm.fileName = downloadName;
-   if (target.forceSaveAs) services.wasm.currentFileHandle = null;
    return downloadName;
-@@ -1027,6 +1076,11 @@ export const fileCommands: CommandDef[] = [
+ }
+ 
+@@ -1035,6 +1087,11 @@ export const fileCommands: CommandDef[] = [
      label: '문서 암호 설정',
      canExecute: (ctx) => ctx.hasDocument,
      async execute(services) {
@@ -168,7 +178,7 @@ index 019e8aae..3e6310fa 100644
        await saveWithProtection(services, true);
      },
    },
-@@ -1036,9 +1090,31 @@ export const fileCommands: CommandDef[] = [
+@@ -1044,9 +1101,31 @@ export const fileCommands: CommandDef[] = [
      label: '문서 암호 변경/해제',
      canExecute: (ctx) => ctx.hasDocument,
      execute(services) {
@@ -201,7 +211,7 @@ index 019e8aae..3e6310fa 100644
    },
    {
 diff --git a/rhwp-studio/src/command/commands/tool.ts b/rhwp-studio/src/command/commands/tool.ts
-index c5d3cd81..ce26fffa 100644
+index c5d3cd81..4b2ebbe8 100644
 --- a/rhwp-studio/src/command/commands/tool.ts
 +++ b/rhwp-studio/src/command/commands/tool.ts
 @@ -83,7 +83,44 @@ function tocRefreshCommand(id: string, labelKey: string, all: boolean): CommandD
@@ -238,7 +248,7 @@ index c5d3cd81..ce26fffa 100644
 +          return { sectionIndex: 0, paragraphIndex: 0, charOffset: 0 };
 +        },
 +      });
-+      showToast({ message: services.wasm.hasTrackChanges() ? '메모·바탕쪽처럼 처리하지 못하는 곳의 변경 내용이 남아 있습니다' : `${label}했습니다` });
++      showToast({ message: services.wasm.hasTrackChanges() ? '메모·바탕쪽·수식 캡션처럼 처리하지 못하는 곳이나 원래 모양을 알 수 없는 서식의 변경 내용이 남아 있습니다' : `${label}했습니다` });
 +    },
 +  };
 +}
@@ -367,7 +377,7 @@ index da22674c..0af083ac 100755
 +  'setWritePassword', 'setWritePasswordInfo',
  ];
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index a3445e1c..f775cf32 100644
+index 583ff6f8..14a27ef1 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
 @@ -502,6 +502,7 @@ export class WasmBridge {

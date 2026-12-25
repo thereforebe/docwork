@@ -304,7 +304,7 @@ index 6f27c903..2bdec9db 100644
 +  return [left >= 1 ? left - 1 : -1, right <= count ? right - 1 : -1];
 +}
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 70844e6b..24eed810 100644
+index 70844e6b..d88180c0 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
 @@ -5221,6 +5221,15 @@ export class WasmBridge {
@@ -316,7 +316,7 @@ index 70844e6b..24eed810 100644
 +    return JSON.parse((this.doc as any).findPersonalInfo(kinds, custom));
 +  }
 +
-+  protectPersonalInfo(kinds: string, custom: string, mask: string, index: number): { ok: boolean; count: number } {
++  protectPersonalInfo(kinds: string, custom: string, mask: string, index: number): { ok: boolean; count: number; left?: number } {
 +    return JSON.parse((this.doc as any).protectPersonalInfo(kinds, custom, mask, index));
 +  }
 +
@@ -541,10 +541,10 @@ index 00000000..16bbe6c9
 +}
 diff --git a/rhwp-studio/src/ui/personal-info-dialog.ts b/rhwp-studio/src/ui/personal-info-dialog.ts
 new file mode 100644
-index 00000000..0473214d
+index 00000000..4814185c
 --- /dev/null
 +++ b/rhwp-studio/src/ui/personal-info-dialog.ts
-@@ -0,0 +1,198 @@
+@@ -0,0 +1,200 @@
 +import type { CommandServices } from '@/command/types';
 +import type { SearchHit, SearchResult } from '@/core/types';
 +import { navigateToSearchHit } from './find-dialog';
@@ -631,9 +631,9 @@ index 00000000..0473214d
 +      return;
 +    }
 +    const ih = this.services.getInputHandler();
-+    let count = 0;
++    let result: { count: number; left?: number } = { count: 0 };
 +    const run = (wasm: CommandServices['wasm']) => {
-+      count = wasm.protectPersonalInfo(this.kindsCsv(), PersonalInfoDialog.custom, this.maskChar(), all ? -1 : this.index).count;
++      result = wasm.protectPersonalInfo(this.kindsCsv(), PersonalInfoDialog.custom, this.maskChar(), all ? -1 : this.index);
 +    };
 +    if (ih) {
 +      ih.executeOperation({ kind: 'snapshot', operationType: 'protectPersonalInfo', operation: (wasm) => { run(wasm); return ih.getCursorPosition(); } });
@@ -641,16 +641,18 @@ index 00000000..0473214d
 +      run(this.services.wasm);
 +      this.services.eventBus.emit('document-changed');
 +    }
++    const left = result.left ? ` 바탕쪽의 ${result.left}개는 이 문서에서 가릴 수 없어 남았습니다.` : '';
 +    if (all) {
 +      this.index = -1;
 +      this.findBtn.textContent = '찾기';
-+      this.status.textContent = `${count}개를 보호했습니다.`;
++      this.status.textContent = `${result.count}개를 보호했습니다.${left}`;
 +      return;
 +    }
 +    const hits = this.hits();
 +    if (hits.length === 0) { this.index = -1; this.findBtn.textContent = '찾기'; this.status.textContent = '찾은 것을 모두 보호했습니다.'; return; }
 +    this.index %= hits.length;
 +    this.select(hits);
++    this.status.textContent += left;
 +  }
 +
 +  private build(): void {
@@ -738,7 +740,7 @@ index 00000000..0473214d
 +    this.findBtn.dataset.action = 'find';
 +    const limits = document.createElement('p');
 +    limits.className = 'find-dialog-status';
-+    limits.textContent = '찾지 않는 곳: 수식, 덧말, 양식 개체, 책갈피와 찾아보기, 그림의 글자와 설명, 메모 작성자, 누름틀 안내문, 문서 이력, 본문에 없는 링크 주소와 문서 정보. 기타에 적은 말은 글에서만 가리고 링크 주소, 메모 작성자, 누름틀 안내문, 문서 정보에는 남음';
++    limits.textContent = '찾지 않는 곳: 수식, 덧말, 양식 개체, 책갈피와 찾아보기, 그림의 글자와 설명, 메모 작성자, 누름틀 안내문, 문서 이력, 본문에 없는 링크 주소와 문서 정보. 기타에 적은 말은 글과 문서 정보에서만 가리고 링크 주소, 메모 작성자, 누름틀 안내문에는 남음';
 +    body.append(kindsBox, maskBox, this.status, limits, buttons);
 +    this.wrap.append(title, body);
 +  }

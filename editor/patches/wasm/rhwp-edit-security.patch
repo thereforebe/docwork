@@ -100,10 +100,10 @@ index 1d791ad6..9748370f 100644
  pub(crate) mod section_raw_journal;
 diff --git a/src/document_core/commands/track_changes.rs b/src/document_core/commands/track_changes.rs
 new file mode 100644
-index 00000000..2b744eb9
+index 00000000..8c83398a
 --- /dev/null
 +++ b/src/document_core/commands/track_changes.rs
-@@ -0,0 +1,349 @@
+@@ -0,0 +1,377 @@
 +//! [docwork] 한글 2022 변경 추적 [검토 → 모두 적용·모두 취소](참조 C1, HWPX).
 +//! 삽입·삭제 구간은 `hp:t` 안 표지(`MarkpenMark::track`, 글자 위치), 글자 모양 변경은 `charTcId` 비공개 영역 태그(UTF-16 위치),
 +//! 원래 글자 모양은 머리 `hh:trackChange type="CharShape"`의 `charshapeID`에 있다.
@@ -156,7 +156,7 @@ index 00000000..2b744eb9
 +    for (start, end, _) in para.track_change_ranges().into_iter().rev().filter(|r| r.2 == accept) {
 +        crate::document_core::queries::memo_query::delete_text_at_keeping_memos(para, start, end - start);
 +    }
-+    clear_track_marks(para);
++    clear_track_marks(para, accept, originals);
 +    if merge_next && at + 1 < list.len() {
 +        let next = list.remove(at + 1);
 +        list[at].merge_from(&next);
@@ -184,9 +184,14 @@ index 00000000..2b744eb9
 +        .collect()
 +}
 +
-+fn clear_track_marks(para: &mut Paragraph) {
++/// 처리한 표시를 지운다. 취소하는데 원래 모양을 모르는 서식 변경은 남긴다. 지우면 되돌리지 못한 서식이 말없이 굳는다. 글과 함께
++/// 지워져 길이가 0이 된 것은 남기지 않는다. 옆 글자의 변경으로 저장된다.
++fn clear_track_marks(para: &mut Paragraph, accept: bool, originals: &HashMap<u32, u32>) {
 +    para.markpen_marks.retain(|m| m.track.is_none());
-+    para.range_tags.retain(|t| t.tag >> 24 != CHAR_TC_RANGE_KIND);
++    para.range_tags.retain(|t| {
++        t.tag >> 24 != CHAR_TC_RANGE_KIND
++            || !accept && t.start < t.end && !originals.contains_key(&(t.tag & 0x00FF_FFFF))
++    });
 +}
 +
 +impl DocumentCore {
@@ -224,7 +229,7 @@ index 00000000..2b744eb9
 +                        self.merge_paragraph_native(sec, p + 1)?;
 +                    }
 +                }
-+                self.document.sections[sec].paragraphs.iter_mut().for_each(clear_track_marks);
++                self.document.sections[sec].paragraphs.iter_mut().for_each(|para| clear_track_marks(para, accept, &originals));
 +                self.document.sections[sec].raw_stream = None;
 +            }
 +            Ok(())
@@ -293,7 +298,7 @@ index 00000000..2b744eb9
 +            para.release_leading_extended_control_slots(2);
 +        }
 +        for para in &mut core.document.sections[0].paragraphs {
-+            clear_track_marks(para);
++            clear_track_marks(para, true, &HashMap::new());
 +        }
 +        put(&mut core, tracked);
 +        core
@@ -381,6 +386,29 @@ index 00000000..2b744eb9
 +
 +    fn texts(core: &DocumentCore) -> Vec<String> {
 +        core.document.sections[0].paragraphs.iter().map(|p| p.text.clone()).collect()
++    }
++
++    /// 다른 문서에서 온 서식 변경은 원래 모양을 모른다. 취소하지 못했으면 표시를 남긴다.
++    #[test]
++    fn rejecting_a_format_change_without_its_original_keeps_the_mark() {
++        let mut core = c1_core();
++        let known = core.document.doc_info.track_changes_xml.take().unwrap();
++        core.document.doc_info.track_changes_xml = Some(known.replace(r#" charshapeID="0""#, ""));
++        let mut inserted = core.document.clone();
++        core.resolve_all_track_changes_native(false).unwrap();
++        assert!(core.has_track_changes_native());
++        core.resolve_all_track_changes_native(true).unwrap();
++        assert!(!core.has_track_changes_native());
++
++        // 끼워 넣은 글과 함께 지워진 서식 변경은 남길 것이 없다.
++        let para = &mut inserted.sections[0].paragraphs[0];
++        let ranges = para.track_change_ranges();
++        let (start, end) = (para.char_offsets[ranges[0].0], para.char_offsets[ranges[0].1]);
++        let tag = para.range_tags.iter_mut().find(|t| t.tag >> 24 == CHAR_TC_RANGE_KIND).unwrap();
++        (tag.start, tag.end) = (start, end);
++        core.set_document(inserted);
++        core.resolve_all_track_changes_native(false).unwrap();
++        assert!(!core.has_track_changes_native());
 +    }
 +
 +    #[test]

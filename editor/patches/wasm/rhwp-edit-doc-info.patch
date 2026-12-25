@@ -1,13 +1,13 @@
 diff --git a/src/document_core/commands/doc_summary.rs b/src/document_core/commands/doc_summary.rs
 new file mode 100644
-index 00000000..9a08dbe4
+index 00000000..7c12d895
 --- /dev/null
 +++ b/src/document_core/commands/doc_summary.rs
 @@ -0,0 +1,226 @@
 +//! [docwork] 한글 2022 [파일-문서 정보-문서 요약] 고치기: 제목·주제·지은이·날짜·키워드·설명.
 +//! HWP는 `\x05HwpSummaryInformation` 속성 집합을 다시 쓰고(다른 속성은 바이트 그대로), HWPX는
 +//! 원본 쓰기(`set_document_summary_json`)로 `Contents/content.hpf`와 HWP 저장용 요약 스트림을 함께
-+//! 바꾼다. 작성·마지막 저장 정보는 문서에 있던 값을 그대로 쓴다.
++//! 바꾼다. 작성·마지막 저장 정보는 문서에 있던 값을 그대로 쓴다. 마지막 저장한 사람은 개인 정보 보호만 고친다.
 +
 +use crate::document_core::queries::document_stats::{hwp_summary, u32_at, SUMMARY_KEYS};
 +use crate::document_core::DocumentCore;
@@ -120,7 +120,7 @@ index 00000000..9a08dbe4
 +        let Ok(serde_json::Value::Object(input)) = serde_json::from_str::<serde_json::Value>(json) else {
 +            return serde_json::json!({ "ok": false }).to_string();
 +        };
-+        let editable = ["title", "subject", "author", "keywords", "comments", "date"];
++        let editable = ["title", "subject", "author", "keywords", "comments", "date", "lastSavedBy"];
 +        let fields: Vec<(u32, &str, &str, &str)> = SUMMARY_KEYS.iter()
 +            .filter(|(_, key, _)| editable.contains(key))
 +            .filter_map(|(id, key, name)| Some((*id, *key, *name, input.get(*key)?.as_str()?)))
