@@ -124,3 +124,13 @@ def test_run_that_never_started_is_not_a_verdict(tree, monkeypatch, capsys):
     monkeypatch.setattr(patch_mutants, "run_engine", lambda *_: next(results))
     assert patch_mutants.main(["", str(tree), "wasm/a.patch", "--", "--lib"]) == 2
     assert "다른 엔진 시험이 돌고 있다" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("signal, code", [("signal: 6, SIGABRT: process abort signal", 0), ("signal: 9, SIGKILL: kill", 2)])
+def test_change_that_kills_the_test_process_is_seen(tree, monkeypatch, capsys, signal, code):
+    # 스택 넘침은 "test result:" 줄 없이 끝난다. 강제로 끝난 것(메모리 부족)은 시험이 잡은 것이 아니다.
+    died = f"error: test failed, to rerun pass `--lib`\n\nCaused by:\n  process didn't exit successfully: `/target/rhwp` ({signal})"
+    results = iter([(0, "test result: ok. 1 passed; 0 failed"), (101, died), (101, "test result: FAILED. 0 passed; 1 failed")])
+    monkeypatch.setattr(patch_mutants, "run_engine", lambda *_: next(results))
+    assert patch_mutants.main(["", str(tree), "wasm/a.patch", "--", "--lib"]) == code
+    assert capsys.readouterr().out.count("시험이 봄") == (2 if code == 0 else 0)
