@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/foreign_paste.rs b/src/document_core/commands/foreign_paste.rs
-index ef2792e8..0a0b380f 100755
+index ef2792e8..5912ee17 100755
 --- a/src/document_core/commands/foreign_paste.rs
 +++ b/src/document_core/commands/foreign_paste.rs
-@@ -800,6 +800,31 @@ impl RemapCtx<'_> {
+@@ -800,6 +800,37 @@ impl RemapCtx<'_> {
      }
  }
  
@@ -10,16 +10,22 @@ index ef2792e8..0a0b380f 100755
 +    /// 같은 서식에서 만든 문서의 구역을 문서 끝에 더한다(메일 머지). DocInfo가 같은 문서에만 쓴다. 조판은 부르는 쪽이 한다.
 +    pub(crate) fn append_template_sections(&mut self, mut foreign: Document) {
 +        use crate::model::identity::walk::{walk, Node};
-+        // 여러 문단에 걸친 필드는 끝 표지가 시작의 번호를 가리키므로, 번호마다 같은 차이를 더해 짝을 지킨다.
-+        let shift = next_free_field_id(&self.document);
++        // 여러 문단에 걸친 필드는 끝 표지가 시작의 번호를 가리키므로 함께 옮긴다. 한/글의 번호는 20억에 이르러, 더해서 옮기면 몇
++        // 레코드 만에 넘친다.
++        let mut next = next_free_field_id(&self.document);
++        let mut moved = std::collections::HashMap::new();
 +        for section in &mut foreign.sections {
 +            crate::document_core::queries::memo_query::drop_memo_fields(&mut section.paragraphs);
 +            let _ = walk(&mut section.paragraphs, |node| {
 +                match node {
-+                    Node::Control(Control::Field(field)) => field.field_id = field.field_id.saturating_add(shift),
++                    Node::Control(Control::Field(field)) => {
++                        moved.insert(field.field_id, next);
++                        field.field_id = next;
++                        next = next.saturating_add(1);
++                    }
 +                    Node::Paragraph(para) => {
-+                        for end in para.orphan_field_ends.iter_mut().filter(|end| end.begin_id_ref != 0) {
-+                            end.begin_id_ref = end.begin_id_ref.saturating_add(shift);
++                        for end in &mut para.orphan_field_ends {
++                            end.begin_id_ref = moved.get(&end.begin_id_ref).copied().unwrap_or(end.begin_id_ref);
 +                        }
 +                    }
 +                    _ => {}
@@ -36,10 +42,10 @@ index ef2792e8..0a0b380f 100755
      let mut max_id = 0u32;
 diff --git a/src/document_core/commands/mail_merge.rs b/src/document_core/commands/mail_merge.rs
 new file mode 100644
-index 00000000..9fc91e9f
+index 00000000..859ed61b
 --- /dev/null
 +++ b/src/document_core/commands/mail_merge.rs
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,242 @@
 +//! [docwork] 한글 2022 [도구-메일 머지](도움말 `tools/mail_merge/`): 서식 문서의 `{{필드}}`(번호 또는 이름)를
 +//! 레코드마다 바꾸고 쪽을 나눠 이은 새 문서를 만든다. 서식 문서는 바꾸지 않는다.
 +//! ponytail: 메일 머지 필드(`FieldType::MailMerge`)가 아닌 `{{…}}` 글자만 맞춘다, 출력은 화면(새 문서)만.
@@ -211,6 +217,31 @@ index 00000000..9fc91e9f
 +        assert!(doc.page_count() >= 4);
 +    }
 +
++    /// 구역이 하나인 서식은 붙여 넣기로 잇는다. 이때도 끝 표지가 새 번호를 따라간다.
++    #[test]
++    fn pasted_document_keeps_field_pairs() {
++        use crate::model::control::{Control, Field};
++        use crate::model::paragraph::OrphanFieldEnd;
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "차례끝").unwrap();
++        core.split_paragraph_native(0, 0, 2, None).unwrap();
++        core.document.sections[0].paragraphs[0].controls.push(Control::Field(Field { field_id: 7, ..Default::default() }));
++        core.document.sections[0].paragraphs[1].orphan_field_ends.push(OrphanFieldEnd { begin_id_ref: 7, ..Default::default() });
++        let foreign = core.document.clone();
++        core.split_paragraph_native(0, 1, 1, None).unwrap();
++        core.paste_foreign_document_native(0, 2, 0, foreign).unwrap();
++        let paras = &core.document.sections[0].paragraphs;
++        let begins: Vec<u32> = paras
++            .iter()
++            .flat_map(|para| &para.controls)
++            .filter_map(|control| if let Control::Field(field) = control { Some(field.field_id) } else { None })
++            .collect();
++        let ends: Vec<u32> = paras.iter().flat_map(|para| &para.orphan_field_ends).map(|end| end.begin_id_ref).collect();
++        assert_eq!(begins, [7, 8]);
++        assert_eq!(ends, begins);
++    }
++
 +    /// 문단을 넘는 필드(차례 등)의 끝 표지는 더한 구역에서도 제 시작을 가리킨다.
 +    #[test]
 +    fn appended_sections_keep_field_pairs() {
@@ -218,19 +249,28 @@ index 00000000..9fc91e9f
 +        use crate::model::paragraph::OrphanFieldEnd;
 +        let mut core = DocumentCore::new_empty();
 +        core.create_blank_document_native().unwrap();
-+        let para = &mut core.document.sections[0].paragraphs[0];
-+        para.controls.push(Control::Field(Field { field_id: 7, ..Default::default() }));
-+        para.orphan_field_ends.push(OrphanFieldEnd { begin_id_ref: 7, ..Default::default() });
-+        let foreign = core.document.clone();
-+        core.append_template_sections(foreign);
-+        let pair = |section: usize| {
-+            let para = &core.document.sections[section].paragraphs[0];
-+            let Some(Control::Field(field)) = para.controls.last() else { panic!("필드") };
-+            (field.field_id, para.orphan_field_ends[0].begin_id_ref)
-+        };
-+        assert_eq!(pair(0), (7, 7));
-+        assert_eq!(pair(1).0, pair(1).1);
-+        assert_ne!(pair(1).0, 7);
++        core.insert_text_native(0, 0, 0, "차례끝").unwrap();
++        core.split_paragraph_native(0, 0, 2, None).unwrap();
++        const HANCOM_ID: u32 = 2_100_000_000;
++        core.document.sections[0].paragraphs[0].controls.push(Control::Field(Field { field_id: HANCOM_ID, ..Default::default() }));
++        core.document.sections[0].paragraphs[1].orphan_field_ends.push(OrphanFieldEnd { begin_id_ref: HANCOM_ID, ..Default::default() });
++        let template = core.document.clone();
++        for _ in 0..3 {
++            core.append_template_sections(template.clone());
++        }
++        let pairs: Vec<(u32, u32)> = core
++            .document
++            .sections
++            .iter()
++            .map(|section| {
++                let Some(Control::Field(field)) = section.paragraphs[0].controls.last() else { panic!("필드") };
++                (field.field_id, section.paragraphs[1].orphan_field_ends[0].begin_id_ref)
++            })
++            .collect();
++        assert_eq!(pairs.len(), 4);
++        assert!(pairs.iter().all(|(begin, end)| begin == end), "{pairs:?}");
++        let distinct: std::collections::BTreeSet<u32> = pairs.iter().map(|pair| pair.0).collect();
++        assert_eq!(distinct.len(), 4, "{pairs:?}");
 +    }
 +
 +    #[test]

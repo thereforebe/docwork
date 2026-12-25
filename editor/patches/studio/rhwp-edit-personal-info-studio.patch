@@ -541,10 +541,10 @@ index 00000000..16bbe6c9
 +}
 diff --git a/rhwp-studio/src/ui/personal-info-dialog.ts b/rhwp-studio/src/ui/personal-info-dialog.ts
 new file mode 100644
-index 00000000..0c210176
+index 00000000..42d82b56
 --- /dev/null
 +++ b/rhwp-studio/src/ui/personal-info-dialog.ts
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,198 @@
 +import type { CommandServices } from '@/command/types';
 +import type { SearchHit, SearchResult } from '@/core/types';
 +import { navigateToSearchHit } from './find-dialog';
@@ -736,7 +736,10 @@ index 00000000..0c210176
 +    button('모두 보호', () => this.protect(true)).dataset.action = 'protect-all';
 +    button('닫기', () => this.hide());
 +    this.findBtn.dataset.action = 'find';
-+    body.append(kindsBox, maskBox, this.status, buttons);
++    const limits = document.createElement('p');
++    limits.className = 'find-dialog-status';
++    limits.textContent = '찾지 않는 곳: 수식, 덧말, 양식 개체, 책갈피와 찾아보기, 그림의 글자와 설명, 문서 이력, 본문에 없는 링크 주소와 문서 정보';
++    body.append(kindsBox, maskBox, limits, this.status, buttons);
 +    this.wrap.append(title, body);
 +  }
 +}
@@ -1166,10 +1169,10 @@ index caf58457..2b680821 100644
    'src/engine/input-handler-hyperlink-delete.ts': 3, // #6963: removeHyperlink + 본문/셀 deleteText는 모두 deleteHyperlink snapshot 안에서 실행. 실제 WASM runner가 원자 복구·undo/redo를 검증한다.
 diff --git a/rhwp-studio/tests/personal-info-dialog.test.ts b/rhwp-studio/tests/personal-info-dialog.test.ts
 new file mode 100644
-index 00000000..b95ccb04
+index 00000000..0c40bb7c
 --- /dev/null
 +++ b/rhwp-studio/tests/personal-info-dialog.test.ts
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,22 @@
 +import test from 'node:test';
 +import assert from 'node:assert/strict';
 +import { readFileSync } from 'node:fs';
@@ -1185,6 +1188,12 @@ index 00000000..b95ccb04
 +  const src = readFileSync(new URL('../src/ui/personal-info-dialog.ts', import.meta.url), 'utf8');
 +  const stale = src.indexOf('JSON.stringify(this.hits()[this.index]) !== this.shown');
 +  assert.ok(stale > 0 && stale < src.indexOf('protectPersonalInfo('), '가리기 전에 보인 항목인지 본다');
++});
++
++test('바탕쪽을 고치는 동안에는 바탕쪽 글을 본문으로 내보내지 않는다', () => {
++  const src = readFileSync(new URL('../src/command/commands/file.ts', import.meta.url), 'utf8');
++  assert.equal(src.match(/if \(!refusedWhileEditingMasterPage\(services\)\) exportHtmlBasedFile\(/g)?.length, 2);
++  assert.match(src, /id: 'file:braille-document'[\s\S]{0,160}if \(refusedWhileEditingMasterPage\(services\)\) return;/);
 +});
 diff --git a/rhwp-studio/tests/print-preview-view.test.ts b/rhwp-studio/tests/print-preview-view.test.ts
 new file mode 100644

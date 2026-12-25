@@ -80,10 +80,10 @@ index d5a77cd7..d4c28b4c 100644
                  import_blockers.extend(ir_blockers);
 diff --git a/src/document_core/commands/master_page.rs b/src/document_core/commands/master_page.rs
 new file mode 100644
-index 00000000..81d678b2
+index 00000000..e0a5fc58
 --- /dev/null
 +++ b/src/document_core/commands/master_page.rs
-@@ -0,0 +1,494 @@
+@@ -0,0 +1,520 @@
 +//! [docwork] 한글 2022 쪽-바탕쪽(도움말 `format/masterpages/`): 만들기·고치기·지우기. 고치는 동안 바탕쪽 문단을 구역
 +//! 본문 자리에 두어 본문 편집 기능을 그대로 쓴다(`model::master_edit`). 종류는 양쪽·짝수·홀수와 구역 마지막 쪽·임의 쪽.
 +
@@ -523,6 +523,32 @@ index 00000000..81d678b2
 +                doc.document.sections[0].paragraphs.iter().map(|p| p.text.clone()).collect()
 +            };
 +            assert_eq!(texts(&bytes), texts(&before));
++        }
++    }
++
++    /// HWP의 구역 끝에는 메모 목록이 있다. 바탕쪽의 원본 레코드를 버릴 때 메모는 남고 저장도 된다.
++    #[test]
++    fn memos_survive_master_page_edit_and_delete() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "본문 글자").unwrap();
++        core.begin_master_page_edit_native(0, 0, 0, false).unwrap();
++        core.insert_text_native(0, 0, 0, "바탕글").unwrap();
++        core.end_master_page_edit_native().unwrap();
++        core.insert_memo_json_native(0, 0, 0, 2, r#"{"author":"나","text":"메모글"}"#).unwrap();
++        let bytes = core.export_hwp_with_adapter().unwrap();
++        let open = || DocumentCore::from_bytes(&bytes).unwrap();
++        assert!(open().document.sections[0].trailing_lists.is_some(), "구역 끝의 메모 목록");
++        let mut edited = open();
++        edited.begin_master_page_edit_native(0, 0, 0, false).unwrap();
++        edited.insert_text_native(0, 0, 0, "새 ").unwrap();
++        edited.end_master_page_edit_native().unwrap();
++        let mut deleted = open();
++        deleted.delete_master_page_kind_native(0, 0, 0).unwrap();
++        for (core, master) in [(edited, "새 바탕글"), (deleted, "")] {
++            let back = DocumentCore::from_bytes(&core.export_hwp_native().unwrap()).unwrap();
++            assert_eq!(master_text(&back, HeaderFooterApply::Both), master);
++            assert!(back.get_memo_list_json().contains("메모글"), "{master:?}");
 +        }
 +    }
 +

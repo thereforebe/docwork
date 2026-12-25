@@ -149,7 +149,7 @@ index 66570d33..385692d3 100644
              for (host, para) in section.paragraphs.iter().enumerate() {
                  search.section = section_idx;
 diff --git a/src/document_core/queries/pii_scan.rs b/src/document_core/queries/pii_scan.rs
-index 30abd7af..250ca814 100644
+index 30abd7af..bba1a7e6 100644
 --- a/src/document_core/queries/pii_scan.rs
 +++ b/src/document_core/queries/pii_scan.rs
 @@ -39,6 +39,13 @@ pub enum PiiKind {
@@ -404,7 +404,7 @@ index 30abd7af..250ca814 100644
  /// 문단·표 셀·글상자 텍스트를 문서 순서로 모은다 (읽기 전용).
  fn collect_texts(doc: &DocumentCore) -> Vec<String> {
      let mut texts: Vec<String> = Vec::new();
-@@ -770,4 +987,196 @@ mod tests {
+@@ -770,4 +987,236 @@ mod tests {
          assert_eq!(mask_value("900101-1234568", '*'), "******-*******");
          assert_eq!(mask_value("hong@example.com", '*'), "****@*******.***");
      }
@@ -552,6 +552,46 @@ index 30abd7af..250ca814 100644
 +        }
 +    }
 +
++    /// HWPX는 한 구역에 용지가 다른 구역 정의를 여럿 둔다. 가리기가 그것을 하나로 덮어쓰지 않고, 링크의 XML도 깨지 않는다.
++    #[test]
++    fn protect_keeps_page_setups_and_link_xml() {
++        use crate::model::control::{Control, Field};
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "본문 hong@example.com").unwrap();
++        core.begin_master_page_edit_native(0, 0, 0, false).unwrap();
++        core.insert_text_native(0, 0, 0, "바탕 010-5555-5555").unwrap();
++        core.end_master_page_edit_native().unwrap();
++        let para = &mut core.document.sections[0].paragraphs[0];
++        for control in &mut para.controls {
++            if let Control::SectionDef(def) = control {
++                def.page_def.landscape = true;
++            }
++        }
++        let xml = "<hp:parameters><hp:stringParam>mailto:hong@example.com</hp:stringParam></hp:parameters>";
++        para.controls.push(Control::Field(Field { raw_parameters_xml: Some(xml.into()), ..Default::default() }));
++        core.protect_personal_info_native("phone,email", "", "<", -1).unwrap();
++        let section = &core.document.sections[0];
++        assert!(!section.section_def.page_def.landscape);
++        let mut seen = 0;
++        for control in &section.paragraphs[0].controls {
++            match control {
++                Control::SectionDef(def) => {
++                    assert!(def.page_def.landscape);
++                    assert!(def.master_pages.iter().all(|m| !m.paragraphs[0].text.contains("5555")));
++                    seen += 1;
++                }
++                Control::Field(field) => {
++                    assert_eq!(field.raw_parameters_xml.as_deref().unwrap(), xml.replace("hong@example.com", "****@*******.***"));
++                    seen += 1;
++                }
++                _ => {}
++            }
++        }
++        assert_eq!(seen, 2);
++        assert!(section.paragraphs[0].text.contains("<<<<@"));
++    }
++
 +    /// 편집기에서 고친 HWPX 링크는 대상을 매개 변수 목록에 지닌다.
 +    #[test]
 +    fn protect_masks_link_parameters() {
@@ -602,7 +642,7 @@ index 30abd7af..250ca814 100644
 +    }
  }
 diff --git a/src/document_core/queries/search_query.rs b/src/document_core/queries/search_query.rs
-index c6b84e4b..a63409df 100644
+index c6b84e4b..f9d5d319 100644
 --- a/src/document_core/queries/search_query.rs
 +++ b/src/document_core/queries/search_query.rs
 @@ -186,8 +186,7 @@ fn push_container_hits(
@@ -708,7 +748,7 @@ index c6b84e4b..a63409df 100644
                  &mut results,
              );
          }
-@@ -347,6 +355,255 @@ fn search_all(doc: &DocumentCore, query: &str, case_sensitive: bool) -> Vec<Sear
+@@ -347,6 +355,263 @@ fn search_all(doc: &DocumentCore, query: &str, case_sensitive: bool) -> Vec<Sear
      results
  }
  
@@ -865,7 +905,11 @@ index c6b84e4b..a63409df 100644
 +        // 메일·전화 링크는 보이는 글과 별도로 대상에 같은 값을 지닌다. 사용자가 적은 말은 명령 문법과 겹칠 수 있어 뺀다.
 +        links.retain(|(kind, _)| *kind != "custom");
 +        self.release_masters_holding(&links)?;
-+        let replace = |text: &str| links.iter().fold(text.to_string(), |text, (_, value)| text.replace(value.as_str(), &masked(value, mask)));
++        // HWPX 링크의 매개 변수는 XML 원문 그대로 저장된다.
++        let link_mask = if "<>&\"'".contains(mask) { '*' } else { mask };
++        let replace = |text: &str| {
++            links.iter().fold(text.to_string(), |text, (_, value)| text.replace(value.as_str(), &masked(value, link_mask)))
++        };
 +        crate::model::identity::walk::every_paragraph_mut(&mut self.document, |para| {
 +            for control in &mut para.controls {
 +                if let Control::Field(field) = control {
@@ -888,9 +932,6 @@ index c6b84e4b..a63409df 100644
 +            }
 +        }
 +        for section_idx in 0..self.document.sections.len() {
-+            if !self.document.sections[section_idx].section_def.master_pages.is_empty() {
-+                self.sync_section_def_controls_from_section(section_idx);
-+            }
 +            self.document.sections[section_idx].raw_stream = None;
 +        }
 +        self.rebuild_derived_state();
@@ -917,6 +958,13 @@ index c6b84e4b..a63409df 100644
 +            }
 +            if held {
 +                self.release_raw_master_pages(section_idx)?;
++                // 문단이 지닌 구역 정의의 사본. HWPX는 한 구역에 용지가 다른 정의를 여럿 두므로 통째로 덮어쓰지 않는다.
++                let section = &mut self.document.sections[section_idx];
++                for control in section.paragraphs.iter_mut().flat_map(|para| &mut para.controls) {
++                    if let Control::SectionDef(def) = control {
++                        def.extra_child_records.clone_from(&section.section_def.extra_child_records);
++                    }
++                }
 +            }
 +        }
 +        Ok(())
