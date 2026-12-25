@@ -549,6 +549,10 @@ def test_unreadable_document_and_deleted_folder_restore(storage, client):
     assert storage.index.get(id)["status"] == "error" and "암호" in storage.index.get(id)["error"]
     with pytest.raises(StorageError):  # a new save still has to be readable
         storage.save("new.hwpx", locked, upload=True)
+    for name in ("gone/.hidden.hwpx", "gone/a.exe"):  # a refused restore leaves no empty folder behind
+        with pytest.raises(StorageError):
+            storage.save(name, locked, restoring=True)
+        assert not (storage.root / "gone").exists()
 
 
 def test_slow_document_restores_into_the_idle_queue(storage, client, monkeypatch):
@@ -1255,6 +1259,17 @@ def test_empty_library_keeps_the_index(storage):
     assert job["state"] == "failed" and "비어 있어" in job["message"]
     assert storage.index.summary()["counts"] == {"ready": 2}
     assert storage.index.summary()["last_full"]["message"] == job["message"]
+
+
+def test_library_emptied_on_purpose_is_cleared_after_making_a_folder(storage):
+    (storage.root / "a.hwpx").write_bytes(hwpx("본문"))
+    refresh(str(storage.root), str(storage.data_dir), "full")
+    (storage.root / "a.hwpx").unlink()
+    refresh(str(storage.root), str(storage.data_dir), "empty")
+    assert "모두 지운 것이면 새 폴더를 하나 만든 뒤" in storage.index.job("empty")["message"]
+    (storage.root / "새 폴더").mkdir()  # what the message tells the user to do
+    refresh(str(storage.root), str(storage.data_dir), "again")
+    assert storage.index.job("again")["state"] == "completed" and storage.index.summary()["counts"] == {}
 
 
 def test_unreadable_folder_is_named_and_only_its_rows_are_kept(storage, monkeypatch):

@@ -655,7 +655,7 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
                 not entry.name.startswith(".") and entry.name not in SKIP_DIRS for entry in storage.root.iterdir()):
             # An unmounted share looks like this, sometimes with a system folder left in it. Dropping the rows would cost a
             # full re-read of the library. An unreadable root raises here and ends as failed too.
-            raise EmptyLibrary("문서 폴더가 비어 있어 색인을 그대로 두었습니다. 공유 폴더 연결과 경로를 확인하세요")
+            raise EmptyLibrary("문서 폴더가 비어 있어 색인을 그대로 두었습니다. 공유 폴더 연결과 경로를 확인하세요. 문서를 모두 지운 것이면 새 폴더를 하나 만든 뒤 다시 갱신하세요")
         # A folder that could not be read keeps its rows; without its name nothing is known to be gone.
         folders = [folder_of(error, storage.root) for error in enumeration_errors]
         unreadable = [printable(name) for name in folders if name] + unreadable

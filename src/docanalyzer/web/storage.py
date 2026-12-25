@@ -303,17 +303,19 @@ class Storage:
                 parent = unicodedata.normalize("NFC", parent)
             relative = parent + slash + unicodedata.normalize("NFC", name)
         path = self.resolve(relative)
+        # One spelling per file ("./a.hwpx" is "a.hwpx"): the index id and the backup folder derive from it.
+        relative = path.relative_to(self.root).as_posix()
+        if path == self.root or path.name.startswith("."):
+            raise StorageError("기존 폴더 안에 올바른 파일 이름을 지정하세요")
+        if path.suffix.lower() not in DOCUMENT_EXTENSIONS:
+            raise StorageError("HWP·HWPX·PDF 파일만 지원합니다")
         if expected is None and restoring:  # the folder may have been deleted after the document
             try:
                 path.parent.mkdir(parents=True, exist_ok=True)
             except (FileExistsError, NotADirectoryError):
                 raise StorageError("원래 폴더와 이름이 같은 파일이 있어 되살릴 수 없습니다", 409) from None
-        # One spelling per file ("./a.hwpx" is "a.hwpx"): the index id and the backup folder derive from it.
-        relative = path.relative_to(self.root).as_posix()
-        if path == self.root or not path.parent.is_dir() or path.name.startswith("."):
+        if not path.parent.is_dir():
             raise StorageError("기존 폴더 안에 올바른 파일 이름을 지정하세요")
-        if path.suffix.lower() not in DOCUMENT_EXTENSIONS:
-            raise StorageError("HWP·HWPX·PDF 파일만 지원합니다")
         if not (upload or restoring) and path.suffix.lower() == ".pdf":  # a PDF backup restores as it was uploaded
             raise StorageError("PDF는 조회·업로드만 지원합니다")
         if not upload and not restoring:
