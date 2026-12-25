@@ -541,7 +541,7 @@ index 00000000..16bbe6c9
 +}
 diff --git a/rhwp-studio/src/ui/personal-info-dialog.ts b/rhwp-studio/src/ui/personal-info-dialog.ts
 new file mode 100644
-index 00000000..4814185c
+index 00000000..51909bdc
 --- /dev/null
 +++ b/rhwp-studio/src/ui/personal-info-dialog.ts
 @@ -0,0 +1,200 @@
@@ -649,7 +649,7 @@ index 00000000..4814185c
 +      return;
 +    }
 +    const hits = this.hits();
-+    if (hits.length === 0) { this.index = -1; this.findBtn.textContent = '찾기'; this.status.textContent = '찾은 것을 모두 보호했습니다.'; return; }
++    if (hits.length === 0) { this.index = -1; this.findBtn.textContent = '찾기'; this.status.textContent = `더 찾은 것이 없습니다.${left}`; return; }
 +    this.index %= hits.length;
 +    this.select(hits);
 +    this.status.textContent += left;
@@ -740,7 +740,7 @@ index 00000000..4814185c
 +    this.findBtn.dataset.action = 'find';
 +    const limits = document.createElement('p');
 +    limits.className = 'find-dialog-status';
-+    limits.textContent = '찾지 않는 곳: 수식, 덧말, 양식 개체, 책갈피와 찾아보기, 그림의 글자와 설명, 메모 작성자, 누름틀 안내문, 문서 이력, 본문에 없는 링크 주소와 문서 정보. 기타에 적은 말은 글과 문서 정보에서만 가리고 링크 주소, 메모 작성자, 누름틀 안내문에는 남음';
++    limits.textContent = '찾지 않는 곳: 수식, 덧말, 양식 개체, 책갈피와 찾아보기, 그림의 글자와 설명, 메모 작성자, 누름틀 안내문, 문서 이력, 본문에 없거나 표기가 다른 링크 주소와 문서 정보. 기타에 적은 말은 글과 문서 정보에서만 가리고 링크 주소, 메모 작성자, 누름틀 안내문에는 남음';
 +    body.append(kindsBox, maskBox, this.status, limits, buttons);
 +    this.wrap.append(title, body);
 +  }
@@ -1171,13 +1171,15 @@ index caf58457..2b680821 100644
    'src/engine/input-handler-hyperlink-delete.ts': 3, // #6963: removeHyperlink + 본문/셀 deleteText는 모두 deleteHyperlink snapshot 안에서 실행. 실제 WASM runner가 원자 복구·undo/redo를 검증한다.
 diff --git a/rhwp-studio/tests/personal-info-dialog.test.ts b/rhwp-studio/tests/personal-info-dialog.test.ts
 new file mode 100644
-index 00000000..0c40bb7c
+index 00000000..0754181a
 --- /dev/null
 +++ b/rhwp-studio/tests/personal-info-dialog.test.ts
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,41 @@
 +import test from 'node:test';
 +import assert from 'node:assert/strict';
 +import { readFileSync } from 'node:fs';
++import { fileURLToPath } from 'node:url';
++import { createServer } from 'vite';
 +
 +test('개인 정보 보호하기 대화상자 기본값은 한/글 2022와 같다', () => {
 +  const src = readFileSync(new URL('../src/ui/personal-info-dialog.ts', import.meta.url), 'utf8');
@@ -1190,6 +1192,23 @@ index 00000000..0c40bb7c
 +  const src = readFileSync(new URL('../src/ui/personal-info-dialog.ts', import.meta.url), 'utf8');
 +  const stale = src.indexOf('JSON.stringify(this.hits()[this.index]) !== this.shown');
 +  assert.ok(stale > 0 && stale < src.indexOf('protectPersonalInfo('), '가리기 전에 보인 항목인지 본다');
++});
++
++test('하나씩 보호해도 가리지 못한 바탕쪽의 값을 알린다', async (t) => {
++  const root = fileURLToPath(new URL('..', import.meta.url));
++  const vite = await createServer({ root, appType: 'custom', logLevel: 'silent', server: { middlewareMode: true } });
++  t.after(() => vite.close());
++  const { PersonalInfoDialog } = await vite.ssrLoadModule('/src/ui/personal-info-dialog.ts');
++  const hit = { sec: 0, para: 0, charOffset: 0, length: 16, kind: 'email', outside: true, text: 'hong@example.com' };
++  let hits = [hit];
++  const dialog = Object.assign(new PersonalInfoDialog({
++    wasm: { findPersonalInfo: () => hits, protectPersonalInfo: () => { hits = []; return { ok: true, count: 1, left: 1 }; } },
++    getInputHandler: () => null,
++    eventBus: { emit() {} },
++  }), { status: {}, findBtn: {} });
++  dialog.find();
++  dialog.protect(false);
++  assert.match(dialog.status.textContent, /바탕쪽의 1개는 이 문서에서 가릴 수 없어 남았습니다/);
 +});
 +
 +test('바탕쪽을 고치는 동안에는 바탕쪽 글을 본문으로 내보내지 않는다', () => {
