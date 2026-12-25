@@ -4,7 +4,7 @@ import {makeEvent} from './page.mjs';
 
 Error.stackTraceLimit = 30;
 const DOC = '보고서.hwpx';
-const LOCK = '(열기 암호)', HML = '(HML)';  // 원본의 종류를 나타내는 낱말. 편집기가 암호 없이 내보내면 LOCK이 빠진다
+const LOCK = '(열기 암호)', SECRET = '비밀', HML = '(HML)';  // 원본의 종류를 나타내는 낱말. 편집기가 암호 없이 내보내면 LOCK이 빠진다
 const idOf = path => `id-${path}`;
 const encode = words => new TextEncoder().encode(JSON.stringify(words));
 export const decode = bytes => JSON.parse(new TextDecoder().decode(bytes));
@@ -35,8 +35,10 @@ export class World {
   onDevice() {return new Set([...this.drafts.values()].flatMap(draft => decode(draft.bytes)));}
   onServer() {return new Set([...this.files.values(), ...this.moved.values(), ...[...this.backups.values()].flat()].flat());}
 
-  /** 성질 1·2를 사건 하나가 끝날 때마다 본다. 어긴 일은 그 일을 한 코드의 자리(`where`)로 묶는다. */
+  /** 성질 1·2·6을 사건 하나가 끝날 때마다 본다. 어긴 일은 그 일을 한 코드의 자리(`where`)로 묶는다. */
   inspect(where) {
+    const stored = [...this.files.values(), ...[...this.drafts.values()].map(draft => decode(draft.bytes))];
+    if (stored.some(list => list.includes(SECRET) && !list.includes(LOCK))) this.fail('암호 문서가 암호 없이 저장됨', where, SECRET);
     const screen = this.onScreen(), device = this.onDevice(), server = this.onServer();
     for (const [word, state] of this.words) {
       if (server.has(word)) state.saved = true;  // 파일이 된 글은 더 따라가지 않는다
@@ -64,7 +66,8 @@ export class World {
   inspectAutosave() {
     const device = this.onDevice();
     for (const tab of this.open()) {
-      if (tab.offered || tab.draftNote) continue;  // 복구·버리기를 묻는 중이거나 임시저장 실패를 화면에 알림
+      const told = tab !== this.page.app.active || /암호/.test(this.page.element('autosave').textContent);
+      if (tab.offered || tab.draftNote || tab.locked && told) continue;  // 복구·버리기를 묻는 중이거나 임시저장 실패·암호 문서임을 화면에 알림
       for (const word of tab.editor.words) {
         const state = this.words.get(word);
         if (state && Math.max(state.at, this.answered ?? 0) + 33000 <= this.clock && !state.saved && !state.agreed && !device.has(word)) this.fail('33초가 지나도 임시저장되지 않음', `마지막 편집이 ${state.how}`, word);
@@ -218,7 +221,7 @@ export class World {
       getSaveProtectionState: () => ask('편집기에 암호 묻기', () => {
         if (editor.words.includes(HML)) throw Object.assign(new Error('Unsupported save format'), {code: 'UNSUPPORTED_SAVE_FORMAT'});
         return {requiresPasswordForSave: editor.locked};
-      }, true),
+      }),
       notifySaved: () => ask('편집기에 저장됨 알림', () => {editor.isDirty = false;}),
       commands: {context: () => ask('편집기 상태 묻기', () => ({isDirty: editor.isDirty})), execute: async () => ({ok: true})},
       destroy() {
@@ -286,4 +289,4 @@ export class World {
     return yes;
   }
 }
-export {DOC, HML, LOCK, hashOf, sleep};
+export {DOC, HML, LOCK, SECRET, hashOf, sleep};

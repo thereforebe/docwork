@@ -10,7 +10,7 @@ import {fileURLToPath} from 'node:url';
 import {Worker, isMainThread, parentPort, workerData} from 'node:worker_threads';
 import {parseArgs} from 'node:util';
 import {makeEvent, readPage} from '../../../web/scripts/page/page.mjs';
-import {DOC, World, decode, hashOf, sleep} from '../../../web/scripts/page/world.mjs';
+import {DOC, LOCK, SECRET, World, decode, hashOf, sleep} from '../../../web/scripts/page/world.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MAX_WORDS = 3, MAX_TABS = 2;
@@ -81,7 +81,10 @@ function moves(world) {
   add('강제 종료 뒤 다시 열기', () => world.kill(false));
   if (world.files.has(DOC)) add('밖에서 원본 이름 바꿈', () => {world.moved.set(DOC, world.files.get(DOC)); world.files.delete(DOC);});
   if (world.moved.has(DOC) && !world.files.has(DOC)) add('밖에서 원본 이름 되돌림', () => {world.files.set(DOC, world.moved.get(DOC)); world.moved.delete(DOC);});
-  if (world.files.get(DOC)?.join() === '원본') add('밖에서 원본 고침', () => {world.files.set(DOC, ['원본', '밖에서 고침']);});
+  if (world.files.get(DOC)?.join() === '원본') {
+    add('밖에서 원본 고침', () => {world.files.set(DOC, ['원본', '밖에서 고침']);});
+    add('밖에서 원본에 암호 걺', () => {world.files.set(DOC, [LOCK, SECRET]);});
+  }
   add('3초 기다림', () => world.pass(3000), false);
   add('33초 기다림', () => world.pass(33000), false);
   return list;
@@ -169,8 +172,8 @@ function fingerprint(world, budget) {
   const draft = record => record && [key(record.key), record.docId, record.name, version(record.etag), words(decode(record.bytes))];
   const rows = selector => document.querySelectorAll(selector).map(row => row.dataset.id ?? row.textContent.replace(/\d+:\d+/, ''));
   const state = {phone: world.phone,
-    tabs: app.tabs.map(tab => [tab === app.active, tab.doc?.id, version(tab.etag), tab.dirty, tab.creating, tab.loaded, tab.restored, !!tab.draftNote, !!tab.draftAt,
-      key(tab.draftKey), draft(tab.offered), draft(tab.lost), tab.pane.inert, tab.editor && [tab.editor.isDirty, words(tab.editor.words)], !!world.timers.find(timer => timer.id === tab.draftTimer)]),
+    tabs: app.tabs.map(tab => [tab === app.active, tab.doc?.id, version(tab.etag), tab.dirty, tab.creating, tab.loaded, tab.restored, tab.locked, !!tab.draftNote, !!tab.draftAt,
+      key(tab.draftKey), draft(tab.offered), draft(tab.lost), tab.pane.inert, tab.editor && [tab.editor.isDirty, tab.editor.locked, words(tab.editor.words)], !!world.timers.find(timer => timer.id === tab.draftTimer)]),
     app: [app.closing, app.closeAfterSave, app.checkingDirty, world.loggedIn, element('login').hidden, element('save-dialog').open, element('close-sheet').hidden,
       element('app').dataset.screen, world.trail.map(entry => entry.screen), world.at],
     drafts: [...world.drafts.values()].map(draft), files: [...world.files].map(([path, list]) => [path, words(list)]), moved: [...world.moved.keys()],
@@ -221,7 +224,7 @@ async function expand(boot, {path, from, left, fine, phone}) {
 }
 
 // 여기서부터 시작한다: 처음 · 임시저장본이 남음 · 새 문서의 임시저장본이 남음 · 원본 이름까지 바뀜 · 그 임시저장본을 원본 없이 엶 · 막대에 답하지 않고 고침 · 문서 둘을 연 채 새로고침.
-const typed = ['목록에서 열기', '글 입력', '33초 기다림'], again = '강제 종료 뒤 다시 열기', renamed = [...typed, again, '밖에서 원본 이름 바꿈'];
+const typed = ['목록에서 열기', '글 입력', '33초 기다림'], again = '강제 종료 뒤 다시 열기', renamed = [...typed, again, '밖에서 원본 이름 바꿈'], secret = ['목록에서 열기', '글 입력', '밖에서 원본에 암호 걺'];
 const STARTS = [[], [...typed, again], ['새 문서', '글 입력', '33초 기다림', again], renamed, [...renamed, "'복구할 임시저장'에서 열기"], [...typed, again, '목록에서 열기', '글 입력'],
   ['새 문서', '저장', "저장 창에서 '새 이름'(으)로 저장", ...typed, '새로고침']];
 /** 걸음마다 모든 상태를 작업자에게 나눠 준다. 이미 본 상태는 다시 하지 않는다. */
@@ -267,6 +270,8 @@ const BREAKS = [
   ['저장할 때 답하지 않은 임시저장본을 지운다', 'const aside = !!left && await setDraftAside(left);', 'if (left) await deleteDraft(left.key); const aside = true;', '임시저장된 글이 묻지 않고 지워짐 | persist', [...typed, again, '목록에서 열기', '글 입력']],
   ['옮긴 임시저장본이 원본을 가리켜 열 수 없다', "key: `new:${draft.savedAt}:${draft.docId}`, docId: ''}", 'key: `new:${draft.savedAt}:${draft.docId}`}', '목록의 임시저장본이 열리지 않음', [...typed, again, '목록에서 열기', '글 입력', '저장', again]],
   ['서버가 거절할 수 있는데 삭제 요청 전에 임시저장본을 지운다', "  await json(`/api/documents/${tab.doc.id}`, {method: 'DELETE'", "  await dropDraft(tab);\n  await json(`/api/documents/${tab.doc.id}`, {method: 'DELETE'", '버리지 않은 글의 임시저장본이 지워짐', [...typed, '밖에서 원본 고침']],
+  ['내보내기 전에 암호를 묻는다(그 사이 다른 파일이 열릴 수 있다)', 'const [exported, secret] = await Promise.all([editor.exportWithReport(format), hasPassword(editor)]);', 'const secret = await hasPassword(editor), exported = await editor.exportWithReport(format);', '암호 문서가 암호 없이 저장됨 | saveDraft', secret],
+  ['내보낼 때 암호 문서인지 보지 않는다', 'if (secret) tab.locked = true;', '', '암호 문서가 암호 없이 저장됨', secret],
   ['이름이 바뀐 문서의 임시저장본을 열지 못한다', 'if (error.status !== 404) throw error;', 'throw error;', '목록의 임시저장본이 열리지 않음', renamed],
 ];
 function change(broken) {
@@ -287,8 +292,9 @@ if (!isMainThread) {
   const web = resolve(values.web ?? join(HERE, '../../../web')), listed = JSON.parse(readFileSync(join(HERE, 'known.json'), 'utf8'));
   if (values.break) {
     let missed = 0;
+    // 암호는 다시 여는 도중에 자동 저장이 끼어들 때만 샌다. 나머지는 조작만 이어도 드러난다.
     for (const [index, [name, , , expected, start]] of BREAKS.entries()) {
-      const caught = [...(await explore({web, broken: index, steps: 1, inside: 0, starts: [start]})).keys()].some(id => id.startsWith(expected) && !(id in listed));  // 알려진 결함과 이름이 같으면 평소 실행이 놓친다
+      const caught = [...(await explore({web, broken: index, steps: 1, inside: start === secret ? 1 : 0, starts: [start]})).keys()].some(id => id.startsWith(expected) && !(id in listed));  // 알려진 결함과 이름이 같으면 평소 실행이 놓친다
       if (!caught) missed++;
       console.log(`${caught ? '잡음  ' : '놓침  '} ${name}`);
     }
