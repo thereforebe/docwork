@@ -541,7 +541,7 @@ index 00000000..16bbe6c9
 +}
 diff --git a/rhwp-studio/src/ui/personal-info-dialog.ts b/rhwp-studio/src/ui/personal-info-dialog.ts
 new file mode 100644
-index 00000000..42d82b56
+index 00000000..0473214d
 --- /dev/null
 +++ b/rhwp-studio/src/ui/personal-info-dialog.ts
 @@ -0,0 +1,198 @@
@@ -738,8 +738,8 @@ index 00000000..42d82b56
 +    this.findBtn.dataset.action = 'find';
 +    const limits = document.createElement('p');
 +    limits.className = 'find-dialog-status';
-+    limits.textContent = '찾지 않는 곳: 수식, 덧말, 양식 개체, 책갈피와 찾아보기, 그림의 글자와 설명, 문서 이력, 본문에 없는 링크 주소와 문서 정보';
-+    body.append(kindsBox, maskBox, limits, this.status, buttons);
++    limits.textContent = '찾지 않는 곳: 수식, 덧말, 양식 개체, 책갈피와 찾아보기, 그림의 글자와 설명, 메모 작성자, 누름틀 안내문, 문서 이력, 본문에 없는 링크 주소와 문서 정보. 기타에 적은 말은 글에서만 가리고 링크 주소, 메모 작성자, 누름틀 안내문, 문서 정보에는 남음';
++    body.append(kindsBox, maskBox, this.status, limits, buttons);
 +    this.wrap.append(title, body);
 +  }
 +}

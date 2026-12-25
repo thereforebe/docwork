@@ -80,10 +80,10 @@ index d5a77cd7..d4c28b4c 100644
                  import_blockers.extend(ir_blockers);
 diff --git a/src/document_core/commands/master_page.rs b/src/document_core/commands/master_page.rs
 new file mode 100644
-index 00000000..e0a5fc58
+index 00000000..b464ba24
 --- /dev/null
 +++ b/src/document_core/commands/master_page.rs
-@@ -0,0 +1,520 @@
+@@ -0,0 +1,518 @@
 +//! [docwork] 한글 2022 쪽-바탕쪽(도움말 `format/masterpages/`): 만들기·고치기·지우기. 고치는 동안 바탕쪽 문단을 구역
 +//! 본문 자리에 두어 본문 편집 기능을 그대로 쓴다(`model::master_edit`). 종류는 양쪽·짝수·홀수와 구역 마지막 쪽·임의 쪽.
 +
@@ -516,14 +516,12 @@ index 00000000..e0a5fc58
 +        let before = core.export_hml_native().unwrap();
 +        core.begin_master_page_edit_native(0, 0, 0, false).unwrap();
 +        core.insert_text_native(0, 0, 0, "바탕쪽글").unwrap();
-+        // 바탕쪽을 HML에 쓰지 못하면 거절해도 된다. 본문 자리에 바탕쪽을 쓰면 안 된다.
-+        if let Ok(bytes) = core.export_hml_native() {
-+            let texts = |bytes: &[u8]| -> Vec<String> {
-+                let doc = DocumentCore::from_bytes(bytes).unwrap();
-+                doc.document.sections[0].paragraphs.iter().map(|p| p.text.clone()).collect()
-+            };
-+            assert_eq!(texts(&bytes), texts(&before));
-+        }
++        let bytes = core.export_hml_native().unwrap();
++        let texts = |bytes: &[u8]| -> Vec<String> {
++            let doc = DocumentCore::from_bytes(bytes).unwrap();
++            doc.document.sections[0].paragraphs.iter().map(|p| p.text.clone()).collect()
++        };
++        assert_eq!(texts(&bytes), texts(&before));
 +    }
 +
 +    /// HWP의 구역 끝에는 메모 목록이 있다. 바탕쪽의 원본 레코드를 버릴 때 메모는 남고 저장도 된다.
