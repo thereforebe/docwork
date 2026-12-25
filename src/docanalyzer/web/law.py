@@ -13,6 +13,7 @@ from .remote import DAY, RemoteCache, RemoteError, as_list, http_fetch
 
 BASE = "https://www.law.go.kr/DRF/"
 LawError = RemoteError  # kept for existing imports
+MAX_PAGES = 5  # 100 rows each; a one-letter query matches thousands
 WATCH_SCHEMA = """
 CREATE TABLE IF NOT EXISTS law_watch (
     law_id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT '', ministry TEXT NOT NULL DEFAULT '',
@@ -61,15 +62,33 @@ class LawClient:
                               failure="법령 API에 연결하지 못했습니다. NAS 인터넷 연결과 OPEN API 신청 상태를 확인하세요",
                               expect=expect)
 
+    def _search(self, params: dict, key: str, item: str) -> tuple[list[dict], dict]:
+        """All result pages. A version missing from the rows would make another one look in force, so `total` tells
+        the page when some were left out."""
+        rows, total, stale = [], 0, False
+        for page in range(1, MAX_PAGES + 1):
+            body = self._get("lawSearch.do", {**params, "display": "100", **({"page": str(page)} if page > 1 else {})}, DAY, key)
+            answer = body.get(key)
+            if not isinstance(answer, dict):  # a key not approved or a used-up quota answers 200 with a notice
+                raise LawError("법령 API가 검색 결과 대신 안내를 보냈습니다. OPEN API 신청 상태와 하루 한도를 확인하세요")
+            found = as_list(answer.get(item))
+            rows += found
+            stale = stale or body.get("_stale", False)
+            count = str(answer.get("totalCnt", ""))
+            total = max(total, int(count) if count.isdigit() else 0)  # pages kept on different days may disagree
+            if not found or len(rows) >= total:
+                break
+        return rows, {"total": max(total, len(rows)), "stale": stale}
+
     def search(self, query: str) -> dict:
-        body = self._get("lawSearch.do", {"target": "eflaw", "query": query, "nw": "1,2,3", "display": "100"}, DAY)
+        rows, state = self._search({"target": "eflaw", "query": query, "nw": "1,2,3"}, "LawSearch", "law")
         laws = [{"id": law.get("법령ID", ""), "mst": law.get("법령일련번호", ""), "name": law.get("법령명한글", ""),
                  "kind": law.get("법령구분명", ""), "state": law.get("현행연혁코드", ""), "effective": law.get("시행일자", ""),
                  "promulgated": law.get("공포일자", ""), "change": law.get("제개정구분명", ""),
                  "ministry": law.get("소관부처명", "")}
-                for law in as_list(body.get("LawSearch", {}).get("law"))]
+                for law in rows]
         laws.sort(key=lambda law: (law["name"], law["effective"]), reverse=True)
-        return {"laws": laws, "stale": body.get("_stale", False)}
+        return {"laws": laws, **state}
 
     # ── 관심 법령: 새 판의 공포(시행예정)와 시행을 하루 한 번 확인 ─────────────
     def watch(self, law: dict) -> dict:
@@ -125,7 +144,7 @@ class LawClient:
 
     def _check(self, law: dict) -> str:
         # By law ID rather than name, so a renamed law still matches; nw=2,3 asks for upcoming and current versions only.
-        body = self._get("lawSearch.do", {"target": "eflaw", "LID": law["law_id"], "nw": "2,3", "display": "100"}, 0)
+        body = self._get("lawSearch.do", {"target": "eflaw", "LID": law["law_id"], "nw": "2,3", "display": "100"}, 0, "LawSearch")
         if body.get("_stale"):  # offline: the cached answer is not a check, keep the last success time
             return "failed"
         search = body.get("LawSearch")
@@ -175,7 +194,9 @@ class LawClient:
                 "articles": articles}
 
     def delegated(self, law_id: str) -> dict:
-        body = self._get("lawService.do", {"target": "lsDelegated", "ID": law_id}, DAY)
+        body = self._get("lawService.do", {"target": "lsDelegated", "ID": law_id}, DAY, "lsDelegated")
+        if "lsDelegated" not in body and "result" in body:  # the notice of a refused call, not "nothing delegated"
+            raise LawError("법령 API가 위임법령 대신 안내를 보냈습니다")
         by_article: dict[str, list] = {}
         for entry in as_list(body.get("lsDelegated", {}).get("법령", {}).get("위임조문정보")):
             article = entry.get("조정보", {})
@@ -207,17 +228,18 @@ class LawClient:
 
 
     def admrul_search(self, query: str) -> dict:
-        body = self._get("lawSearch.do", {"target": "admrul", "query": query, "display": "100"}, DAY)
+        rows, state = self._search({"target": "admrul", "query": query}, "AdmRulSearch", "admrul")
         rules = [{"id": rule.get("행정규칙ID", ""), "mst": rule.get("행정규칙일련번호", ""), "name": rule.get("행정규칙명", ""),
                   "kind": rule.get("행정규칙종류", ""), "state": rule.get("현행연혁구분", ""),
                   "effective": rule.get("시행일자", ""), "promulgated": rule.get("발령일자", ""),
                   "change": rule.get("제개정구분명", ""), "ministry": rule.get("소관부처명", "")}
-                 for rule in as_list(body.get("AdmRulSearch", {}).get("admrul"))]
-        return {"laws": rules, "stale": body.get("_stale", False)}
+                 for rule in rows]
+        return {"laws": rules, **state}
 
     def admrul_text(self, serial: str) -> dict:
-        # A serial number identifies one issued version, so it is kept without expiry.
-        body = self._get("lawService.do", {"target": "admrul", "ID": serial}, None, "AdmRulService").get("AdmRulService")
+        # The text of one issued version never changes, but the answer also says whether it is still in force.
+        body = self._get("lawService.do", {"target": "admrul", "ID": serial}, DAY, "AdmRulService")
+        stale, body = body.get("_stale", False), body.get("AdmRulService")
         if not body:
             raise LawError("행정규칙 본문이 없습니다", 404)
         info = body.get("행정규칙기본정보", {})
@@ -229,7 +251,7 @@ class LawClient:
         return {"name": info.get("행정규칙명", ""), "kind": info.get("행정규칙종류", ""), "mst": serial,
                 "effective": info.get("시행일자", ""), "promulgated": info.get("발령일자", ""),
                 "number": info.get("발령번호", ""), "ministry": info.get("소관부처명", ""),
-                "department": info.get("담당부서기관명", ""), "current": info.get("현행여부", "") == "Y",
+                "department": info.get("담당부서기관명", ""), "current": info.get("현행여부", "") == "Y", "stale": stale,
                 "articles": [flatten(line) for line in as_list(body.get("조문내용")) if flatten(line)],
                 "appendix": [text for text in appendix if text], "attachments": attachments}
 

@@ -2,6 +2,7 @@
 from urllib.parse import urlencode
 import csv
 import io
+import json
 import re
 import time
 import xml.etree.ElementTree as ET
@@ -70,6 +71,15 @@ def parse_pubmed(data: bytes) -> dict:
                         "year": year, "abstract": "\n".join(sections),
                         "url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"})
     return {"records": records}
+
+
+def parse_esearch(data: bytes) -> dict:
+    body = json.loads(data)
+    result = body.get("esearchresult") if isinstance(body, dict) else None
+    if not isinstance(result, dict) or "idlist" not in result:  # a used-up quota or a bad query answers 200 with an error text
+        reason = result.get("ERROR") if isinstance(result, dict) else body.get("error") if isinstance(body, dict) else ""
+        raise RemoteError(f"PubMed 응답: {reason or '검색 결과가 없는 응답입니다'}")
+    return body
 
 
 def _first(node, *names) -> str:
@@ -147,7 +157,7 @@ class Papers:
         secret = {"api_key": self.ncbi_key} if self.ncbi_key else {}
         search = {**common, "term": query, "retmode": "json", "retmax": str(limit), "sort": "relevance"}
         found = self.cache.get("pubmed:search?" + urlencode(search), EUTILS + "esearch.fcgi?" + urlencode({**search, **secret}),
-                               DAY, failure="PubMed에 연결하지 못했습니다")
+                               DAY, parse_esearch, "PubMed에 연결하지 못했습니다", "esearchresult")
         ids, stale = found.get("esearchresult", {}).get("idlist", []), found.get("_stale", False)
         records = []
         for start in range(0, len(ids), 100):
