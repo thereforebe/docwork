@@ -202,7 +202,7 @@ index 66570d33..656b8bf1 100644
 +    }
 +}
 diff --git a/src/document_core/queries/pii_scan.rs b/src/document_core/queries/pii_scan.rs
-index 30abd7af..c5457b47 100644
+index 30abd7af..7401346a 100644
 --- a/src/document_core/queries/pii_scan.rs
 +++ b/src/document_core/queries/pii_scan.rs
 @@ -39,6 +39,13 @@ pub enum PiiKind {
@@ -457,7 +457,7 @@ index 30abd7af..c5457b47 100644
  /// 문단·표 셀·글상자 텍스트를 문서 순서로 모은다 (읽기 전용).
  fn collect_texts(doc: &DocumentCore) -> Vec<String> {
      let mut texts: Vec<String> = Vec::new();
-@@ -770,4 +987,305 @@ mod tests {
+@@ -770,4 +987,307 @@ mod tests {
          assert_eq!(mask_value("900101-1234568", '*'), "******-*******");
          assert_eq!(mask_value("hong@example.com", '*'), "****@*******.***");
      }
@@ -590,15 +590,17 @@ index 30abd7af..c5457b47 100644
 +        assert!(!holds(&saved, "010-1111-1111") && !holds(&saved, "010-5555-5555"));
 +    }
 +
-+    /// 메모 목록과 섞인 바탕쪽은 원본을 버리지 못한다. 나머지는 가리고 남은 수를 알린다.
++    /// 메모 목록과 섞인 바탕쪽은 원본을 버리지 못한다. 나머지는 가리고, 글과 링크 대상으로 남은 수를 알린다.
 +    #[test]
 +    fn protect_masks_the_rest_when_a_master_page_cannot_change() {
++        use crate::document_core::hyperlink::HyperlinkTarget;
 +        use crate::model::control::Control;
 +        let mut core = DocumentCore::new_empty();
 +        core.create_blank_document_native().unwrap();
-+        core.insert_text_native(0, 0, 0, "본문 010-1111-1111").unwrap();
++        core.insert_text_native(0, 0, 0, "본문 hong@example.com").unwrap();
 +        core.begin_master_page_edit_native(0, 0, 0, false).unwrap();
-+        core.insert_text_native(0, 0, 0, "바탕 010-5555-5555").unwrap();
++        core.insert_text_native(0, 0, 0, "바탕 010-5555-5555 메일").unwrap();
++        core.insert_hyperlink_native(&HyperlinkTarget::body(0, 0), 17, 19, "mailto:hong@example.com").unwrap();
 +        core.end_master_page_edit_native().unwrap();
 +        let mut core = DocumentCore::from_bytes(&core.export_hwp_native().unwrap()).unwrap();
 +        let section = &mut core.document.sections[0];
@@ -611,12 +613,12 @@ index 30abd7af..c5457b47 100644
 +                def.extra_child_records.clone_from(&section.section_def.extra_child_records);
 +            }
 +        }
-+        let r: serde_json::Value = serde_json::from_str(&core.protect_personal_info_native("phone", "", "*", -1).unwrap()).unwrap();
-+        assert_eq!((&r["count"], &r["left"]), (&1.into(), &1.into()));
-+        let left = core.find_personal_info_native("phone", "").unwrap();
-+        assert!(!left.contains("1111") && left.contains("010-5555-5555"), "{left}");
++        let r: serde_json::Value = serde_json::from_str(&core.protect_personal_info_native("phone,email", "", "*", -1).unwrap()).unwrap();
++        assert_eq!((&r["count"], &r["left"]), (&1.into(), &2.into()));
++        let left = core.find_personal_info_native("phone,email", "").unwrap();
++        assert!(!left.contains("hong") && left.contains("010-5555-5555"), "{left}");
 +        let saved = DocumentCore::from_bytes(&core.export_hwp_native().unwrap()).unwrap();
-+        assert_eq!(saved.find_personal_info_native("phone", "").unwrap(), left);
++        assert_eq!(saved.find_personal_info_native("phone,email", "").unwrap(), left);
 +    }
 +
 +    /// 메모의 번호, 문서 정보의 마지막 저장한 사람, UTF-16 두 자리 글자도 저장 파일에 남지 않는다.
@@ -764,7 +766,7 @@ index 30abd7af..c5457b47 100644
 +    }
  }
 diff --git a/src/document_core/queries/search_query.rs b/src/document_core/queries/search_query.rs
-index c6b84e4b..1f15f4bf 100644
+index c6b84e4b..879603e1 100644
 --- a/src/document_core/queries/search_query.rs
 +++ b/src/document_core/queries/search_query.rs
 @@ -186,8 +186,7 @@ fn push_container_hits(
@@ -870,7 +872,7 @@ index c6b84e4b..1f15f4bf 100644
                  &mut results,
              );
          }
-@@ -347,6 +355,286 @@ fn search_all(doc: &DocumentCore, query: &str, case_sensitive: bool) -> Vec<Sear
+@@ -347,6 +355,285 @@ fn search_all(doc: &DocumentCore, query: &str, case_sensitive: bool) -> Vec<Sear
      results
  }
  
@@ -998,7 +1000,7 @@ index c6b84e4b..1f15f4bf 100644
 +        let mut count = outside.len();
 +        let mut values = outside.clone();
 +        // 본문의 자리는 글자 수를 바꾸지 않으므로 본문 밖을 먼저 고쳐도 어긋나지 않는다.
-+        let mut all_masked = self.mask_outside_body(&outside, mask, &searched, &|text| {
++        self.mask_outside_body(&outside, mask, &searched, &|text| {
 +            crate::document_core::queries::pii_scan::detect_editor_spans(text, &kinds, custom)
 +        })?;
 +        for (h, kind) in hits {
@@ -1032,7 +1034,7 @@ index c6b84e4b..1f15f4bf 100644
 +        };
 +        // 메일·전화 링크는 보이는 글과 별도로 대상에 같은 값을 지닌다. 사용자가 적은 말은 명령 문법과 겹칠 수 있어 뺀다.
 +        let links: Vec<_> = values.iter().filter(|(kind, _)| *kind != "custom").cloned().collect();
-+        all_masked &= self.edit_saved_paragraphs(&links, |para| {
++        self.edit_saved_paragraphs(&links, |para| {
 +            for control in &mut para.controls {
 +                if let Control::Field(field) = control {
 +                    replace_in_field(field, &|text| hide(&links, text));
@@ -1057,18 +1059,18 @@ index c6b84e4b..1f15f4bf 100644
 +            self.document.sections[section_idx].raw_stream = None;
 +        }
 +        self.rebuild_derived_state();
-+        let left = if all_masked {
-+            0
-+        } else {
-+            let after = personal_info(self, &kinds, custom).outside;
-+            outside.iter().filter(|value| after.contains(value)).count()
-+        };
-+        Ok(format!("{{\"ok\":true,\"count\":{},\"left\":{left}}}", count - left))
++        // 원본을 버리지 못한 바탕쪽에 글이나 링크 대상으로 남은 값.
++        let mut left = values;
++        left.sort_unstable();
++        left.dedup();
++        left.retain(|value| !self.release_masters_holding(std::slice::from_ref(value)).is_empty());
++        count -= outside.iter().filter(|value| left.contains(value)).count();
++        Ok(format!("{{\"ok\":true,\"count\":{count},\"left\":{}}}", left.len()))
 +    }
 +
 +    /// 문서의 모든 문단에 `edit` 을 부른다. `values` 가 든 바탕쪽은 먼저 원본 레코드를 버린다. 원본을 버리지 못하는 바탕쪽은
-+    /// 건너뛰고 거짓을 돌려준다. 모델만 고치면 저장본에는 원본이 남는다.
-+    fn edit_saved_paragraphs(&mut self, values: &[(&'static str, String)], edit: impl FnMut(&mut Paragraph)) -> bool {
++    /// 건너뛴다. 모델만 고치면 저장본에는 원본이 남는다.
++    fn edit_saved_paragraphs(&mut self, values: &[(&'static str, String)], edit: impl FnMut(&mut Paragraph)) {
 +        let kept = self.release_masters_holding(values);
 +        let pages: Vec<_> =
 +            kept.iter().map(|&at| std::mem::take(&mut self.document.sections[at].section_def.master_pages)).collect();
@@ -1076,7 +1078,6 @@ index c6b84e4b..1f15f4bf 100644
 +        for (&at, pages) in kept.iter().zip(pages) {
 +            self.document.sections[at].section_def.master_pages = pages;
 +        }
-+        kept.is_empty()
 +    }
 +
 +    /// `values` 가 든 바탕쪽의 원본 레코드를 버려 모델에서 저장하게 한다. 원본을 다시 쓰면 가린 값이 되살아난다. 다른 목록과
@@ -1116,16 +1117,15 @@ index c6b84e4b..1f15f4bf 100644
 +        kept
 +    }
 +
-+    /// 본문 밖의 `values` 를 가린다. 가리지 못한 바탕쪽이 있으면 거짓이다.
 +    fn mask_outside_body(
 +        &mut self,
 +        values: &[(&'static str, String)],
 +        mask: char,
 +        searched: &std::collections::HashSet<usize>,
 +        detect: &dyn Fn(&str) -> Vec<(&'static str, usize, usize)>,
-+    ) -> Result<bool, HwpError> {
++    ) -> Result<(), HwpError> {
 +        if values.is_empty() {
-+            return Ok(true);
++            return Ok(());
 +        }
 +        let covered = |para: &Paragraph| -> Option<String> {
 +            if searched.contains(&(para.text.as_ptr() as usize)) {
@@ -1150,7 +1150,8 @@ index c6b84e4b..1f15f4bf 100644
 +        };
 +        // 줄을 다시 나눌 폭을 아는 곳(머리말·주석·캡션)부터, 나머지(메모·바탕쪽)는 글자만 바꾼다.
 +        self.edit_frame_paragraphs(&|para| covered(para).is_some(), |list, at| cover(&mut list[at]))?;
-+        Ok(self.edit_saved_paragraphs(values, cover))
++        self.edit_saved_paragraphs(values, cover);
++        Ok(())
 +    }
 +}
 +
