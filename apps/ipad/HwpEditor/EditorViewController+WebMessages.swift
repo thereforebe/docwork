@@ -12,6 +12,7 @@ extension EditorViewController: WKScriptMessageHandler {
         switch type {
         case "ready" where isMain:
             pageReady = true
+            reloadDeferred = false // 벗어난 사이에 준비가 끝났으면 다시 불러올 까닭이 없다
             pageReadyAt = Date()
             publishRecentNames()
             if let r = restart {

@@ -34,6 +34,9 @@
     onLoadFile(fn) {
       loadFile = fn;
       queued.splice(0).forEach(([name, bytes, id, done]) => done(settle(name, bytes, id)));
+    },
+    // 편집기가 엔진까지 준비됐다(host.js). 네이티브는 이 뒤에 문서를 넘기고, 이 전에 앱을 벗어났으면 화면을 다시 불러온다.
+    studioReady() {
       post({ type: 'ready' });
     },
     onCommand(fn) {
@@ -94,6 +97,10 @@
           };
         };
       });
+    },
+    // 앱을 벗어날 때: 예약된 Studio 자동 저장을 기다리지 않고 지금 끝낸다.
+    async __flushDraft() {
+      await window.__hwpStudio?.element.contentWindow.rhwpStudio.recovery.flush();
     },
     // 최근 문서: Studio가 핸들 없는 항목을 열 때 부른다. 네이티브가 그 이름의 파일 위치를 기억하면 맡기고 true.
     reopenRecent(name) {

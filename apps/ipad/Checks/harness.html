@@ -18,6 +18,8 @@
 </head>
 <body>
   <div id="studio"></div>
+  <!-- 시작 화면은 실제 화면(packages/native-host/index.html)처럼 Studio 위를 덮는다 -->
+  <div id="empty" style="display: none; position: fixed; inset: 0; z-index: 1"><button id="empty-new" type="button"></button></div>
   <div id="error" role="alert"><span id="error-text"></span><button id="error-close" type="button">×</button></div>
   <script type="module" src="host.js"></script>
 </body>

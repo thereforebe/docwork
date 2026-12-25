@@ -205,11 +205,18 @@ app.whenReady().then(() => server.listen(0, '127.0.0.1', async () => {
       const first = await host(`window.__t.bytes(window.__hwpStudio.element.contentWindow.__downloads[${n}])`);
       r.hasPlainText = Buffer.from(first).includes(Buffer.from('PROTECTED'));
       r.firstNotify = await host(`window.__t.notify(window.__hwpStudio.element.contentWindow.__downloads[${n}])`); // 네이티브가 선택기에서 저장함
-      // 암호 없이는 열리지 않는다: 암호 대화상자가 뜨고 취소하면 열리지 않는다
+      // 암호 없이는 열리지 않는다: 암호 대화상자가 뜨고 취소하면 열리지 않는다. 문서를 닫은 뒤의 시작 화면에서 열어도 암호 창이 보이고, 취소하면 시작 화면으로 돌아온다
+      const startShown = () => host(`getComputedStyle(document.getElementById('empty')).display === 'flex'`);
+      await host(`window.hwpHost.__command('file:close')`);
+      for (let i = 0; i < 100 && !(await startShown()); i++) await wait(100);
+      r.closedToStart = await startShown();
       const noPassword = openBytes(`prot.${format}`, first);
       r.askedPassword = await host(`window.__t.passwordDialogShown()`);
+      r.passwordOnTop = await host(`(() => { const f = window.__hwpStudio.element, o = f.getBoundingClientRect(), b = f.contentDocument.getElementById('hwp-password-input').getBoundingClientRect();
+        return document.elementFromPoint(o.x + b.x + b.width / 2, o.y + b.y + b.height / 2) === f; })()`);
       await clickCancel();
       r.openWithoutPassword = await noPassword;
+      r.backToStart = await startShown();
       // 올바른 암호로 열린다
       const withPassword = openBytes(`prot.${format}`, first);
       await host(`window.__t.passwordDialogShown()`);
@@ -236,7 +243,7 @@ app.whenReady().then(() => server.listen(0, '127.0.0.1', async () => {
       await clickCancel();
       await reopen;
       r.ok = r.passwordButtonClicked && r.passwordEntered && r.downloaded && r.hasPlainText === false && r.firstNotify.clean === true
-        && r.askedPassword === true && r.openWithoutPassword.ok === false && r.openWithPassword.ok === true
+        && r.closedToStart && r.askedPassword === true && r.passwordOnTop && r.backToStart && r.openWithoutPassword.ok === false && r.openWithPassword.ok === true
         && r.savePasswordAsked === true && r.cancelNoDownload === true && r.cancelStillDirty === true
         && r.resaved === true && r.resavedHasPlainText === false && r.resavedAsksPassword === true;
     }

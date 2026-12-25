@@ -115,6 +115,39 @@ final class EditorUITests: XCTestCase {
         XCTAssertTrue(after.contains("웹 프로세스 종료: 0회"), after)
     }
 
+    /// 자동 저장은 입력을 10초 멈춰야 시작한다. 그 전에 홈으로 나가 앱이 끝나도 친 글이 복구본에 남는다.
+    func testLeavingAppSavesDraftBeforeIdleDelay() throws {
+        let app = launchBlank()
+        let typed = Date()
+        app.typeText("leave now")
+        XCUIDevice.shared.press(.home)
+        XCTAssertLessThan(Date().timeIntervalSince(typed), 9, "나가기 전에 자동 저장이 돌았을 수 있어 확인이 되지 않음")
+        sleep(4)
+        app.terminate()
+        app.launch()
+        let restore = app.webViews.buttons["복구"]
+        XCTAssertTrue(restore.waitForExistence(timeout: 90), "복구본이 없음")
+        restore.tap()
+        sleep(3)
+        XCTAssertEqual(paragraphs(diagnosticsSummary(app)), ["leave now"])
+    }
+
+    /// 엔진(WASM)을 받는 사이에 앱을 벗어나면 받던 것이 끊긴다. 돌아오면 편집기를 다시 불러온다.
+    func testLeavingDuringFirstLoadRecoversEditor() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "local.nightagain.hwpeditor2")
+        app.launchArguments = ["-HWPDiagText", "-HWPNoAnimations"]
+        app.launch()
+        XCUIDevice.shared.press(.home)
+        sleep(20)
+        app.activate()
+        dismissRecovery(app)
+        XCTAssertEqual(paragraphs(diagnosticsSummary(app)), [""])
+        app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+        app.typeText("back")
+        XCTAssertEqual(paragraphs(diagnosticsSummary(app)), ["back"])
+    }
+
     func testLargeDocumentTypingSurvivesAppSwitch() throws {
         #if targetEnvironment(simulator) && arch(x86_64)
         throw XCTSkip("x86_64 시뮬레이터에서는 JavaScriptCore JIT 결함으로 큰 문서가 늘 실패함: arm64·실기기에서 실행")
@@ -825,7 +858,7 @@ final class EditorUITests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(paragraphs(diagnosticsSummary(app))).joined().contains("mine"))
     }
 
-    /// 항목 7: 문서 암호 설정은 원본에 저장하고, 다시 열 때 암호를 묻는다.
+    /// 항목 7: 문서 암호 설정은 원본에 저장하고, 문서를 닫은 뒤 다시 열면 암호를 묻는다.
     func testPasswordSaveInPlace() throws {
         let app = launchBlank()
         let (file, picker) = try placeInLocation(app)
@@ -844,9 +877,14 @@ final class EditorUITests: XCTestCase {
         XCTAssertNotNil(try waitForChange(app, file, from: bytes), "암호 저장: 원본이 바뀌지 않음")
         XCTAssertFalse(cancelExportPicker(app, timeout: 3), "암호 저장: 내보내기 선택기가 뜸")
 
-        reopen(app, file)
+        // 문서를 닫은 뒤의 시작 화면에서 연다. 암호 창이 시작 화면에 가려지면 누를 수 없다.
+        menu(app, "파일", "문서 닫기")
+        let recent = app.webViews.buttons.matching(NSPredicate(format: "label CONTAINS %@", file)).firstMatch
+        XCTAssertTrue(recent.waitForExistence(timeout: 15), "시작 화면의 최근 문서에 없음")
+        recent.tap()
         let prompt = app.webViews.secureTextFields.firstMatch
         XCTAssertTrue(prompt.waitForExistence(timeout: 60), "다시 열 때 암호를 묻지 않음")
+        XCTAssertTrue(prompt.isHittable, "암호 창이 가려짐")
         prompt.tap()
         app.typeText(password)
         app.webViews.buttons["확인"].firstMatch.tap()

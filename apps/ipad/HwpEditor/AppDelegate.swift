@@ -72,6 +72,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         if let context = URLContexts.first { editor?.open(url: context.url, inPlace: context.options.openInPlace) }
     }
 
+    // 앱을 벗어나면(홈·앱 전환·앱 끄기) iOS가 웹 화면을 멈추거나 끝낸다. 예약된 자동 저장을 기다리지 않고 지금 끝낸다.
+    func sceneWillResignActive(_ scene: UIScene) {
+        editor?.flushDraft()
+    }
+
     // 백그라운드에서는 로컬 서버를 멈추고, 돌아오면 같은 포트로 다시 연다.
     func sceneDidEnterBackground(_ scene: UIScene) {
         LoopbackServer.shared.stop()

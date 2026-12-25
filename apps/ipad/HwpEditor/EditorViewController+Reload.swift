@@ -18,6 +18,19 @@ extension EditorViewController {
         }
     }
 
+    /// Studio의 예약된 자동 저장을 바로 끝낸다. 백그라운드로 간 뒤에도 끝날 때까지 실행 시간을 빌린다.
+    func flushDraft() {
+        guard pageReady else { return }
+        let app = UIApplication.shared
+        var task = UIBackgroundTaskIdentifier.invalid
+        let finish = { app.endBackgroundTask(task); task = .invalid }
+        task = app.beginBackgroundTask(withName: "draft", expirationHandler: finish)
+        webView.callAsyncJavaScript("await window.hwpHost.__flushDraft()", arguments: [:], in: nil, in: .page) { [weak self] result in
+            if case .failure(let error) = result { self?.log.error("draft flush failed: \(error, privacy: .private)") }
+            finish()
+        }
+    }
+
     func reloadPage(terminated: Bool) {
         // 처음 여는 것이 아니면(웹 프로세스 종료·포트 변경) 다시 불러온 화면은 빈 상태다. 원본을 바로 다시 넘기지 않고
         // 새 화면이 준비된 뒤 resumeAfterRestart가 정한다.
@@ -64,10 +77,10 @@ extension EditorViewController {
             if count > 0 {
                 let latest = Date(timeIntervalSince1970: ((found?["latest"] as? NSNumber)?.doubleValue ?? 0) / 1000)
                 let time = DateFormatter.localizedString(from: latest, dateStyle: .none, timeStyle: .medium)
-                lines.append("마지막 자동 저장본(\(time))이 있습니다. 화면의 '문서 복구'에서 복구하세요. 그 뒤 약 10초 안의 변경은 들어 있지 않을 수 있습니다.")
+                lines.append("마지막 자동 저장본(\(time))이 있습니다. 화면의 '문서 복구'에서 복구하세요. 그 시각 뒤의 변경은 들어 있지 않습니다.")
             } else if let doc = r.doc, pending == nil {
                 pending = doc
-                lines.append("자동 저장본이 없어 마지막으로 연 '\(doc.name)' 원본을 다시 열었습니다. 저장하지 않은 최근 변경(자동 저장 전 약 10초)은 사라졌을 수 있습니다.")
+                lines.append("자동 저장본이 없어 마지막으로 연 '\(doc.name)' 원본을 다시 열었습니다. 저장하지 않은 변경이 있었다면 사라졌습니다.")
             }
             deliverPending()
             if r.terminated || r.oldOrigin != nil { showAlert("웹 화면을 다시 불러옴", lines.joined(separator: "\n\n")) }
