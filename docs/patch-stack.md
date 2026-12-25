@@ -32,7 +32,7 @@
 | W10.16 `rhwp-edit-master-page.patch` | 바탕쪽 편집·저장 |
 | W10.17 `rhwp-edit-spellcheck.patch` | 맞춤법 대상 조회 |
 | W10.18 `rhwp-edit-security.patch` | 문서 암호·변경 내용 추적·배포용 문서 |
-| W10.19 `rhwp-edit-stored-layout.patch` | 저장된 조판 유지·쪽 나눔(저장 TAC 줄을 믿을지는 원본 `prepare_coanchored_first_line`·`stored_first_tac_line`이 정함) |
+| W10.19 `rhwp-edit-stored-layout.patch` | 저장된 조판 유지·쪽 나눔(저장 TAC 줄을 믿을지는 원본 `prepare_coanchored_first_line`·`stored_first_tac_line`이 정함). W98: 줄의 세로 자리를 바꾸지 않은 글자 편집은 구역의 원본 바이트를 남겨 `session_edited`를 켜지 않는다(`text_editing/keep_source.rs`). 본문·칸·표 안의 표 타자가 대상이고, 줄이 늘거나 주는 편집, 빈 문단의 첫 글자(또는 마지막 글자 지우기), 어울림 그림 둘레 전용 조판을 지나는 편집, 머리말·각주 글, 서식·개체 편집은 그대로 비운다 |
 | W10.20 `rhwp-edit-followup.patch` | 한글 2022 재점검 후속(저장 형식·파서 보정 중 한 기능으로 나뉘지 않은 부분) |
 | W11 `rhwp-hancom-fonts.patch` | 실측 글꼴 폭·대체·HFT 메트릭(굵게 표로 잰 글자는 굵게 추가분 없음, 2026-11-07). 측정은 원본 파이프라인(원본 글리프 폭·굵게 자간)을 쓰고 HFT 실측 폭 표를 그 앞 단계로 둠, 굵게 추가분은 원본 `font_tracking` 조건을 따르되 한/글 2022가 HFT로 그리는 글꼴(`hft_drawn_face`)은 docwork 규칙(휴먼명조 26/512em, 그 밖 1/20em, 4 HU 격자 반올림, 호환 자모·한컴바탕 대체 제외)을 씀(요청 H 97·137쪽). 원본 PUA를 표시용 Unicode로 바꾼 글자에 원본 프로그램 폭이 있으면 HFT 표·보충 블록 대체 폭 대신 그 폭을 씀(HWP3 반각 괘선, sample10 한컴 Print) |
 | W12 `rhwp-hancom-grid.patch` | 4 HU 격자·슬롯·분할·성능 보정, 줄 폭 문턱에서 줄 첫 글자 끝 제외·구역 첫 문단 틀 경로(요청 Q, 2026-11-07). 4 HU 장치 격자 폭·글자별 격자 자간은 원본 구현이고 줄 첫 토큰·문단 끝 자간·금칙 흡수 폭 등이 docwork 몫임. 여러 목적이 섞여 있음 |

@@ -10,6 +10,210 @@ index 513303a5..e7bac3c5 100644
          cell_vpos_reset: _,
          stored_flow_shifted: _,
          cell_lines_edited: _,
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+index c19b87d8..994bb5ce 100644
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -24,6 +24,7 @@ use crate::renderer::page_layout::PageLayoutInfo;
+ use crate::renderer::pagination::PageItem;
+ use crate::renderer::style_resolver::ResolvedStyleSet;
+ 
++mod keep_source;
+ mod stored_vertical_frame;
+ use stored_vertical_frame::{StoredFloatPageBreak, StoredVerticalFrame};
+ 
+@@ -1736,7 +1737,7 @@ impl DocumentCore {
+             // The band owns all affected rows and pagination, including successors.
+             (true, None)
+         } else {
+-            self.document.sections[section_idx].raw_stream = None;
++            let source = self.take_body_source(section_idx, para_idx);
+ 
+             deleted_count = replace_paragraph_text(
+                 &mut self.document.sections[section_idx].paragraphs[para_idx],
+@@ -1758,6 +1759,7 @@ impl DocumentCore {
+                 self.dpi,
+                 doc_hwp3_layout,
+             );
++            self.put_back_body_source(section_idx, para_idx, source);
+ 
+             let flow_after = body_paragraph_flow_signature(
+                 &self.document.sections[section_idx].paragraphs[para_idx],
+@@ -2342,7 +2344,7 @@ impl DocumentCore {
+     }
+ 
+     /// 본문 문단 글자 편집의 공통 꼬리. 그림 밴드를 거치는 편집이 아니면 raw 스트림을
+-    /// 무효화하고 문단에 `apply` 를 적용한 뒤 재조판 → vpos 재계산 → 재구성 → 재페이지네이션을
++    /// 무효화하고(남기는 조건은 `keep_source.rs`) 문단에 `apply` 를 적용한 뒤 재조판 → vpos 재계산 → 재구성 → 재페이지네이션을
+     /// 다단 재배치가 수렴할 때까지(최대 3회) 반복한다. 끝으로 `caret_char_offset` 에 캐럿을 둔다.
+     fn apply_body_text_edit(
+         &mut self,
+@@ -2364,8 +2366,8 @@ impl DocumentCore {
+                     && original.title_marks.is_empty())
+                 .then(|| self.effective_layout_profile())
+             });
+-            // 편집 시 raw 스트림 무효화 (재직렬화 유도)
+-            self.document.sections[section_idx].raw_stream = None;
++            // 편집 시 raw 스트림 무효화 (재직렬화 유도). 세로 자리가 그대로면 재조판 뒤 되돌려 놓는다.
++            let source = self.take_body_source(section_idx, para_idx);
+             apply(&mut self.document.sections[section_idx].paragraphs[para_idx]);
+ 
+             // line_segs 재계산 (리플로우) → 재구성 → 재페이지네이션
+@@ -2386,6 +2388,7 @@ impl DocumentCore {
+                 stored_end_for_reset,
+                 retained_origin,
+             );
++            self.put_back_body_source(section_idx, para_idx, source);
+             if let Some(page) = local_page
+                 .filter(|_| retained_origin.is_none())
+                 .and_then(|before| before.unchanged_page(self, section_idx, para_idx))
+@@ -2423,6 +2426,8 @@ impl DocumentCore {
+                 if new_col == old_col {
+                     break;
+                 }
++                // [docwork] 단이 바뀌면 세로 자리도 다시 정해지므로 남긴 원본 바이트를 버린다.
++                self.document.sections[section_idx].raw_stream = None;
+                 // [Task #2299] 리셋 판별용 — reflow 이전 저장 흐름 end 캡처.
+                 let stored_end_for_reset = crate::renderer::composer::paragraph_flow_end(
+                     &self.document.sections[section_idx].paragraphs[para_idx],
+@@ -2922,9 +2927,12 @@ impl DocumentCore {
+                 table_structure_fingerprint,
+             });
+         }
+-        // raw 스트림 무효화, 재페이지네이션 (셀 편집 → composed 불변, section dirty만 설정)
+-        let source_cache_restored =
+-            self.finish_loaded_source_cache_after_cell_edit(section_idx, loaded_frame_restored);
++        // raw 스트림 무효화(남기는 조건은 `keep_source.rs`), 재페이지네이션 (셀 편집 → composed 불변, section dirty만 설정)
++        let source_cache_restored = self.finish_cell_text_source(
++            section_idx,
++            stored_frame_unchanged,
++            loaded_frame_restored,
++        );
+         if has_compat_projection {
+             self.invalidate_render_normalization_section(section_idx);
+         }
+@@ -3287,9 +3295,12 @@ impl DocumentCore {
+             });
+         }
+ 
+-        // raw 스트림 무효화, 재페이지네이션 (셀 편집 → composed 불변)
+-        let source_cache_restored =
+-            self.finish_loaded_source_cache_after_cell_edit(section_idx, loaded_frame_restored);
++        // raw 스트림 무효화(남기는 조건은 `keep_source.rs`), 재페이지네이션 (셀 편집 → composed 불변)
++        let source_cache_restored = self.finish_cell_text_source(
++            section_idx,
++            stored_frame_unchanged,
++            loaded_frame_restored,
++        );
+         // Immediate edits need the same revision bump as deferred edits and
+         // insertion. Otherwise pagination can reuse a projection that still
+         // paints text which has already been deleted from the editable IR.
+@@ -7517,6 +7528,7 @@ impl DocumentCore {
+             Some(path),
+         );
+         let cell_para = self.get_cell_paragraph_mut_by_path(section_idx, parent_para_idx, path)?;
++        let frame_before = StoredVerticalFrame::capture(cell_para);
+         replace_paragraph_text(cell_para, start, count, text, active, after_control);
+ 
+         let inner_cell_para_idx = path.last().map(|entry| entry.2).unwrap_or(0);
+@@ -7533,7 +7545,14 @@ impl DocumentCore {
+         let outer_ctrl = path[0].0;
+         self.mark_cell_control_dirty(section_idx, parent_para_idx, outer_ctrl);
+ 
+-        self.document.sections[section_idx].raw_stream = None;
++        let keeps_source = keep_source::may_keep_source(&self.document.sections[section_idx])
++            && frame_before.is_some_and(|before| {
++                self.resolve_paragraph_by_path(section_idx, parent_para_idx, path)
++                    .is_ok_and(|after| before.matches(after))
++            });
++        if !keeps_source {
++            self.document.sections[section_idx].raw_stream = None;
++        }
+         let page = local_page.and_then(|(page, old_row)| {
+             (self.plain_cell_line(section_idx, parent_para_idx, path)? == &old_row).then_some(page)
+         });
+diff --git a/src/document_core/commands/text_editing/keep_source.rs b/src/document_core/commands/text_editing/keep_source.rs
+new file mode 100644
+index 00000000..7a719896
+--- /dev/null
++++ b/src/document_core/commands/text_editing/keep_source.rs
+@@ -0,0 +1,76 @@
++//! [docwork] 줄의 세로 자리를 바꾸지 않은 글자 편집은 구역의 원본 바이트를 남긴다.
++//!
++//! 바이트가 비면 `session_edited`가 켜져, 고치지 않은 표와 문단까지 저장 위치를 버린다. 남겨도 저장은 봉인과
++//! 달라진 모델을 새로 쓴다(`raw_provenance_permits_reuse`).
++
++use super::stored_vertical_frame::StoredVerticalFrame;
++use crate::document_core::DocumentCore;
++use crate::model::document::Section;
++use crate::model::paragraph::Paragraph;
++
++/// 본문 편집 앞에서 떼어 둔 원본 바이트와, 편집 뒤에 견줄 세로 자리.
++pub(super) struct BodySource {
++    bytes: Vec<u8>,
++    frame: StoredVerticalFrame,
++    next: Option<i32>,
++}
++
++/// 고친 문단 뒤에서 줄이 있는 첫 문단의 첫 줄 위치.
++fn next_line(paragraphs: &[Paragraph], edited: usize) -> Option<i32> {
++    let mut after = paragraphs[edited + 1..].iter();
++    after.find_map(|p| Some(p.line_segs.first()?.vertical_pos))
++}
++
++/// 봉인이 없으면 저장이 바이트를 확인하지 못한다. 이 편집기가 만든 저장 줄은 편집마다 구역 전체를 다시 재게 되어 뺀다.
++pub(super) fn may_keep_source(section: &Section) -> bool {
++    let seal = section.raw_provenance.as_ref();
++    section.raw_stream.is_some() && seal.is_some_and(|seal| seal.preserves_source_line_cache)
++}
++
++impl DocumentCore {
++    /// 구역의 원본 바이트를 비우고, 남길 수 있는 편집이면 돌려준다. 편집 뒤 `put_back_body_source`에 넘긴다.
++    pub(super) fn take_body_source(
++        &mut self,
++        section_idx: usize,
++        para_idx: usize,
++    ) -> Option<BodySource> {
++        let section = &mut self.document.sections[section_idx];
++        let may_keep = may_keep_source(section);
++        let bytes = section.raw_stream.take().filter(|_| may_keep)?;
++        Some(BodySource {
++            bytes,
++            frame: StoredVerticalFrame::capture(&section.paragraphs[para_idx])?,
++            next: next_line(&section.paragraphs, para_idx),
++        })
++    }
++
++    /// 세로 자리가 그대로면 바이트를 되돌려 놓는다. 쪽 나눔이 이 상태를 보므로 그보다 먼저 부른다.
++    pub(super) fn put_back_body_source(
++        &mut self,
++        section_idx: usize,
++        para_idx: usize,
++        source: Option<BodySource>,
++    ) {
++        let section = &mut self.document.sections[section_idx];
++        section.raw_stream = source
++            .filter(|before| {
++                before.frame.matches(&section.paragraphs[para_idx])
++                    && before.next == next_line(&section.paragraphs, para_idx)
++            })
++            .map(|before| before.bytes);
++    }
++
++    /// 칸 글자 편집의 끝. 세로 자리가 그대로면 바이트를 두고, 아니면 원래의 비우기·되살리기로 넘긴다.
++    pub(super) fn finish_cell_text_source(
++        &mut self,
++        section_idx: usize,
++        frame_unchanged: bool,
++        loaded_frame_restored: bool,
++    ) -> bool {
++        let section = &self.document.sections[section_idx];
++        if frame_unchanged && !loaded_frame_restored && may_keep_source(section) {
++            return false;
++        }
++        self.finish_loaded_source_cache_after_cell_edit(section_idx, loaded_frame_restored)
++    }
++}
 diff --git a/src/model/paragraph.rs b/src/model/paragraph.rs
 index 1601df23..438406e6 100644
 --- a/src/model/paragraph.rs
@@ -565,3 +769,137 @@ index fd4bdd0f..842f276e 100644
                      || stored_rewind_at_matching_flow_position)));
      // [#5755] 되돌아간 문단이 통째로는 안 들어가는 경우 — 어차피 전체 배치는 실패라
      // 종전엔 split 경로로 흘러가 저장 좌표(새 쪽의 쪽-지역 좌표)를 현재 쪽 꼬리
+diff --git a/tests/cases/w98_inert_edit.rs b/tests/cases/w98_inert_edit.rs
+new file mode 100644
+index 00000000..af3505a1
+--- /dev/null
++++ b/tests/cases/w98_inert_edit.rs
+@@ -0,0 +1,128 @@
++//! [W98] 줄의 세로 자리를 바꾸지 않은 글자 편집은 고치지 않은 내용을 옮기지 않는다.
++//!
++//! HWP는 구역의 원본 바이트가 지워지면 문서 전체가 "편집됨"이 되어, 고치지 않은 표와 문단까지 저장 위치를
++//! 버렸다. 바이트를 남기더라도 저장은 고친 모델을 새로 써야 한다. 본문은 편집기의 타자가 부르는 함수로 고친다.
++//! 칸은 편집기가 쪽 나눔을 미루는 함수를 부르지만, 바이트를 남길지 정하는 코드는 여기서 부르는 함수와 같다.
++#![cfg(not(target_arch = "wasm32"))]
++
++use rhwp::document_core::DocumentCore;
++use rhwp::model::control::Control;
++use rhwp::model::paragraph::Paragraph;
++use serde_json::{json, Value};
++
++type Path = Vec<(usize, usize, usize)>;
++
++fn open(path: &str) -> DocumentCore {
++    let path = format!("{}/{path}", env!("CARGO_MANIFEST_DIR"));
++    DocumentCore::from_bytes(&std::fs::read(&path).expect("표본")).expect("열기")
++}
++
++/// 고친 문단을 뺀 글자 조각마다 쪽·주인·자리·폭.
++fn others(core: &DocumentCore, para: usize, path: &Path) -> Vec<String> {
++    let edited: Vec<Value> = path
++        .iter()
++        .map(|&(c, k, q)| json!({"controlIndex": c, "cellIndex": k, "cellParaIndex": q}))
++        .collect();
++    let mut out = Vec::new();
++    for page in 0..core.page_count() {
++        let layout: Value =
++            serde_json::from_str(&core.get_page_text_layout_native(page).expect("쪽")).unwrap();
++        for run in layout["runs"].as_array().unwrap() {
++            let owner = [&run["parentParaIdx"], &run["paraIdx"]].into_iter().find(|v| !v.is_null());
++            let cell = run["cellPath"].as_array().cloned().unwrap_or_default();
++            if owner.and_then(Value::as_u64) != Some(para as u64) || cell != edited {
++                out.push(format!(
++                    "{page} {owner:?} {cell:?} {} {} {} {}",
++                    run["charStart"], run["x"], run["y"], run["w"]
++                ));
++            }
++        }
++    }
++    out
++}
++
++fn paragraph<'a>(core: &'a DocumentCore, para: usize, path: &Path) -> &'a Paragraph {
++    path.iter().fold(&core.document().sections[0].paragraphs[para], |host, &(c, k, q)| match &host.controls[c] {
++        Control::Table(table) => &table.cells[k].paragraphs[q],
++        _ => unreachable!(),
++    })
++}
++
++fn replace(core: &mut DocumentCore, para: usize, path: &Path, at: usize, delete: usize, text: &str) {
++    let plain = paragraph(core, para, path).controls.is_empty();
++    match (path.is_empty(), delete) {
++        (true, _) if plain => core.replace_body_text_local_native(0, para, at, delete, text),
++        (true, 0) => core.insert_text_native(0, para, at, text),
++        (true, count) => core.delete_text_native(0, para, at, count),
++        (false, 0) => core.insert_text_in_cell_by_path(0, para, path, at, text),
++        (false, count) => core.delete_text_in_cell_by_path(0, para, path, at, count),
++    }
++    .expect("편집");
++    core.flush_deferred_pagination();
++}
++
++/// 있던 글자를 지운 뒤, 한 글자를 넣은 뒤, 그 글자를 지운 뒤 모두 나머지가 제자리이고, 저장본에는 고친 글이 있다.
++/// 있던 글자부터 지우는 까닭: 넣은 글자를 지우기만 하면 처음 글로 돌아가 옛 코드도 제자리로 되돌린다.
++fn check(sample: &str, para: usize, path: Path) {
++    let mut core = open(sample);
++    let before = others(&core, para, &path);
++    let text = paragraph(&core, para, &path).text.clone();
++    let at = text.chars().count() / 2;
++    let moved = |now: Vec<String>| before.iter().zip(&now).filter(|(a, b)| a != b).count() + before.len().abs_diff(now.len());
++    replace(&mut core, para, &path, at, 1, "");
++    assert_eq!(moved(others(&core, para, &path)), 0, "{sample}: 있던 글자를 지운 뒤 옮겨 간 조각");
++    replace(&mut core, para, &path, at, 0, "가");
++    let typed = paragraph(&core, para, &path).text.clone();
++    assert_ne!(typed, text, "{sample}: 글자가 들어감");
++    assert_eq!(moved(others(&core, para, &path)), 0, "{sample}: 한 글자를 넣은 뒤 옮겨 간 조각");
++    for bytes in [core.export_hwp_with_adapter_snapshot(), core.export_hwpx_native()] {
++        let saved = DocumentCore::from_bytes(&bytes.expect("저장")).expect("다시 열기");
++        assert_eq!(paragraph(&saved, para, &path).text, typed, "{sample}: 저장본에 고친 글");
++    }
++    replace(&mut core, para, &path, at, 1, "");
++    assert_eq!(moved(others(&core, para, &path)), 0, "{sample}: 지운 뒤 옮겨 간 조각");
++    if path.is_empty() {
++        core.apply_char_format_native(0, para, 0, 1, r#"{"fontSize":3000}"#).expect("서식");
++        let bytes = core.export_hwp_with_adapter_snapshot().expect("저장");
++        let saved = DocumentCore::from_bytes(&bytes).expect("다시 열기");
++        let shape = paragraph(&saved, para, &path).char_shape_id_at(0).expect("글자 모양");
++        let size = saved.document().doc_info.char_shapes[shape as usize].base_size;
++        assert_eq!(size, 3000, "{sample}: 타자 뒤에 고친 서식도 저장본에 있음");
++    }
++}
++
++#[test]
++fn w98_plain_body_typing_keeps_the_rest_in_place() {
++    check("samples/hwp_table_test-m.hwp", 2, vec![]);
++    check("samples/2010-01-06.hwp", 1, vec![]);
++}
++
++#[test]
++fn w98_typing_beside_inline_objects_keeps_the_rest_in_place() {
++    check("samples/task1745/table_text_anchor_wrap.hwp", 0, vec![]);
++    check("samples/endnote-01.hwp", 3, vec![]);
++}
++
++/// 줄이 늘면 뒤 문단이 실제로 밀리므로 저장 위치를 계속 믿으면 안 된다.
++#[test]
++fn w98_line_adding_typing_still_counts_as_edited() {
++    let (mut core, body) = (open("samples/2010-01-06.hwp"), vec![]);
++    let lines = |core: &DocumentCore| core.document().sections[0].paragraphs[1].line_segs.len();
++    let before = lines(&core);
++    while lines(&core) == before {
++        replace(&mut core, 1, &body, 1, 0, "가나다라마바사 ");
++    }
++    assert!(core.document().sections[0].raw_stream.is_none());
++}
++
++#[test]
++fn w98_cell_typing_keeps_the_rest_in_place() {
++    check("samples/hwp_table_test-m.hwp", 3, vec![(0, 0, 0)]);
++    check("samples/float-stack-defer.hwp", 1, vec![(0, 0, 0)]);
++}
++
++#[test]
++fn w98_nested_table_typing_keeps_the_rest_in_place() {
++    check("samples/inner-table-01.hwp", 0, vec![(2, 13, 4), (0, 0, 0)]);
++    check("samples/hwpx/hancom-hwp/form-002.hwp", 0, vec![(3, 73, 5), (0, 0, 0)]);
++}
