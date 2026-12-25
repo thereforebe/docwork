@@ -171,6 +171,19 @@ test('two drafts stored in the same moment are both kept when saves set them asi
   assert.ok(user.has('글1')); assert.ok(user.has('글2'));
 });
 
+test('swiping back on a phone while a document opens keeps it, and nothing stays locked', async () => {
+  const user = await visit({phone: true}), {page} = user.world;
+  page.document.querySelectorAll('#results .doc-row')[0].click();  // not settled: the document is on its way
+  while (!page.app.active) await Promise.resolve();
+  assert.ok(page.app.busy);
+  page.history.back(); await user.world.settle();
+  assert.equal(page.app.busy, false);
+  assert.ok(user.tab().loaded && page.app.tabs.length === 1);
+  await user.type(); assert.ok(user.shows('글1'), 'the document can be edited');
+  page.history.back(); await user.world.settle();
+  assert.equal(page.element('close-sheet').hidden, false, 'the next swipe asks as usual');
+});
+
 test('swiping back on a phone while a save finishes reports no error', async () => {
   for (let at = 0, used = true; used; at++) {
     const user = await visit({phone: true}); await user.open(); await user.type(); await user.click('save-as');

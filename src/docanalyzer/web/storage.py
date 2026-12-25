@@ -16,7 +16,7 @@ from ..parsers.pdf import parse_pdf
 from ..parsers.registry import DOCUMENT_EXTENSIONS, parse_document, supported_extensions
 import xml.etree.ElementTree as ET
 
-from .index import EMPTY_PDF_NOTE, Index, MAX_BYTES, PARSE_TIMEOUT, SKIP_DIRS, ParseTimeout, TimedParser, document_id
+from .index import EMPTY_PDF_NOTE, Index, MAX_BYTES, PARSE_TIMEOUT, SKIP_DIRS, ParseTimeout, TimedParser, document_id, storable
 
 
 # Backups kept per document (each is a full copy).
@@ -178,6 +178,8 @@ class Storage:
                 if entry.is_symlink() or entry.name.startswith("."):
                     continue
                 item_path = entry.relative_to(self.root).as_posix()
+                if not storable(item_path):  # the index pass reports it
+                    continue
                 if entry.is_dir() and entry.name not in SKIP_DIRS:
                     folders.append({"name": entry.name, "path": item_path})
                 elif entry.is_file() and entry.suffix.lower() in supported_extensions():
@@ -295,8 +297,14 @@ class Storage:
         if expected is None and not restoring:
             # macOS browsers send decomposed (NFD) Hangul names: 3 bytes per jamo overflows the NAS 255-byte limit.
             # A restore keeps the backup's own spelling: the deleted file may have been an NFD name copied in over SMB.
-            relative = unicodedata.normalize("NFC", relative)
+            # Only the new name, like make_folder: a folder copied from a Mac keeps its NFD spelling on disk.
+            parent, slash, name = relative.rpartition("/")
+            if parent and not (self.root / parent).is_dir():
+                parent = unicodedata.normalize("NFC", parent)
+            relative = parent + slash + unicodedata.normalize("NFC", name)
         path = self.resolve(relative)
+        if expected is None and restoring:  # the folder may have been deleted after the document
+            path.parent.mkdir(parents=True, exist_ok=True)
         # One spelling per file ("./a.hwpx" is "a.hwpx"): the index id and the backup folder derive from it.
         relative = path.relative_to(self.root).as_posix()
         if path == self.root or not path.parent.is_dir() or path.name.startswith("."):
@@ -318,7 +326,14 @@ class Storage:
         try:
             # Parsed before the lock: the staged file is this request's own copy.
             self._write(staged, data)
-            text = self.checked_text(staged)
+            note = ""
+            try:
+                text = self.checked_text(staged)
+            except StorageError as error:
+                if not restoring:
+                    raise
+                # A backup holds what was in the library, also documents whose text cannot be read (encrypted, 배포용).
+                text, note = "", str(error)
             mark("parse")
             # One SQLite writer transaction serializes application saves across processes.
             with self.index.connection() as db:
@@ -357,8 +372,8 @@ class Storage:
                 db.execute("SAVEPOINT index_update")
                 try:
                     self.index.upsert(relative, digest, len(data), text,
-                                      "ready" if text.strip() else "empty",
-                                      "" if text.strip() or path.suffix.lower() != ".pdf" else EMPTY_PDF_NOTE, db=db,
+                                      "error" if note else "ready" if text.strip() else "empty",
+                                      note or ("" if text.strip() or path.suffix.lower() != ".pdf" else EMPTY_PDF_NOTE), db=db,
                                       mtime=path.stat().st_mtime)
                 except Exception:
                     # File commit already succeeded; report it separately from indexing.

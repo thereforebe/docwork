@@ -237,47 +237,49 @@ export function paperCard(paper: Paper, recount: (from: string, to: string) => v
     paper.cited_by != null && paper.cited_by !== '' ? `피인용 ${paper.cited_by}` : '', paper.open_access,
     paper.author_countries && `저자국가 ${paper.author_countries}`].filter(Boolean).join(' · ');
   card.append(title, el('small', meta, 'paper-meta'));
-  // 화면에는 서버가 저장을 확인한 값만 남긴다. 저장 중에는 이 카드의 편집을 잠그고(응답 역전·중복 저장 방지),
-  // 실패하면 입력을 마지막 확정값으로 되돌린다(오류 안내는 deps.run이 한 번 한다).
+  // 화면에는 서버가 저장을 확인한 값만 남기고, 실패하면 입력을 마지막 확정값으로 되돌린다. 저장은 차례로 보내 응답이 뒤바뀌지
+  // 않게 한다. 그동안 편집을 잠그지 않는다: 잠그면 Tab으로 옮긴 칸에 친 글과 칸을 고친 뒤 바로 누른 단추를 잃는다.
   const buttons: HTMLButtonElement[] = [];
   const boxes: [string, HTMLInputElement][] = [];
-  const show = () => {
+  const show = (sent: Record<string, string>) => {
     card.className = `paper decision-${paper.decision || 'none'}`;
     for (const button of buttons) button.setAttribute('aria-pressed', String(button.value === paper.decision));
-    stage.value = STAGES.some(([key]) => key === paper.stage) ? paper.stage : STAGES[0][0];
-    reason.value = paper.reason ?? '';
-    for (const [key, box] of boxes) box.value = paper[key] ?? '';
+    if (stage.value === sent.stage) stage.value = STAGES.some(([key]) => key === paper.stage) ? paper.stage : STAGES[0][0];
+    // 보낸 뒤 더 고친 칸은 그대로 둔다. 그 값은 다음 저장이 보낸다.
+    for (const [key, box] of [['reason', reason] as [string, HTMLInputElement], ...boxes]) if (box.value === sent[key]) box.value = paper[key] ?? '';
   };
-  const save = (changes: Record<string, string>) => deps.run(async () => {
-    const before = paper.decision;
-    const editors = [...buttons, stage, reason, ...boxes.map(([, box]) => box), remove];
-    for (const editor of editors) editor.disabled = true;
-    try {
-      Object.assign(paper, await deps.json(`/api/papers/${paper.id}`, post(changes, 'PATCH')));
-      if (before !== paper.decision) recount(before, paper.decision);
-    } finally {
-      for (const editor of editors) editor.disabled = false;
-      show();
-    }
-  }, '저장 중')();
+  let saving: Promise<void> = Promise.resolve();
+  const save = (changes: Record<string, string>) => {
+    saving = saving.then(async () => {
+      const before = paper.decision;
+      try {
+        Object.assign(paper, await deps.json(`/api/papers/${paper.id}`, post(changes, 'PATCH')));
+        if (before !== paper.decision) recount(before, paper.decision);
+      } catch (error) {
+        deps.message(error instanceof Error ? error.message : String(error), true);
+      } finally {
+        show(changes);
+      }
+    });
+  };
   const decisions = el('div', '', 'decisions');
   for (const [key, label] of DECISIONS) {
     const button = el('button', label);
     button.type = 'button'; button.value = key; button.setAttribute('aria-pressed', String(key === paper.decision));
-    button.onclick = () => void save({decision: paper.decision === key ? '' : key});
+    button.onclick = () => save({decision: paper.decision === key ? '' : key});
     buttons.push(button);
     decisions.append(button);
   }
   const stage = select(STAGES, paper.stage);
-  stage.onchange = () => void save({stage: stage.value});
+  stage.onchange = () => save({stage: stage.value});
   decisions.append(stage);
   const reason = input(paper.reason, '판정 사유');
-  reason.onchange = () => void save({reason: reason.value});
+  reason.onchange = () => save({reason: reason.value});
   decisions.append(reason);
   const extract = el('div', '', 'extract');
   for (const [key, label] of EXTRACT) {
     const box = input(paper[key], label);
-    box.onchange = () => void save({[key]: box.value});
+    box.onchange = () => save({[key]: box.value});
     boxes.push([key, box]);
     extract.append(field(label, box));
   }
@@ -285,6 +287,7 @@ export function paperCard(paper: Paper, recount: (from: string, to: string) => v
   remove.type = 'button';
   remove.onclick = deps.run(async () => {
     if (!confirm('이 논문과 판정·추출 기록을 선별표에서 삭제할까요? 다시 가져오면 새로 들어갑니다.')) return;
+    await saving;
     await deps.json(`/api/papers/${paper.id}`, {method: 'DELETE'});
     recount(paper.decision, '__deleted');
     card.remove();

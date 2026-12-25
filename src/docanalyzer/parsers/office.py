@@ -84,8 +84,12 @@ def _xlsx(archive: _Archive) -> str:
     return "\n".join(lines)
 
 
+_TEXT = {"t", "tab", "br", "cr"}
+
+
 def _paragraph(node) -> str:
-    return " ".join("".join(t.text or "" for t in node.iter() if _local(t) == "t").split())
+    # A tab or line break is an element of its own; without it the words on both sides would read as one.
+    return " ".join("".join((t.text or "") if _local(t) == "t" else " " for t in node.iter() if _local(t) in _TEXT).split())
 
 
 # Word wraps body-level paragraphs and tables in content controls (table of contents, cover page, form fields).

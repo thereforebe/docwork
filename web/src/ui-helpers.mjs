@@ -40,7 +40,14 @@ export function indexSummaryText(summary, autoIndex = '') {
   const state = {completed: '', running: ' 진행 중', cancelled: ' 중단', interrupted: ' 중단', failed: ' 실패'};
   const when = last ? `${shortTime((last.finished_at ?? last.started_at) * 1000)}${last.trigger === 'scheduled' ? '(자동)' : ''}${state[last.state] ?? ` ${last.state}`}` : '기록 없음';
   const [from, to] = autoIndex.split('-');
-  return `색인 ${ready} · 미색인 ${summary.total - ready} · 마지막 전체 갱신 ${when}${autoIndex ? ` · 자동 색인 ${from}~${to}시` : ''}`;
+  return `색인 ${ready} · 미색인 ${summary.total - ready} · 마지막 전체 갱신 ${when}${last?.message ? `: ${last.message}` : ''}${autoIndex ? ` · 자동 색인 ${from}~${to}시` : ''}${unreadableText(last)}`;
+}
+
+/** Folders and files the last pass could not read: their documents are not searched for changes. */
+export function unreadableText(state) {
+  if (!state?.unreadable?.length) return '';
+  const more = state.unreadable_count - Math.min(3, state.unreadable.length);
+  return ` · 읽지 못한 폴더·파일 ${state.unreadable_count}개: ${state.unreadable.slice(0, 3).join(', ')}${more > 0 ? ` 외 ${more}개` : ''}`;
 }
 
 /** "최근 N개월" → the Korean date N months back ("YYYY-MM-DD", the day clamped to the month's end); 0 → ''. */

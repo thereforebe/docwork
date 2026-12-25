@@ -108,7 +108,7 @@ function parse(html) {
 // main.ts가 들여오는 것. 목록이 달라지면 멈추고 알린다: 새 모듈이 임시저장에 닿는지 사람이 봐야 한다.
 const IMPORTS = {'./hancom-fonts.mjs': 'readPersonalFonts,supplyPersonalFonts', '@rhwp/editor': 'createEditor', './style.css': '',
   './law': 'listWatchedLaws,renderLaw,setupLaw,ymd', './research': 'initResearch,renderView,setupResearch',
-  './ui-helpers.mjs': 'badgeOf,crumbParts,expiredDraftKeys,indexSummaryText,jumpTerms,markPieces,openable,parentFolder,periodStart,rangeLabel,rememberRecent,shortTime',
+  './ui-helpers.mjs': 'badgeOf,crumbParts,expiredDraftKeys,indexSummaryText,jumpTerms,markPieces,openable,parentFolder,periodStart,rangeLabel,rememberRecent,shortTime,unreadableText',
   './drafts': 'clearDrafts,deleteDraft,getDraft,listDrafts,putDraft'};
 const INNER = ['tabs', 'active', 'busy', 'closing', 'closeAfterSave', 'folder', 'job', 'checkingDirty', 'csrf'];
 const GLOBALS = ['window', 'document', 'location', 'history', 'sessionStorage', 'localStorage', 'indexedDB', 'fetch', 'confirm', 'prompt', 'matchMedia',
