@@ -96,12 +96,17 @@ def main(argv: list[str]) -> int:
                     print("고치지 않은 엔진에서 시험이 통과하지 않아 견줄 수 없다:\n" + log[-2000:], file=sys.stderr)
                     return 2
                 continue
+            # 시험 프로세스가 스택 넘침·abort로 죽으면 결과 줄 없이 이 줄만 남는다. 메모리가 모자라 강제로 끝난 것(9)은 판정이 아니다.
+            seen = "test result: FAILED" in log or "error: test failed" in log and "signal: 9" not in log
+            if code != 0 and not seen and "could not compile" not in log:
+                print(f"{name}:{line}에서 시험을 돌리지 못했다:\n" + log[-2000:], file=sys.stderr)
+                return 2
             if code == 0:
                 unseen += 1
                 print(f"안 보는 변경  {name}:{line}\n" + diff[diff.index("@@ "):])
             else:
-                undecided += "test result: FAILED" not in log
-                print(f"{'시험이 봄' if 'test result: FAILED' in log else '판정 못 함'}  {name}:{line}" + ("" if "test result: FAILED" in log else "  빼면 컴파일되지 않는다"))
+                undecided += not seen
+                print(f"{'시험이 봄' if seen else '판정 못 함'}  {name}:{line}" + ("" if seen else "  빼면 컴파일되지 않는다"))
             sys.stdout.flush()
     print(f"제품 변경 {len(changes)}곳 중 시험이 보지 않는 것 {unseen}곳, 판정하지 못한 것 {undecided}곳")
     return 1 if unseen or undecided == len(changes) else 0

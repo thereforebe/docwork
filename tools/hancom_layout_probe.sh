@@ -13,6 +13,8 @@ PAIRS=$(cd "${1:-$R/input/public-pairs/rhwp-upstream}" && pwd)
 OUT=${2:-$R/output/hancom-fidelity/p1/engine}
 GRADE=${3:-A}
 TREE=$(cd "${PROBE_TREE:-$R/output/rhwp-upstream-20261112/next}" && pwd)
+# 아래에서 목록과 트리를 고치므로, 도는 실행이 있으면 여기서 멈춘다(engine_test.py의 CONTAINER).
+if docker container inspect dw-engine-test > /dev/null 2>&1; then echo "다른 엔진 시험이 돌고 있다(dw-engine-test). 끝난 뒤 다시 돌린다" >&2; exit 1; fi
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 
@@ -26,9 +28,6 @@ fi
 
 mkdir -p "$TREE/tests/cases"
 cp "$R/tools/hancom_layout_probe.rs" "$TREE/tests/cases/hancom_layout_probe.rs"
-if ! grep -q 'name = "hancom_layout_probe"' "$TREE/Cargo.toml"; then
-  printf '\n[[test]]\nname = "hancom_layout_probe"\npath = "tests/cases/hancom_layout_probe.rs"\n' >> "$TREE/Cargo.toml"
-fi
 
 python3 "$R/tools/engine_test.py" "$TREE" -v "$PAIRS:/pairs:ro" -v "$OUT:/out" \
   -e PROBE_LIST=/out/list.tsv -e PROBE_OUT=/out -e PROBE_JOBS="${PROBE_JOBS:-6}" -e PROBE_MODES="${PROBE_MODES:-}" \

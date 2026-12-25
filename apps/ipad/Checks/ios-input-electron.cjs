@@ -186,7 +186,9 @@ app.whenReady().then(() => server.listen(0, '127.0.0.1', async () => {
       }
       await wait(800);
       const got = await paragraphsOf();
-      results.push({ input, ok: JSON.stringify(got) === JSON.stringify(expected), got, codes: got.map((t) => [...t].map((c) => c.codePointAt(0).toString(16)).join(' ')) });
+      const ok = JSON.stringify(got) === JSON.stringify(expected);
+      results.push({ input, ok, got, codes: got.map((t) => [...t].map((c) => c.codePointAt(0).toString(16)).join(' ')),
+        ...(!ok && { trackpad: await (await studio()).executeJavaScript('window.__hwpTrackpadLog') }) });
     }
     // iPad 복사·잘라내기: WKWebView는 copy·cut 이벤트를 보내지 않아 ⌘C·⌘X keydown에서 비동기 클립보드 API로 쓴다.
     // 숨김 창은 문서 포커스가 없어 실제 쓰기가 거부되므로 Studio가 넘기는 ClipboardItem을 가로채 본다(실제 쓰기는 실기기 확인).
