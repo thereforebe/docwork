@@ -111,7 +111,8 @@
     "wasm/rhwp-find-document-order.patch",
     "wasm/rhwp-replace-in-place.patch",
     "wasm/rhwp-negative-table-margin.patch",
-    "wasm/rhwp-edited-tac-table-growth.patch"
+    "wasm/rhwp-edited-tac-table-growth.patch",
+    "wasm/rhwp-hancom-saved-flow-before-inline-table.patch"
   ],
   "sdkPatches": [
     "sdk/rhwp-docwork-sdk.patch"
