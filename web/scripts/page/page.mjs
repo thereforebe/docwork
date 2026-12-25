@@ -107,7 +107,7 @@ function parse(html) {
 
 // main.ts가 들여오는 것. 목록이 달라지면 멈추고 알린다: 새 모듈이 임시저장에 닿는지 사람이 봐야 한다.
 const IMPORTS = {'./hancom-fonts.mjs': 'readPersonalFonts,supplyPersonalFonts', '@rhwp/editor': 'createEditor', './style.css': '',
-  './law': 'listWatchedLaws,renderLaw,setupLaw,ymd', './research': 'initResearch,renderView,setupResearch',
+  './law': 'listWatchedLaws,renderLaw,setupLaw,ymd', './research': 'initResearch,papersSaved,renderView,setupResearch',
   './ui-helpers.mjs': 'badgeOf,crumbParts,expiredDraftKeys,indexSummaryText,jumpTerms,markPieces,openable,parentFolder,periodStart,rangeLabel,rememberRecent,shortTime,unreadableText',
   './drafts': 'clearDrafts,deleteDraft,getDraft,listDrafts,putDraft'};
 const INNER = ['tabs', 'active', 'busy', 'closing', 'closeAfterSave', 'folder', 'job', 'checkingDirty', 'csrf'];
@@ -151,7 +151,7 @@ export async function readPage(web, change = text => text) {
     // drafts.ts는 저장소를 기다린 뒤에 거래를 만들어 부른 곳이 끊긴다. 부르는 순간의 자리를 적어 둔다.
     const stored = Object.fromEntries(Object.entries(drafts(...given)).map(([name, run]) => [name, (...args) => {globals.called(); return run(...args);}]));
     const modules = {...helpers, shortTime, ...stored, createEditor: globals.createEditor, readPersonalFonts: async () => null, supplyPersonalFonts: nothing,
-      listWatchedLaws: nothing, renderLaw: nothing, setupLaw: nothing, ymd: text => text, initResearch: nothing, renderView: nothing, setupResearch: nothing};
+      listWatchedLaws: nothing, renderLaw: nothing, setupLaw: nothing, ymd: text => text, initResearch: nothing, papersSaved: nothing, renderView: nothing, setupResearch: nothing};
     const app = start(...given, ...names.map(name => modules[name]));
     return {window, document, app, history: globals.history, element: document.getElementById};
   }, {source: main.split('\n')});

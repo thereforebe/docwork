@@ -651,8 +651,10 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
                 if time.monotonic() - reported >= 1:
                     index.set_job(job_id, "running", progress)
                     reported = time.monotonic()
-        if known and not enumeration_errors and not any(storage.root.iterdir()):
-            # An unmounted share looks like this. Dropping the rows would cost a full re-read of the library.
+        if any(SKIP_DIRS.isdisjoint(Path(name).parts) for name in known) and not seen and not unreadable and not any(
+                not entry.name.startswith(".") and entry.name not in SKIP_DIRS for entry in storage.root.iterdir()):
+            # An unmounted share looks like this, sometimes with a system folder left in it. Dropping the rows would cost a
+            # full re-read of the library. An unreadable root raises here and ends as failed too.
             raise EmptyLibrary("문서 폴더가 비어 있어 색인을 그대로 두었습니다. 공유 폴더 연결과 경로를 확인하세요")
         # A folder that could not be read keeps its rows; without its name nothing is known to be gone.
         folders = [folder_of(error, storage.root) for error in enumeration_errors]

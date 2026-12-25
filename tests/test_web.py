@@ -551,15 +551,36 @@ def test_unreadable_document_and_deleted_folder_restore(storage, client):
         storage.save("new.hwpx", locked, upload=True)
 
 
+def test_slow_document_restores_into_the_idle_queue(storage, client, monkeypatch):
+    headers = login(client)
+    storage.save("slow.hwpx", hwpx("느린 본문"), report=REPORT)
+    id = document_id("slow.hwpx")
+    client.delete(f"/api/documents/{id}", headers={**headers, "If-Match": '"' + storage.index.get(id)["hash"] + '"'})
+    version = client.get(f"/api/documents/{id}/versions").json()[0]["id"]
+
+    def slow(path):
+        raise StorageError("본문 확인 시간 초과", 422)
+    monkeypatch.setattr(Storage, "checked_text", staticmethod(slow))
+    assert client.post(f"/api/documents/{id}/versions/{version}/restore", headers={**headers, "If-None-Match": "*"}).status_code == 200
+    assert storage.index.get(id)["status"] == "deferred"  # an "error" row would never be read again
+    refresh(str(storage.root), str(storage.data_dir), "idle", deferred=True)
+    assert storage.index.get(id)["status"] == "ready"
+
+
+def test_save_refuses_a_folder_name_that_is_too_long(storage):
+    with pytest.raises(StorageError):
+        storage.save("가" * 100 + "/a.hwpx", hwpx("본문"), upload=True)
+
+
 def test_save_keeps_the_spelling_of_an_nfd_folder(storage, monkeypatch):
     import unicodedata
     nfd = unicodedata.normalize("NFD", "한글폴더")
     (storage.root / nfd).mkdir()
-    real = Path.is_dir
+    real = os.path.isdir
 
     def exact(path):  # the NAS file system tells the two spellings apart; macOS does not
-        return real(path) and (path == storage.root or not path.is_relative_to(storage.root) or path.name in os.listdir(path.parent))
-    monkeypatch.setattr(Path, "is_dir", exact)
+        return real(path) and Path(path).name in os.listdir(Path(path).parent)
+    monkeypatch.setattr("docanalyzer.web.storage.os.path.isdir", exact)
     saved = storage.save(f"{nfd}/" + unicodedata.normalize("NFD", "문서.hwpx"), hwpx("본문"), upload=True)
     assert saved["path"] == f"{nfd}/문서.hwpx"  # only the new name is composed
     (storage.root / "보통").mkdir()
@@ -1228,7 +1249,7 @@ def test_empty_library_keeps_the_index(storage):
     refresh(str(storage.root), str(storage.data_dir), "full")
     away = storage.root.with_name("unmounted")
     storage.root.rename(away)
-    storage.root.mkdir()
+    (storage.root / "@eaDir").mkdir(parents=True)  # a system folder left at the mount point is not a library
     refresh(str(storage.root), str(storage.data_dir), "empty")
     job = storage.index.job("empty")
     assert job["state"] == "failed" and "비어 있어" in job["message"]

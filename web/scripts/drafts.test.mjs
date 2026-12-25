@@ -184,6 +184,17 @@ test('swiping back on a phone while a document opens keeps it, and nothing stays
   assert.equal(page.element('close-sheet').hidden, false, 'the next swipe asks as usual');
 });
 
+test('discarding from the phone sheet while a save runs keeps the device copy, as the tab stays open', async () => {
+  const user = await visit({phone: true}), {page} = user.world;
+  await user.open(); await user.type(); await user.wait(33000); assert.ok(user.has('글1'));
+  page.history.back(); await user.world.settle(); assert.equal(page.element('close-sheet').hidden, false);
+  page.element('save').click();  // not settled: the save is running
+  assert.ok(page.app.busy);
+  page.document.querySelectorAll('#close-sheet [data-close=discard]')[0].click();
+  assert.ok(user.has('글1')); await user.world.settle();
+  assert.equal(page.app.tabs.length, 1);
+});
+
 test('swiping back on a phone while a save finishes reports no error', async () => {
   for (let at = 0, used = true; used; at++) {
     const user = await visit({phone: true}); await user.open(); await user.type(); await user.click('save-as');

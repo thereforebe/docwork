@@ -15,7 +15,7 @@ class Select extends Node {
 globalThis.document = {createElement: (tag) => (tag === 'select' ? new Select(tag) : new Node(tag))};
 globalThis.Option = class { constructor(label, key, _d, selected) { Object.assign(this, {label, key, selected}); } };
 
-const {paperCard, useResearchDeps} = await import('../src/research.ts');
+const {paperCard, papersSaved, useResearchDeps} = await import('../src/research.ts');
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 function card(respond) {
@@ -69,7 +69,9 @@ test('저장 중에도 다음 칸과 단추를 쓸 수 있고, 저장은 차례�
   finish[1](false); await settle();
   assert.equal(country.value, 'US·', '더 고친 칸은 되돌리지 않는다');
   assert.equal(c.paper.country, 'KR');
-  finish[2](); await settle();
+  let done = false; const waiting = papersSaved().then(() => { done = true; });
+  await settle(); assert.equal(done, false, '로그아웃과 다시 그리기는 남은 저장을 기다린다');
+  finish[2](); await waiting; assert.equal(done, true);
   assert.deepEqual(c.calls.requests[2], {decision: 'include'});
   assert.deepEqual(c.calls.recount, [['', 'include']]);
   assert.equal(c.node.className, 'paper decision-include');

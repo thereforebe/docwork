@@ -44,6 +44,9 @@ const STALE_NOTE = ' · 일부는 연결 실패로 이전에 저장한 결과입
 const EXTRACT: [string, string][] = [['country', '국가'], ['population', '연구대상'], ['design', '설계'], ['outcome', '결과'], ['limitation', '한계']];
 
 let deps: Deps;
+const saves = new Set<Promise<void>>();
+/** 논문 카드가 보낸 저장이 모두 끝날 때까지 기다린다. 로그아웃하거나 표를 다시 그리기 전에 부른다. */
+export async function papersSaved() {while (saves.size) await Promise.all(saves);}
 let kciEnabled = false;
 
 /** 시험용: DOM 없이 카드만 그릴 때 의존성을 넣는다. */
@@ -52,6 +55,7 @@ export function useResearchDeps(options: Deps) {
 }
 
 export function setupResearch(options: Deps) {
+  window.addEventListener('beforeunload', event => {if (saves.size) {event.preventDefault(); event.returnValue = '';}});
   deps = options;
   const value = (id: string) => (document.getElementById(id) as HTMLInputElement | HTMLSelectElement).value.trim();
   (document.getElementById('budget-year') as HTMLInputElement).value = String(new Date().getFullYear());
@@ -169,6 +173,7 @@ export async function renderView(pane: HTMLElement, view: ResearchView) {
 }
 
 async function renderPapers(pane: HTMLElement, id: number, filters = {decision: '*', stage: ''}) {
+  await papersSaved();  // 저장 중인 값을 옛 값으로 다시 그리지 않게 한다
   const query = new URLSearchParams();
   if (filters.decision !== '*') query.set('decision', filters.decision);
   if (filters.stage) query.set('stage', filters.stage);
@@ -250,7 +255,7 @@ export function paperCard(paper: Paper, recount: (from: string, to: string) => v
   };
   let saving: Promise<void> = Promise.resolve();
   const save = (changes: Record<string, string>) => {
-    saving = saving.then(async () => {
+    const turn = saving = saving.then(async () => {
       const before = paper.decision;
       try {
         Object.assign(paper, await deps.json(`/api/papers/${paper.id}`, post(changes, 'PATCH')));
@@ -259,8 +264,10 @@ export function paperCard(paper: Paper, recount: (from: string, to: string) => v
         deps.message(error instanceof Error ? error.message : String(error), true);
       } finally {
         show(changes);
+        saves.delete(turn);
       }
     });
+    saves.add(turn);
   };
   const decisions = el('div', '', 'decisions');
   for (const [key, label] of DECISIONS) {

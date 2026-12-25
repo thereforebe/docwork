@@ -2,7 +2,7 @@ import {readPersonalFonts,supplyPersonalFonts} from './hancom-fonts.mjs';
 import {createEditor, type RhwpEditor} from '@rhwp/editor';
 import './style.css';
 import {listWatchedLaws, renderLaw, setupLaw, ymd, type LawRef} from './law';
-import {initResearch, renderView, setupResearch, type ResearchView} from './research';
+import {initResearch, papersSaved, renderView, setupResearch, type ResearchView} from './research';
 import {badgeOf, openable, crumbParts, expiredDraftKeys, indexSummaryText, jumpTerms, markPieces, parentFolder, periodStart, rangeLabel, rememberRecent, shortTime, unreadableText} from './ui-helpers.mjs';
 import {clearDrafts, deleteDraft, getDraft, listDrafts, putDraft, type Draft} from './drafts';
 
@@ -138,7 +138,6 @@ async function activate(tab: Tab) {
   }
 }
 async function closeTab(tab: Tab, force = false) {
-  if (!tabs.includes(tab)) return;  // closed while its document was still opening
   if (!force && await refreshDirty(tab)) {
     if (!confirm(`${tabName(tab)}의 미저장 변경을 버리고 닫을까요?`)) return;
     await dropDraft(tab);  // the user chose to discard the changes, so the device copy goes too
@@ -221,8 +220,9 @@ async function load(tab: Tab) {
 }
 async function openLaw(law: LawRef) {
   const existing = tabs.find(tab => tab.law?.mst === law.mst && tab.law.effective === law.effective);
-  if (existing) existing.loaded = false;  // the marks and warnings follow the base date, which may have changed
-  await activate(existing ?? newTab(null, {id: law.id, mst: law.mst, name: law.name, effective: law.effective, admrul: law.admrul}));
+  const base = input('law-date').value;
+  if (existing && existing.law!.base !== base) {existing.law!.base = base; existing.loaded = false;}  // marks and warnings follow the base date
+  await activate(existing ?? newTab(null, {id: law.id, mst: law.mst, name: law.name, effective: law.effective, admrul: law.admrul, base}));
 }
 setupLaw({json, run: action, message, openLaw});
 async function openView(view: ResearchView) {
@@ -437,7 +437,8 @@ async function restoreDeleted(item: Deleted) {
     await renderDeleted().catch(() => {/* list only */}); return;
   }
   await reload().catch(() => {/* list only */}); await renderDeleted().catch(() => {/* list only */});
-  await open(restored);
+  // An encrypted document is back in its folder even when the editor cannot show it.
+  try {await open(restored);} catch (error) {throw new Error(`${restored.path} 복원 완료 · 편집기로 열지 못했습니다: ${error instanceof Error ? error.message : error}`);}
   message(`${restored.path} 복원 완료`);
 }
 function rememberOpened(doc: Doc) {
@@ -626,6 +627,7 @@ async function watchIndex(id=job){
 element('refresh').onclick=action(async()=>{job=(await json('/api/index',{method:'POST'})).id;element('cancel').hidden=false;void watchIndex();});
 element('cancel').onclick=action(async()=>{if(job)await json(`/api/index/${job}/cancel`,{method:'POST'});});
 element('logout').onclick=action(async()=>{
+  await papersSaved();
   for (const tab of tabs) await refreshDirty(tab);
   if (tabs.some(tab => tab.dirty) && !confirm('미저장 탭이 있습니다. 변경을 버리고 로그아웃할까요?')) return;
   await json('/api/logout',{method:'POST'}); job=''; element('cancel').hidden=true;
@@ -755,7 +757,9 @@ element('close-sheet').onclick = event => {
   const choice = target.closest<HTMLElement>('[data-close]')?.dataset.close;
   if (!choice && target !== element('close-sheet')) return;
   element('close-sheet').hidden = true;
-  if (choice === 'discard') {closing = true; if (active) void dropDraft(active); history.back();}
+  // While a save runs the tab cannot close, so its device copy must stay too.
+  if (choice === 'discard' && busy) message(`${busyText}입니다. 끝나면 다시 선택하세요`);
+  else if (choice === 'discard') {closing = true; if (active) void dropDraft(active); history.back();}
   else if (choice === 'save') {closeAfterSave = true; void action(save)();}
 };
 // ---- Toolbar menu, search options, proxies for buttons that phones keep in the menu or the start card.
