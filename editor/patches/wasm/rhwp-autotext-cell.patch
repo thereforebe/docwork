@@ -1,5 +1,5 @@
 diff --git a/src/document_core/commands/foreign_paste.rs b/src/document_core/commands/foreign_paste.rs
-index 36f257fc..c3916d00 100755
+index 5912ee17..7b1be660 100755
 --- a/src/document_core/commands/foreign_paste.rs
 +++ b/src/document_core/commands/foreign_paste.rs
 @@ -53,79 +53,11 @@ impl crate::document_core::DocumentCore {
@@ -83,7 +83,7 @@ index 36f257fc..c3916d00 100755
          // ③ 삽입 — 이하 절차는 `paste_internal_native` 와 같다.
          self.document.sections[section_idx].raw_stream = None;
  
-@@ -270,6 +202,111 @@ impl crate::document_core::DocumentCore {
+@@ -269,6 +201,112 @@ impl crate::document_core::DocumentCore {
              last_para_idx, merge_point
          )))
      }
@@ -129,6 +129,7 @@ index 36f257fc..c3916d00 100755
 +                foreign,
 +                pool: &mut pool,
 +                next_field_id: next_free_field_id(&self.document),
++                moved_fields: std::collections::HashMap::new(),
 +            };
 +            ctx.paragraphs(&mut foreign_paras);
 +        }
@@ -195,11 +196,38 @@ index 36f257fc..c3916d00 100755
  }
  
  // ───────────────────────────── 서식표 대응 ─────────────────────────────
+@@ -683,6 +721,8 @@ struct RemapCtx<'a> {
+     pool: &'a mut BinPool,
+     /// 누름틀 필드 id 는 문서 안에서 유일해야 한다 — 현재 문서 최대값 다음부터 채번한다.
+     next_field_id: u32,
++    /// 옛 필드 번호 → 새 번호. 여러 문단에 걸친 필드의 끝 표지는 시작의 번호를 가리킨다.
++    moved_fields: std::collections::HashMap<u32, u32>,
+ }
+ 
+ impl RemapCtx<'_> {
+@@ -693,6 +733,9 @@ impl RemapCtx<'_> {
+             for char_shape in &mut para.char_shapes {
+                 char_shape.char_shape_id = self.map.char_shape(char_shape.char_shape_id);
+             }
++            for end in &mut para.orphan_field_ends {
++                end.begin_id_ref = self.moved_fields.get(&end.begin_id_ref).copied().unwrap_or(end.begin_id_ref);
++            }
+             for ctrl in &mut para.controls {
+                 self.control(ctrl);
+             }
+@@ -727,6 +770,7 @@ impl RemapCtx<'_> {
+             Control::Endnote(endnote) => self.paragraphs(&mut endnote.paragraphs),
+             Control::HiddenComment(comment) => self.paragraphs(&mut comment.paragraphs),
+             Control::Field(field) => {
++                self.moved_fields.insert(field.field_id, self.next_field_id);
+                 field.field_id = self.next_field_id;
+                 self.next_field_id = self.next_field_id.saturating_add(1).max(1);
+                 if let Some(residue) = &mut field.guide_residue {
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 9e3a4293..ade62c56 100644
+index 65afe2cc..98a67d3e 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -11544,6 +11544,31 @@ impl HwpDocument {
+@@ -12172,6 +12172,31 @@ impl HwpDocument {
          Ok(result)
      }
  

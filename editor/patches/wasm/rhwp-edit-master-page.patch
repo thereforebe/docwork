@@ -1,9 +1,89 @@
+diff --git a/src/document_core/commands/clipboard.rs b/src/document_core/commands/clipboard.rs
+index f9d24904..d6687fcd 100644
+--- a/src/document_core/commands/clipboard.rs
++++ b/src/document_core/commands/clipboard.rs
+@@ -713,6 +713,7 @@ impl DocumentCore {
+         section.raw_stream = None;
+         section.raw_provenance = None;
+         section.section_def.master_pages.clear();
++        section.section_def.master_edit = None;
+         section.section_def.extra_child_records.clear();
+         document.sections = vec![section];
+         document.preview = None;
+diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
+index d5a77cd7..d4c28b4c 100644
+--- a/src/document_core/commands/document.rs
++++ b/src/document_core/commands/document.rs
+@@ -3264,7 +3264,10 @@ impl DocumentCore {
+     pub fn export_hwp_native(&self) -> Result<Vec<u8>, HwpError> {
+         // PDF has no original HWP wire metadata to preserve. Both public save
+         // entry points must use the same format-lowered, disposable snapshot.
+-        if self.source_format == crate::parser::FileFormat::Pdf {
++        // 바탕쪽을 고치는 중이면 닫은 사본을 저장해야 하고, 그 일은 adapter 경로가 맡는다.
++        if self.source_format == crate::parser::FileFormat::Pdf
++            || crate::model::master_edit::is_editing(&self.document)
++        {
+             return self.export_hwp_with_adapter();
+         }
+         // [#7114] 어댑터 없는 경로도 같은 저장 프레임을 낸다 — 두 진입점이 다른 조판을
+@@ -3773,6 +3776,7 @@ impl DocumentCore {
+             &self.nested_row_page_starts_with_storage(storage)?,
+         );
+         self.writeback_reflowed_table_frames_with_storage(&mut snapshot, true, storage)?;
++        crate::model::master_edit::close_all(&mut snapshot, true);
+         let _report = try_convert_if_hwpx_source(&mut snapshot, self.source_format, storage)?;
+         super::header_footer_ops::lower_header_footer_field_markers(
+             &mut snapshot,
+@@ -4031,6 +4035,7 @@ impl DocumentCore {
+                 Self::push_hwp3_origin_marker(&mut doc);
+             }
+             self.write_word_compatibility_rows(&mut doc);
++            crate::model::master_edit::close_all(&mut doc, false);
+             Self::materialize_hwp5_missing_linesegs_for_hwpx_export(&mut doc);
+             lower_markers(&mut doc);
+             add_summary(&mut doc);
+@@ -4041,6 +4046,7 @@ impl DocumentCore {
+                 .hwpx_aux_entry(crate::model::document::HWP5_ORIGIN_HWPX_MARKER_PATH)
+                 .is_some()
+             || super::header_footer_ops::has_header_footer_field_markers(&self.document)
++            || crate::model::master_edit::is_editing(&self.document)
+         {
+             let mut doc = self.document.clone();
+             Self::apply_managed_line_cache_updates(&mut doc, cache_updates);
+@@ -4063,6 +4069,7 @@ impl DocumentCore {
+             if hwp3_origin {
+                 Self::push_hwp3_origin_marker(&mut doc);
+             }
++            crate::model::master_edit::close_all(&mut doc, false);
+             lower_markers(&mut doc);
+             add_summary(&mut doc);
+             Cow::Owned(doc)
+@@ -4152,7 +4159,8 @@ impl DocumentCore {
+             .hml_metadata
+             .as_ref()
+             .ok_or_else(Self::hml_metadata_missing_error)?;
+-        crate::serializer::hml::serialize_hml(&self.document, metadata)
++        let document = crate::model::master_edit::closed_master_page_edits(&self.document, false);
++        crate::serializer::hml::serialize_hml(&document, metadata)
+     }
+ 
+     /// HML 저장 가능 여부를 직렬화 없이 검사하고 동일한 차단 진단을 반환한다.
+@@ -4174,7 +4182,8 @@ impl DocumentCore {
+             .as_ref()
+             .ok_or_else(Self::hml_metadata_missing_error)?;
+         let mut import_blockers = Self::hml_import_blockers(metadata);
+-        let ir_blockers = crate::serializer::hml::collect_blockers(&self.document, metadata);
++        let document = crate::model::master_edit::closed_master_page_edits(&self.document, false);
++        let ir_blockers = crate::serializer::hml::collect_blockers(&document, metadata);
+         match (import_blockers.is_empty(), ir_blockers.is_empty()) {
+             (false, false) => {
+                 import_blockers.extend(ir_blockers);
 diff --git a/src/document_core/commands/master_page.rs b/src/document_core/commands/master_page.rs
 new file mode 100644
-index 00000000..4e11e106
+index 00000000..b464ba24
 --- /dev/null
 +++ b/src/document_core/commands/master_page.rs
-@@ -0,0 +1,355 @@
+@@ -0,0 +1,518 @@
 +//! [docwork] 한글 2022 쪽-바탕쪽(도움말 `format/masterpages/`): 만들기·고치기·지우기. 고치는 동안 바탕쪽 문단을 구역
 +//! 본문 자리에 두어 본문 편집 기능을 그대로 쓴다(`model::master_edit`). 종류는 양쪽·짝수·홀수와 구역 마지막 쪽·임의 쪽.
 +
@@ -72,8 +152,10 @@ index 00000000..4e11e106
 +        if kind == 4 && !(1..=u32::from(u16::MAX)).contains(&page) {
 +            return Err(HwpError::RenderError("임의 쪽 바탕쪽은 쪽 번호(1 이상)가 필요합니다".to_string()));
 +        }
++        master_edit::editable(&self.document.sections[section_idx].section_def).map_err(|e| HwpError::RenderError(e.to_string()))?;
++        // 원본 레코드를 지금 버려야 구역 끝 목록(메모)의 봉인이 맞은 채로 남는다. 닫을 때 버리면 HWP 저장이 거절된다.
++        self.release_raw_master_pages(section_idx)?;
 +        let section = &mut self.document.sections[section_idx];
-+        master_edit::editable(&section.section_def).map_err(|e| HwpError::RenderError(e.to_string()))?;
 +        let mut pages = std::mem::take(&mut section.section_def.master_pages);
 +        let index = match master_page_position(&pages, kind, page) {
 +            Some(i) => i,
@@ -143,8 +225,9 @@ index 00000000..4e11e106
 +        for section in &mut self.document.sections {
 +            master_edit::close_master_page_edit(section, hwp5);
 +        }
++        master_edit::editable(&self.document.sections[section_idx].section_def).map_err(|e| HwpError::RenderError(e.to_string()))?;
++        self.release_raw_master_pages(section_idx)?;
 +        let section = &mut self.document.sections[section_idx];
-+        master_edit::editable(&section.section_def).map_err(|e| HwpError::RenderError(e.to_string()))?;
 +        if let Some(i) = master_page_position(&section.section_def.master_pages, kind, page) {
 +            section.section_def.master_pages.remove(i);
 +        }
@@ -307,6 +390,166 @@ index 00000000..4e11e106
 +        assert!(core.replace_master_page_from_section_native(0).is_err(), "고치는 중 아님");
 +    }
 +
++    fn add_picture(core: &mut DocumentCore, mark: u8) {
++        let mut png = crate::render_backend::scenes::TINY_PNG.to_vec();
++        png.push(mark);
++        core.insert_picture_native(0, 0, 0, &[], &png, 7200, 7200, 1, 1, "png", "", None, None).unwrap();
++    }
++
++    fn picture_marks(core: &DocumentCore, paragraphs: &[crate::model::paragraph::Paragraph]) -> Vec<Option<u8>> {
++        use crate::model::control::Control;
++        paragraphs
++            .iter()
++            .flat_map(|p| &p.controls)
++            .filter_map(|c| match c {
++                Control::Picture(pic) => Some(pic.image_attr.bin_data_id),
++                Control::Shape(shape) => match shape.as_ref() {
++                    crate::model::shape::ShapeObject::Picture(pic) => Some(pic.image_attr.bin_data_id),
++                    _ => None,
++                },
++                _ => None,
++            })
++            .map(|id| core.document.bin_data_content.get(usize::from(id) - 1).and_then(|b| b.data.load().last().copied()))
++            .collect()
++    }
++
++    /// 바탕쪽을 연 채 저장해도 본문과 바탕쪽의 그림이 제 그림을 가리킨다(#106).
++    #[test]
++    fn saving_while_editing_keeps_body_pictures() {
++        for format in [crate::parser::FileFormat::Hwpx, crate::parser::FileFormat::Hwp] {
++            let mut core = DocumentCore::new_empty();
++            core.create_blank_document_native().unwrap();
++            core.source_format = format;
++            add_picture(&mut core, 1);
++            core.begin_master_page_edit_native(0, 0, 0, false).unwrap();
++            add_picture(&mut core, 2);
++            for bytes in [core.export_hwpx_native(), core.export_hwp_native(), core.export_hwp_with_adapter()] {
++                let back = DocumentCore::from_bytes(&bytes.unwrap()).unwrap();
++                let section = &back.document.sections[0];
++                assert_eq!(picture_marks(&back, &section.paragraphs), [Some(1)], "{format:?} 본문");
++                let master = &section.section_def.master_pages[0].paragraphs;
++                assert_eq!(picture_marks(&back, master), [Some(2)], "{format:?} 바탕쪽");
++            }
++        }
++    }
++
++    /// 치워 둔 본문의 머리말 필드도 저장할 때 컨트롤로 바뀐다.
++    #[test]
++    fn saving_while_editing_lowers_body_header_fields() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.create_header_footer_native(0, true, 0).unwrap();
++        core.insert_text_in_header_footer_native(0, true, 0, 0, 0, "\u{0015}").unwrap();
++        assert!(crate::document_core::commands::header_footer_ops::has_header_footer_field_markers(&core.document));
++        let closed = [core.export_hwpx_native().unwrap(), core.export_hwp_native().unwrap()];
++        core.begin_master_page_edit_native(0, 0, 0, false).unwrap();
++        let open = [core.export_hwpx_native().unwrap(), core.export_hwp_native().unwrap()];
++        let header = |bytes: &[u8]| -> Vec<String> {
++            use crate::model::control::Control;
++            let back = DocumentCore::from_bytes(bytes).unwrap();
++            let controls = back.document.sections[0].paragraphs.iter().flat_map(|p| &p.controls);
++            controls
++                .filter_map(|c| match c {
++                    Control::Header(h) => Some(format!("{:?} {:?}", h.paragraphs[0].text, h.paragraphs[0].controls.len())),
++                    _ => None,
++                })
++                .collect()
++        };
++        for (closed, open) in closed.iter().zip(&open) {
++            assert_eq!(header(closed).len(), 1);
++            assert_eq!(header(open), header(closed));
++        }
++    }
++
++    #[test]
++    fn sections_do_not_split_or_merge_while_editing() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "가나").unwrap();
++        core.split_section_native(0, 0, 1).unwrap();
++        core.begin_master_page_edit_native(0, 0, 0, false).unwrap();
++        core.insert_text_native(0, 0, 0, "바탕").unwrap();
++        assert!(core.split_section_native(0, 0, 1).is_err());
++        assert!(core.merge_section_native(1).is_err());
++        core.end_master_page_edit_native().unwrap();
++        let bodies: Vec<&str> = core.document.sections.iter().map(|s| s.paragraphs[0].text.as_str()).collect();
++        assert_eq!(bodies, ["가", "나"]);
++        core.merge_section_native(1).unwrap();
++    }
++
++    #[test]
++    fn selection_export_while_editing_holds_only_the_selection() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "본문").unwrap();
++        core.begin_master_page_edit_native(0, 0, 0, false).unwrap();
++        core.insert_text_native(0, 0, 0, "바탕쪽").unwrap();
++        let back = DocumentCore::from_bytes(&core.export_selection_hwpx_native(0, 0, 0, 0, 2).unwrap()).unwrap();
++        let texts: Vec<&str> = back.document.sections[0].paragraphs.iter().map(|p| p.text.as_str()).collect();
++        assert_eq!(texts, ["바탕"]);
++        assert!(back.document.sections[0].section_def.master_pages.is_empty());
++    }
++
++    #[test]
++    fn deleting_a_style_while_editing_remaps_the_body() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        let count = core.document.doc_info.styles.len();
++        assert!(count > 3, "빈 문서의 스타일 {count}개");
++        core.document.sections[0].paragraphs[0].style_id = 3;
++        core.begin_master_page_edit_native(0, 0, 0, false).unwrap();
++        core.document.sections[0].paragraphs[0].style_id = 2;
++        // 다른 종류를 열어 앞에서 고친 바탕쪽을 치워 둔 자리로 보낸다.
++        core.begin_master_page_edit_native(0, 1, 0, false).unwrap();
++        let mut doc = crate::wasm_api::HwpDocument::from(core);
++        assert!(doc.delete_style(1));
++        doc.end_master_page_edit_native().unwrap();
++        let section = &doc.document.sections[0];
++        assert_eq!(section.paragraphs[0].style_id, 2, "본문");
++        assert_eq!(section.section_def.master_pages[0].paragraphs[0].style_id, 1, "바탕쪽");
++    }
++
++    #[test]
++    fn hml_export_while_editing_writes_the_body() {
++        let hml = include_bytes!("../../../tests/fixtures/hml/exambank_math_equations_min.hml");
++        let mut core = DocumentCore::from_bytes(hml).unwrap();
++        let before = core.export_hml_native().unwrap();
++        core.begin_master_page_edit_native(0, 0, 0, false).unwrap();
++        core.insert_text_native(0, 0, 0, "바탕쪽글").unwrap();
++        let bytes = core.export_hml_native().unwrap();
++        let texts = |bytes: &[u8]| -> Vec<String> {
++            let doc = DocumentCore::from_bytes(bytes).unwrap();
++            doc.document.sections[0].paragraphs.iter().map(|p| p.text.clone()).collect()
++        };
++        assert_eq!(texts(&bytes), texts(&before));
++    }
++
++    /// HWP의 구역 끝에는 메모 목록이 있다. 바탕쪽의 원본 레코드를 버릴 때 메모는 남고 저장도 된다.
++    #[test]
++    fn memos_survive_master_page_edit_and_delete() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "본문 글자").unwrap();
++        core.begin_master_page_edit_native(0, 0, 0, false).unwrap();
++        core.insert_text_native(0, 0, 0, "바탕글").unwrap();
++        core.end_master_page_edit_native().unwrap();
++        core.insert_memo_json_native(0, 0, 0, 2, r#"{"author":"나","text":"메모글"}"#).unwrap();
++        let bytes = core.export_hwp_with_adapter().unwrap();
++        let open = || DocumentCore::from_bytes(&bytes).unwrap();
++        assert!(open().document.sections[0].trailing_lists.is_some(), "구역 끝의 메모 목록");
++        let mut edited = open();
++        edited.begin_master_page_edit_native(0, 0, 0, false).unwrap();
++        edited.insert_text_native(0, 0, 0, "새 ").unwrap();
++        edited.end_master_page_edit_native().unwrap();
++        let mut deleted = open();
++        deleted.delete_master_page_kind_native(0, 0, 0).unwrap();
++        for (core, master) in [(edited, "새 바탕글"), (deleted, "")] {
++            let back = DocumentCore::from_bytes(&core.export_hwp_native().unwrap()).unwrap();
++            assert_eq!(master_text(&back, HeaderFooterApply::Both), master);
++            assert!(back.get_memo_list_json().contains("메모글"), "{master:?}");
++        }
++    }
++
 +    #[test]
 +    fn hwp_sample_master_pages_survive_edit_without_change() {
 +        let mut checked = 0;
@@ -360,10 +603,10 @@ index 00000000..4e11e106
 +    }
 +}
 diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
-index bae5bd05..f8cb13c1 100644
+index fbbe36f2..1d791ad6 100644
 --- a/src/document_core/commands/mod.rs
 +++ b/src/document_core/commands/mod.rs
-@@ -26,6 +26,7 @@ mod drop_cap;
+@@ -28,6 +28,7 @@ mod drop_cap;
  mod font_replace;
  mod footnote_ops;
  mod mail_merge;
@@ -371,6 +614,43 @@ index bae5bd05..f8cb13c1 100644
  mod foreign_paste;
  mod formatting;
  mod formatting_runs;
+diff --git a/src/document_core/commands/section_ops.rs b/src/document_core/commands/section_ops.rs
+index 31203c0f..6802e3a0 100644
+--- a/src/document_core/commands/section_ops.rs
++++ b/src/document_core/commands/section_ops.rs
+@@ -23,6 +23,16 @@ const SECTION_COLUMN_DEF_MASK: u32 = 1 << 0x0002;
+ const EXTENDED_CONTROL_UNITS: u32 = 8;
+ 
+ impl DocumentCore {
++    /// 바탕쪽을 고치는 동안에는 구역의 문단이 바탕쪽 글이고 본문은 따로 치워져 있어, 나누거나 합치면 본문이 두 벌이 되거나 섞인다.
++    fn reject_while_editing_master_page(&self) -> Result<(), HwpError> {
++        if crate::model::master_edit::is_editing(&self.document) {
++            return Err(HwpError::RenderError(
++                "바탕쪽을 닫은 뒤 구역을 나누거나 합치세요".to_string(),
++            ));
++        }
++        Ok(())
++    }
++
+     /// 본문 캐럿 자리에서 구역을 나눈다. 돌려주는 `section`·`para`는 새 구역의 첫 문단이다.
+     pub fn split_section_native(
+         &mut self,
+@@ -30,6 +40,7 @@ impl DocumentCore {
+         para_idx: usize,
+         char_offset: usize,
+     ) -> Result<String, HwpError> {
++        self.reject_while_editing_master_page()?;
+         let section = self.document.sections.get(section_idx).ok_or_else(|| {
+             HwpError::RenderError(format!(
+                 "구역 인덱스 {} 범위 초과 (총 {}개)",
+@@ -180,6 +191,7 @@ impl DocumentCore {
+     /// `section_idx` 구역을 앞 구역에 합친다. 합친 문단은 앞 구역의 모양을 따른다.
+     /// 돌려주는 `para`는 앞 구역에서 옮겨 온 첫 문단의 번호다.
+     pub fn merge_section_native(&mut self, section_idx: usize) -> Result<String, HwpError> {
++        self.reject_while_editing_master_page()?;
+         let count = self.document.sections.len();
+         if section_idx == 0 || section_idx >= count {
+             return Err(HwpError::RenderError(format!(
 diff --git a/src/model/document.rs b/src/model/document.rs
 index 7b6bd9ce..729ec70e 100644
 --- a/src/model/document.rs
@@ -401,12 +681,39 @@ index f07a1834..eea15e98 100644
  #[cfg(test)]
  mod tests {
      use super::*;
+diff --git a/src/model/identity/walk.rs b/src/model/identity/walk.rs
+index d818ede7..c3cb65ab 100644
+--- a/src/model/identity/walk.rs
++++ b/src/model/identity/walk.rs
+@@ -103,6 +103,11 @@ pub(crate) fn every_paragraph_mut(
+         look(&mut section.paragraphs);
+         let sd = &mut section.section_def;
+         sd.master_pages.iter_mut().for_each(|m| look(&mut m.paragraphs));
++        // 바탕쪽을 고치는 동안 치워 둔 본문과 바탕쪽.
++        if let Some(edit) = &mut sd.master_edit {
++            look(&mut edit.body);
++            edit.master_pages.iter_mut().for_each(|m| look(&mut m.paragraphs));
++        }
+     }
+ }
+ 
+@@ -120,6 +125,10 @@ pub(crate) fn every_paragraph(doc: &crate::model::document::Document, mut visit:
+         look(&section.paragraphs);
+         let sd = &section.section_def;
+         sd.master_pages.iter().for_each(|m| look(&m.paragraphs));
++        if let Some(edit) = &sd.master_edit {
++            look(&edit.body);
++            edit.master_pages.iter().for_each(|m| look(&m.paragraphs));
++        }
+     }
+ }
+ 
 diff --git a/src/model/master_edit.rs b/src/model/master_edit.rs
 new file mode 100644
-index 00000000..4cb43d80
+index 00000000..4b59aaf4
 --- /dev/null
 +++ b/src/model/master_edit.rs
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,183 @@
 +//! [docwork] 한글 2022 쪽-바탕쪽 편집(도움말 `format/masterpages/`): 편집하는 동안 구역 본문 자리에 바탕쪽 문단을 두어
 +//! 본문 편집 기능(글자·표·그림·도형)을 그대로 쓴다. 맞바꾼 상태는 `SectionDef.master_edit`에 있어 되돌리기 스냅숏에 함께 담기고,
 +//! 저장은 `closed_master_page_edits`로 되돌린 사본을 쓴다.
@@ -571,14 +878,23 @@ index 00000000..4cb43d80
 +    true
 +}
 +
++pub fn is_editing(doc: &Document) -> bool {
++    doc.sections.iter().any(|s| s.section_def.master_edit.is_some())
++}
++
++/// 저장 사본을 닫는다. 사본에 줄·쪽 정보를 문단 번호로 되쓴 뒤, 그림 정리처럼 내용을 훑는 단계 앞에서 부른다.
++pub fn close_all(doc: &mut Document, hwp5_slots: bool) {
++    for section in &mut doc.sections {
++        close_master_page_edit(section, hwp5_slots);
++    }
++}
++
 +pub fn closed_master_page_edits(doc: &Document, hwp5_slots: bool) -> Cow<'_, Document> {
-+    if !doc.sections.iter().any(|s| s.section_def.master_edit.is_some()) {
++    if !is_editing(doc) {
 +        return Cow::Borrowed(doc);
 +    }
 +    let mut copy = doc.clone();
-+    for section in &mut copy.sections {
-+        close_master_page_edit(section, hwp5_slots);
-+    }
++    close_all(&mut copy, hwp5_slots);
 +    Cow::Owned(copy)
 +}
 diff --git a/src/model/mod.rs b/src/model/mod.rs
@@ -594,7 +910,7 @@ index 661fec0d..6df05257 100644
  pub mod paragraph;
  pub mod path;
 diff --git a/src/serializer/body_text.rs b/src/serializer/body_text.rs
-index f3aa5952..6c7666e3 100644
+index dfeaecf0..dbec3d85 100644
 --- a/src/serializer/body_text.rs
 +++ b/src/serializer/body_text.rs
 @@ -320,7 +320,7 @@ fn try_serialize_master_page_tail<S: crate::storage::Storage>(
@@ -606,7 +922,7 @@ index f3aa5952..6c7666e3 100644
      {
          super::control::try_serialize_master_page(master_page, 1, records, storage)?;
      }
-@@ -1873,7 +1873,6 @@ fn should_serialize_figure_space_as_hwp_fixed_blank(para: &Paragraph) -> bool {
+@@ -1884,7 +1884,6 @@ fn should_serialize_figure_space_as_hwp_fixed_blank(para: &Paragraph) -> bool {
  ///   0x0012: 자동번호 (atno)
  ///   0x0015: 페이지 컨트롤/새 번호 (pgnp, pghi, nwno)
  ///   0x0016: 책갈피 (bokm)
@@ -614,7 +930,7 @@ index f3aa5952..6c7666e3 100644
  /// 이 컨트롤이 CTRL_HEADER 레코드를 만드는가.
  ///
  /// [#4424] `serialize_control` 의 catch-all arm(`Hyperlink | Ruby | Unknown`)은
-@@ -1905,13 +1904,7 @@ fn control_char_code_and_id(ctrl: &Control) -> (u16, u32) {
+@@ -1916,13 +1915,7 @@ fn control_char_code_and_id(ctrl: &Control) -> (u16, u32) {
          Control::Table(_) => (0x000B, tags::CTRL_TABLE),
          Control::Shape(_) => (0x000B, tags::CTRL_GEN_SHAPE),
          Control::Picture(_) => (0x000B, tags::CTRL_GEN_SHAPE),
@@ -629,7 +945,7 @@ index f3aa5952..6c7666e3 100644
          Control::Header(_) => (0x0010, tags::CTRL_HEADER),
          Control::Footer(_) => (0x0010, tags::CTRL_FOOTER),
          Control::Footnote(_) => (0x0011, tags::CTRL_FOOTNOTE),
-@@ -2870,6 +2863,21 @@ mod tests {
+@@ -2881,6 +2874,21 @@ mod tests {
              control_char_code_and_id(&Control::NewNumber(NewNumber::default())).0,
              0x0015
          );
@@ -651,7 +967,7 @@ index f3aa5952..6c7666e3 100644
      }
  
      #[test]
-@@ -3203,4 +3211,17 @@ mod tests {
+@@ -3214,4 +3222,17 @@ mod tests {
  
          assert_eq!(parsed.paragraphs[0].column_type, ColumnBreakType::Page);
      }
@@ -670,7 +986,7 @@ index f3aa5952..6c7666e3 100644
 +    }
  }
 diff --git a/src/serializer/cfb_writer.rs b/src/serializer/cfb_writer.rs
-index 1e6b0653..505ea6e6 100644
+index 6f3e03d3..74c20943 100644
 --- a/src/serializer/cfb_writer.rs
 +++ b/src/serializer/cfb_writer.rs
 @@ -13,6 +13,7 @@ use std::io::Write;
@@ -681,7 +997,7 @@ index 1e6b0653..505ea6e6 100644
  use crate::password_crypto::{encrypt_hwp5_stream, HWP5_ENCRYPT_VERSION};
  
  use super::body_text::serialize_section_for_version;
-@@ -105,6 +106,8 @@ fn serialize_hwp_inner_with_storage<S: crate::storage::Storage>(
+@@ -106,6 +107,8 @@ fn serialize_hwp_inner_with_storage<S: crate::storage::Storage>(
  where
      S::Error: std::fmt::Display,
  {
@@ -691,10 +1007,10 @@ index 1e6b0653..505ea6e6 100644
          .map_err(SerializeError::UnsupportedInput)?;
      let storage_error = |error| SerializeError::CfbError(format!("{error}"));
 diff --git a/src/serializer/control.rs b/src/serializer/control.rs
-index 28284d5f..44b42fd7 100644
+index 7ec13573..c83e079f 100644
 --- a/src/serializer/control.rs
 +++ b/src/serializer/control.rs
-@@ -568,14 +568,8 @@ fn try_serialize_section_def<S: crate::storage::Storage>(
+@@ -582,14 +582,8 @@ fn try_serialize_section_def<S: crate::storage::Storage>(
          .iter()
          .any(|raw| raw.tag_id == tags::HWPTAG_LIST_HEADER && raw.level == level + 1);
      if !has_raw_master_page_records {
@@ -711,7 +1027,7 @@ index 28284d5f..44b42fd7 100644
              try_serialize_master_page(master_page, level + 1, records, storage)?;
          }
      }
-@@ -612,7 +606,7 @@ fn write_section_def<W: std::io::Write>(
+@@ -626,7 +620,7 @@ fn write_section_def<W: std::io::Write>(
          flags = (flags & !MASTER_PAGE_KIND_FLAGS)
              | sd.master_pages
                  .iter()
@@ -721,10 +1037,10 @@ index 28284d5f..44b42fd7 100644
                      bits | master_page_kind_flag(master.apply_to)
                  });
 diff --git a/src/serializer/hwpx/mod.rs b/src/serializer/hwpx/mod.rs
-index 01eee677..4ee623bb 100644
+index 0cee8f56..1675c30d 100644
 --- a/src/serializer/hwpx/mod.rs
 +++ b/src/serializer/hwpx/mod.rs
-@@ -135,6 +135,8 @@ where
+@@ -136,6 +136,8 @@ where
      S::Error: std::fmt::Display,
  {
      use static_assets::*;
@@ -734,10 +1050,10 @@ index 01eee677..4ee623bb 100644
      // 1-pass: ID 풀 구성
      let mut ctx = SerializeContext::try_collect_from_document(doc, storage, reservation)?;
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index bce71db6..4ae438af 100644
+index c38f89ad..8dfee730 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -7612,6 +7612,36 @@ impl HwpDocument {
+@@ -8214,6 +8214,36 @@ impl HwpDocument {
          self.core.set_line_number_setting_native(sec as usize, json).map_err(|e| e.into())
      }
  
@@ -774,3 +1090,17 @@ index bce71db6..4ae438af 100644
      /// [docwork] 메일 머지 한/글 데이터 파일(첫 줄 필드 수)을 레코드 JSON 으로.
      #[wasm_bindgen(js_name = mailMergeRecordsFromDocument)]
      pub fn mail_merge_records_from_document(&self, data: &[u8]) -> Result<String, JsValue> {
+@@ -10518,6 +10548,13 @@ impl HwpDocument {
+             for master in &mut section.section_def.master_pages {
+                 remap_paragraphs(&mut master.paragraphs);
+             }
++            // 바탕쪽을 고치는 동안 치워 둔 본문과 바탕쪽도 같은 스타일 표를 쓴다.
++            if let Some(edit) = &mut section.section_def.master_edit {
++                remap_paragraphs(&mut edit.body);
++                for master in &mut edit.master_pages {
++                    remap_paragraphs(&mut master.paragraphs);
++                }
++            }
+             if let Some(tail) = &mut section.trailing_lists {
+                 remap_records(&mut tail.records);
+             }

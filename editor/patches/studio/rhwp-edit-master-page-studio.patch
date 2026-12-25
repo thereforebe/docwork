@@ -49,7 +49,7 @@ index 7e6a590d..5dae7932 100644
          </div>
        </div>
 diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
-index 1c67c7c1..019e8aae 100644
+index 1c67c7c1..4e673477 100644
 --- a/rhwp-studio/src/command/commands/file.ts
 +++ b/rhwp-studio/src/command/commands/file.ts
 @@ -16,6 +16,9 @@ import { showSaveAs } from '@/ui/save-as-dialog';
@@ -77,7 +77,7 @@ index 1c67c7c1..019e8aae 100644
    if (sourceFormat === 'hml') markConvertedHmlSaveHandle(result.handle);
    if (sourceFormat === 'pdf') markConvertedPdfSaveHandle(result.handle);
    services.wasm.currentFileHandle = result.handle;
-@@ -262,7 +265,8 @@ function completeHandleSave(
+@@ -262,12 +265,20 @@ function completeHandleSave(
      handle: result.handle,
    }).catch(() => undefined);
    services.refreshDocumentStatus();
@@ -87,7 +87,19 @@ index 1c67c7c1..019e8aae 100644
    // 쓰는 동안 바뀐 내용은 파일에 없으므로 같은 세대일 때만 지운다.
    if (snapshot) services.documentState.markCleanIf(snapshot, reason);
    else services.documentState.markClean(reason);
-@@ -380,7 +384,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
+ }
+ 
++/** 바탕쪽을 고치는 동안 본문 자리에는 바탕쪽 글이 있다. 그 글을 본문으로 내보내지 않게 먼저 닫게 한다. */
++function refusedWhileEditingMasterPage(services: CommandServices): boolean {
++  if (services.wasm.masterPageEditingSection() < 0) return false;
++  showToast({ message: '바탕쪽을 닫은 뒤 내보내세요' });
++  return true;
++}
++
+ function exportHtmlBasedFile(services: CommandServices, format: HtmlExportFormat): void {
+   const label = HTML_EXPORT_DETAILS[format].label;
+   try {
+@@ -380,7 +391,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
          format,
          saveResult as SaveDocumentResult,
          'save-as',
@@ -96,7 +108,7 @@ index 1c67c7c1..019e8aae 100644
          payload.snapshot,
        ),
        showExportContentLoss,
-@@ -405,6 +409,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
+@@ -405,6 +416,7 @@ async function saveAsFormat(services: CommandServices, format: SaveFormat): Prom
          }).catch(() => undefined);
          services.refreshDocumentStatus();
          services.wasm.requiresPasswordForSave = password !== null;
@@ -104,7 +116,7 @@ index 1c67c7c1..019e8aae 100644
          if (!hostConfirmsDownloadSave()) services.documentState.markCleanIf(payload.snapshot, 'save-as');
        },
        showExportContentLoss,
-@@ -491,7 +496,7 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
+@@ -491,7 +503,7 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
          target.format,
          saveResult as SaveDocumentResult,
          'save',
@@ -113,7 +125,7 @@ index 1c67c7c1..019e8aae 100644
          payload.snapshot,
        ),
        showExportContentLoss,
-@@ -502,6 +507,7 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
+@@ -502,6 +514,7 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
      }
      const downloadName = await fallbackNameForCurrentSave(services, target);
      if (!downloadName) return 'cancelled';
@@ -121,7 +133,7 @@ index 1c67c7c1..019e8aae 100644
      const pending = hostConfirmsDownloadSave();
      persistDownloadWithContentLoss(
        payload.contentLoss,
-@@ -509,6 +515,7 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
+@@ -509,6 +522,7 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
        () => {
          publishSaveProtection(services, password !== null, recoveryCipher, generation);
          services.wasm.requiresPasswordForSave = password !== null;
@@ -129,7 +141,7 @@ index 1c67c7c1..019e8aae 100644
          if (!pending) services.documentState.markCleanIf(payload.snapshot, 'save');
        },
        showExportContentLoss,
-@@ -523,6 +530,16 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
+@@ -523,6 +537,16 @@ export async function saveCurrentDocument(services: CommandServices): Promise<Sa
    }
  }
  
@@ -146,7 +158,7 @@ index 1c67c7c1..019e8aae 100644
  async function fallbackNameForCurrentSave(
    services: CommandServices,
    target: ReturnType<typeof resolveSaveTarget>,
-@@ -883,6 +900,53 @@ export const fileCommands: CommandDef[] = [
+@@ -883,6 +907,54 @@ export const fileCommands: CommandDef[] = [
      },
    },
    {
@@ -154,6 +166,7 @@ index 1c67c7c1..019e8aae 100644
 +    label: '점자 문서로 바꾸기',
 +    canExecute: (ctx) => ctx.hasDocument,
 +    execute(services) {
++      if (refusedWhileEditingMasterPage(services)) return;
 +      const s = brailleSettings();
 +      const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 +      const style = `font-size:${s.size}pt` + (s.code === 'ascii' ? `;font-family:'${esc(s.font)}'` : '');
@@ -200,7 +213,7 @@ index 1c67c7c1..019e8aae 100644
    {
      id: 'file:open',
      label: t('command.file.open.label'),
-@@ -958,6 +1022,25 @@ export const fileCommands: CommandDef[] = [
+@@ -958,6 +1030,25 @@ export const fileCommands: CommandDef[] = [
        if (format !== null) await saveAsFormat(services, format);
      },
    },
@@ -226,7 +239,25 @@ index 1c67c7c1..019e8aae 100644
    {
      // [#1613] HWP 형식으로 저장 — 출처 무관 HWP 출력.
      id: 'file:save-as-hwp',
-@@ -1024,6 +1107,7 @@ export const fileCommands: CommandDef[] = [
+@@ -1002,7 +1093,7 @@ export const fileCommands: CommandDef[] = [
+     label: t('command.file.exportHtml.label'),
+     canExecute: (ctx) => ctx.hasDocument,
+     execute(services) {
+-      exportHtmlBasedFile(services, 'html');
++      if (!refusedWhileEditingMasterPage(services)) exportHtmlBasedFile(services, 'html');
+     },
+   },
+   {
+@@ -1011,7 +1102,7 @@ export const fileCommands: CommandDef[] = [
+     label: t('command.file.exportDoc.label'),
+     canExecute: (ctx) => ctx.hasDocument,
+     execute(services) {
+-      exportHtmlBasedFile(services, 'doc');
++      if (!refusedWhileEditingMasterPage(services)) exportHtmlBasedFile(services, 'doc');
+     },
+   },
+   {
+@@ -1024,6 +1115,7 @@ export const fileCommands: CommandDef[] = [
        await runPrintPreview(services);
      },
    },
@@ -235,7 +266,7 @@ index 1c67c7c1..019e8aae 100644
      id: 'file:preview',
      opensDialog: true,
 diff --git a/rhwp-studio/src/command/commands/page.ts b/rhwp-studio/src/command/commands/page.ts
-index 5d383b24..559dc06e 100644
+index 5d383b24..99039af7 100644
 --- a/rhwp-studio/src/command/commands/page.ts
 +++ b/rhwp-studio/src/command/commands/page.ts
 @@ -10,6 +10,8 @@ import { NewNumberDialog } from '@/ui/new-number-dialog';
@@ -369,6 +400,15 @@ index 5d383b24..559dc06e 100644
    {
      // [docwork] 한글 2022 쪽-줄 번호-줄 번호 표시(도움말 view/line_number_show.htm): 커서 구역의 본문 줄 왼쪽에 번호.
      id: 'page:line-number-toggle',
+@@ -566,6 +682,8 @@ export const pageCommands: CommandDef[] = [
+       if (!ih) return;
+       const pos = ih.getCursorPosition();
+       if (pos.parentParaIndex !== undefined) return;
++      // 엔진도 거절하지만, 그 오류는 까닭을 감춘 일반 안내가 되고 편집이 잠길 수 있다.
++      if (services.wasm.masterPageEditingSection() >= 0) { showToast({ message: '바탕쪽을 닫은 뒤 구역을 나누세요' }); return; }
+       try {
+         ih.executeOperation({
+           kind: 'snapshot',
 diff --git a/rhwp-studio/src/core/mutation-method-registry.ts b/rhwp-studio/src/core/mutation-method-registry.ts
 index 03843f60..da22674c 100755
 --- a/rhwp-studio/src/core/mutation-method-registry.ts

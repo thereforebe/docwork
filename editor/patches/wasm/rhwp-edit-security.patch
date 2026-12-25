@@ -1,5 +1,5 @@
 diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
-index d5a77cd7..b5f2184a 100644
+index d4c28b4c..2eb2cfac 100644
 --- a/src/document_core/commands/document.rs
 +++ b/src/document_core/commands/document.rs
 @@ -305,7 +305,12 @@ impl DocumentCore {
@@ -16,7 +16,7 @@ index d5a77cd7..b5f2184a 100644
      }
  
      fn from_parsed_document(
-@@ -4131,6 +4136,40 @@ impl DocumentCore {
+@@ -4138,6 +4143,40 @@ impl DocumentCore {
              for (pi, p) in s.paragraphs.iter().enumerate() {
                  let tab_at: Vec<usize> = p.text.chars().enumerate().filter(|(_, c)| *c == '\t').map(|(i, _)| i).collect();
                  if tab_at.is_empty()
@@ -57,7 +57,7 @@ index d5a77cd7..b5f2184a 100644
      /// HWP3 계보 마커를 export 사본에 심는다(중복 방지).
      fn push_hwp3_origin_marker(doc: &mut crate::model::document::Document) {
          if !doc
-@@ -4386,6 +4425,9 @@ impl DocumentCore {
+@@ -4395,6 +4434,9 @@ impl DocumentCore {
      /// 배포용(읽기전용) 문서를 편집 가능한 일반 문서로 변환한다 (네이티브 에러 타입).
      pub fn convert_to_editable_native(&mut self) -> Result<String, HwpError> {
          let converted = self.document.convert_to_editable();
@@ -67,6 +67,24 @@ index d5a77cd7..b5f2184a 100644
          Ok(format!("{{\"ok\":true,\"converted\":{}}}", converted))
      }
  
+@@ -4733,7 +4775,7 @@ impl DocumentCore {
+             .position(|snapshot| snapshot.id == id)
+             .ok_or_else(|| HwpError::RenderError(format!("스냅샷 {} 없음", id)))?;
+         let snapshot = self.snapshot_store[idx].clone();
+-        self.document = snapshot.document;
++        self.replace_document_keeping_write_password(snapshot.document);
+         self.loaded_unreferenced_bin_data = snapshot.loaded_unreferenced_bin_data;
+         self.restore_text_reflowed_tables_from_snapshot(&snapshot.text_reflowed_tables);
+         self.bump_bin_data_epoch();
+@@ -4765,7 +4807,7 @@ impl DocumentCore {
+             return Ok(());
+         }
+         let snapshot = snapshot.clone();
+-        self.document = snapshot.document;
++        self.replace_document_keeping_write_password(snapshot.document);
+         self.loaded_unreferenced_bin_data = snapshot.loaded_unreferenced_bin_data;
+         self.restore_text_reflowed_tables_from_snapshot(&snapshot.text_reflowed_tables);
+         self.rebuild_restored_text_sections(sections);
 diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
 index 1d791ad6..9748370f 100644
 --- a/src/document_core/commands/mod.rs
@@ -82,10 +100,10 @@ index 1d791ad6..9748370f 100644
  pub(crate) mod section_raw_journal;
 diff --git a/src/document_core/commands/track_changes.rs b/src/document_core/commands/track_changes.rs
 new file mode 100644
-index 00000000..a5ba0384
+index 00000000..8c83398a
 --- /dev/null
 +++ b/src/document_core/commands/track_changes.rs
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,377 @@
 +//! [docwork] 한글 2022 변경 추적 [검토 → 모두 적용·모두 취소](참조 C1, HWPX).
 +//! 삽입·삭제 구간은 `hp:t` 안 표지(`MarkpenMark::track`, 글자 위치), 글자 모양 변경은 `charTcId` 비공개 영역 태그(UTF-16 위치),
 +//! 원래 글자 모양은 머리 `hh:trackChange type="CharShape"`의 `charshapeID`에 있다.
@@ -95,7 +113,9 @@ index 00000000..a5ba0384
 +
 +use crate::document_core::DocumentCore;
 +use crate::error::HwpError;
-+use crate::model::paragraph::{TrackMarkKind, CHAR_TC_RANGE_KIND};
++use crate::model::document::Document;
++use crate::model::identity::walk::every_paragraph;
++use crate::model::paragraph::{Paragraph, TrackMarkKind, CHAR_TC_RANGE_KIND};
 +
 +fn original_char_shapes(xml: &str) -> HashMap<u32, u32> {
 +    let attr = |tag: &str, name: &str| -> Option<u32> {
@@ -114,14 +134,73 @@ index 00000000..a5ba0384
 +        .collect()
 +}
 +
++fn is_tracked(para: &Paragraph) -> bool {
++    para.markpen_marks.iter().any(|m| m.track.is_some())
++        || para.range_tags.iter().any(|t| t.tag >> 24 == CHAR_TC_RANGE_KIND)
++}
++
++/// 메모·바탕쪽과 바탕쪽을 고치는 동안 치워 둔 본문까지, 변경 표시가 든 문단이 있는지.
++fn has_tracked_paragraph(document: &Document) -> bool {
++    let mut found = false;
++    every_paragraph(document, |para| found |= is_tracked(para));
++    found
++}
++
++/// 본문 밖 목록의 문단 하나에 변경 내용을 적용하거나 취소한다. 뒤 문단은 이미 처리했어야 한다.
++fn resolve_listed_paragraph(list: &mut Vec<Paragraph>, at: usize, accept: bool, originals: &HashMap<u32, u32>) {
++    let para = &mut list[at];
++    let merge_next = merges_next(para, accept);
++    for (start, end, shape) in shape_reverts(para, accept, originals) {
++        para.apply_char_shape_range(start, end, shape);
++    }
++    for (start, end, _) in para.track_change_ranges().into_iter().rev().filter(|r| r.2 == accept) {
++        crate::document_core::queries::memo_query::delete_text_at_keeping_memos(para, start, end - start);
++    }
++    clear_track_marks(para, accept, originals);
++    if merge_next && at + 1 < list.len() {
++        let next = list.remove(at + 1);
++        list[at].merge_from(&next);
++    }
++}
++
++/// 문단 끝까지 지우는(취소면 끼워 넣은) 변경이라 다음 문단과 이어지는지.
++fn merges_next(para: &Paragraph, accept: bool) -> bool {
++    let removed_end = if accept { TrackMarkKind::DeleteEnd } else { TrackMarkKind::InsertEnd };
++    para.markpen_marks.iter().any(|m| m.track.as_ref().is_some_and(|t| t.para_end && t.kind == removed_end))
++}
++
++/// 취소할 때 되돌릴 글자 모양 `(시작, 끝, 원래 모양)`.
++fn shape_reverts(para: &Paragraph, accept: bool, originals: &HashMap<u32, u32>) -> Vec<(usize, usize, u32)> {
++    if accept {
++        return Vec::new();
++    }
++    para.range_tags
++        .iter()
++        .filter(|t| t.tag >> 24 == CHAR_TC_RANGE_KIND)
++        .filter_map(|t| {
++            let shape = *originals.get(&(t.tag & 0x00FF_FFFF))?;
++            Some((para.utf16_pos_to_char_idx(t.start), para.utf16_pos_to_char_idx(t.end), shape))
++        })
++        .collect()
++}
++
++/// 처리한 표시를 지운다. 취소하는데 원래 모양을 모르는 서식 변경은 남긴다. 지우면 되돌리지 못한 서식이 말없이 굳는다. 글과 함께
++/// 지워져 길이가 0이 된 것은 남기지 않는다. 옆 글자의 변경으로 저장된다.
++fn clear_track_marks(para: &mut Paragraph, accept: bool, originals: &HashMap<u32, u32>) {
++    para.markpen_marks.retain(|m| m.track.is_none());
++    para.range_tags.retain(|t| {
++        t.tag >> 24 != CHAR_TC_RANGE_KIND
++            || !accept && t.start < t.end && !originals.contains_key(&(t.tag & 0x00FF_FFFF))
++    });
++}
++
 +impl DocumentCore {
 +    pub fn has_track_changes_native(&self) -> bool {
-+        self.document.doc_info.track_changes_xml.is_some()
-+            || self.document.sections.iter().any(|s| {
-+                s.paragraphs.iter().any(|p| p.markpen_marks.iter().any(|m| m.track.is_some()))
-+            })
++        self.document.doc_info.track_changes_xml.is_some() || has_tracked_paragraph(&self.document)
 +    }
 +
++    /// 본문·표·글상자·캡션·주석·머리말·숨은 설명의 변경 내용을 모두 적용하거나 취소한다. 고치지 못하는 곳(메모·바탕쪽)에 표시가
++    /// 남으면 변경 기록도 남겨, 다시 시도하거나 한/글에서 처리할 수 있게 한다(`has_track_changes_native`가 참).
 +    pub fn resolve_all_track_changes_native(&mut self, accept: bool) -> Result<String, HwpError> {
 +        let originals = self
 +            .document
@@ -130,31 +209,17 @@ index 00000000..a5ba0384
 +            .as_deref()
 +            .map(original_char_shapes)
 +            .unwrap_or_default();
-+        let removed_end = if accept { TrackMarkKind::DeleteEnd } else { TrackMarkKind::InsertEnd };
 +        let was_batch = self.batch_mode;
 +        self.batch_mode = true;
 +        let result = (|| -> Result<(), HwpError> {
++            self.edit_frame_paragraphs(&is_tracked, |list, at| resolve_listed_paragraph(list, at, accept, &originals))?;
 +            for sec in 0..self.document.sections.len() {
 +                for p in (0..self.document.sections[sec].paragraphs.len()).rev() {
 +                    let para = &self.document.sections[sec].paragraphs[p];
 +                    let ranges: Vec<_> =
 +                        para.track_change_ranges().into_iter().filter(|r| r.2 == accept).collect();
-+                    let merge_next = para.markpen_marks.iter().any(|m| {
-+                        m.track.as_ref().is_some_and(|t| t.para_end && t.kind == removed_end)
-+                    });
-+                    let shape_reverts: Vec<_> = if accept {
-+                        Vec::new()
-+                    } else {
-+                        para.range_tags
-+                            .iter()
-+                            .filter(|t| t.tag >> 24 == CHAR_TC_RANGE_KIND)
-+                            .filter_map(|t| {
-+                                let cs = *originals.get(&(t.tag & 0x00FF_FFFF))?;
-+                                Some((para.utf16_pos_to_char_idx(t.start), para.utf16_pos_to_char_idx(t.end), cs))
-+                            })
-+                            .collect()
-+                    };
-+                    for (start, end, cs) in shape_reverts {
++                    let merge_next = merges_next(para, accept);
++                    for (start, end, cs) in shape_reverts(para, accept, &originals) {
 +                        self.set_char_shape_id_native(sec, p, start, end, cs)?;
 +                    }
 +                    for &(start, end, _) in ranges.iter().rev() {
@@ -164,15 +229,14 @@ index 00000000..a5ba0384
 +                        self.merge_paragraph_native(sec, p + 1)?;
 +                    }
 +                }
-+                for para in &mut self.document.sections[sec].paragraphs {
-+                    para.markpen_marks.retain(|m| m.track.is_none());
-+                    para.range_tags.retain(|t| t.tag >> 24 != CHAR_TC_RANGE_KIND);
-+                }
++                self.document.sections[sec].paragraphs.iter_mut().for_each(|para| clear_track_marks(para, accept, &originals));
 +                self.document.sections[sec].raw_stream = None;
 +            }
 +            Ok(())
 +        })();
-+        self.document.doc_info.track_changes_xml = None;
++        if result.is_ok() && !has_tracked_paragraph(&self.document) {
++            self.document.doc_info.track_changes_xml = None;
++        }
 +        self.document.doc_info.raw_stream_dirty = true;
 +        self.rebuild_resolved_styles();
 +        for sec in 0..self.document.sections.len() {
@@ -224,8 +288,127 @@ index 00000000..a5ba0384
 +        DocumentCore::from_bytes(&out.finish().unwrap().into_inner()).unwrap()
 +    }
 +
++    /// 본문 밖 문단 목록에 `c1_core`의 세 문단을 넣는다.
++    fn nested_core(put: impl FnOnce(&mut DocumentCore, Vec<Paragraph>)) -> DocumentCore {
++        let mut core = c1_core();
++        let mut tracked = core.document.sections[0].paragraphs.clone();
++        for para in &mut tracked {
++            para.controls.clear();
++            para.ctrl_data_records.clear();
++            para.release_leading_extended_control_slots(2);
++        }
++        for para in &mut core.document.sections[0].paragraphs {
++            clear_track_marks(para, true, &HashMap::new());
++        }
++        put(&mut core, tracked);
++        core
++    }
++
++    fn nested_texts(core: &DocumentCore) -> Vec<String> {
++        use crate::model::control::Control;
++        use crate::model::identity::walk::{walk_ref, RefNode};
++        let mut out = Vec::new();
++        walk_ref(&core.document.sections[0].paragraphs, &crate::storage::Unbounded, |node| {
++            let list = match node {
++                RefNode::Control(Control::Table(t)) => &t.cells[0].paragraphs,
++                RefNode::Control(Control::Header(h)) => &h.paragraphs,
++                RefNode::Control(Control::Footnote(n)) => &n.paragraphs,
++                _ => return Ok::<_, std::convert::Infallible>(()),
++            };
++            out.extend(list.iter().map(|p| p.text.clone()));
++            Ok(())
++        })
++        .unwrap();
++        out
++    }
++
++    /// 표 칸·머리말·각주의 변경 내용도 본문과 같게 적용·취소한다(#110).
++    #[test]
++    fn nested_track_changes_resolve_like_the_body() {
++        use crate::model::control::Control;
++        let puts: [fn(&mut DocumentCore, Vec<Paragraph>); 3] = [
++            |core, tracked| {
++                core.create_table_native(0, 1, 0, 1, 1).unwrap();
++                let table = core.document.sections[0].paragraphs.iter_mut().flat_map(|p| &mut p.controls).find_map(|c| match c {
++                    Control::Table(t) => Some(t),
++                    _ => None,
++                });
++                table.unwrap().cells[0].paragraphs = tracked;
++            },
++            |core, tracked| {
++                core.create_header_footer_native(0, true, 0).unwrap();
++                let header = core.document.sections[0].paragraphs[0].controls.iter_mut().find_map(|c| match c {
++                    Control::Header(h) => Some(h),
++                    _ => None,
++                });
++                header.unwrap().paragraphs = tracked;
++            },
++            |core, tracked| {
++                core.insert_footnote_native(0, 0, 1).unwrap();
++                let note = core.document.sections[0].paragraphs[0].controls.iter_mut().find_map(|c| match c {
++                    Control::Footnote(n) => Some(n),
++                    _ => None,
++                });
++                note.unwrap().paragraphs = tracked;
++            },
++        ];
++        for (i, put) in puts.into_iter().enumerate() {
++            for (accept, expected) in [
++                (true, vec!["가나다 삽입ABC 123", "가나다  123", "추가 문단"]),
++                (false, vec!["가나다 ABC 123", "가나다 ABC 123"]),
++            ] {
++                let mut core = nested_core(put);
++                assert!(core.has_track_changes_native());
++                core.resolve_all_track_changes_native(accept).unwrap();
++                assert_eq!(nested_texts(&core), expected, "{i} {accept}");
++                assert!(!core.has_track_changes_native(), "{i} {accept}");
++                let saved = core.export_hwpx_native().unwrap();
++                let back = DocumentCore::from_bytes(&saved).unwrap();
++                assert_eq!(nested_texts(&back), expected, "{i} {accept} 저장본");
++                assert!(!back.has_track_changes_native());
++            }
++        }
++    }
++
++    /// 고치지 못한 곳이 있으면 변경 기록을 지우지 않는다. 지우면 표시만 남아 다시 시도할 수 없다.
++    #[test]
++    fn unresolved_track_changes_keep_their_record() {
++        let mut core = c1_core();
++        core.begin_master_page_edit_native(0, 0, 0, false).unwrap();
++        core.resolve_all_track_changes_native(true).unwrap();
++        assert!(core.document.doc_info.track_changes_xml.is_some());
++        core.end_master_page_edit_native().unwrap();
++        assert!(core.has_track_changes_native());
++        core.resolve_all_track_changes_native(true).unwrap();
++        assert_eq!(texts(&core), ["가나다 삽입ABC 123", "가나다  123", "추가 문단"]);
++        assert!(!core.has_track_changes_native());
++    }
++
 +    fn texts(core: &DocumentCore) -> Vec<String> {
 +        core.document.sections[0].paragraphs.iter().map(|p| p.text.clone()).collect()
++    }
++
++    /// 다른 문서에서 온 서식 변경은 원래 모양을 모른다. 취소하지 못했으면 표시를 남긴다.
++    #[test]
++    fn rejecting_a_format_change_without_its_original_keeps_the_mark() {
++        let mut core = c1_core();
++        let known = core.document.doc_info.track_changes_xml.take().unwrap();
++        core.document.doc_info.track_changes_xml = Some(known.replace(r#" charshapeID="0""#, ""));
++        let mut inserted = core.document.clone();
++        core.resolve_all_track_changes_native(false).unwrap();
++        assert!(core.has_track_changes_native());
++        core.resolve_all_track_changes_native(true).unwrap();
++        assert!(!core.has_track_changes_native());
++
++        // 끼워 넣은 글과 함께 지워진 서식 변경은 남길 것이 없다.
++        let para = &mut inserted.sections[0].paragraphs[0];
++        let ranges = para.track_change_ranges();
++        let (start, end) = (para.char_offsets[ranges[0].0], para.char_offsets[ranges[0].1]);
++        let tag = para.range_tags.iter_mut().find(|t| t.tag >> 24 == CHAR_TC_RANGE_KIND).unwrap();
++        (tag.start, tag.end) = (start, end);
++        core.set_document(inserted);
++        core.resolve_all_track_changes_native(false).unwrap();
++        assert!(!core.has_track_changes_native());
 +    }
 +
 +    #[test]
@@ -300,10 +483,10 @@ index 00000000..a5ba0384
 +}
 diff --git a/src/document_core/commands/write_password.rs b/src/document_core/commands/write_password.rs
 new file mode 100644
-index 00000000..cb417de7
+index 00000000..b43fefdb
 --- /dev/null
 +++ b/src/document_core/commands/write_password.rs
-@@ -0,0 +1,286 @@
+@@ -0,0 +1,316 @@
 +//! [docwork] 한글 2022 HWPX 쓰기 암호(도움말 `file/password/`).
 +//! 한글은 `settings.xml`의 `config-item-set name="ModifyPasswordInfo"`에 PBKDF2 정보를 쓴다
 +//! (algorithm-name=PBKDF2, salt 16바이트, iteration-count=1024, hash 16바이트, base64).
@@ -439,6 +622,15 @@ index 00000000..cb417de7
 +        Ok(())
 +    }
 +
++    /// 되돌리기·다시 실행으로 문서를 갈아끼운다. 쓰기 암호는 편집 이력이 아니므로 지금 값을 지킨다.
++    pub(crate) fn replace_document_keeping_write_password(&mut self, document: crate::model::document::Document) {
++        let info = self.write_password_info_native();
++        self.document = document;
++        if info != self.write_password_info_native() {
++            self.put_write_password_info(info.as_deref());
++        }
++    }
++
 +    pub(crate) fn remove_distribute_info(&mut self) {
 +        let Some(xml) = self.settings_xml() else { return };
 +        let Some((start, end)) = set_range(xml, "DistributeInfo") else { return };
@@ -509,6 +701,27 @@ index 00000000..cb417de7
 +        let reopened = DocumentCore::from_bytes_with_password(&locked, b"fxopen1").unwrap();
 +        assert!(reopened.check_write_password_native("fxwrite1"));
 +        assert!(!reopened.check_write_password_native("fxopen1"));
++    }
++
++    /// 암호를 건 뒤 그 앞 편집을 되돌려도 암호가 남고, 푼 암호가 되살아나지 않는다(#110).
++    #[test]
++    fn undo_keeps_the_current_write_password() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        let plain = core.save_snapshot_native();
++        core.set_write_password_native(Some("fxwrite1")).unwrap();
++        let locked = core.save_snapshot_native();
++        core.restore_snapshot_native(plain).unwrap();
++        assert!(core.has_write_password_native() && core.check_write_password_native("fxwrite1"));
++        core.restore_snapshot_sections_native(plain, &[0]).unwrap();
++        assert!(core.check_write_password_native("fxwrite1") && !core.check_write_password_native("다른암호"));
++        let saved = DocumentCore::from_bytes(&core.export_hwpx_native().unwrap()).unwrap();
++        assert!(saved.has_write_password_native());
++        core.set_write_password_native(None).unwrap();
++        core.restore_snapshot_native(locked).unwrap();
++        assert!(!core.has_write_password_native());
++        core.restore_snapshot_sections_native(locked, &[0]).unwrap();
++        assert!(!core.has_write_password_native());
 +    }
 +
 +    #[test]
@@ -680,7 +893,7 @@ index f57a9958..4e287b98 100644
      fn test_parse_hwpx_invalid_data() {
          let result = parse_hwpx(&[0u8; 10]);
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index cb942be5..523b946f 100644
+index 94e5f22a..ed7e0657 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
 @@ -9745,6 +9745,41 @@ impl HwpDocument {

@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
-index 2549c58f..0de1c565 100644
+index e9592181..ad966c21 100644
 --- a/rhwp-studio/index.html
 +++ b/rhwp-studio/index.html
-@@ -492,6 +492,9 @@
+@@ -490,6 +490,9 @@
            <div class="md-item disabled" data-cmd="tool:index-mark"><span class="md-icon"></span><span class="md-label" data-i18n="command.tool.indexMark.label">색인 표시</span><span class="md-shortcut">Ctrl+K,I</span></div>
            <div class="md-item disabled" data-cmd="tool:index-make"><span class="md-icon"></span><span class="md-label" data-i18n="command.tool.indexMake.label">색인 만들기</span></div>
            <div class="md-sep"></div>
@@ -82,10 +82,10 @@ index 50dd34c4..7b9040eb 100644
  };
  export const hancomChords: Record<string, Record<string, HancomTarget>> = {
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 3ce027c0..a1939291 100644
+index 24eed810..33810651 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -3395,6 +3395,17 @@ export class WasmBridge {
+@@ -3580,6 +3580,17 @@ export class WasmBridge {
      return JSON.parse((this.doc as any).replaceFontFace(from, to));
    }
  
@@ -104,10 +104,10 @@ index 3ce027c0..a1939291 100644
    documentSummary(): import('@/ui/document-info-dialog').DocumentSummary {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
 diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
-index 8fe8f934..12953a71 100755
+index 57e16705..28c3a25b 100755
 --- a/rhwp-studio/src/engine/input-handler-keyboard.ts
 +++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
-@@ -2734,6 +2734,11 @@ function handleHancomKey(this: any, e: KeyboardEvent): boolean {
+@@ -2816,6 +2816,11 @@ function handleHancomKey(this: any, e: KeyboardEvent): boolean {
    return true;
  }
  
@@ -119,7 +119,7 @@ index 8fe8f934..12953a71 100755
  function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
    const c = this.cursor;
    if (action === 'cancel-chord') return;
-@@ -2917,8 +2922,7 @@ function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
+@@ -2999,8 +3004,7 @@ function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
    const texts: Record<string, string> = { 'insert-tab': '\t', 'insert-soft-hyphen': '\u00ad',
      'insert-fixed-space': '\u2007', 'insert-nonbreaking-space': '\u00a0', 'date-text': hancomDateText() }; // [docwork] 날짜/시간 형식(Ctrl+K,F)에서 고른 형식, 기본 'YYYY년 MM월 DD일'
    if (action in texts) {
@@ -130,10 +130,10 @@ index 8fe8f934..12953a71 100755
    }
    if (action === 'insert-document') {
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index 9c65abbd..3668148f 100644
+index ed96c8d5..b1f39562 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
-@@ -5810,6 +5810,8 @@ export class InputHandler {
+@@ -5951,6 +5951,8 @@ export class InputHandler {
    /** 선택 영역이 있는가? */
    hasSelection(): boolean { return this.getNonEmptySelection() !== null; }
  
@@ -142,6 +142,91 @@ index 9c65abbd..3668148f 100644
    /** macOS 입력기를 거친 Option+I 상용구 실행 예약(input-handler-keyboard 참고). */
    private _autotextAfterIme: (() => void) | null = null;
  
+diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
+index 60dc2924..5c48783e 100644
+--- a/rhwp-studio/src/main.ts
++++ b/rhwp-studio/src/main.ts
+@@ -69,6 +69,7 @@ import { showHwpPasswordDialog } from '@/ui/hwp-password-dialog';
+ import {
+   EMBED_HIDDEN_EDIT_COMMAND_IDS,
+   EMBED_HIDDEN_FILE_COMMAND_IDS,
++  EMBED_HIDDEN_TOOL_COMMAND_IDS,
+   isEmbedSwallowedFileShortcut,
+   resolveChromeModeRequest,
+ } from '@/ui/chrome-mode';
+@@ -501,7 +502,11 @@ registry.registerAll(formatCommands);
+ registry.registerAll(insertCommands);
+ registry.registerAll(tableCommands);
+ registry.registerAll(pageCommands);
+-registry.registerAll(toolCommands);
++registry.registerAll(
++  chromeMode === 'embed'
++    ? toolCommands.filter((cmd) => !EMBED_HIDDEN_TOOL_COMMAND_IDS.includes(cmd.id))
++    : toolCommands,
++);
+ 
+ /**
+  * embed 프로파일의 메뉴·도구막대 정리 — index.html은 그대로 두고 부트 시 런타임에
+@@ -513,20 +518,20 @@ registry.registerAll(toolCommands);
+  * setupFileInput이 존재를 전제한다.
+  */
+ function pruneEmbedChrome(): void {
+-  for (const id of [...EMBED_HIDDEN_FILE_COMMAND_IDS, ...EMBED_HIDDEN_EDIT_COMMAND_IDS]) {
++  for (const id of [...EMBED_HIDDEN_FILE_COMMAND_IDS, ...EMBED_HIDDEN_EDIT_COMMAND_IDS, ...EMBED_HIDDEN_TOOL_COMMAND_IDS]) {
+     document.querySelectorAll(`[data-cmd="${id}"]`).forEach((item) => item.remove());
+   }
+-  const dropdown = document.querySelector('.menu-item[data-menu="file"] .menu-dropdown');
+-  if (!dropdown) return;
+-  dropdown.querySelectorAll('.md-sub[data-recent]').forEach((sub) => sub.remove());
++  document.querySelectorAll('.menu-item[data-menu="file"] .md-sub[data-recent]').forEach((sub) => sub.remove());
+   // 고아가 된 구분선 정리: 선행 항목이 없거나 구분선끼리 연속이면 제거하고,
+   // 말단에 남은 구분선도 제거한다.
+-  dropdown.querySelectorAll('.md-sep').forEach((sep) => {
+-    const prev = sep.previousElementSibling;
+-    if (!prev || prev.classList.contains('md-sep')) sep.remove();
++  document.querySelectorAll('.menu-item .menu-dropdown').forEach((dropdown) => {
++    dropdown.querySelectorAll('.md-sep').forEach((sep) => {
++      const prev = sep.previousElementSibling;
++      if (!prev || prev.classList.contains('md-sep')) sep.remove();
++    });
++    const last = dropdown.lastElementChild;
++    if (last?.classList.contains('md-sep')) last.remove();
+   });
+-  const last = dropdown.lastElementChild;
+-  if (last?.classList.contains('md-sep')) last.remove();
+ }
+ if (chromeMode === 'embed') pruneEmbedChrome();
+ 
+diff --git a/rhwp-studio/src/ui/chrome-mode.ts b/rhwp-studio/src/ui/chrome-mode.ts
+index b35aa4fc..d8217a25 100644
+--- a/rhwp-studio/src/ui/chrome-mode.ts
++++ b/rhwp-studio/src/ui/chrome-mode.ts
+@@ -40,6 +40,10 @@ export const EMBED_HIDDEN_FILE_COMMAND_IDS: readonly string[] = [
+   'file:export-doc',
+   'file:print-to-pdf',
+   'file:print',
++  'file:template',
++  'file:braille-document',
++  'security:password-set',
++  'security:password-change',
+ ];
+ 
+ /**
+@@ -53,6 +57,14 @@ export const EMBED_HIDDEN_EDIT_COMMAND_IDS: readonly string[] = [
+   'edit:compare-documents',
+ ];
+ 
++/**
++ * embed 프로파일에서 등록하지 않는 도구 커맨드.
++ *
++ * 메일 머지는 결과를 현재 에디터에 새 문서로 연다. 호스트는 여전히 서식 문서를 열었다고 알아, 이어서 저장하면 서식이
++ * 결과로 덮인다. 문서마당과 점자 문서도 같은 까닭으로 위 파일 목록에 있다.
++ */
++export const EMBED_HIDDEN_TOOL_COMMAND_IDS: readonly string[] = ['tool:mail-merge'];
++
+ /** KeyboardEvent에서 단축키 판정에 쓰는 부분 — 순수 함수 테스트용 구조적 타입. */
+ export interface EmbedShortcutKeyEventLike {
+   key: string;
 diff --git a/rhwp-studio/src/ui/mail-merge-dialog.ts b/rhwp-studio/src/ui/mail-merge-dialog.ts
 new file mode 100644
 index 00000000..8673d16b
@@ -244,6 +329,61 @@ index 00000000..6a72f0de
 +  if (ext === 'txt') return hancomDataRecords(text) ?? delimitedRecords(text, '\t');
 +  return delimitedRecords(text, '\t');
 +}
+diff --git a/rhwp-studio/tests/chrome-mode.test.ts b/rhwp-studio/tests/chrome-mode.test.ts
+index 0ff9f9aa..f9820ef2 100644
+--- a/rhwp-studio/tests/chrome-mode.test.ts
++++ b/rhwp-studio/tests/chrome-mode.test.ts
+@@ -1,11 +1,12 @@
+ import test from 'node:test';
+ import { codeOnly } from './support/source-guard.ts';
+ import assert from 'node:assert/strict';
+-import { readFileSync } from 'node:fs';
++import { readdirSync, readFileSync } from 'node:fs';
+ 
+ import {
+   EMBED_HIDDEN_EDIT_COMMAND_IDS,
+   EMBED_HIDDEN_FILE_COMMAND_IDS,
++  EMBED_HIDDEN_TOOL_COMMAND_IDS,
+   isEmbedSwallowedFileShortcut,
+   resolveChromeMode,
+   resolveChromeModeRequest,
+@@ -60,6 +61,26 @@ test('embed 프로파일이 걸러내는 커맨드는 전부 fileCommands에 실
+   }
+ });
+ 
++// 웹앱은 탭이 연 문서에 저장하므로, 에디터 안에서 문서를 바꾸는 명령이 남으면 원본이 덮인다(#105).
++test('embed에는 현재 에디터에 다른 문서를 여는 커맨드가 남지 않는다', () => {
++  const hidden = [...EMBED_HIDDEN_FILE_COMMAND_IDS, ...EMBED_HIDDEN_EDIT_COMMAND_IDS, ...EMBED_HIDDEN_TOOL_COMMAND_IDS];
++  const dir = new URL('../src/command/commands/', import.meta.url);
++  const opening = new Set<string>();
++  for (const file of readdirSync(dir)) {
++    const source = codeOnly(readFileSync(new URL(file, dir), 'utf8'));
++    for (const { index } of source.matchAll(/emit\('(?:open-document-bytes|create-new-document)'/g)) {
++      const id = [...source.slice(0, index).matchAll(/^ {4}id: '([^']+)',/gm)].at(-1)?.[1];
++      // 첫 명령 앞의 openFileViaPicker는 열기·최근 문서만 부른다.
++      if (id) opening.add(id);
++    }
++  }
++  assert.ok(opening.has('tool:mail-merge') && opening.has('file:template') && opening.has('file:braille-document'), [...opening].join());
++  assert.deepEqual([...opening].filter((id) => !hidden.includes(id)), []);
++  const mainSource = codeOnly(readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8'));
++  assert.match(mainSource, /toolCommands\.filter\(\(cmd\) => !EMBED_HIDDEN_TOOL_COMMAND_IDS\.includes\(cmd\.id\)\)/);
++  assert.match(mainSource, /for \(const id of \[[^\]]*EMBED_HIDDEN_TOOL_COMMAND_IDS\]\)/);
++});
++
+ test('embed 프로파일도 편집 용지와 제품 정보 표면은 유지한다', () => {
+   assert.equal(EMBED_HIDDEN_FILE_COMMAND_IDS.includes('file:page-setup'), false);
+   assert.equal(EMBED_HIDDEN_FILE_COMMAND_IDS.includes('file:about'), false);
+@@ -68,6 +89,9 @@ test('embed 프로파일도 편집 용지와 제품 정보 표면은 유지한
+ test('embed 프로파일은 호스트를 우회하는 HTML과 Word 다운로드도 숨긴다', () => {
+   assert.equal(EMBED_HIDDEN_FILE_COMMAND_IDS.includes('file:export-html'), true);
+   assert.equal(EMBED_HIDDEN_FILE_COMMAND_IDS.includes('file:export-doc'), true);
++  // 문서 암호 설정·변경은 곧바로 로컬에 저장하고 미저장 표시를 지운다(#109).
++  assert.equal(EMBED_HIDDEN_FILE_COMMAND_IDS.includes('security:password-set'), true);
++  assert.equal(EMBED_HIDDEN_FILE_COMMAND_IDS.includes('security:password-change'), true);
+ });
+ 
+ test('main은 embed에서 수명주기 커맨드 등록만 거르고 메뉴는 런타임에 정리한다', () => {
 diff --git a/rhwp-studio/tests/mail-merge-records.test.ts b/rhwp-studio/tests/mail-merge-records.test.ts
 new file mode 100644
 index 00000000..b61345b6

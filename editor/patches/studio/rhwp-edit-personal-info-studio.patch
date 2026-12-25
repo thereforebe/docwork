@@ -304,7 +304,7 @@ index 6f27c903..2bdec9db 100644
 +  return [left >= 1 ? left - 1 : -1, right <= count ? right - 1 : -1];
 +}
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 70844e6b..24eed810 100644
+index 70844e6b..d88180c0 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
 @@ -5221,6 +5221,15 @@ export class WasmBridge {
@@ -316,7 +316,7 @@ index 70844e6b..24eed810 100644
 +    return JSON.parse((this.doc as any).findPersonalInfo(kinds, custom));
 +  }
 +
-+  protectPersonalInfo(kinds: string, custom: string, mask: string, index: number): { ok: boolean; count: number } {
++  protectPersonalInfo(kinds: string, custom: string, mask: string, index: number): { ok: boolean; count: number; left?: number } {
 +    return JSON.parse((this.doc as any).protectPersonalInfo(kinds, custom, mask, index));
 +  }
 +
@@ -541,10 +541,10 @@ index 00000000..16bbe6c9
 +}
 diff --git a/rhwp-studio/src/ui/personal-info-dialog.ts b/rhwp-studio/src/ui/personal-info-dialog.ts
 new file mode 100644
-index 00000000..09e78db5
+index 00000000..51909bdc
 --- /dev/null
 +++ b/rhwp-studio/src/ui/personal-info-dialog.ts
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,200 @@
 +import type { CommandServices } from '@/command/types';
 +import type { SearchHit, SearchResult } from '@/core/types';
 +import { navigateToSearchHit } from './find-dialog';
@@ -554,6 +554,9 @@ index 00000000..09e78db5
 +  ['account', '계좌 번호'], ['card', '신용카드 번호'], ['ip', 'IP 주소'], ['birth', '생년월일'],
 +];
 +const MASKS: ReadonlyArray<[string, string]> = [['*', '******'], ['~', '~~~~'], ['X', 'XXXX']];
++
++/** outside: 커서를 둘 수 없는 곳(머리말·주석·메모 등)의 값. 자리 대신 text로 보인다. */
++type PersonalInfoHit = SearchHit & { kind: string; outside?: boolean; text?: string };
 +
 +export class PersonalInfoDialog {
 +  static kinds = new Set<string>();
@@ -566,6 +569,8 @@ index 00000000..09e78db5
 +  private customInput!: HTMLInputElement;
 +  private customMask!: HTMLInputElement;
 +  private index = -1;
++  /** 화면에 보인 항목. 그 뒤 본문이 바뀌면 차례가 다른 항목을 가리킨다. */
++  private shown = '';
 +  private open = false;
 +  private offs: Array<() => void> = [];
 +
@@ -593,7 +598,7 @@ index 00000000..09e78db5
 +
 +  private kindsCsv(): string { return [...PersonalInfoDialog.kinds].join(','); }
 +
-+  private hits(): Array<SearchHit & { kind: string }> {
++  private hits(): PersonalInfoHit[] {
 +    return this.services.wasm.findPersonalInfo(this.kindsCsv(), PersonalInfoDialog.custom);
 +  }
 +
@@ -601,11 +606,12 @@ index 00000000..09e78db5
 +    return PersonalInfoDialog.mask === 'custom' ? ([...this.customMask.value][0] ?? '*') : PersonalInfoDialog.mask;
 +  }
 +
-+  private select(hits: Array<SearchHit & { kind: string }>): void {
++  private select(hits: PersonalInfoHit[]): void {
 +    const hit = hits[this.index];
 +    if (!hit) return;
-+    if (!hit.cellPath) navigateToSearchHit(this.services.getInputHandler(), { found: true, ...hit } as SearchResult);
-+    this.status.textContent = `${this.index + 1}/${hits.length}`;
++    this.shown = JSON.stringify(hit);
++    if (!hit.cellPath && !hit.outside) navigateToSearchHit(this.services.getInputHandler(), { found: true, ...hit } as SearchResult);
++    this.status.textContent = `${this.index + 1}/${hits.length}` + (hit.outside ? ` 본문 밖(머리말·주석·메모 등): ${hit.text}` : '');
 +  }
 +
 +  private find(): void {
@@ -618,10 +624,16 @@ index 00000000..09e78db5
 +
 +  private protect(all: boolean): void {
 +    if (!all && this.index < 0) { this.find(); return; }
++    if (!all && JSON.stringify(this.hits()[this.index]) !== this.shown) {
++      this.index = -1;
++      this.find();
++      if (this.index >= 0) this.status.textContent += ' (내용이 바뀌어 다시 찾았습니다)';
++      return;
++    }
 +    const ih = this.services.getInputHandler();
-+    let count = 0;
++    let result: { count: number; left?: number } = { count: 0 };
 +    const run = (wasm: CommandServices['wasm']) => {
-+      count = wasm.protectPersonalInfo(this.kindsCsv(), PersonalInfoDialog.custom, this.maskChar(), all ? -1 : this.index).count;
++      result = wasm.protectPersonalInfo(this.kindsCsv(), PersonalInfoDialog.custom, this.maskChar(), all ? -1 : this.index);
 +    };
 +    if (ih) {
 +      ih.executeOperation({ kind: 'snapshot', operationType: 'protectPersonalInfo', operation: (wasm) => { run(wasm); return ih.getCursorPosition(); } });
@@ -629,16 +641,18 @@ index 00000000..09e78db5
 +      run(this.services.wasm);
 +      this.services.eventBus.emit('document-changed');
 +    }
++    const left = result.left ? ` 바탕쪽의 ${result.left}개는 이 문서에서 가릴 수 없어 남았습니다.` : '';
 +    if (all) {
 +      this.index = -1;
 +      this.findBtn.textContent = '찾기';
-+      this.status.textContent = `${count}개를 보호했습니다.`;
++      this.status.textContent = `${result.count}개를 보호했습니다.${left}`;
 +      return;
 +    }
 +    const hits = this.hits();
-+    if (hits.length === 0) { this.index = -1; this.findBtn.textContent = '찾기'; this.status.textContent = '모두 보호했습니다.'; return; }
++    if (hits.length === 0) { this.index = -1; this.findBtn.textContent = '찾기'; this.status.textContent = `더 찾은 것이 없습니다.${left}`; return; }
 +    this.index %= hits.length;
 +    this.select(hits);
++    this.status.textContent += left;
 +  }
 +
 +  private build(): void {
@@ -724,7 +738,10 @@ index 00000000..09e78db5
 +    button('모두 보호', () => this.protect(true)).dataset.action = 'protect-all';
 +    button('닫기', () => this.hide());
 +    this.findBtn.dataset.action = 'find';
-+    body.append(kindsBox, maskBox, this.status, buttons);
++    const limits = document.createElement('p');
++    limits.className = 'find-dialog-status';
++    limits.textContent = '찾지 않는 곳: 수식, 덧말, 양식 개체, 책갈피와 찾아보기, 그림의 글자와 설명, 메모 작성자, 누름틀 안내문, 문서 이력, 본문에 없거나 표기가 다른 링크 주소와 문서 정보. 기타에 적은 말은 글과 문서 정보에서만 가리고 링크 주소, 메모 작성자, 누름틀 안내문에는 남음';
++    body.append(kindsBox, maskBox, this.status, limits, buttons);
 +    this.wrap.append(title, body);
 +  }
 +}
@@ -1154,19 +1171,50 @@ index caf58457..2b680821 100644
    'src/engine/input-handler-hyperlink-delete.ts': 3, // #6963: removeHyperlink + 본문/셀 deleteText는 모두 deleteHyperlink snapshot 안에서 실행. 실제 WASM runner가 원자 복구·undo/redo를 검증한다.
 diff --git a/rhwp-studio/tests/personal-info-dialog.test.ts b/rhwp-studio/tests/personal-info-dialog.test.ts
 new file mode 100644
-index 00000000..e58d8f05
+index 00000000..0754181a
 --- /dev/null
 +++ b/rhwp-studio/tests/personal-info-dialog.test.ts
-@@ -0,0 +1,10 @@
+@@ -0,0 +1,41 @@
 +import test from 'node:test';
 +import assert from 'node:assert/strict';
 +import { readFileSync } from 'node:fs';
++import { fileURLToPath } from 'node:url';
++import { createServer } from 'vite';
 +
 +test('개인 정보 보호하기 대화상자 기본값은 한/글 2022와 같다', () => {
 +  const src = readFileSync(new URL('../src/ui/personal-info-dialog.ts', import.meta.url), 'utf8');
 +  assert.match(src, /static kinds = new Set<string>\(\);/);
 +  assert.match(src, /static custom = '';/);
 +  assert.match(src, /static mask = '\*';/);
++});
++
++test('찾은 뒤 내용이 바뀌면 다른 항목을 가리지 않고 다시 찾는다', () => {
++  const src = readFileSync(new URL('../src/ui/personal-info-dialog.ts', import.meta.url), 'utf8');
++  const stale = src.indexOf('JSON.stringify(this.hits()[this.index]) !== this.shown');
++  assert.ok(stale > 0 && stale < src.indexOf('protectPersonalInfo('), '가리기 전에 보인 항목인지 본다');
++});
++
++test('하나씩 보호해도 가리지 못한 바탕쪽의 값을 알린다', async (t) => {
++  const root = fileURLToPath(new URL('..', import.meta.url));
++  const vite = await createServer({ root, appType: 'custom', logLevel: 'silent', server: { middlewareMode: true } });
++  t.after(() => vite.close());
++  const { PersonalInfoDialog } = await vite.ssrLoadModule('/src/ui/personal-info-dialog.ts');
++  const hit = { sec: 0, para: 0, charOffset: 0, length: 16, kind: 'email', outside: true, text: 'hong@example.com' };
++  let hits = [hit];
++  const dialog = Object.assign(new PersonalInfoDialog({
++    wasm: { findPersonalInfo: () => hits, protectPersonalInfo: () => { hits = []; return { ok: true, count: 1, left: 1 }; } },
++    getInputHandler: () => null,
++    eventBus: { emit() {} },
++  }), { status: {}, findBtn: {} });
++  dialog.find();
++  dialog.protect(false);
++  assert.match(dialog.status.textContent, /바탕쪽의 1개는 이 문서에서 가릴 수 없어 남았습니다/);
++});
++
++test('바탕쪽을 고치는 동안에는 바탕쪽 글을 본문으로 내보내지 않는다', () => {
++  const src = readFileSync(new URL('../src/command/commands/file.ts', import.meta.url), 'utf8');
++  assert.equal(src.match(/if \(!refusedWhileEditingMasterPage\(services\)\) exportHtmlBasedFile\(/g)?.length, 2);
++  assert.match(src, /id: 'file:braille-document'[\s\S]{0,160}if \(refusedWhileEditingMasterPage\(services\)\) return;/);
 +});
 diff --git a/rhwp-studio/tests/print-preview-view.test.ts b/rhwp-studio/tests/print-preview-view.test.ts
 new file mode 100644

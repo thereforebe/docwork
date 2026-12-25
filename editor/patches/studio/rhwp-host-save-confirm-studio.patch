@@ -176,16 +176,20 @@ index c28ff9b9..cf5fc0ab 100644
    installBeforeUnload(windowLike: Window): () => void {
 diff --git a/rhwp-studio/src/core/host-save.ts b/rhwp-studio/src/core/host-save.ts
 new file mode 100644
-index 00000000..94a44243
+index 00000000..f54b0a4b
 --- /dev/null
 +++ b/rhwp-studio/src/core/host-save.ts
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,47 @@
 +import type { DocumentSaveSnapshot } from './document-dirty-state';
 +
 +interface PendingHostSave {
 +  size: number;
 +  sha256: Promise<string | null>;
 +  snapshot: DocumentSaveSnapshot;
++  /** 파일이 실제로 저장된 뒤에만 할 일(이름·파일 연결·암호 보호). 저장 창을 취소하면 부르지 않는다. */
++  commit?: () => void;
++  /** 확인이 오지 않아 등록을 버릴 때 할 일. */
++  discard?: () => void;
 +}
 +
 +const LIMIT = 8; // 저장 창을 취소하면 통지가 오지 않으므로 오래된 것부터 버린다
@@ -202,9 +206,9 @@ index 00000000..94a44243
 +  }
 +}
 +
-+export function registerHostSave(blob: Blob, snapshot: DocumentSaveSnapshot): void {
-+  pending.push({ size: blob.size, sha256: sha256Hex(blob), snapshot });
-+  if (pending.length > LIMIT) pending.shift();
++export function registerHostSave(blob: Blob, snapshot: DocumentSaveSnapshot, commit?: () => void, discard?: () => void): void {
++  pending.push({ size: blob.size, sha256: sha256Hex(blob), snapshot, commit, discard });
++  if (pending.length > LIMIT) pending.shift()?.discard?.();
 +}
 +
 +export async function takeHostSave(saved: { size?: number; sha256?: string } | undefined): Promise<DocumentSaveSnapshot | null> {
@@ -218,6 +222,7 @@ index 00000000..94a44243
 +    const at = pending.indexOf(entry);
 +    if (at < 0) continue; // 기다리는 동안 다른 통지가 가져갔다
 +    pending.splice(at, 1);
++    entry.commit?.();
 +    return entry.snapshot;
 +  }
 +  return null;
@@ -251,7 +256,7 @@ index e00352d9..9ccd31af 100644
      getState(): Promise<SaveProtectionState>;
      export(request: PasswordProtectedDocumentRequest): Promise<PasswordProtectedDocumentExport>;
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index 1da7c901..08d0e2a8 100644
+index f5d8de6a..177311db 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
 @@ -10,6 +10,7 @@ import { hostFontLayoutEnabled, setHostFontProvider, onHostFontsChanged, hasHost
@@ -308,7 +313,7 @@ index 1da7c901..08d0e2a8 100644
    links: { setHandler: setLinkHostHandler },
    forms: { setActionsEnabled: setFormActionsEnabled },
    fonts: { setProvider: setHostFontProvider, getState: getHostFontState },
-@@ -2497,7 +2520,7 @@ const hostPasswordSave = new HostPasswordSave({
+@@ -2594,7 +2617,7 @@ const hostPasswordSave = new HostPasswordSave({
      if (!documentAgent) throw new PasswordSaveError('NO_DOCUMENT');
      return documentAgent.getDocumentRevision();
    },
@@ -332,10 +337,10 @@ index 98dfa0c0..10d1e879 100644
    assert.match(source, /\.rhwpStudio = \{\s*\n?\s*notifySaved:/);
 diff --git a/rhwp-studio/tests/host-save.test.ts b/rhwp-studio/tests/host-save.test.ts
 new file mode 100644
-index 00000000..008b2ef7
+index 00000000..d43485f4
 --- /dev/null
 +++ b/rhwp-studio/tests/host-save.test.ts
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,135 @@
 +import test from 'node:test';
 +import assert from 'node:assert/strict';
 +import { createHash } from 'node:crypto';
@@ -397,14 +402,37 @@ index 00000000..008b2ef7
 +  assert.deepEqual(await takeHostSave({ size: 4, sha256: sha('SAME') }), first);
 +});
 +
++test('이름·파일 연결·암호 보호는 저장이 확인된 등록에서만 바꾼다', async () => {
++  const state = new DocumentDirtyState(bus);
++  state.markClean('document-initialized');
++  state.markDirty('type');
++  const snap = state.snapshot();
++  const done: string[] = [];
++  registerHostSave(blob('CANCELLED'), snap, () => done.push('cancelled'));
++  registerHostSave(blob('KEPT'), snap, () => done.push('kept'));
++  assert.deepEqual(done, [], '내려받기를 시작한 것만으로는 바꾸지 않는다');
++  await takeHostSave({ size: 4, sha256: sha('KEPT') });
++  await takeHostSave({ size: 4, sha256: sha('KEPT') });
++  assert.deepEqual(done, ['kept']);
++  // 두 내려받기 저장 모두 이 길을 지난다(#111).
++  const { readFileSync } = await import('node:fs');
++  const file = readFileSync(new URL('../src/command/commands/file.ts', import.meta.url), 'utf8');
++  assert.equal(file.match(/startDownload\(payload, downloadName\),\n {6}whenDownloadSaved\(/g)?.length, 2);
++  const naming = file.slice(file.indexOf('async function fallbackNameForCurrentSave'), file.indexOf('export async function confirmSaveBeforeReplacingDocument'));
++  assert.doesNotMatch(naming, /(fileName|currentFileHandle) = /, '이름만 묻고, 바꾸는 일은 저장이 확인된 뒤에 한다');
++  assert.equal(file.match(/hostConfirmsDownloadSave\(\)\) recoveryCipher = null|if \(pending\) recoveryCipher = null/g)?.length, 2);
++});
++
 +test('저장 창을 취소해 통지가 오지 않은 등록은 오래된 것부터 버린다', async () => {
 +  const state = new DocumentDirtyState(bus);
 +  state.markClean('document-initialized');
 +  state.markDirty('a');
 +  const snap = state.snapshot();
 +  const first = 'x'.repeat(100);
-+  registerHostSave(blob(first), snap);
++  let dropped = 0;
++  registerHostSave(blob(first), snap, undefined, () => { dropped += 1; });
 +  for (let i = 0; i < 8; i++) registerHostSave(blob('y'.repeat(i + 1)), snap);
++  assert.equal(dropped, 1, '버린 등록의 암호 키를 정리한다');
 +  assert.equal(await takeHostSave({ size: 100, sha256: sha(first) }), null);
 +  assert.deepEqual(await takeHostSave({ size: 8, sha256: sha('y'.repeat(8)) }), snap);
 +});

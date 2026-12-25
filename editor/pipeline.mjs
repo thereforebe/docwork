@@ -2,6 +2,7 @@ import {readFileSync,writeFileSync,mkdirSync,cpSync,existsSync,globSync} from 'n
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {readLock,writeManifest,verifyArtifacts,FAST_WASM_MARKER} from './artifacts.mjs';
+import {withFreshSources} from './fresh-sources.mjs';
 const lock=readLock(), source='/build/rhwp', editor='/build/editor';
 function run(cmd,args,options={}){
   const result=spawnSync(cmd,args,{stdio:'inherit',...options});
@@ -30,10 +31,10 @@ if(action==='checkout'){
   apply(lock.wasmPatches);
 }else if(action==='wasm'){
   if(process.env.DOCWORK_WASM_BUILD==='fast'){
-    run('wasm-pack',['build','--target','web','--release','--no-opt','--','--locked','--config','profile.release.lto=false','--config','profile.release.codegen-units=16','--config','profile.release.opt-level=1','--config','profile.release.incremental=true'],
-      {cwd:source,env:{...process.env,CARGO_BUILD_JOBS:'6',CARGO_TARGET_DIR:join(source,'target-fast')}});
+    withFreshSources(source,join(source,'target-fast/.docwork-wasm.json'),()=>run('wasm-pack',['build','--target','web','--release','--no-opt','--','--locked','--config','profile.release.lto=false','--config','profile.release.codegen-units=16','--config','profile.release.opt-level=1','--config','profile.release.incremental=true'],
+      {cwd:source,env:{...process.env,CARGO_BUILD_JOBS:'6',CARGO_TARGET_DIR:join(source,'target-fast')}}));
     writeFileSync(join(source,'pkg',FAST_WASM_MARKER),'화면 확인용 빠른 WASM 빌드. 배포·앱 설치에 쓰지 않는다.\n');
-  }else run('sh',['scripts/wasm-pack-locked.sh','--target','web','--release'],{cwd:source,env:{...process.env,CARGO_BUILD_JOBS:'6'}});
+  }else withFreshSources(source,join(source,'target/.docwork-wasm.json'),()=>run('sh',['scripts/wasm-pack-locked.sh','--target','web','--release'],{cwd:source,env:{...process.env,CARGO_BUILD_JOBS:'6'}}));
 }else if(action==='patch-studio'){
   run('node',['--test',...['rhwp-font-lang-ids','artifacts','native'].map(n=>join(editor,'tests',n+'.test.mjs'))],{env:{...process.env,RHWP_FIXTURE:source}});
   apply(lock.sdkPatches);
