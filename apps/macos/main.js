@@ -8,7 +8,7 @@ const fsSync = require('node:fs');
 const path = require('node:path');
 const { listen, isOriginUrl } = require('./server');
 const { guardNavigation, reloadOnCrash } = require('./window-guard');
-const { runCommandInWindow, attachDownloadSave, writeOpenedFile, exportPdf } = require('./host-save');
+const { runCommandInWindow, attachDownloadSave, writeOpenedFile, exportPdf, saveErrorText } = require('./host-save');
 const { droppedDocument, saveOpenDocuments, loadOpenDocuments } = require('./open-state');
 const { DOC_EXTENSIONS, DOC_EXT, readJson, writeJson, cleanSettings, cleanRecent, addRecent, fileIdFor, recentByName, windowForOpen } = require('./app-state');
 
@@ -76,7 +76,7 @@ function createWindow(filePath, { start = false } = {}) {
   reloadOnCrash(win, (reason) => dialog.showMessageBox(win, {
     type: 'warning',
     message: '편집 화면이 예기치 않게 종료되어 다시 불러왔습니다.',
-    detail: `자동 저장 복구본이 있으면 '문서 복구' 창에서 복구하세요(마지막 변경 뒤 약 10초 안의 내용은 없을 수 있습니다). `
+    detail: `자동 저장 복구본이 있으면 '문서 복구' 창에서 복구하세요(마지막 자동 저장 뒤의 변경은 들어 있지 않습니다). `
       + `복구 창이 없으면 파일을 다시 여세요. (${reason})`,
   }));
 
@@ -293,6 +293,11 @@ function appWindowOf(e) {
   return windows.has(win) ? win : null;
 }
 
+// 저장하지 못한 까닭을 알린다. 문서는 저장하지 않은 채 남고, 확인하면 Studio가 저장할 위치를 다시 묻는다(다운로드 저장).
+const showSaveFailed = (win, name, reason) => dialog.showMessageBox(win, {
+  type: 'warning', message: `${name}을(를) 저장하지 못했습니다.`, detail: `${reason}\n변경한 내용은 이 창에 그대로 있습니다. 다른 위치에 저장하세요.`,
+});
+
 // Studio의 '저장'(rhwp-host-file-save-studio.patch). 보낸 창에서 열었거나 저장 대화상자로 고른 파일에만 쓴다.
 ipcMain.handle('save-file', async (e, id, bytes) => {
   const win = appWindowOf(e);
@@ -310,7 +315,11 @@ ipcMain.handle('save-file', async (e, id, bytes) => {
     });
     if (response !== 0) { win.__newFile = null; return false; }
   }
-  const saved = await writeOpenedFile(target, bytes).catch((err) => { console.error('저장 실패:', err); return false; });
+  const saved = await writeOpenedFile(target, bytes).catch(async (err) => {
+    console.error('저장 실패:', err);
+    await showSaveFailed(win, path.basename(target), saveErrorText(err));
+    return false;
+  });
   if (saved) win.__mtimes.set(target, await mtime(target));
   if (!saved && target && target === win.__newFile) await fs.rm(target, { force: true }); // 저장 대화상자가 만든 빈 파일
   if (win) win.__newFile = null;
@@ -328,9 +337,14 @@ ipcMain.handle('pick-save-file', async (e, suggestedName) => {
     filters: [{ name: `${ext.slice(1).toUpperCase()} 문서`, extensions: [ext.slice(1)] }],
   });
   if (canceled || !filePath) return null;
-  if (path.extname(filePath).toLowerCase() !== ext) throw new Error(`${ext} 확장자로 저장해야 합니다.`);
   const isNew = !fsSync.existsSync(filePath);
-  await (await fs.open(filePath, 'a')).close(); // 브라우저 선택기처럼 새 파일을 먼저 만든다: 쓰기(writeOpenedFile)는 있는 파일을 바꿔 넣는다
+  try {
+    if (path.extname(filePath).toLowerCase() !== ext) throw new Error(`${ext} 확장자로 저장해야 합니다.`);
+    await (await fs.open(filePath, 'a')).close(); // 브라우저 선택기처럼 새 파일을 먼저 만든다: 쓰기(writeOpenedFile)는 있는 파일을 바꿔 넣는다
+  } catch (err) {
+    await showSaveFailed(win, path.basename(filePath), saveErrorText(err));
+    throw err;
+  }
   const target = realPath(filePath);
   if ([...windows].some((w) => w !== win && w.__file === target)) {
     dialog.showErrorBox('다른 창에서 열려 있는 문서입니다', `${path.basename(target)} 창을 닫거나 다른 이름으로 저장하세요.`);
@@ -517,7 +531,10 @@ app.whenReady().then(async () => {
   });
 
   ({ origin } = await listen(STATIC_ROOT));
-  attachDownloadSave(session.defaultSession, { isAppContents: (wc) => isAppUrl(wc.getURL()) });
+  attachDownloadSave(session.defaultSession, {
+    isAppContents: (wc) => isAppUrl(wc.getURL()),
+    onFailed: (wc, name) => showSaveFailed(BrowserWindow.fromWebContents(wc), name, '파일을 끝까지 쓰지 못했습니다. 빈 공간과 쓰기 권한을 확인하세요.'),
+  });
   // 남은 서비스 워커·캐시가 있으면 앱을 갱신해도 옛 Studio 코드를 계속 쓴다. 로컬 서버라 캐시가 필요 없으므로
   // 매번 지운다(자동 저장 IndexedDB·설정은 그대로). 새 등록은 sync-studio가, 새 저장은 server.js의 no-store가 막는다.
   await session.defaultSession.clearStorageData({ storages: ['serviceworkers', 'cachestorage'] });

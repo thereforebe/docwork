@@ -24,11 +24,19 @@ async function runCommandInWindow(win, id, { isAppUrl = null, waitMs = 15000 } =
   }
 }
 
+const SAVE_ERRORS = {
+  ENOSPC: '디스크에 빈 공간이 없습니다.', EDQUOT: '쓸 수 있는 용량을 넘었습니다.',
+  EACCES: '이 위치에 쓸 권한이 없습니다.', EPERM: '파일이 잠겨 있거나 쓸 권한이 없습니다.', EROFS: '읽기 전용 디스크입니다.',
+  ENOENT: '파일이나 그 폴더를 찾을 수 없습니다. 이름이 바뀌었거나 옮겨졌거나 디스크 연결이 끊겼을 수 있습니다.',
+};
+const saveErrorText = (err) => SAVE_ERRORS[err.code] ?? err.message;
+
 // Studio가 파일 시스템 API를 못 쓸 때 문서를 다운로드로 내보낸다(?hostSave=confirm이라 Studio는 저장 바이트의 크기·SHA-256만 기억하고
 // 미저장 표시는 그대로 둔다). 앱 창의 문서 다운로드가 실제로 끝났을 때만 저장된 파일의 바이트를 Studio에 알린다.
 // 저장 대화상자는 Electron 기본(사용자가 위치를 고른다). 취소·중단이면 알리지 않아 미저장 상태와 복구본이 남는다.
+// onFailed(contents, 이름): 쓰다 끊겼다(취소는 아님). Electron은 까닭을 주지 않는다.
 // savePathFor·beforeNotify는 점검용: 대화상자 대신 경로를 정하고(null이면 취소), 알리기 전에 끼어든다.
-function attachDownloadSave(ses, { isAppContents, savePathFor, beforeNotify } = {}) {
+function attachDownloadSave(ses, { isAppContents, onFailed, savePathFor, beforeNotify } = {}) {
   ses.on('will-download', (_event, item, contents) => {
     if (!isAppContents(contents) || !DOC_EXT.test(item.getFilename())) return;
     if (savePathFor) {
@@ -37,6 +45,7 @@ function attachDownloadSave(ses, { isAppContents, savePathFor, beforeNotify } = 
       else item.cancel();
     }
     item.once('done', async (_e, state) => {
+      if (state === 'interrupted') onFailed?.(contents, path.basename(item.getSavePath()));
       if (state !== 'completed') return;
       try {
         const saved = item.getSavePath();
@@ -111,4 +120,4 @@ async function exportPdf({ origin, html, title, parent, savePathFor }) {
   }
 }
 
-module.exports = { runCommandInWindow, attachDownloadSave, writeOpenedFile, exportPdf };
+module.exports = { runCommandInWindow, attachDownloadSave, writeOpenedFile, exportPdf, saveErrorText };
