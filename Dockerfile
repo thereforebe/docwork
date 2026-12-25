@@ -17,7 +17,7 @@ RUN node editor/toolchain.mjs
 
 # 여기부터 lock은 WASM 입력(기준 커밋·도구·Rust 패치 목록)만 든 사본이다. Studio·SDK 패치·프로필은 editor-tested에서 전체 editor 폴더로 덮어쓴다.
 COPY --link --from=locks /wasm/upstream.lock.json ./editor/
-COPY editor/pipeline.mjs editor/artifacts.mjs ./editor/
+COPY editor/pipeline.mjs editor/artifacts.mjs editor/fresh-sources.mjs ./editor/
 RUN node editor/pipeline.mjs checkout
 COPY editor/patches/wasm ./editor/patches/wasm
 # Rust 패치를 적용한 원본. WASM 빌드(engine-build)와 Rust 시험(rust-lib-tests)이 여기서 갈라져 서로 기다리지 않는다
@@ -85,7 +85,7 @@ RUN --mount=type=cache,id=docwork-cargo-registry,target=/opt/cargo/registry,shar
 # Node용 WASM은 엔진 입력에만 달렸다. Studio 단계와 갈라 두어 Studio 패치만 바뀐 빌드는 이 층을 다시 쓴다.
 FROM engine-build AS node-wasm
 WORKDIR /build/rhwp
-RUN --mount=type=cache,id=docwork-rhwp-target,target=/build/rhwp/target,sharing=locked --mount=type=cache,id=docwork-cargo-registry,target=/opt/cargo/registry,sharing=locked --mount=type=cache,id=docwork-cargo-git,target=/opt/cargo/git,sharing=locked --mount=type=cache,id=docwork-wasm-pack,target=/root/.cache/.wasm-pack,sharing=locked CARGO_BUILD_JOBS=6 sh scripts/wasm-pack-locked.sh --target nodejs --out-dir pkg-node --no-opt
+RUN --mount=type=cache,id=docwork-rhwp-target,target=/build/rhwp/target,sharing=locked --mount=type=cache,id=docwork-cargo-registry,target=/opt/cargo/registry,sharing=locked --mount=type=cache,id=docwork-cargo-git,target=/opt/cargo/git,sharing=locked --mount=type=cache,id=docwork-wasm-pack,target=/root/.cache/.wasm-pack,sharing=locked CARGO_BUILD_JOBS=6 node /build/editor/fresh-sources.mjs target/.docwork-wasm.json sh scripts/wasm-pack-locked.sh --target nodejs --out-dir pkg-node --no-opt
 
 # editor-tested는 Node용 WASM(pkg-node)이 없어 이 두 행위 시험을 건너뛴다. 여기서 실제로 실행한다(제품 이미지에는 들어가지 않음).
 FROM editor-tested AS studio-node-tests

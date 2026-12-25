@@ -1,4 +1,5 @@
 import {appendFileSync,readFileSync} from 'node:fs';
+import {withFreshSources} from './fresh-sources.mjs';
 import {restoreFiles,run,source} from './rust-source.mjs';
 // 원본 src/mcp_serve.rs가 include_str!로 읽는 mydocs 파일.
 restoreFiles(['manual/agent_knowledge_map.md','manual/agent_troubleshooting_guide.md',
@@ -8,4 +9,4 @@ restoreFiles(['manual/agent_knowledge_map.md','manual/agent_troubleshooting_guid
 const read=path=>readFileSync(new URL(path,import.meta.url),'utf8'),manifest=source+'/Cargo.toml';
 const tests=JSON.parse(read('upstream.lock.json')).wasmPatches.flatMap(name=>[...read('patches/'+name).matchAll(/^--- \/dev\/null\n\+\+\+ b\/tests\/cases\/(\w+)\.rs$/gm)].map(match=>match[1]));
 for(const name of tests)if(!readFileSync(manifest,'utf8').includes(`name = "${name}"`))appendFileSync(manifest,`\n[[test]]\nname = "${name}"\npath = "tests/cases/${name}.rs"\n`);
-run('cargo',['test','-p','rhwp',...tests.flatMap(name=>['--test',name])]);
+withFreshSources(source,source+'/target/.docwork-integration.json',()=>run('cargo',['test','-p','rhwp',...tests.flatMap(name=>['--test',name])]));
