@@ -1,5 +1,5 @@
 diff --git a/src/document_core/commands/foreign_paste.rs b/src/document_core/commands/foreign_paste.rs
-index ef2792e8..5912ee17 100755
+index ef2792e8..b024cef8 100755
 --- a/src/document_core/commands/foreign_paste.rs
 +++ b/src/document_core/commands/foreign_paste.rs
 @@ -800,6 +800,37 @@ impl RemapCtx<'_> {
@@ -7,7 +7,7 @@ index ef2792e8..5912ee17 100755
  }
  
 +impl crate::document_core::DocumentCore {
-+    /// 같은 서식에서 만든 문서의 구역을 문서 끝에 더한다(메일 머지). DocInfo가 같은 문서에만 쓴다. 조판은 부르는 쪽이 한다.
++    /// 같은 서식에서 만든 문서의 구역을 문서 끝에 더한다(메일 머지). DocInfo가 같은 문서에만 쓴다. 조판하지 않으므로 바로 저장할 때만 쓴다.
 +    pub(crate) fn append_template_sections(&mut self, mut foreign: Document) {
 +        use crate::model::identity::walk::{walk, Node};
 +        // 여러 문단에 걸친 필드는 끝 표지가 시작의 번호를 가리키므로 함께 옮긴다. 한/글의 번호는 20억에 이르러, 더해서 옮기면 몇
@@ -42,10 +42,10 @@ index ef2792e8..5912ee17 100755
      let mut max_id = 0u32;
 diff --git a/src/document_core/commands/mail_merge.rs b/src/document_core/commands/mail_merge.rs
 new file mode 100644
-index 00000000..859ed61b
+index 00000000..b3200bad
 --- /dev/null
 +++ b/src/document_core/commands/mail_merge.rs
-@@ -0,0 +1,242 @@
+@@ -0,0 +1,314 @@
 +//! [docwork] 한글 2022 [도구-메일 머지](도움말 `tools/mail_merge/`): 서식 문서의 `{{필드}}`(번호 또는 이름)를
 +//! 레코드마다 바꾸고 쪽을 나눠 이은 새 문서를 만든다. 서식 문서는 바꾸지 않는다.
 +//! ponytail: 메일 머지 필드(`FieldType::MailMerge`)가 아닌 `{{…}}` 글자만 맞춘다, 출력은 화면(새 문서)만.
@@ -107,7 +107,6 @@ index 00000000..859ed61b
 +            let (at_para, at_off) = (r["paraIdx"].as_u64().unwrap_or(para as u64 + 1) as usize, r["charOffset"].as_u64().unwrap_or(0) as usize);
 +            out.paste_foreign_document_native(sec, at_para, at_off, foreign)?;
 +        }
-+        out.rebuild_derived_state();
 +        out.document.doc_info.raw_stream_dirty = true;
 +        out.export_hwpx_native()
 +    }
@@ -273,6 +272,79 @@ index 00000000..859ed61b
 +        assert_eq!(distinct.len(), 4, "{pairs:?}");
 +    }
 +
++    /// 더한 레코드에서는 메모를 뗀다. 문단에 걸친 메모의 끝 표지만 남으면 한/글이 그 문단부터 본문을 버린다.
++    #[test]
++    fn added_records_leave_no_memo_end() {
++        use crate::model::control::Control;
++        use crate::model::identity::walk::{walk, Node};
++        let begins_and_ends = |core: &mut DocumentCore| {
++            let (mut begins, mut ends, mut spanning) = (0, 0, 0);
++            for section in &mut core.document.sections {
++                let _ = walk(&mut section.paragraphs, |node| {
++                    match node {
++                        Node::Control(Control::Field(_)) => begins += 1,
++                        Node::Paragraph(para) => {
++                            ends += para.field_ranges.len() + para.orphan_field_ends.len();
++                            spanning += para.orphan_field_ends.len();
++                        }
++                        _ => {}
++                    }
++                    Ok(())
++                });
++            }
++            assert!(spanning > 0, "문단에 걸친 메모가 있는 표본");
++            (begins, ends)
++        };
++        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/samples/issue5866/memo_field_hwp5.hwp");
++        let mut core = DocumentCore::from_bytes(&std::fs::read(path).unwrap()).unwrap();
++        let (begins, ends) = begins_and_ends(&mut core);
++        assert_eq!(begins, ends, "표본");
++        let mut pasted = DocumentCore::from_bytes(&core.mail_merge_native(r#"[{"가":"1"},{"가":"2"}]"#).unwrap()).unwrap();
++        let (begins, ends) = begins_and_ends(&mut pasted);
++        assert_eq!(begins, ends, "이어 붙인 레코드");
++        let template = core.document.clone();
++        core.append_template_sections(template);
++        let (begins, ends) = begins_and_ends(&mut core);
++        assert_eq!(begins, ends, "구역째 더한 레코드");
++    }
++
++    #[test]
++    fn added_records_keep_notes_after_a_memo_in_place() {
++        use crate::model::control::Control;
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "가나다라마").unwrap();
++        core.insert_footnote_native(0, 0, 4).unwrap();
++        core.insert_memo_json_native(0, 0, 1, 3, r#"{"author":"가","text":"메모"}"#).unwrap();
++        let out = DocumentCore::from_bytes(&core.mail_merge_native(r#"[{"1":"a"},{"1":"b"}]"#).unwrap()).unwrap();
++        let mut notes = Vec::new();
++        for para in &out.document.sections[0].paragraphs {
++            for (control, at) in para.controls.iter().zip(para.control_text_positions()) {
++                if matches!(control, Control::Footnote(_)) {
++                    notes.push(at);
++                }
++            }
++        }
++        assert_eq!(notes, [4, 4]);
++    }
++
++    /// 글자 겹치기가 있는 문단은 자리를 다시 세어 메모를 뗀다.
++    #[test]
++    fn deleting_memo_text_keeps_later_objects_in_place() {
++        use crate::model::control::Control;
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "가나다라마").unwrap();
++        core.insert_memo_json_native(0, 0, 1, 3, r#"{"author":"가","text":"메모"}"#).unwrap();
++        core.insert_char_overlap_native(0, 0, 4, r#"{"text":"가","shape":1}"#).unwrap();
++        core.delete_text_native(0, 0, 1, 2).unwrap();
++        let para = &core.document.sections[0].paragraphs[0];
++        assert_eq!(para.text, "가라마");
++        assert!(!para.controls.iter().any(|c| matches!(c, Control::Field(_))), "메모");
++        let overlap = para.controls.iter().position(|c| matches!(c, Control::CharOverlap(_))).unwrap();
++        assert_eq!(para.control_text_positions()[overlap], 2);
++    }
++
 +    #[test]
 +    fn mail_merge_reads_hwp_data_file() {
 +        let mut d = DocumentCore::new_empty();
@@ -300,6 +372,60 @@ index 4da30682..fbbe36f2 100644
  mod foreign_paste;
  mod formatting;
  mod formatting_runs;
+diff --git a/src/document_core/queries/memo_query.rs b/src/document_core/queries/memo_query.rs
+index 947b7bb4..269bde35 100644
+--- a/src/document_core/queries/memo_query.rs
++++ b/src/document_core/queries/memo_query.rs
+@@ -667,6 +667,7 @@ pub(crate) fn delete_text_at_keeping_memos(
+ }
+ 
+ fn drop_memo_control_fallback(para: &mut Paragraph, control_idx: usize) {
++    let mut positions = para.control_text_positions();
+     para.field_ranges
+         .retain(|range| range.control_idx != control_idx);
+     for range in &mut para.field_ranges {
+@@ -676,11 +677,11 @@ fn drop_memo_control_fallback(para: &mut Paragraph, control_idx: usize) {
+     }
+     if control_idx < para.controls.len() {
+         para.controls.remove(control_idx);
++        positions.remove(control_idx);
+     }
+     if control_idx < para.ctrl_data_records.len() {
+         para.ctrl_data_records.remove(control_idx);
+     }
+-    let positions = para.control_text_positions();
+     para.rebuild_char_offsets(&positions);
+     para.invalidate_layout_inputs();
+ }
+@@ -697,6 +698,12 @@ pub(crate) fn drop_memo_fields(paragraphs: &mut [Paragraph]) {
+                 .map(|ctrl| matches!(ctrl, Control::Field(field) if is_memo_field(field)))
+                 .collect();
+             if remove.iter().any(|drop| *drop) {
++                let positions: Vec<usize> = para
++                    .control_text_positions()
++                    .into_iter()
++                    .zip(&remove)
++                    .filter_map(|(at, drop)| (!drop).then_some(at))
++                    .collect();
+                 let old_controls = std::mem::take(&mut para.controls);
+                 let old_records = std::mem::take(&mut para.ctrl_data_records);
+                 let mut index_map = vec![None; old_controls.len()];
+@@ -720,7 +727,6 @@ pub(crate) fn drop_memo_fields(paragraphs: &mut [Paragraph]) {
+                         Some(range)
+                     })
+                     .collect();
+-                let positions = para.control_text_positions();
+                 para.rebuild_char_offsets(&positions);
+                 para.invalidate_layout_inputs();
+             }
+@@ -768,6 +774,7 @@ pub(crate) fn drop_memo_fields(paragraphs: &mut [Paragraph]) {
+     }
+ 
+     walk(paragraphs);
++    let _ = prune_incomplete_memos(paragraphs); // 문단에 걸친 메모의 끝 표지
+ }
+ 
+ /// Plain text with no control or object: every memo paragraph must have only
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
 index c67f0a3b..5742937f 100644
 --- a/src/wasm_api.rs
