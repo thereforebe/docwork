@@ -596,8 +596,11 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
                 if path.is_symlink():
                     continue
                 current = relative
+                try:
+                    info = path.stat()
+                except FileNotFoundError:
+                    continue  # Deleted since os.walk listed its folder; the first pass that reads every folder drops its row.
                 seen.add(relative)
-                info = path.stat()
                 old = known.get(relative)
                 if info.st_size > LARGE_BYTES:
                     # Size and time stand in for the hash so a large file is not read during the full pass.

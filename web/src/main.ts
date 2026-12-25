@@ -10,9 +10,10 @@ type Doc = {id: string; path: string; name: string; size?: number; mtime?: numbe
 type Saved = Doc & {hash: string; saved: boolean; indexed: boolean; warning?: string};
 type Tab = {doc: Doc | null; law: LawRef | null; view: ResearchView | null; etag: string; editor: RhwpEditor | null; pdfUrl: string; dirty: boolean;
   creating: boolean; loaded: boolean; pane: HTMLDivElement; button: HTMLDivElement;
-  // Device draft: key in IndexedDB, last autosave time or problem, an offered draft from an earlier visit, and whether one was restored.
-  draftKey: string; draftAt: number; draftNote: string; draftTimer: number; offered: Draft | null; restored: boolean};
-const tabName = (tab: Tab) => tab.doc?.name ?? tab.view?.name ?? (tab.law ? `${tab.law.name} (${ymd(tab.law.effective)})` : '새 문서');
+  // Device draft: key in IndexedDB, last autosave time or problem, an offered draft from an earlier visit, whether one was restored,
+  // and the draft this tab came from when its original is gone (keeps its name, format and link to the original).
+  draftKey: string; draftAt: number; draftNote: string; draftTimer: number; offered: Draft | null; restored: boolean; lost: Draft | null};
+const tabName = (tab: Tab) => tab.doc?.name ?? tab.lost?.name ?? tab.view?.name ?? (tab.law ? `${tab.law.name} (${ymd(tab.law.effective)})` : '새 문서');
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const input = (id: string) => element<HTMLInputElement>(id);
 // shortcut: fixed cap because every editor tab holds its own WASM instance; raise it if client devices have memory to spare.
@@ -72,7 +73,7 @@ function updateControls() {
   documentArea.classList.toggle('no-doc', !active); documentArea.classList.toggle('dirty', !!active?.dirty);
   document.querySelector<HTMLElement>('.dirty-label')!.hidden = !active?.dirty;
   const autosave = element('autosave');
-  autosave.textContent = active?.draftNote || (active?.draftAt ? `· 이 기기에 임시저장 ${shortTime(active.draftAt).split(' ').pop()}` : '');
+  autosave.textContent = active?.offered ? '· 임시저장 멈춤(복구·버리기 선택 필요)' : active?.draftNote || (active?.draftAt ? `· 이 기기에 임시저장 ${shortTime(active.draftAt).split(' ').pop()}` : '');
   autosave.hidden = !active?.dirty || !autosave.textContent;
   element('draft-bar').hidden = !active?.offered;
   if (active?.offered) element('draft-text').textContent = `이 기기에 임시저장본이 있습니다 · ${shortTime(active.offered.savedAt)}`
@@ -107,7 +108,7 @@ function newTab(doc: Doc | null, law: LawRef | null = null, view: ResearchView |
   const close = document.createElement('button'); close.className = 'close'; close.textContent = '×';
   button.append(name, close); element('tabs').append(button);
   const tab: Tab = {doc, law, view, etag: '', editor: null, pdfUrl: '', dirty: false, creating: false, loaded: false, pane, button,
-    draftKey: doc ? `doc:${doc.id}` : `new:${Date.now()}`, draftAt: 0, draftNote: '', draftTimer: 0, offered: null, restored: false};
+    draftKey: doc ? `doc:${doc.id}` : `new:${Date.now()}`, draftAt: 0, draftNote: '', draftTimer: 0, offered: null, restored: false, lost: null};
   name.onclick = action(async () => activate(tab), '문서 여는 중');
   close.onclick = action(async () => closeTab(tab));
   button.onauxclick = event => {if (event.button === 1) void action(async () => closeTab(tab))();};
@@ -241,6 +242,15 @@ for (const mode of MODES) element(`mode-${mode}`).onclick = () => {
 };
 type Jump = {terms: string[]; caseSensitive: boolean};
 async function open(doc: Doc, jump: Jump | null = null) {
+  const lost = tabs.find(tab => !tab.doc && tab.lost?.docId === doc.id);
+  if (lost) {
+    // Its draft is already open without it. A second tab would share the draft's key, so once the original is back that tab becomes
+    // the original's, as after '복구'. A list from before the rename still shows a missing one: this request then fails.
+    await api(`/api/documents/${doc.id}/text?limit=1`);
+    lost.doc = doc; lost.lost = null; lost.creating = false; lost.restored = true;
+    rememberOpened(doc);
+    message('열려 있던 임시저장본을 이 원본에 연결했습니다. 원본 내용은 더보기의 다시 열기로 봅니다');
+  }
   const tab = tabs.find(tab => tab.doc?.id === doc.id) ?? newTab(doc);
   await activate(tab);
   if (jump && tab.loaded) await jumpTo(tab, jump);
@@ -430,7 +440,7 @@ function rememberOpened(doc: Doc) {
   renderRecent();
 }
 function showSaveDialog() {
-  const doc = active?.doc;
+  const doc = active?.doc ?? active?.lost;
   input('save-folder').value = doc?.path.includes('/') ? doc.path.slice(0,doc.path.lastIndexOf('/')) : folder;
   input('save-name').value = doc?.name.replace(/\.(hwp|hwpx)$/i,'') ?? '새 문서';
   element<HTMLSelectElement>('save-format').value = formatOf(doc?.name);
@@ -442,6 +452,10 @@ async function persist(path: string, original: boolean) {
   const editor = tab.editor;
   const format = formatOf(path);
   const closeAfter = closeAfterSave; closeAfterSave = false;
+  // The server refuses a path that has a file. When that file is gone but a tab still holds it, both tabs would share its id and draft key.
+  const target = path.normalize('NFC').split('/').filter(part => part && part !== '.').join('/');  // as the server stores it
+  if (!original && tabs.some(other => other !== tab && (other.doc ?? other.lost)?.path === target))
+    throw new Error('다른 탭에 열린 문서와 같은 이름입니다. 다른 이름으로 저장하거나 그 탭을 먼저 닫으세요');
   // Prevent editing during export/commit, so notifySaved cannot clear newer edits.
   tab.pane.inert = true;
   editor.element.blur();
@@ -765,12 +779,13 @@ function scheduleDraft(tab: Tab) {
 async function saveDraft(tab: Tab) {
   clearTimeout(tab.draftTimer);
   if (!tab.editor || !tab.dirty || !tabs.includes(tab)) return;
-  const format = formatOf(tab.doc?.name);
+  if (tab.offered) return;  // the stored draft is the one still offered in the bar; saving now would replace it unanswered
+  const doc = tab.doc ?? tab.lost, format = formatOf(doc?.name);
   try {
     const exported = await tab.editor.exportWithReport(format);
     // A lossy export must not become a way around the save block in persist().
     if (lossy(exported)) {tab.draftNote = '· 임시저장 불가(내용 손실 위험)'; updateControls(); return;}
-    const saved = await putDraft({key: tab.draftKey, docId: tab.doc?.id ?? '', path: tab.doc?.path ?? '', name: tab.doc?.name ?? '새 문서.hwpx',
+    const saved = await putDraft({key: tab.draftKey, docId: tab.doc?.id ?? tab.lost?.docId ?? '', path: doc?.path ?? '', name: doc?.name ?? '새 문서.hwpx',
       etag: tab.etag, savedAt: Date.now(), bytes: toBuffer(exported.bytes)});
     if (saved) {tab.draftAt = Date.now(); tab.draftNote = '';} else tab.draftNote = '· 이 기기에 임시저장 실패';
   } catch {tab.draftNote = '· 이 기기에 임시저장 실패';}
@@ -792,16 +807,28 @@ element('draft-restore').onclick = action(async () => {
   tab.etag = draft.etag; tab.restored = true; tab.dirty = true; tab.offered = null; tab.draftAt = draft.savedAt;
   message(changed ? '임시저장본 복구 · 그 뒤 원본이 바뀌어 원본에 저장하면 충돌로 거절됩니다. 다른 이름으로 저장하세요' : '임시저장본을 복구했습니다');
 }, '임시저장본 여는 중');
-element('draft-drop').onclick = action(async () => {if (active) {await dropDraft(active); message('임시저장본을 버렸습니다');}});
+element('draft-drop').onclick = action(async () => {
+  const tab = active;
+  if (!tab) return;
+  await dropDraft(tab); if (tab.dirty) scheduleDraft(tab);  // changes made while the bar was open were not saved yet
+  message('임시저장본을 버렸습니다');
+});
 async function openDraft(draft: Draft) {
-  if (draft.docId) {await open({id: draft.docId, path: draft.path, name: draft.name}); return;}
-  const tab = newTab(null); tab.draftKey = draft.key;
+  const opened = tabs.find(tab => tab.draftKey === draft.key);
+  if (opened) {await activate(opened); return;}
+  // Asked before opening: on a phone a failed open steps the history back, which would then close the draft's own tab.
+  const original = !!draft.docId && await api(`/api/documents/${draft.docId}/text?limit=1`).then(() => true, error => {
+    if (error.status !== 404) throw error;
+    return false;  // renamed, moved or deleted outside the app: the draft opens below as a new document
+  });
+  if (original) {await open({id: draft.docId, path: draft.path, name: draft.name}); return;}
+  const tab = newTab(null); tab.draftKey = draft.key; tab.etag = draft.etag; tab.lost = draft.docId ? draft : null;
   try {
     await activate(tab);
     await loading(tab, async () => (await ensureEditor(tab)).loadFile(draft.bytes, draft.name, {skipUnsavedGuard: true, suppressDialogs: true}));
   } catch (error) {await closeTab(tab, true); throw error;}
   tab.creating = true; tab.dirty = true; tab.loaded = true; tab.draftAt = draft.savedAt; updateControls();
-  message('임시저장한 새 문서를 열었습니다');
+  message(draft.docId ? '원본을 찾지 못해 임시저장본을 새 문서로 열었습니다. 폴더와 이름을 확인해 저장하세요' : '임시저장한 새 문서를 열었습니다');
 }
 async function renderDrafts() {
   const drafts = (await listDrafts()).sort((a, b) => b.savedAt - a.savedAt);
