@@ -10,9 +10,10 @@ type Doc = {id: string; path: string; name: string; size?: number; mtime?: numbe
 type Saved = Doc & {hash: string; saved: boolean; indexed: boolean; warning?: string};
 type Tab = {doc: Doc | null; law: LawRef | null; view: ResearchView | null; etag: string; editor: RhwpEditor | null; pdfUrl: string; dirty: boolean;
   creating: boolean; loaded: boolean; pane: HTMLDivElement; button: HTMLDivElement;
-  // Device draft: key in IndexedDB, last autosave time or problem, an offered draft from an earlier visit, whether one was restored,
+  // Device draft: key in IndexedDB, last autosave time or problem, the autosave timer with the time of the first input not stored yet
+  // and the longest wait after it, an offered draft from an earlier visit, whether one was restored,
   // and the draft this tab came from when its original is gone (keeps its name, format and link to the original).
-  draftKey: string; draftAt: number; draftNote: string; draftTimer: number; offered: Draft | null; restored: boolean; lost: Draft | null};
+  draftKey: string; draftAt: number; draftNote: string; draftTimer: number; draftSince: number; draftWait: number; offered: Draft | null; restored: boolean; lost: Draft | null};
 const tabName = (tab: Tab) => tab.doc?.name ?? tab.lost?.name ?? tab.view?.name ?? (tab.law ? `${tab.law.name} (${ymd(tab.law.effective)})` : '새 문서');
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const input = (id: string) => element<HTMLInputElement>(id);
@@ -108,7 +109,7 @@ function newTab(doc: Doc | null, law: LawRef | null = null, view: ResearchView |
   const close = document.createElement('button'); close.className = 'close'; close.textContent = '×';
   button.append(name, close); element('tabs').append(button);
   const tab: Tab = {doc, law, view, etag: '', editor: null, pdfUrl: '', dirty: false, creating: false, loaded: false, pane, button,
-    draftKey: doc ? `doc:${doc.id}` : `new:${Date.now()}`, draftAt: 0, draftNote: '', draftTimer: 0, offered: null, restored: false, lost: null};
+    draftKey: doc ? `doc:${doc.id}` : `new:${Date.now()}`, draftAt: 0, draftNote: '', draftTimer: 0, draftSince: 0, draftWait: DRAFT_DELAY_MS, offered: null, restored: false, lost: null};
   name.onclick = action(async () => activate(tab), '문서 여는 중');
   close.onclick = action(async () => closeTab(tab));
   button.onauxclick = event => {if (event.button === 1) void action(async () => closeTab(tab))();};
@@ -180,6 +181,8 @@ async function ensureEditor(tab: Tab) {
   // Same-origin iframe key capture runs before embed mode consumes Ctrl+S.
   editor.element.contentWindow!.addEventListener('keydown', saveKey, true);
   editor.element.contentWindow!.addEventListener('input', changed, true);
+  // Enter, Backspace, menus and pasting change the document without an input event. Whether they did is asked when the timer runs.
+  for (const type of ['keydown', 'pointerup', 'paste', 'drop']) editor.element.contentWindow!.addEventListener(type, () => scheduleDraft(tab), true);
   return editor;
 }
 function saveKey(event: KeyboardEvent) {
@@ -470,13 +473,16 @@ async function persist(path: string, original: boolean) {
     const saved: Saved = await json(original ? `/api/documents/${tab.doc!.id}/content` : `/api/documents?path=${encodeURIComponent(path)}`, {method:original?'PUT':'POST',headers,body});
     if (!saved.saved) throw new Error('서버 저장을 확인할 수 없습니다');
     tab.doc=saved; tab.etag=`"${saved.hash}"`; tab.creating=false; tab.loaded=true; tab.restored=false; storeTabs();
-    // Saved on the NAS: the device copy (and a new document's temporary key) is no longer needed.
-    await dropDraft(tab); tab.draftKey = `doc:${saved.id}`; await dropDraft(tab);
+    // Saved on the NAS: the device copy (and a new document's temporary key) is no longer needed. An unanswered draft moves to the list.
+    await dropDraft(tab);
+    const key = `doc:${saved.id}`, left = key === tab.draftKey ? tab.offered : await getDraft(key) ?? null;
+    const aside = !!left && await setDraftAside(left);
+    tab.draftKey = key; tab.offered = aside ? null : left;
     try {await editor.notifySaved(saved.name); tab.dirty=false;}
-    catch {throw new Error('NAS 저장 완료·편집기 미저장 표시 해제 실패. 다시 열기로 확인하세요');}
+    catch {if (tabs.includes(tab)) throw new Error('NAS 저장 완료·편집기 미저장 표시 해제 실패. 다시 열기로 확인하세요');}  // else closed meanwhile
     element<HTMLDialogElement>('save-dialog').close();
     await reload().catch(() => {/* list only */});
-    message(saved.warning ?? (saved.indexed ? 'NAS 저장 완료' : '파일 저장 완료·색인 갱신 실패. 새로고침하세요'));
+    message((saved.warning ?? (saved.indexed ? 'NAS 저장 완료' : '파일 저장 완료·색인 갱신 실패. 새로고침하세요')) + (aside ? " · 답하지 않은 임시저장본은 '복구할 임시저장'으로 옮겼습니다" : ''));
     if (closeAfter && PHONE.matches && active === tab) {closing = true; history.back();}
   } finally {tab.pane.inert=false;}
 }
@@ -768,21 +774,26 @@ element('start-search').onclick = () => {
 };
 element('message').onclick = () => message('');
 
-// ---- Device drafts. Autosave runs 30 s after the last change and when the page is hidden (tab closed, address changed, app
-// switched): iOS Safari does not reliably fire beforeunload, and a page may be frozen soon after it is hidden, so the timer is the
-// main safeguard and the hidden-page save is extra. The NAS original is never written here.
+// ---- Device drafts. Autosave runs 30 s after the last input and no later than 30 s after the first one not stored yet. A document
+// that is slow to export freezes the page meanwhile, so for it that limit is 2 minutes. It also runs when the page is hidden (tab
+// closed, address changed, app switched): iOS Safari does not reliably fire beforeunload, and a page may be frozen soon after it is
+// hidden, so the timer is the main safeguard and the hidden-page save is extra. The NAS original is never written here.
 const DRAFT_DELAY_MS = 30000;
 function scheduleDraft(tab: Tab) {
+  tab.draftSince ||= Date.now();
   clearTimeout(tab.draftTimer);
-  tab.draftTimer = window.setTimeout(() => void saveDraft(tab), DRAFT_DELAY_MS);
+  tab.draftTimer = window.setTimeout(() => void refreshDirty(tab).then(() => saveDraft(tab)), Math.min(DRAFT_DELAY_MS, tab.draftSince + tab.draftWait - Date.now()));
 }
 async function saveDraft(tab: Tab) {
-  clearTimeout(tab.draftTimer);
-  if (!tab.editor || !tab.dirty || !tabs.includes(tab)) return;
-  if (tab.offered) return;  // the stored draft is the one still offered in the bar; saving now would replace it unanswered
-  const doc = tab.doc ?? tab.lost, format = formatOf(doc?.name);
+  clearTimeout(tab.draftTimer); tab.draftSince = 0;
+  // While a draft is offered in the bar, the stored copy is that one: saving now would replace it unanswered.
+  const {editor} = tab, wanted = () => tab.dirty && !tab.offered && tabs.includes(tab);
+  if (!editor || !wanted()) return;
+  const doc = tab.doc ?? tab.lost, format = formatOf(doc?.name), started = Date.now();
   try {
-    const exported = await tab.editor.exportWithReport(format);
+    const exported = await editor.exportWithReport(format);
+    tab.draftWait = Date.now() - started > 200 ? 4 * DRAFT_DELAY_MS : DRAFT_DELAY_MS;
+    if (!wanted()) return;  // saved, discarded or closed meanwhile
     // A lossy export must not become a way around the save block in persist().
     if (lossy(exported)) {tab.draftNote = '· 임시저장 불가(내용 손실 위험)'; updateControls(); return;}
     const saved = await putDraft({key: tab.draftKey, docId: tab.doc?.id ?? tab.lost?.docId ?? '', path: doc?.path ?? '', name: doc?.name ?? '새 문서.hwpx',
@@ -791,16 +802,26 @@ async function saveDraft(tab: Tab) {
   } catch {tab.draftNote = '· 이 기기에 임시저장 실패';}
   updateControls(); void renderDrafts();
 }
+/** The text on screen was saved or given up, so its device copy goes too. A draft still offered in the bar is other text and stays. */
 async function dropDraft(tab: Tab) {
-  clearTimeout(tab.draftTimer); tab.draftAt = 0; tab.draftNote = ''; tab.offered = null;
-  await deleteDraft(tab.draftKey); void renderDrafts();
+  clearTimeout(tab.draftTimer); tab.draftSince = 0; tab.draftAt = 0; tab.draftNote = ''; tab.dirty = false;
+  if (!tab.offered) {await deleteDraft(tab.draftKey); void renderDrafts();}
 }
-const saveHiddenDrafts = () => {for (const tab of tabs) if (tab.dirty) void saveDraft(tab);};
+/** Gives an unanswered draft a row of its own, opened as a new document: a save has moved the original on and needs its key.
+ * Hiding the page stores several tabs in the same millisecond, so the time alone does not name one draft. */
+async function setDraftAside(draft: Draft) {
+  if (!await putDraft({...draft, key: `new:${draft.savedAt}:${draft.docId}`, docId: ''})) return false;
+  await deleteDraft(draft.key); void renderDrafts();
+  return true;
+}
+// An edit without an input event (Enter, pasting) may not have reached tab.dirty yet: ask the editor first.
+const saveHiddenDrafts = () => {for (const tab of tabs) if (tab.dirty) void saveDraft(tab); else if (tab.draftSince) void refreshDirty(tab).then(() => saveDraft(tab));};
 document.addEventListener('visibilitychange', () => {if (document.visibilityState === 'hidden') saveHiddenDrafts();});
 window.addEventListener('pagehide', saveHiddenDrafts);
 element('draft-restore').onclick = action(async () => {
   const tab = active, draft = tab?.offered;
   if (!tab?.editor || !draft) return;
+  if (await refreshDirty(tab) && !confirm('미저장 변경을 버리고 진행할까요?')) return;
   await tab.editor.loadFile(draft.bytes, tab.doc?.name ?? draft.name, {skipUnsavedGuard: true, suppressDialogs: true});
   const changed = draft.etag !== tab.etag;
   // Keep the draft's version so saving over an original that changed since is refused (If-Match) instead of overwriting it.
@@ -810,19 +831,21 @@ element('draft-restore').onclick = action(async () => {
 element('draft-drop').onclick = action(async () => {
   const tab = active;
   if (!tab) return;
-  await dropDraft(tab); if (tab.dirty) scheduleDraft(tab);  // changes made while the bar was open were not saved yet
+  tab.offered = null; await deleteDraft(tab.draftKey); void renderDrafts();
+  scheduleDraft(tab);  // changes made while the bar was open were not saved yet
   message('임시저장본을 버렸습니다');
 });
 async function openDraft(draft: Draft) {
   const opened = tabs.find(tab => tab.draftKey === draft.key);
-  if (opened) {await activate(opened); return;}
+  if (opened?.loaded) {await activate(opened); return;}
   // Asked before opening: on a phone a failed open steps the history back, which would then close the draft's own tab.
   const original = !!draft.docId && await api(`/api/documents/${draft.docId}/text?limit=1`).then(() => true, error => {
     if (error.status !== 404) throw error;
     return false;  // renamed, moved or deleted outside the app: the draft opens below as a new document
   });
   if (original) {await open({id: draft.docId, path: draft.path, name: draft.name}); return;}
-  const tab = newTab(null); tab.draftKey = draft.key; tab.etag = draft.etag; tab.lost = draft.docId ? draft : null;
+  if (opened) await closeTab(opened, true);  // a reload brought it back, and it has not read the original that is now gone
+  const tab = newTab(null); tab.draftKey = draft.key; tab.etag = draft.etag; tab.lost = draft.path ? draft : null;
   try {
     await activate(tab);
     await loading(tab, async () => (await ensureEditor(tab)).loadFile(draft.bytes, draft.name, {skipUnsavedGuard: true, suppressDialogs: true}));
@@ -836,7 +859,7 @@ async function renderDrafts() {
     section.hidden = !drafts.length;
     const box = section.querySelector('.draft-list')!; box.replaceChildren();
     for (const draft of drafts) {
-      const button = docRow(badgeOf(draft.name), draft.docId ? draft.name : '새 문서', [`임시저장 ${shortTime(draft.savedAt)}`]);
+      const button = docRow(badgeOf(draft.name), draft.path ? draft.name : '새 문서', [`임시저장 ${shortTime(draft.savedAt)}`]);
       button.onclick = action(async () => openDraft(draft), '문서 여는 중'); box.append(button);
     }
   }
