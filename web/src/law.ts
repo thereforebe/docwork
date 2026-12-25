@@ -2,7 +2,7 @@
 // 서버 응답은 모두 textContent로만 넣는다(법령 본문에 HTML이 섞여도 실행되지 않음).
 import {lawWatchLine, shortTime} from './ui-helpers.mjs';
 
-export type LawRef = {id: string; mst: string; name: string; effective: string; admrul?: boolean};
+export type LawRef = {id: string; mst: string; name: string; effective: string; admrul?: boolean; base?: string};
 type Version = LawRef & {kind: string; state: string; promulgated: string; change: string; ministry: string};
 type Article = {label: string; title: string; heading: boolean; effective: string; note: string; text: string};
 type Delegation = {kind: string; law: string; article: string; title: string; ref: string; line: string};

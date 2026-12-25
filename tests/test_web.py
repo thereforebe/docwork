@@ -523,6 +523,74 @@ def test_deleted_document_restores_under_its_own_nfd_name(storage, client):
     assert restored["id"] == id and restored["path"] == name and (storage.root / name).is_file()
 
 
+def encrypted_hwpx() -> bytes:
+    stream = BytesIO()
+    with zipfile.ZipFile(stream, "w") as archive:
+        archive.writestr("Contents/section0.xml", b"\x8f\x02enc")
+        archive.writestr("META-INF/manifest.xml", "<m><encryption-data/></m>")
+    return stream.getvalue()
+
+
+def test_unreadable_document_and_deleted_folder_restore(storage, client):
+    # 배포용·암호 문서도 지우거나 덮어쓸 수 있으므로 되살릴 수 있어야 한다. 그 사이 폴더가 없어졌으면 다시 만든다.
+    headers = login(client)
+    (storage.root / "sub").mkdir()
+    locked = encrypted_hwpx()  # once: a ZIP holds the second it was made
+    (storage.root / "sub/lock.hwpx").write_bytes(locked)
+    refresh(str(storage.root), str(storage.data_dir), "enc")
+    id = document_id("sub/lock.hwpx")
+    etag = '"' + storage.index.get(id)["hash"] + '"'
+    client.delete(f"/api/documents/{id}", headers={**headers, "If-Match": etag})
+    (storage.root / "sub").rmdir()
+    version = client.get(f"/api/documents/{id}/versions").json()[0]["id"]
+    restored = client.post(f"/api/documents/{id}/versions/{version}/restore", headers={**headers, "If-None-Match": "*"})
+    assert restored.status_code == 200, restored.text
+    assert (storage.root / "sub/lock.hwpx").read_bytes() == locked
+    assert storage.index.get(id)["status"] == "error" and "암호" in storage.index.get(id)["error"]
+    with pytest.raises(StorageError):  # a new save still has to be readable
+        storage.save("new.hwpx", locked, upload=True)
+    for name in ("gone/.hidden.hwpx", "gone/a.exe"):  # a refused restore leaves no empty folder behind
+        with pytest.raises(StorageError):
+            storage.save(name, locked, restoring=True)
+        assert not (storage.root / "gone").exists()
+
+
+def test_slow_document_restores_into_the_idle_queue(storage, client, monkeypatch):
+    headers = login(client)
+    storage.save("slow.hwpx", hwpx("느린 본문"), report=REPORT)
+    id = document_id("slow.hwpx")
+    client.delete(f"/api/documents/{id}", headers={**headers, "If-Match": '"' + storage.index.get(id)["hash"] + '"'})
+    version = client.get(f"/api/documents/{id}/versions").json()[0]["id"]
+
+    def slow(path):
+        raise StorageError("본문 확인 시간 초과", 422)
+    monkeypatch.setattr(Storage, "checked_text", staticmethod(slow))
+    assert client.post(f"/api/documents/{id}/versions/{version}/restore", headers={**headers, "If-None-Match": "*"}).status_code == 200
+    assert storage.index.get(id)["status"] == "deferred"  # an "error" row would never be read again
+    refresh(str(storage.root), str(storage.data_dir), "idle", deferred=True)
+    assert storage.index.get(id)["status"] == "ready"
+
+
+def test_save_refuses_a_folder_name_that_is_too_long(storage):
+    with pytest.raises(StorageError):
+        storage.save("가" * 100 + "/a.hwpx", hwpx("본문"), upload=True)
+
+
+def test_save_keeps_the_spelling_of_an_nfd_folder(storage, monkeypatch):
+    import unicodedata
+    nfd = unicodedata.normalize("NFD", "한글폴더")
+    (storage.root / nfd).mkdir()
+    real = os.path.isdir
+
+    def exact(path):  # the NAS file system tells the two spellings apart; macOS does not
+        return real(path) and Path(path).name in os.listdir(Path(path).parent)
+    monkeypatch.setattr("docanalyzer.web.storage.os.path.isdir", exact)
+    saved = storage.save(f"{nfd}/" + unicodedata.normalize("NFD", "문서.hwpx"), hwpx("본문"), upload=True)
+    assert saved["path"] == f"{nfd}/문서.hwpx"  # only the new name is composed
+    (storage.root / "보통").mkdir()
+    assert storage.save(unicodedata.normalize("NFD", "보통/나.hwpx"), hwpx("본문"), upload=True)["path"] == "보통/나.hwpx"
+
+
 def test_request_size_limit(client, monkeypatch):
     import docanalyzer.web.app as web_app
     real_body = web_app.bounded_body
@@ -723,7 +791,7 @@ def test_full_refresh_writes_summary_before_the_job_ends(storage, monkeypatch):
 def test_resumed_hwp_migration_rereads_only_rows_not_read_yet(storage):
     storage.save("a.hwpx", hwpx("새 본문"), report=REPORT)
     storage.save("b.hwpx", hwpx("새 본문"), report=REPORT)
-    storage.index.set_state("index.migration", {"started_at": 1000})
+    storage.index.set_state("index.migration.2", {"started_at": 1000})
     with storage.index.connection() as db:
         db.execute("UPDATE documents SET text='옛 본문'")
         db.execute("UPDATE documents SET indexed_at=? WHERE path='a.hwpx'", (2000,))  # read by the cancelled pass
@@ -1161,7 +1229,84 @@ def test_old_index_rereads_hwp_on_the_next_refresh_and_not_at_startup(storage):
     refresh(str(storage.root), str(storage.data_dir), "reread")
     with storage.index.connection() as db:
         assert db.execute("SELECT text FROM documents").fetchone()[0] == "새 본문"
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+
+
+def test_version_1_index_rereads_only_office_files(storage):
+    for name in ("a.hwpx", "b.docx"):
+        (storage.root / name).write_bytes(hwpx("새 본문"))
+        storage.index.register(name, 1, 1)
+    refresh(str(storage.root), str(storage.data_dir), "first")
+    with storage.index.connection() as db:
+        db.execute("UPDATE documents SET error='옛 규칙'")
+        db.execute("PRAGMA user_version=1")
+    storage.index.set_state("index.migration.2", None)
+    refresh(str(storage.root), str(storage.data_dir), "second")
+    with storage.index.connection() as db:
+        left = [row[0] for row in db.execute("SELECT path FROM documents WHERE error='옛 규칙'")]
+        assert left == ["a.hwpx"] and db.execute("PRAGMA user_version").fetchone()[0] == 2
+
+
+def test_empty_library_keeps_the_index(storage):
+    for name in ("a.hwpx", "b.hwpx"):
+        (storage.root / name).write_bytes(hwpx("본문"))
+    refresh(str(storage.root), str(storage.data_dir), "full")
+    away = storage.root.with_name("unmounted")
+    storage.root.rename(away)
+    (storage.root / "@eaDir").mkdir(parents=True)  # a system folder left at the mount point is not a library
+    refresh(str(storage.root), str(storage.data_dir), "empty")
+    job = storage.index.job("empty")
+    assert job["state"] == "failed" and "비어 있어" in job["message"]
+    assert storage.index.summary()["counts"] == {"ready": 2}
+    assert storage.index.summary()["last_full"]["message"] == job["message"]
+
+
+def test_library_emptied_on_purpose_is_cleared_after_making_a_folder(storage):
+    (storage.root / "a.hwpx").write_bytes(hwpx("본문"))
+    refresh(str(storage.root), str(storage.data_dir), "full")
+    (storage.root / "a.hwpx").unlink()
+    refresh(str(storage.root), str(storage.data_dir), "empty")
+    assert "모두 지운 것이면 새 폴더를 하나 만든 뒤" in storage.index.job("empty")["message"]
+    (storage.root / "새 폴더").mkdir()  # what the message tells the user to do
+    refresh(str(storage.root), str(storage.data_dir), "again")
+    assert storage.index.job("again")["state"] == "completed" and storage.index.summary()["counts"] == {}
+
+
+def test_unreadable_folder_is_named_and_only_its_rows_are_kept(storage, monkeypatch):
+    (storage.root / "locked").mkdir()
+    for name in ("a.hwpx", "gone.hwpx", "locked/x.hwpx"):
+        (storage.root / name).write_bytes(hwpx("본문"))
+    refresh(str(storage.root), str(storage.data_dir), "full")
+    (storage.root / "gone.hwpx").unlink()
+    real_walk = os.walk
+
+    def walk(top, onerror=None, **kwargs):
+        onerror(PermissionError(13, "denied", str(storage.root / "locked")))
+        for directory, dirs, files in real_walk(top, **kwargs):
+            dirs[:] = [name for name in dirs if name != "locked"]
+            yield directory, dirs, files
+    monkeypatch.setattr("docanalyzer.web.index.os.walk", walk)
+    refresh(str(storage.root), str(storage.data_dir), "partial")
+    with storage.index.connection() as db:
+        assert {row[0] for row in db.execute("SELECT path FROM documents")} == {"a.hwpx", "locked/x.hwpx"}
+    last = storage.index.summary()["last_full"]
+    assert last["unreadable"] == ["locked"] and last["unreadable_count"] == 1 and last["errors"] == 1
+
+
+def test_file_name_that_is_not_utf8_is_reported_and_skipped(storage, monkeypatch):
+    # Old CP949 names exist on the NAS (Linux keeps any bytes); macOS cannot create one, so the listing is faked.
+    for name in ("a.hwpx", "z.hwpx"):
+        (storage.root / name).write_bytes(hwpx("본문"))
+    bad = "b\udcb0\udca1.hwpx"
+    real_walk, real_iterdir, real_link = os.walk, Path.iterdir, Path.is_symlink
+    monkeypatch.setattr("docanalyzer.web.index.os.walk",
+                        lambda *args, **kwargs: ((d, dirs, [*files, bad]) for d, dirs, files in real_walk(*args, **kwargs)))
+    monkeypatch.setattr(Path, "is_symlink", lambda self: False if self.name == bad else real_link(self))
+    monkeypatch.setattr(Path, "iterdir", lambda self: iter([*real_iterdir(self), self / bad]))
+    refresh(str(storage.root), str(storage.data_dir), "names")
+    assert storage.index.job("names")["state"] == "completed"
+    assert storage.index.summary()["counts"] == {"ready": 2} and storage.index.summary()["last_full"]["unreadable"] == ["b\ufffd\ufffd.hwpx"]
+    assert [item["name"] for item in storage.folder()["documents"]] == ["a.hwpx", "z.hwpx"]
 
 
 def test_old_index_stays_pending_after_unreadable_folder(storage, monkeypatch):

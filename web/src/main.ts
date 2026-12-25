@@ -2,8 +2,8 @@ import {readPersonalFonts,supplyPersonalFonts} from './hancom-fonts.mjs';
 import {createEditor, type RhwpEditor} from '@rhwp/editor';
 import './style.css';
 import {listWatchedLaws, renderLaw, setupLaw, ymd, type LawRef} from './law';
-import {initResearch, renderView, setupResearch, type ResearchView} from './research';
-import {badgeOf, openable, crumbParts, expiredDraftKeys, indexSummaryText, jumpTerms, markPieces, parentFolder, periodStart, rangeLabel, rememberRecent, shortTime} from './ui-helpers.mjs';
+import {initResearch, papersSaved, renderView, setupResearch, type ResearchView} from './research';
+import {badgeOf, openable, crumbParts, expiredDraftKeys, indexSummaryText, jumpTerms, markPieces, parentFolder, periodStart, rangeLabel, rememberRecent, shortTime, unreadableText} from './ui-helpers.mjs';
 import {clearDrafts, deleteDraft, getDraft, listDrafts, putDraft, type Draft} from './drafts';
 
 type Doc = {id: string; path: string; name: string; size?: number; mtime?: number; status?: string; error?: string; contexts?: string[]};
@@ -220,7 +220,9 @@ async function load(tab: Tab) {
 }
 async function openLaw(law: LawRef) {
   const existing = tabs.find(tab => tab.law?.mst === law.mst && tab.law.effective === law.effective);
-  await activate(existing ?? newTab(null, {id: law.id, mst: law.mst, name: law.name, effective: law.effective, admrul: law.admrul}));
+  const base = input('law-date').value;
+  if (existing && existing.law!.base !== base) {existing.law!.base = base; existing.loaded = false;}  // marks and warnings follow the base date
+  await activate(existing ?? newTab(null, {id: law.id, mst: law.mst, name: law.name, effective: law.effective, admrul: law.admrul, base}));
 }
 setupLaw({json, run: action, message, openLaw});
 async function openView(view: ResearchView) {
@@ -435,7 +437,8 @@ async function restoreDeleted(item: Deleted) {
     await renderDeleted().catch(() => {/* list only */}); return;
   }
   await reload().catch(() => {/* list only */}); await renderDeleted().catch(() => {/* list only */});
-  await open(restored);
+  // An encrypted document is back in its folder even when the editor cannot show it.
+  try {await open(restored);} catch (error) {throw new Error(`${restored.path} 복원 완료 · 편집기로 열지 못했습니다: ${error instanceof Error ? error.message : error}`);}
   message(`${restored.path} 복원 완료`);
 }
 function rememberOpened(doc: Doc) {
@@ -456,8 +459,8 @@ async function persist(path: string, original: boolean) {
   const format = formatOf(path);
   const closeAfter = closeAfterSave; closeAfterSave = false;
   // The server refuses a path that has a file. When that file is gone but a tab still holds it, both tabs would share its id and draft key.
-  const target = path.normalize('NFC').split('/').filter(part => part && part !== '.').join('/');  // as the server stores it
-  if (!original && tabs.some(other => other !== tab && (other.doc ?? other.lost)?.path === target))
+  const target = path.normalize('NFC').split('/').filter(part => part && part !== '.').join('/');  // a folder keeps its own spelling on the server, so both sides are compared in NFC
+  if (!original && tabs.some(other => other !== tab && (other.doc ?? other.lost)?.path.normalize('NFC') === target))
     throw new Error('다른 탭에 열린 문서와 같은 이름입니다. 다른 이름으로 저장하거나 그 탭을 먼저 닫으세요');
   // Prevent editing during export/commit, so notifySaved cannot clear newer edits.
   tab.pane.inert = true;
@@ -612,7 +615,7 @@ element('index-problems').onclick = action(async () => {
 });
 async function watchIndex(id=job){
   if(!id||id!==job)return;  // the job finished, was left by logout or was replaced: another poll owns the new one
-  try{const state=await json(`/api/index/${id}`);if(id!==job)return;const label: Record<string,string>={running:'갱신 중',completed:'완료',failed:'실패',cancelled:'중단',interrupted:'중단됨'};element('index-status').textContent=`${state.kind==='deferred'?'대용량 ':''}색인 ${label[state.state]??state.state} · 처리 ${state.processed} · 변경 ${state.updated} · 건너뜀 ${state.skipped} · 오류 ${state.errors}${state.deferred ? ` · 대기열 ${state.deferred}` : ''}${state.state==='failed'&&state.message ? ` · ${state.message}` : ''}`;
+  try{const state=await json(`/api/index/${id}`);if(id!==job)return;const label: Record<string,string>={running:'갱신 중',completed:'완료',failed:'실패',cancelled:'중단',interrupted:'중단됨'};element('index-status').textContent=`${state.kind==='deferred'?'대용량 ':''}색인 ${label[state.state]??state.state} · 처리 ${state.processed} · 변경 ${state.updated} · 건너뜀 ${state.skipped} · 오류 ${state.errors}${state.deferred ? ` · 대기열 ${state.deferred}` : ''}${state.state==='failed'&&state.message ? ` · ${state.message}` : ''}${unreadableText(state)}`;
     if(state.state==='running'){setTimeout(()=>void watchIndex(id),1500);}else{element('cancel').hidden=true;job='';await reload();await renderIndexSummary(false).catch(() => {/* the job result stays on the status line */});}
   }catch(error){
     if(id!==job)return;
@@ -624,6 +627,7 @@ async function watchIndex(id=job){
 element('refresh').onclick=action(async()=>{job=(await json('/api/index',{method:'POST'})).id;element('cancel').hidden=false;void watchIndex();});
 element('cancel').onclick=action(async()=>{if(job)await json(`/api/index/${job}/cancel`,{method:'POST'});});
 element('logout').onclick=action(async()=>{
+  await papersSaved();
   for (const tab of tabs) await refreshDirty(tab);
   if (tabs.some(tab => tab.dirty) && !confirm('미저장 탭이 있습니다. 변경을 버리고 로그아웃할까요?')) return;
   await json('/api/logout',{method:'POST'}); job=''; element('cancel').hidden=true;
@@ -736,6 +740,8 @@ window.addEventListener('popstate', event => {
   const next: Screen = event.state?.screen ?? 'menu';
   const tab = active;
   if (screenOf() === 'doc' && next !== 'doc' && tab) {
+    // Closing a tab that is still opening or saving would leave that work waiting for a removed editor, and every button locked.
+    if (busy) {history.pushState({screen: 'doc'}, ''); closing = false; message(`${busyText}입니다. 끝나면 다시 선택하세요`); return;}
     // A swipe has already moved the history back; put the document entry back and ask first.
     if (!closing && tab.dirty) {history.pushState({screen: 'doc'}, ''); openCloseSheet(tab); return;}
     closing = false;
@@ -751,7 +757,9 @@ element('close-sheet').onclick = event => {
   const choice = target.closest<HTMLElement>('[data-close]')?.dataset.close;
   if (!choice && target !== element('close-sheet')) return;
   element('close-sheet').hidden = true;
-  if (choice === 'discard') {closing = true; if (active) void dropDraft(active); history.back();}
+  // While a save runs the tab cannot close, so its device copy must stay too.
+  if (choice === 'discard' && busy) message(`${busyText}입니다. 끝나면 다시 선택하세요`);
+  else if (choice === 'discard') {closing = true; if (active) void dropDraft(active); history.back();}
   else if (choice === 'save') {closeAfterSave = true; void action(save)();}
 };
 // ---- Toolbar menu, search options, proxies for buttons that phones keep in the menu or the start card.

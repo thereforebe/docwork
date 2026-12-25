@@ -56,6 +56,9 @@ test('indexSummaryText counts searchable documents and names the last full refre
   assert.equal(indexSummaryText({counts, total: 4, last_full: {state: 'running', started_at: 100}}), `색인 2 · 미색인 2 · 마지막 전체 갱신 ${shortTime(100000)} 진행 중`);
   assert.equal(indexSummaryText({counts, total: 4, last_full: {...done, trigger: 'scheduled'}}, '2-6'),
     `색인 2 · 미색인 2 · 마지막 전체 갱신 ${shortTime(200000)}(자동) · 자동 색인 2~6시`);
+  assert.match(indexSummaryText({counts, total: 4, last_full: {...done, state: 'failed', message: '문서 폴더가 비었습니다'}}), / 실패: 문서 폴더가 비었습니다$/);
+  const unreadable = {...done, unreadable: ['가', '나', '다', '라'], unreadable_count: 25};
+  assert.match(indexSummaryText({counts, total: 4, last_full: unreadable}), / · 읽지 못한 폴더·파일 25개: 가, 나, 다 외 22개$/);
 });
 
 test('lawWatchLine names promulgation, enforcement and a missing law', () => {

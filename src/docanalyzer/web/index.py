@@ -23,6 +23,7 @@ DEFERRED_BYTES = 1024 * 1024 * 1024
 DEFERRED_TIMEOUT = 1800
 DEFERRED_NOTE = "대용량·장시간 문서: 서버 유휴 시 색인 예정"
 EMPTY_PDF_NOTE = "추출 본문 없음(스캔 이미지 문서일 수 있음)·OCR 확인 필요"
+INDEX_VERSION = 2  # of the text rules; an older index re-reads the formats they changed
 # An unchanged file in one of these states is not parsed again.
 SETTLED = frozenset({"ready", "empty", "error", "deferred"})
 MAX_RESULTS = 200
@@ -37,6 +38,19 @@ SKIP_DIRS = frozenset({".git", ".venv", "__pycache__", "#recycle", "@eaDir", "#s
 
 def normalized(text: str) -> str:
     return " ".join(unicodedata.normalize("NFC", text).casefold().split())
+
+
+def storable(path: str) -> bool:
+    """False for a name whose bytes are not UTF-8 (old CP949 copies): neither SQLite nor a JSON answer can hold it."""
+    try:
+        path.encode("utf-8")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
+def printable(path: str) -> str:
+    return path.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
 
 
 def document_id(path: str) -> str:
@@ -431,6 +445,19 @@ class TimedParser:
             self.pool = None
 
 
+class EmptyLibrary(Exception):
+    pass
+
+
+def folder_of(error: OSError, root: Path) -> str:
+    """The unreadable folder relative to the library, or "" when the error does not name one inside it."""
+    try:
+        name = Path(error.filename).relative_to(root).as_posix()
+    except (TypeError, ValueError):
+        return ""
+    return "" if name == "." else name
+
+
 def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout=PARSE_TIMEOUT, parser=None,
             deferred: bool = False, trigger: str = "manual"):
     """Index every document, or with deferred=True only the queued large and slow ones.
@@ -444,7 +471,7 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
     progress = {"processed": 0, "updated": 0, "skipped": 0, "errors": 0, "deferred": 0, "kind": "deferred" if deferred else "full"}
     limit = DEFERRED_BYTES if deferred else MAX_BYTES
     seen = set()
-    enumeration_errors = []
+    enumeration_errors, unreadable = [], []
 
     def stamp(relative: str):
         # inode and ctime too: a replacement keeping size and a restored mtime still changes one of them.
@@ -569,18 +596,19 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
         with index.connection() as db:
             known = {row["path"]: dict(row) for row in db.execute("SELECT path,hash,size,mtime,status,indexed_at FROM documents")}
             version = db.execute("PRAGMA user_version").fetchall()[0][0]
-        if version < 1:
-            # Version 1 keeps 묶음·고정폭 빈칸 as spaces in HWP·HWPX text, so this pass re-reads those files: their hash and,
-            # for large ones, size are dropped from the basis here. Not by an UPDATE at startup: rewriting 25,017 NAS rows
+        if version < INDEX_VERSION:
+            # Version 1 keeps 묶음·고정폭 빈칸 as spaces in HWP·HWPX text, version 2 tabs and line breaks in DOCX·PPTX, so this
+            # pass re-reads those files: their hash and, for large ones, size are dropped from the basis here. Not by an UPDATE at startup: rewriting 25,017 NAS rows
             # filled the container's /tmp with SQLite's journal, the app did not start and the 2026-12-08 deploy rolled back.
-            # A row indexed after the first migration pass started was already read with the version 1 rules, so a pass
-            # that resumes after a cancel or failure re-reads only the rest.
-            migration = index.get_state("index.migration")
+            # A row indexed after the first migration pass started was already read with the new rules, so a pass that
+            # resumes after a cancel or failure re-reads only the rest.
+            migration = index.get_state(f"index.migration.{INDEX_VERSION}")
             if not migration:
                 migration = {"started_at": started}
-                index.set_state("index.migration", migration)
+                index.set_state(f"index.migration.{INDEX_VERSION}", migration)
+            outdated = (".docx", ".pptx") if version == 1 else (".hwp", ".hwpx", ".docx", ".pptx")
             for relative, row in known.items():
-                if relative.lower().endswith((".hwp", ".hwpx")) and row["indexed_at"] < migration["started_at"]:
+                if relative.lower().endswith(outdated) and row["indexed_at"] < migration["started_at"]:
                     row["hash"], row["size"] = "", -1 if row["size"] > LARGE_BYTES else row["size"]
         reported = time.monotonic()
         for directory, dirs, files in os.walk(storage.root, followlinks=False, onerror=enumeration_errors.append):
@@ -594,6 +622,9 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
                     continue
                 relative = path.relative_to(storage.root).as_posix()
                 if path.is_symlink():
+                    continue
+                if not storable(relative):
+                    unreadable.append(printable(relative))
                     continue
                 current = relative
                 try:
@@ -620,11 +651,22 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
                 if time.monotonic() - reported >= 1:
                     index.set_job(job_id, "running", progress)
                     reported = time.monotonic()
-        progress["errors"] += len(enumeration_errors)
-        if not enumeration_errors:
+        if any(SKIP_DIRS.isdisjoint(Path(name).parts) for name in known) and not seen and not unreadable and not any(
+                not entry.name.startswith(".") and entry.name not in SKIP_DIRS for entry in storage.root.iterdir()):
+            # An unmounted share looks like this, sometimes with a system folder left in it. Dropping the rows would cost a
+            # full re-read of the library. An unreadable root raises here and ends as failed too.
+            raise EmptyLibrary("문서 폴더가 비어 있어 색인을 그대로 두었습니다. 공유 폴더 연결과 경로를 확인하세요. 문서를 모두 지운 것이면 새 폴더를 하나 만든 뒤 다시 갱신하세요")
+        # A folder that could not be read keeps its rows; without its name nothing is known to be gone.
+        folders = [folder_of(error, storage.root) for error in enumeration_errors]
+        unreadable = [printable(name) for name in folders if name] + unreadable
+        progress["errors"] += len(enumeration_errors) + len(unreadable) - sum(1 for name in folders if name)
+        if unreadable:
+            progress["unreadable"], progress["unreadable_count"] = unreadable[:20], len(unreadable)
+        if all(folders):
+            kept = tuple(name + "/" for name in folders)
             with index.connection() as db:
                 for row in db.execute("SELECT id,path FROM documents").fetchall():
-                    if row["path"] not in seen:
+                    if row["path"] not in seen and not row["path"].startswith(kept):
                         try:
                             if storage.resolve(row["path"]).is_file():
                                 continue  # A file can be created after os.walk captured this folder's entries.
@@ -632,12 +674,15 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
                             pass
                         index.drop_text(db, row["id"])
                         db.execute("DELETE FROM documents WHERE id=?", (row["id"],))
-        if version < 1 and not enumeration_errors:  # files in an unreadable folder still need the re-read
+        if version < INDEX_VERSION and not enumeration_errors:  # files in an unreadable folder still need the re-read
             with index.connection() as db:
-                db.execute("PRAGMA user_version=1")
+                db.execute(f"PRAGMA user_version={INDEX_VERSION}")
         finish("completed")
     except Cancelled:
         finish("cancelled")
+    except EmptyLibrary as error:
+        progress["message"] = str(error)
+        finish("failed")
     except Exception as error:
         # The job record shows the exception type and the document being indexed (relative, as the list shows it);
         # the full trace goes to the container log.

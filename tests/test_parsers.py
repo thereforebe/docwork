@@ -353,6 +353,14 @@ def test_docx_paragraphs_and_table_rows(tmp_path: Path):
     assert parse_document(_zip(tmp_path / "a.docx", {"word/document.xml": body})).text == "제목 문단\n구분\t금액\n가\t10"
 
 
+def test_office_tabs_and_line_breaks_separate_words(tmp_path: Path):
+    body = ('<w:document xmlns:w="w"><w:body><w:p><w:pPr><w:tabs><w:tab w:pos="1"/></w:tabs></w:pPr><w:r><w:t>성명</w:t><w:tab/><w:t>홍길동</w:t>'
+            '<w:br/><w:t>둘째</w:t></w:r></w:p></w:body></w:document>')
+    assert parse_document(_zip(tmp_path / "a.docx", {"word/document.xml": body})).text == "성명 홍길동 둘째"
+    slide = '<p:sld xmlns:p="p" xmlns:a="a"><a:p><a:r><a:t>위</a:t></a:r><a:br/><a:r><a:t>아래</a:t></a:r></a:p></p:sld>'
+    assert "위 아래" in parse_document(_zip(tmp_path / "a.pptx", {"ppt/slides/slide1.xml": slide})).text
+
+
 def test_docx_reads_content_controls_and_custom_xml(tmp_path: Path):
     """Word keeps a table of contents, a cover page and form fields in w:sdt blocks right under w:body."""
     body = (f'<w:document {W}><w:body><w:p><w:r><w:t>바깥</w:t></w:r></w:p>'
