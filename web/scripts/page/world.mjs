@@ -4,6 +4,7 @@ import {makeEvent} from './page.mjs';
 
 Error.stackTraceLimit = 30;
 const DOC = '보고서.hwpx';
+const LOCK = '(열기 암호)', HML = '(HML)';  // 원본의 종류를 나타내는 낱말. 편집기가 암호 없이 내보내면 LOCK이 빠진다
 const idOf = path => `id-${path}`;
 const encode = words => new TextEncoder().encode(JSON.stringify(words));
 export const decode = bytes => JSON.parse(new TextDecoder().decode(bytes));
@@ -207,12 +208,17 @@ export class World {
     const world = this, channel = `editor${++this.editors}`;
     const ask = (label, work, quiet) => editor.dead ? Promise.reject(new Error('Editor destroyed')) : world.wait(channel, label, work, quiet);
     const element = page.document.createElement('iframe'); pane.append(element);
-    const editor = {element, words: [], isDirty: false, dead: false, onDocumentChanged() {},  // 사람이 치는 글에는 오지 않는 신호
+    const editor = {element, words: [], locked: false, isDirty: false, dead: false, onDocumentChanged() {},  // 사람이 치는 글에는 오지 않는 신호
       // 문서가 바뀌는 때와 다 열렸다는 답이 오는 때 사이에 다른 요청이 끼어들 수 있다.
-      loadFile: (bytes, name, options, where = world.caller()) => ask('편집기 문서 교체', () => {editor.words = decode(bytes); editor.isDirty = false; world.inspect(where);})
+      loadFile: (bytes, name, options, where = world.caller()) => ask('편집기 문서 교체', () => {
+        const words = decode(bytes); editor.locked = words.includes(LOCK); editor.words = words.filter(word => word !== LOCK); editor.isDirty = false; world.inspect(where);})
         .then(() => editor.dead ? Promise.reject(new Error('Editor destroyed')) : world.wait(`${channel}-load`, '문서 열림', () => {})),
       newDocument: () => ask('편집기 새 문서', () => {editor.words = []; editor.isDirty = false;}),
       exportWithReport: format => ask('편집기 내보내기', () => {world.exports.push(format); world.clock += world.exportMs; return encode(editor.words);}).then(bytes => ({bytes, contentLoss: {count: 0, losses: []}})),
+      getSaveProtectionState: () => ask('편집기에 암호 묻기', () => {
+        if (editor.words.includes(HML)) throw Object.assign(new Error('Unsupported save format'), {code: 'UNSUPPORTED_SAVE_FORMAT'});
+        return {requiresPasswordForSave: editor.locked};
+      }, true),
       notifySaved: () => ask('편집기에 저장됨 알림', () => {editor.isDirty = false;}),
       commands: {context: () => ask('편집기 상태 묻기', () => ({isDirty: editor.isDirty})), execute: async () => ({ok: true})},
       destroy() {
@@ -280,4 +286,4 @@ export class World {
     return yes;
   }
 }
-export {DOC, hashOf, sleep};
+export {DOC, HML, LOCK, hashOf, sleep};

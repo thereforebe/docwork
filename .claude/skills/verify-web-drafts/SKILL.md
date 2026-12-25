@@ -33,7 +33,7 @@ git diff --stat 2bb7b5e -- web/index.html web/src/main.ts web/src/drafts.ts web/
 | `main.ts` 전체. 특히 `saveDraft` `scheduleDraft` `dropDraft` `setDraftAside` `openDraft` `persist` `closeTab` `load` `open` `activate` `refreshDirty` `ensureEditor`의 `changed`, `draft-restore`·`draft-drop`·`reopen`·`delete`·`logout`·`close-sheet`·`popstate`·`visibilitychange` 처리기 | 그대로 실행 |
 | `drafts.ts`, `ui-helpers.mjs`, `index.html` | 그대로 실행(화면 구조는 `index.html`에서 읽음) |
 | `storage.py`의 `save` `delete` `path_for_id`, `app.py`의 문서 주소와 로그인 확인 | `web/scripts/page/world.mjs`의 `serve`가 거절 규칙(401·404·409·412)만 흉내 냄 |
-| 편집기 `@rhwp/editor`와 Studio(`editor/upstream.lock.json`의 원본과 `editor/patches`) | `world.mjs`의 `editor`가 흉내 냄(아래 '가정'). 패치 대부분은 조판이라 닿지 않는다. 입력 사건·`loadFile`·`notifySaved`·`isDirty`가 바뀌었는지만 본다 |
+| 편집기 `@rhwp/editor`와 Studio(`editor/upstream.lock.json`의 원본과 `editor/patches`) | `world.mjs`의 `editor`가 흉내 냄(아래 '가정'). 패치 대부분은 조판이라 닿지 않는다. 입력 사건·`loadFile`·`notifySaved`·`getSaveProtectionState`·`isDirty`가 바뀌었는지만 본다 |
 | 법령·연구자료 탭(`law.ts` `research.ts`) | 빈 함수로 바꿈. 임시저장과 닿지 않음 |
 
 ## 실행

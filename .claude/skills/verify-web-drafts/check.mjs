@@ -258,7 +258,7 @@ async function explore({web, broken, steps, inside, starts = STARTS}) {
 
 // ---- 검사가 살아 있는지: main.ts를 한 곳씩 깨서(파일은 그대로 두고 읽은 글만) 정해 둔 어긋남이 나오는지 본다.
 const BREAKS = [
-  ['자동 저장이 답하지 않은 임시저장본을 덮어쓴다', 'tab.dirty && !tab.offered && tabs', 'tab.dirty && tabs', '임시저장된 글이 묻지 않고 지워짐 | saveDraft', [...typed, again, '목록에서 열기', '글 입력']],
+  ['자동 저장이 답하지 않은 임시저장본을 덮어쓴다', 'tab.dirty && !tab.offered && !tab.locked', 'tab.dirty && !tab.locked', '임시저장된 글이 묻지 않고 지워짐 | saveDraft', [...typed, again, '목록에서 열기', '글 입력']],
   ['서버가 답하기 전에 임시저장본을 지운다', '    const saved: Saved = await json(', '    await dropDraft(tab);\n    const saved: Saved = await json(', '임시저장된 글이 묻지 않고 지워짐 | dropDraft < persist < save · 화면에', typed],
   ['미저장 탭을 묻지 않고 닫는다', 'if (!confirm(`${tabName(tab)}의', 'if (false && !confirm(`${tabName(tab)}의', '임시저장된 글이 묻지 않고 지워짐 | dropDraft < closeTab', typed],
   ['글을 쳐도 자동 저장 시계를 켜지 않는다', '  tab.draftTimer = window.setTimeout(', '  if (false) tab.draftTimer = window.setTimeout(', '33초가 지나도 임시저장되지 않음 | 마지막 편집이 글', ['목록에서 열기', '글 입력']],
