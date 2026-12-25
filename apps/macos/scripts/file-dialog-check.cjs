@@ -3,6 +3,9 @@
 // 2) 다른 이름으로 저장하면 그 뒤의 저장은 새 파일에 쓴다. 취소하거나 다른 창이 연 파일을 고르면 아무것도 쓰지 않고 미저장으로 남는다.
 // 3) 같은 창에서 새 문서로 바꾸면 앞 파일의 창이 아니다.
 // 4) 연 뒤 다른 곳에서 바뀐 파일은 저장 전에 묻는다. 다른 곳에 저장을 고르면 덮어쓰지 않고 저장 위치를 묻는다(다운로드 저장).
+// 5) 저장하지 못하면 까닭을 알린 뒤에 저장 위치를 묻고, 그 저장(다운로드)까지 실패해도 알린다.
+// 6) 편집 화면에 끌어다 놓은 문서는 새 창에 연다. 지금 문서와 그 파일은 그대로다.
+// 7) 비정상 종료 뒤 파일을 열며 시작한 창에서도 '문서 복구'가 된다. 다른 창이 고치고 있는 문서는 복구 후보가 아니고 '삭제'로도 지워지지 않는다.
 // macOS 대화상자와 제목 막대의 파일 아이콘만 대역으로 바꾼다(실제 조작·표시는 사용자 확인). 실행: npx electron scripts/file-dialog-check.cjs
 'use strict';
 require('./check-env.cjs')('apps/macos/static', { override: null }); // main.js가 자기 자원을 띄운다
@@ -26,7 +29,8 @@ let answer = 0; // 변경 확인 창에서 고를 단추 번호
 dialog.showOpenDialog = async () => ({ canceled: !toOpen, filePaths: toOpen ? [toOpen] : [] });
 dialog.showSaveDialog = async (_win, options) => { saveDialogs.push(options.defaultPath); return { canceled: !toSave, filePath: toSave || '' }; };
 dialog.showErrorBox = (title) => errors.push(title);
-dialog.showMessageBox = async (_win, options) => { prompts.push(options.message); return { response: answer }; };
+const failures = []; // 저장하지 못했다고 알린 까닭
+dialog.showMessageBox = async (_win, options) => { (options.message.endsWith('저장하지 못했습니다.') ? failures : prompts).push(options.buttons ? options.message : options.detail); return { response: answer }; };
 
 // GitHub Intel 실행기는 아이콘 서비스가 답하지 않아 setRepresentedFilename이 주 프로세스를 몇 분씩 막는다(진단 실행 51327767072). 값만 기억한다.
 const represented = new WeakMap();
@@ -165,11 +169,88 @@ app.whenReady().then(async () => {
     let failed = false;
     fsp.rename = async () => { fsp.rename = rename; failed = true; throw new Error('쓰기 실패(점검)'); };
     let cancelled = false;
-    session.defaultSession.once('will-download', (_e, item) => { item.cancel(); cancelled = true; });
+    failures.length = 0;
+    session.defaultSession.once('will-download', (_e, item) => { item.cancel(); cancelled = failures.length === 1; });
     await type(first, '다섯째');
     await saveAs(first, 'file:save-as', F);
-    await until('다운로드 취소', () => cancelled, 10000);
+    await until('까닭을 알린 뒤 다운로드 취소', () => cancelled, 10000);
+    assert.match(failures[0], /쓰기 실패\(점검\)/);
     assert.deepStrictEqual([failed, fs.existsSync(F), await dirty(first)], [true, false, true], '쓰기 실패 뒤 빈 파일 없음, 미저장 유지');
+
+    // 5. 쓸 수 없는 폴더: 까닭을 알리고, 다운로드로 넘어간 저장도 같은 폴더라 실패하면 그것도 알린다.
+    const G = file('잠긴 폴더', '문서.hwpx');
+    fs.writeFileSync(G, blank);
+    toOpen = G;
+    command(second, 'file:open');
+    const third = await until('셋째 창', () => BrowserWindow.getAllWindows().find((w) => w !== first && w !== second));
+    await ready(third);
+    await until('셋째 문서', () => js(third, 'Boolean(window.__hwpLoaded)'));
+    await type(third, '못 쓰는 글');
+    fs.chmodSync(path.dirname(G), 0o555);
+    failures.length = 0;
+    session.defaultSession.once('will-download', (_e, item) => item.setSavePath(path.join(path.dirname(G), '다른 이름.hwpx')));
+    command(third, 'file:save');
+    await until('저장 실패 두 번 알림', () => failures.length === 2, 15000).finally(() => fs.chmodSync(path.dirname(G), 0o755));
+    assert.match(failures[0], /쓸 권한이 없습니다/);
+    assert.match(failures[1], /끝까지 쓰지 못했습니다/);
+    assert.strictEqual(await dirty(third), true, '미저장 유지');
+
+    // 6. 편집 화면에 끌어다 놓기(실제 파일 경로가 담긴 끌기).
+    const H = file('h', '놓은 문서.hwpx');
+    fs.writeFileSync(H, blank);
+    const point = await js(third, `(() => { const f = window.__hwpStudio.element.getBoundingClientRect();
+      const r = window.__hwpStudio.element.contentDocument.getElementById('scroll-container').getBoundingClientRect();
+      return { x: Math.round(f.x + r.x + r.width / 2), y: Math.round(f.y + r.y + r.height / 2) }; })()`);
+    const before = BrowserWindow.getAllWindows();
+    third.webContents.debugger.attach('1.3');
+    for (const step of ['dragEnter', 'dragOver', 'drop']) {
+      await third.webContents.debugger.sendCommand('Input.dispatchDragEvent', { type: step, ...point, data: { items: [], files: [H], dragOperationsMask: 1 } });
+    }
+    third.webContents.debugger.detach();
+    const dropped = await until('놓은 문서의 새 창', () => BrowserWindow.getAllWindows().find((w) => !before.includes(w)), 15000);
+    await ready(dropped);
+    await until('놓은 문서', () => shown(dropped) === H, 15000);
+    assert.deepStrictEqual([await attached(third), await dirty(third)], [path.basename(G), true], '지금 문서는 그대로');
+
+    // 7. 셋째 창의 글이 자동 저장된 뒤 새 창을 열면 후보에 없고, 셋째 창이 비정상 종료한 뒤에는 있다.
+    const offered = (w) => js(w, `[...window.__hwpStudio.element.contentDocument.querySelectorAll('.recovery-draft-title')].map((e) => e.textContent)`);
+    // 복구본의 문서 이름들. copyAs를 주면 맨 앞 복구본을 그 이름의 새 복구본으로도 넣는다(비정상 종료로 남은 것처럼).
+    const drafts = (w, copyAs) => js(w, `new Promise((done) => { const r = indexedDB.open('rhwpStudioAutosave');
+      r.onsuccess = () => { const store = r.result.transaction('drafts', 'readwrite').objectStore('drafts'), q = store.getAll(), copyAs = ${JSON.stringify(copyAs ?? null)};
+        q.onsuccess = () => { if (copyAs) store.put({ ...q.result[0], id: copyAs, fileName: copyAs }); r.result.close(); done(q.result.map((d) => d.fileName)); }; }; })`);
+    await until('자동 저장', async () => (await drafts(third)).includes(path.basename(G)), 30000);
+    const reopen = async (name) => {
+      const f = file('i', name), open = BrowserWindow.getAllWindows();
+      fs.writeFileSync(f, blank);
+      app.emit('open-file', { preventDefault() {} }, f);
+      const w = await until(name, () => BrowserWindow.getAllWindows().find((x) => !open.includes(x)));
+      await ready(w);
+      await until(name, () => shown(w) === f);
+      await wait(1000);
+      return w;
+    };
+    assert.ok(!(await offered(await reopen('고치는 중.hwpx'))).includes(path.basename(G)), '다른 창이 고치고 있는 문서');
+    third.destroy();
+    const last = await reopen('종료 뒤.hwpx');
+    assert.ok((await offered(last)).includes(path.basename(G)), '비정상 종료한 창의 문서');
+    await js(last, `(() => { const d = window.__hwpStudio.element.contentDocument;
+      [...d.querySelectorAll('.recovery-dialog label')].find((l) => l.textContent.includes(${JSON.stringify(path.basename(G))})).click();
+      d.querySelector('.recovery-dialog .dialog-btn-primary').click(); })()`);
+    await until('복구한 글', async () => { const f = file('i', '확인.hwpx');
+      fs.writeFileSync(f, Buffer.from(await js(last, 'window.__hwpStudio.exportHwpx().then((b) => Array.from(b), () => [])')));
+      return (await text(last, f).catch(() => ''))?.includes('못 쓰는 글'); }, 15000);
+    await until('파일에서 떨어짐', () => shown(last) === '', 5000);
+    // 복구한 글은 다음 자동 저장(10초)을 기다리지 않고 새 복구본이 된 뒤에 옛 복구본이 지워진다. 그 사이에 창이 또 죽어도 남는다.
+    // 앱에 없는 글꼴을 쓰는 문서면 Studio가 글꼴 목록을 볼지 먼저 묻는다. 답할 때까지는 옛 복구본이 그대로다.
+    await until('복구한 글의 새 복구본', async () => { await js(last, `window.__hwpStudio.element.contentDocument.querySelector('.modal-overlay .dialog-close')?.click()`); const names = await drafts(last); return names.includes('문서 복구본.hwp') && !names.includes(path.basename(G)); }, 5000);
+    // '삭제'는 보여 준 후보만 지운다. 다른 창이 고치고 있는 문서의 복구본은 남는다.
+    await drafts(last, '남은 글.hwp');
+    const cleared = await reopen('삭제.hwpx');
+    const shownDrafts = await offered(cleared);
+    assert.deepStrictEqual([shownDrafts.includes('남은 글.hwp'), shownDrafts.includes('문서 복구본.hwp')], [true, false]);
+    await js(cleared, `[...window.__hwpStudio.element.contentDocument.querySelectorAll('.recovery-dialog .dialog-btn')].find((b) => b.textContent === '삭제').click()`);
+    await until('후보 삭제', async () => !(await drafts(cleared)).includes('남은 글.hwp'), 5000);
+    assert.ok((await drafts(cleared)).includes('문서 복구본.hwp'), '고치고 있는 창의 복구본');
 
     // 3. 같은 창에서 새 문서로 바꿈. 창이 모두 숨으면 화면의 타이머가 크게 늦춰지므로, 그때도 제한 시간(60초) 안에 끝나는지 본다.
     const windows = BrowserWindow.getAllWindows();

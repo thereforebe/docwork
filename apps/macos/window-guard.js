@@ -25,7 +25,7 @@ function guardNavigation(contents, { isAppUrl, openExternal, closeOnExternal }) 
 }
 
 // 편집 화면(렌더러)이 죽으면 빈 창으로 두지 않고 다시 불러온다. 원본 파일은 다시 넘기지 않는다: Studio가 빈 화면에서
-// 시작하며 기존 자동 저장 복구 창(마지막 변경 약 10초 뒤 저장본)을 띄운다. 복구본이 없으면 사용자가 파일을 다시 연다.
+// 시작하며 기존 자동 저장 복구 창(입력을 10초 멈추거나 10분이 지날 때 저장)을 띄운다. 복구본이 없으면 사용자가 파일을 다시 연다.
 function reloadOnCrash(win, notify) {
   win.webContents.on('render-process-gone', (_e, details) => {
     if (details.reason === 'clean-exit' || win.isDestroyed()) return;

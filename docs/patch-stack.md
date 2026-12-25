@@ -150,7 +150,7 @@
 | S27 `rhwp-save-as-once-studio.patch` | 다운로드 대체 저장 때 이름 창 재질문 제거 |
 | S28 `rhwp-host-file-save-studio.patch` | 열기·저장 선택기를 앱(macOS)이 맡고, 앱이 연 파일의 핸들을 문서에 붙여 '저장'이 그 파일에 씀. iPad 내보내기 선택기로 저장한 파일의 핸들도 붙임(HML·PDF 원본이면 선택기 저장처럼 변환 표식을 붙여 다음 ⌘S가 그 파일에 씀). 앱에 저장한 파일은 핸들을 준 경우만 Studio 최근 문서에 남김(앱이 다시 열 수 있는 파일). 원본 `DesktopHost`(`rhwpDesktopHost`)는 쓰지 않음: 켜면 원본이 닫기 전 미저장 확인(`beforeunload`)을 끄고, 암호 문서·HML 저장은 맡지 않는다 |
 | S29 `rhwp-host-diagnostics-studio.patch` | 앱(iPad) 진단 실행을 도구 메뉴에 추가 |
-| S30 `rhwp-host-drop-open-studio.patch` | embed에서 무시하던 문서 드롭을 앱이 연다(macOS 새 창·iPad 이 화면) |
+| S30 `rhwp-host-drop-open-studio.patch` | HWP·HWPX·HML 드롭을 앱이 연다(macOS 새 창·iPad 이 화면). PDF와, 앱이 처리기를 등록하지 않은 화면은 원본대로다 |
 | S32 `rhwp-hancom-substitute-studio.patch` | textRun `hcrBatangChars`를 함초롬바탕으로 그림·글꼴 요청. W14와 짝 |
 | S33 `rhwp-hancom-menu-fonts-studio.patch` | 도구 모음 글꼴 이름(대표 언어)·글자 모양/스타일 대화상자·다음/이전 글꼴이 W15 조합을 쓰게 함(조합 없는 이름은 종전처럼 같은 이름 7개). W15와 짝 |
 | S34 `rhwp-autotext-cell-studio.patch` | 표 칸·글상자 안에서도 본문 상용구를 넣음: 표 칸 거부를 없애고 칸이면 W17 `pasteDocumentInCellByPath`(평면 칸은 길이 1 경로), 캐럿은 같은 칸의 새 문단·위치. 등록은 종전처럼 표 칸 안 블록이면 글자 상용구만. W17과 짝 |
@@ -167,6 +167,7 @@
 | S47 `rhwp-snapshot-repaginate-studio.patch` | 스냅샷 편집이 끝나면 커서를 옮기기 전에 쪽을 다시 나눈다. 엔진의 모두 바꾸기, 책갈피·숨은 설명·찾아보기 표시 넣기, 차례 만들기(필드)는 쪽 나누기를 부르는 쪽에 맡기는데(`repaginate_if_needed` 주석) Studio가 부르지 않았다. 다음 편집까지 쪽 수가 옛값이고, 표식을 넣은 문단의 표가 번호가 밀려 화면에서 사라졌다. 되돌릴 사본도 미룬 쪽 나누기를 마친 뒤에 뜬다: 남긴 채 뜨면 실행 취소 뒤 방금 자란 표와 뒤 문단이 어긋났다 |
 | S48 `rhwp-hidden-window-open-studio.patch` | 숨긴 화면에서는 진행률 표시(`waitForNextPaint`)가 화면 그리기를 기다리지 않는다. 앱 창이 모두 숨거나 최소화되거나 다른 앱에 가려지면 Chromium이 화면 프로세스를 뒤로 밀고, macOS가 50ms 타이머를 한 번에 약 20초씩 늦춘다. 새 문서와 문서 열기는 이 대기를 여섯 번 넘게 이어서 해 제한 시간 60초를 넘겼다(2026-12-24 실측). 시험은 `apps/macos/scripts/file-dialog-check.cjs`의 3번 단계. 원본 기여 후보(원본 devel에도 있음) |
 | S49 `rhwp-test-vite-cache-studio.patch` | Studio 시험(`node --test`)에서는 Vite가 의존성을 미리 묶지 않는다. 시험 파일마다 서버를 띄우고, 서버마다 시작할 때 같은 `node_modules/.vite/deps`를 지우고 다시 만들어 드물게 `ENOTEMPTY`로 빌드가 멈췄다(2026-12-24 하루에 두 번). 원본은 시험 하나(`picture-relocation-owner-8557`)에서만 캐시를 나눴다. 원본 기여 후보 |
+| S50 `rhwp-host-recovery-studio.patch` | 앱의 자동 저장·복구. 파일을 열며 시작한 창에서도 '문서 복구'가 되고(열린 문서에 고친 것이 있으면 먼저 묻는다), 다른 창이 지금 고치는 문서의 복구본은 후보에서 뺀다(복구본을 처음 저장할 때 Web Locks로 잡고, 창이 닫히거나 죽으면 브라우저가 푼다). '삭제'는 보여 준 후보만 지운다. 복구한 글은 곧바로 새 복구본으로 저장한 뒤에 옛것을 지운다. 앱을 벗어날 때 부르는 `rhwpStudio.recovery.flush()`는 예약된 저장을 기다리지 않고 끝낸다(iPad) |
 
 ## 함께 두는 패치
 
