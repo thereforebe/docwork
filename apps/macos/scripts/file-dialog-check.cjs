@@ -231,8 +231,13 @@ app.whenReady().then(async () => {
     };
     assert.ok(!(await offered(await reopen('고치는 중.hwpx'))).includes(path.basename(G)), '다른 창이 고치고 있는 문서');
     third.destroy();
+    // 복구본을 읽는 것보다 파일이 먼저 열려도 묻는다: 다른 창이 복구본 저장소를 쥐고 있다가 파일이 열린 뒤에 놓는다.
+    await js(second, `new Promise((held) => { const r = indexedDB.open('rhwpStudioAutosave');
+      r.onsuccess = () => { const store = r.result.transaction('drafts', 'readwrite').objectStore('drafts');
+        const hold = () => { if (window.__letGo) r.result.close(); else store.count().onsuccess = hold; }; hold(); held(); }; })`);
     const last = await reopen('종료 뒤.hwpx');
-    assert.ok((await offered(last)).includes(path.basename(G)), '비정상 종료한 창의 문서');
+    await js(second, 'void (window.__letGo = true)');
+    await until('비정상 종료한 창의 문서', async () => (await offered(last)).includes(path.basename(G)), 10000);
     await js(last, `(() => { const d = window.__hwpStudio.element.contentDocument;
       [...d.querySelectorAll('.recovery-dialog label')].find((l) => l.textContent.includes(${JSON.stringify(path.basename(G))})).click();
       d.querySelector('.recovery-dialog .dialog-btn-primary').click(); })()`);
@@ -246,8 +251,8 @@ app.whenReady().then(async () => {
     // '삭제'는 보여 준 후보만 지운다. 다른 창이 고치고 있는 문서의 복구본은 남는다.
     await drafts(last, '남은 글.hwp');
     const cleared = await reopen('삭제.hwpx');
-    const shownDrafts = await offered(cleared);
-    assert.deepStrictEqual([shownDrafts.includes('남은 글.hwp'), shownDrafts.includes('문서 복구본.hwp')], [true, false]);
+    const shownDrafts = await until('남은 글의 복구 창', async () => { const names = await offered(cleared); return names.includes('남은 글.hwp') && names; }, 10000);
+    assert.ok(!shownDrafts.includes('문서 복구본.hwp'), '고치고 있는 문서는 후보가 아니다');
     await js(cleared, `[...window.__hwpStudio.element.contentDocument.querySelectorAll('.recovery-dialog .dialog-btn')].find((b) => b.textContent === '삭제').click()`);
     await until('후보 삭제', async () => !(await drafts(cleared)).includes('남은 글.hwp'), 5000);
     assert.ok((await drafts(cleared)).includes('문서 복구본.hwp'), '고치고 있는 창의 복구본');

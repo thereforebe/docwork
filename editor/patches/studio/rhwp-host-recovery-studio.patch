@@ -1,5 +1,5 @@
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index 4a3a6847..9918f0cb 100644
+index 4a3a6847..b9d59963 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
 @@ -95,7 +95,7 @@ import {
@@ -20,15 +20,15 @@ index 4a3a6847..9918f0cb 100644
    // [docwork] 앱(iPad)의 진단 실행을 도구 메뉴 끝에 넣는다.
    tools: { setDiagnostics: setHostDiagnostics },
  };
-@@ -2272,23 +2274,24 @@ async function offerAutosaveRecoveryIfIdle(): Promise<void> {
+@@ -2272,23 +2274,22 @@ async function offerAutosaveRecoveryIfIdle(): Promise<void> {
    if (documentOpenSession.pending || viewportSession) return;
  
    try {
 -    const drafts = (await listAutosaveDrafts()).filter((draft) => draft.data.byteLength > 0);
 +    const drafts = (await listAbandonedAutosaveDrafts()).filter((draft) => draft.data.byteLength > 0);
      if (drafts.length === 0) return;
-     if (documentOpenSession.pending || viewportSession) return;
-     if (wasm.pageCount > 0 || documentState.isDirty()) return;
+-    if (documentOpenSession.pending || viewportSession) return;
+-    if (wasm.pageCount > 0 || documentState.isDirty()) return;
  
      const choice = await showAutosaveRecoveryDialog(drafts);
      if (choice.action === 'later') return;
@@ -43,13 +43,13 @@ index 4a3a6847..9918f0cb 100644
  
      const draft = drafts.find((item) => item.id === choice.draftId);
      if (!draft) return;
-+    // [docwork] 답하는 사이 앱이 파일을 열었을 수 있다(파일을 열며 시작). 다 열린 뒤, 고친 것이 있으면 묻고 복구본으로 바꾼다.
++    // [docwork] 복구본을 읽거나 답하는 사이 앱이 파일을 열었을 수 있다(파일을 열며 시작). 다 열린 뒤, 고친 것이 있으면 묻고 복구본으로 바꾼다.
 +    while (documentOpenSession.pending) await new Promise((resolve) => setTimeout(resolve, 100));
 +    if (!await canReplaceCurrentDocument()) return;
      try {
        await restoreAutosaveDraft(draft);
      } catch (error) {
-@@ -2326,8 +2329,10 @@ async function restoreAutosaveDraft(draft: AutosaveDraft): Promise<void> {
+@@ -2326,8 +2327,10 @@ async function restoreAutosaveDraft(draft: AutosaveDraft): Promise<void> {
      });
    } catch (error) { cipher?.dispose(); throw error; }
    finally { if (draft.protection) data.fill(0); }
