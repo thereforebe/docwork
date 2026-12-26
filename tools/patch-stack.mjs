@@ -96,6 +96,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const lock = JSON.parse(readFileSync(join(repo, 'editor/upstream.lock.json'), 'utf8'));
     const names = [...lock.wasmPatches, ...lock.sdkPatches, ...lock.studioPatches];
     const patches = join(repo, 'editor/patches'), tree = resolve(folder);
+    // 부분 복제는 블롭을 받을 때마다 묶음 파일이 는다. 8천 개일 때 git 명령 하나가 2.5초였고, 색인 하나로 0.25초가 된다.
+    if (command !== 'checkout') git(tree, ['multi-pack-index', 'write', '--no-progress']);
     if (command === 'checkout') {
       if (existsSync(tree)) throw new Error('이미 있는 폴더: ' + tree);
       git(repo, ['init', '-q', tree]);
@@ -111,9 +113,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       console.log('합침: ' + patch);
     } else {
       const changed = exportStack(tree, lock.rhwpCommit, patches, names);
-      console.log(changed.length ? `다시 쓴 패치:\n${changed.join('\n')}` : '바뀐 패치 없음');
+      console.log(changed.length ? `다시 쓴 패치(${patches}):\n${changed.join('\n')}` : '바뀐 패치 없음');
       const engine = changed.filter(name => lock.wasmPatches.includes(name));
-      if (engine.length) console.log(`시험이 고친 것을 모두 보는지 확인한다: python3 tools/patch_mutants.py ${folder} ${engine.length > 1 ? '<패치>' : engine[0]} -- <cargo test 인자>`);
+      if (engine.length) console.log(`저장이나 글 삭제를 고쳤으면 시험이 모두 보는지 확인한다: python3 tools/patch_mutants.py ${folder} ${engine.length > 1 ? '<패치>' : engine[0]} -- <cargo test 인자>`);
     }
   } catch (error) { console.error(error.message); process.exitCode = 1; }
 }
