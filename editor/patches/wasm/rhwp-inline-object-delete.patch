@@ -367,10 +367,24 @@ index 09757ace..267e37a6 100644
          section_idx: usize,
          parent_para_idx: usize,
 diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
-index 63083d4a..bc7d0a32 100644
+index 63083d4a..708ff623 100644
 --- a/src/document_core/commands/text_editing.rs
 +++ b/src/document_core/commands/text_editing.rs
-@@ -313,21 +313,6 @@ fn logical_cell_boundary(
+@@ -292,7 +292,7 @@ fn logical_cell_boundary(
+         return Err(HwpError::RenderError("셀 캐럿 범위 초과".into()));
+     }
+     let (start, after_start) = logical_to_text_offset(paragraph, from);
+-    let (end, after_end) = logical_to_text_offset(paragraph, to);
++    let (end, _) = logical_to_text_offset(paragraph, to);
+     let positions = paragraph.logical_control_positions();
+     let text_positions = paragraph.control_text_positions();
+     let controls: Vec<_> = paragraph
+@@ -309,25 +309,10 @@ fn logical_cell_boundary(
+             (start < end
+                 && matches!(control, Control::Table(_) | Control::Picture(_))
+                 && (at > start || (at == start && !after_start))
+-                && (at < end || (at == end && (after_end || to == logical_length))))
++                && (at < end || (at == end && (positions[index] < to || to == logical_length))))
                  .then_some(index)
          })
          .collect();
@@ -643,10 +657,10 @@ index e6da6a95..56e459e0 100644
      pub fn delete_footnote(
 diff --git a/tests/cases/docwork_cell_delete_objects.rs b/tests/cases/docwork_cell_delete_objects.rs
 new file mode 100644
-index 00000000..6ea326d1
+index 00000000..c57df3ec
 --- /dev/null
 +++ b/tests/cases/docwork_cell_delete_objects.rs
-@@ -0,0 +1,263 @@
+@@ -0,0 +1,276 @@
 +//! 셀에서 논리 범위를 지우면 고른 글과 개체만 없어지고 나머지는 제자리에 남는다. 누름틀이 있는
 +//! 문단도 같다(누름틀 끝 표지는 컨트롤 목록에 없는 8유닛 자리를 차지한다). 모든 문서는 가상 자료다.
 +#![cfg(not(target_arch = "wasm32"))]
@@ -664,13 +678,14 @@ index 00000000..6ea326d1
 +    )
 +}
 +
-+/// 한 칸짜리 표와 그 뒤 본문 문단. ■는 글자처럼 취급한 표, ¹은 각주다.
++/// 한 칸짜리 표와 그 뒤 본문 문단. ■는 글자처럼 취급한 표, □는 떠 있는 표, ¹은 각주다.
 +fn document(cell: &str) -> HwpDocument {
 +    let body: String = cell
 +        .chars()
 +        .filter(|c| *c != '¹')
 +        .map(|c| match c {
 +            '■' => table("<CHAR>t</CHAR>", 2000),
++            '□' => table("<CHAR>t</CHAR>", 2000).replacen(r#"TreatAsChar="true""#, r#"TreatAsChar="false""#, 1),
 +            c => format!("<CHAR>{c}</CHAR>"),
 +        })
 +        .collect();
@@ -683,7 +698,7 @@ index 00000000..6ea326d1
 +    for c in cell.chars() {
 +        match c {
 +            '¹' => drop(doc.insert_footnote_by_path(0, 0, PATH, at).unwrap()),
-+            '■' => {}
++            '■' | '□' => {}
 +            _ => at += 1,
 +        }
 +    }
@@ -805,6 +820,18 @@ index 00000000..6ea326d1
 +                }
 +            }
 +        }
++    }
++}
++
++/// 고른 범위가 글자처럼 취급한 표로 끝나면, 그 뒤에 붙은 떠 있는 표는 고르지 않은 것이다.
++#[test]
++fn a_floating_table_after_the_selected_object_stays() {
++    for (text, left) in [("가■□나", 1), ("가□■나", 0)] {
++        let mut doc = document(text);
++        assert_eq!(cell(&doc).controls.len(), 2);
++        delete(&mut doc, 0, 2);
++        assert_eq!(cell(&doc).text, "나", "{text}");
++        assert_eq!(cell(&doc).controls.len(), left, "{text}");
 +    }
 +}
 +
