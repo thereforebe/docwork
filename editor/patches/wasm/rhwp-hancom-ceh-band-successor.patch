@@ -1,8 +1,57 @@
+diff --git a/src/renderer/render_normalization.rs b/src/renderer/render_normalization.rs
+index d49dbaff..cc07d17f 100644
+--- a/src/renderer/render_normalization.rs
++++ b/src/renderer/render_normalization.rs
+@@ -104,6 +104,8 @@ pub struct RenderNormalizationOverlay {
+     nested_table_widths_by_path: HashMap<RenderPath, Arc<NestedTableWidthProjection>>,
+     nested_table_widths_by_pointer: HashMap<usize, Arc<NestedTableWidthProjection>>,
+     text_reflowed_tables_by_pointer: HashSet<usize>,
++    /// 편집 명령이 다시 조판한 표. 저장이 잰 높이를 적는 표와 같다. 여는 때 관측한 표는 들어가지 않는다.
++    edited_tables_by_pointer: HashSet<usize>,
+     rendered_cell_frame_changes: HashMap<usize, HashSet<(u16, u16)>>,
+     cell_text_reflow_starts: HashMap<usize, (u16, usize)>,
+     rebased_table_frames_by_pointer: HashSet<usize>,
+@@ -446,6 +448,7 @@ impl RenderNormalizationOverlay {
+             .remove(&(table as *const Table as usize));
+         self.text_reflowed_tables_by_pointer
+             .insert(table as *const Table as usize);
++        storage.insert_set(&mut self.edited_tables_by_pointer, table as *const Table as usize)?;
+ 
+         Ok(())
+     }
+@@ -747,6 +750,10 @@ impl RenderNormalizationOverlay {
+         Ok(frames)
+     }
+ 
++    pub(crate) fn table_edited(&self, table: &Table) -> bool {
++        self.edited_tables_by_pointer.contains(&(table as *const Table as usize))
++    }
++
+     #[inline]
+     pub(crate) fn table_text_reflowed(&self, table: &Table) -> bool {
+         self.text_reflowed_tables_by_pointer
 diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
-index ce9b2d02..d6d20548 100755
+index ce9b2d02..b264084b 100755
 --- a/src/renderer/typeset.rs
 +++ b/src/renderer/typeset.rs
-@@ -6794,10 +6794,13 @@ impl TypesetEngine {
+@@ -413,6 +413,8 @@ pub struct TypesetEngine {
+     /// [#7840] 본문 흐름이 지금 구성하는 문단 바로 뒤 문단의 첫 저장 줄 vpos.
+     /// 흐름 진입에서만 set 하고 구성 직후 비운다 — 다른 구성 경로는 None 을 본다.
+     format_next_stored_vpos: std::cell::Cell<Option<i32>>,
++    /// [docwork] 지금 놓는 블록 표의 잰 높이(px).
++    block_table_height: std::cell::Cell<f64>,
+     render_normalization:
+         std::sync::Arc<crate::renderer::render_normalization::RenderNormalizationOverlay>,
+     /// 같은 상태 세대에서 반복된 미주 단 측정 결과.
+@@ -3907,6 +3909,7 @@ impl TypesetEngine {
+             uniform_filler_ladder: std::cell::Cell::new(false),
+             float_carve_evidence: std::cell::RefCell::new(Vec::new()),
+             format_next_stored_vpos: std::cell::Cell::new(None),
++            block_table_height: std::cell::Cell::new(0.0),
+             render_normalization,
+             endnote_measure_memo: Default::default(),
+             endnote_replay_slots: Default::default(),
+@@ -6794,10 +6797,13 @@ impl TypesetEngine {
                  // host 줄 간격·측정 높이 초과분은 쓰지 않는다(요청 T3e: host 56000 → 다음 문단
                  // 60412 = 283 + 3846 + 283 HU; discovery W16 사건 56건 중 55건 저장 간격 일치,
                  // 원본 `empty_host_physical_ladder_extras_hu`와 같은 물리 델타).
@@ -10,7 +59,7 @@ index ce9b2d02..d6d20548 100755
 -                    pre_height
 -                        + hwpunit_to_px(fresh_lone_host_physical_hu(table), self.dpi),
 -                );
-+                let physical = hwpunit_to_px(fresh_lone_host_physical_hu(table), self.dpi);
++                let physical = hwpunit_to_px(fresh_lone_host_physical_hu(table, self.flow_table_height_hu(table)), self.dpi);
 +                let shift =
 +                    st.computed_float_band_shift(para_idx, st.current_height + pre_height, physical);
 +                if shift > 0.0 {
@@ -20,6 +69,31 @@ index ce9b2d02..d6d20548 100755
              } else {
                  st.advance_flow_by(pre_height + table_total_height);
              }
+@@ -10952,10 +10958,22 @@ fn stored_marker_prefix_advance(
+     })
+ }
+ 
+-fn fresh_lone_host_physical_hu(table: &crate::model::table::Table) -> i32 {
++impl TypesetEngine {
++    /// 이번 편집에서 칸의 글이 바뀐 표는 적힌 높이가 옛 값이다. 저장할 때 적을 잰 높이로 센다.
++    fn flow_table_height_hu(&self, table: &crate::model::table::Table) -> i64 {
++        let declared = i64::from(table.common.height.min(i32::MAX as u32));
++        if self.render_normalization.table_edited(table) {
++            declared.max(crate::renderer::px_to_hwpunit(self.block_table_height.get(), self.dpi).into())
++        } else {
++            declared
++        }
++    }
++}
++
++fn fresh_lone_host_physical_hu(table: &crate::model::table::Table, height_hu: i64) -> i32 {
+     let hu = i64::from(crate::renderer::float_placement::signed_hwpunit(table.common.vertical_offset).max(0))
+         + i64::from(table.outer_margin_top)
+-        + i64::from(table.common.height.min(i32::MAX as u32))
++        + height_hu
+         + i64::from(table.outer_margin_bottom);
+     hu.clamp(0, i64::from(i32::MAX)) as i32
+ }
 diff --git a/src/renderer/typeset/controls.rs b/src/renderer/typeset/controls.rs
 index 42f5ee4e..27fed015 100644
 --- a/src/renderer/typeset/controls.rs
@@ -134,3 +208,24 @@ index 56721de7..ca0a2a35 100644
      /// 앞 계산 빈 호스트들의 표 배제 영역과 겹치는 줄 상자를 그 아래로 옮긴 위끝과,
      /// 그런 영역이 하나라도 있었는지를 돌려준다.
      /// 앞 간격은 글줄의 잉크 상자가 아니다. 자연 줄 원점을 먼저 정하고,
+diff --git a/src/renderer/typeset/table/block/entry.rs b/src/renderer/typeset/table/block/entry.rs
+index e0c3d869..25b32de6 100644
+--- a/src/renderer/typeset/table/block/entry.rs
++++ b/src/renderer/typeset/table/block/entry.rs
+@@ -275,6 +275,7 @@ impl TypesetEngine {
+             composed_all,
+             ..
+         } = input;
++        self.block_table_height.set(ft.effective_height);
+         let hancom_lone_fit = self.hancom_page_end_lone_table_fits(st, para, table, ft);
+         if hancom_lone_fit != Some(true) && super::deferred_float::try_defer(st, input, self.dpi) {
+             return None;
+@@ -3772,7 +3773,7 @@ impl TypesetEngine {
+     ) -> Option<bool> {
+         let hu = |px: f64| crate::renderer::px_to_hwpunit(px, self.dpi) as i64;
+         let need = i64::from(table.outer_margin_top)
+-            + i64::from(table.common.height)
++            + self.flow_table_height_hu(table)
+             + i64::from(table.outer_margin_bottom);
+         let shape = st.col_count == 1
+             && !st.current_items.is_empty()

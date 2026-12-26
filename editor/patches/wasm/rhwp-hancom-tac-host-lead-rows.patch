@@ -142,10 +142,10 @@ index 3e347ed3..dc40a60e 100644
  ///
  /// 쪽 번호 감추기 같은 컨트롤만 남은 줄도 한/글은 줄 상자(높이+간격)를 쌓는다.
 diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
-index 2a2f2214..b34b7a8b 100755
+index 4e0e7d06..a1b89acb 100755
 --- a/src/renderer/typeset.rs
 +++ b/src/renderer/typeset.rs
-@@ -5315,6 +5315,7 @@ impl TypesetEngine {
+@@ -5318,6 +5318,7 @@ impl TypesetEngine {
                          y: column.y + origin,
                          clearance: 0.0,
                          resolved_x: false,
@@ -153,7 +153,7 @@ index 2a2f2214..b34b7a8b 100755
                          stored_column_frame: None,
                          stored_horizontal_pen: None,
                          advance_end: None,
-@@ -5526,6 +5527,7 @@ impl TypesetEngine {
+@@ -5529,6 +5530,7 @@ impl TypesetEngine {
                      resolved_x: true,
                      advance_end: None,
                      stored_horizontal_pen: None,
@@ -161,7 +161,7 @@ index 2a2f2214..b34b7a8b 100755
                      stored_column_frame: None,
                  }));
              }
-@@ -5602,6 +5604,7 @@ impl TypesetEngine {
+@@ -5605,6 +5607,7 @@ impl TypesetEngine {
                      clearance: 0.0,
                      advance_end: owns_vertical_frame.then_some(st.current_height + table_height),
                      stored_horizontal_pen: Some(row.horizontal_pen),
@@ -169,7 +169,7 @@ index 2a2f2214..b34b7a8b 100755
                      stored_column_frame: None,
                  },
              );
-@@ -5621,6 +5624,7 @@ impl TypesetEngine {
+@@ -5624,6 +5627,7 @@ impl TypesetEngine {
                      resolved_x: false,
                      advance_end: Some(st.current_height + table_height),
                      stored_horizontal_pen: None,
@@ -177,7 +177,7 @@ index 2a2f2214..b34b7a8b 100755
                      stored_column_frame: None,
                  },
              );
-@@ -6047,6 +6051,7 @@ impl TypesetEngine {
+@@ -6050,6 +6054,7 @@ impl TypesetEngine {
                      resolved_x: false,
                      advance_end: Some(end),
                      stored_horizontal_pen: None,
@@ -185,7 +185,7 @@ index 2a2f2214..b34b7a8b 100755
                      stored_column_frame: None,
                  },
              );
-@@ -7387,8 +7392,14 @@ impl TypesetEngine {
+@@ -7390,8 +7395,14 @@ impl TypesetEngine {
              && !composed_tail_owns_spacing;
          if restore_terminal_tac_spacing {
              let occupied_end = st.current_height;
@@ -201,7 +201,7 @@ index 2a2f2214..b34b7a8b 100755
              );
              // 같은 줄의 확정 끝에도 복원한 간격을 반영해 뒤 상한이 되감지 않게 한다.
              // [#8418] 저장 pen이 소유한 끝은 1HU 이내의 환산 잡음까지 같은 끝으로 본다.
-@@ -7442,6 +7453,7 @@ impl TypesetEngine {
+@@ -7445,6 +7456,7 @@ impl TypesetEngine {
                              resolved_x: false,
                              advance_end: None,
                              stored_horizontal_pen: None,
@@ -209,7 +209,7 @@ index 2a2f2214..b34b7a8b 100755
                              stored_column_frame: None,
                          });
                      placement.advance_end = Some(st.current_height);
-@@ -7509,6 +7521,7 @@ impl TypesetEngine {
+@@ -7512,6 +7524,7 @@ impl TypesetEngine {
                      resolved_x: false,
                      advance_end: Some(st.current_height),
                      stored_horizontal_pen: None,
@@ -322,10 +322,10 @@ index 88324460..8ed4eb1c 100644
              .first()
 diff --git a/tests/cases/w88_tac_lead_rows.rs b/tests/cases/w88_tac_lead_rows.rs
 new file mode 100644
-index 00000000..b2fd11e7
+index 00000000..99e29c2f
 --- /dev/null
 +++ b/tests/cases/w88_tac_lead_rows.rs
-@@ -0,0 +1,283 @@
+@@ -0,0 +1,285 @@
 +//! [W88] 글자 없는 TAC 표 host 의 앞 조판 부호 줄 진행량(R1)과 열기 흐름 하한(R2) 합성 모형.
 +//!
 +//! host = [구역 정의, 단 정의, 쪽 번호 위치, 글자처럼 취급 1×1 표], 뒤 문단 = 글줄 하나.
@@ -378,7 +378,9 @@ index 00000000..b2fd11e7
 +) -> DocumentCore {
 +    let mut core = DocumentCore::new_empty();
 +    core.create_blank_document_native().expect("빈 문서");
-+    core.create_table_native(0, 0, 0, 1, 1).expect("표");
++    let made: serde_json::Value = serde_json::from_str(&core.create_table_native(0, 0, 0, 1, 1).expect("표")).unwrap();
++    let at = |key: &str| made[key].as_u64().unwrap() as usize;
++    core.set_table_properties_native(0, at("paraIdx"), at("controlIdx"), r#"{"restrictInPage":false,"pageBreak":0,"repeatHeader":false}"#).unwrap();
 +    let mut doc = core.document().clone();
 +    let paras = &mut doc.sections[0].paragraphs;
 +    let host_index = paras

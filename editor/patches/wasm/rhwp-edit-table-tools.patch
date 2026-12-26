@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index 5cbccf64..bee77fbd 100644
+index 2144e2cd..e75c59e4 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
-@@ -1146,6 +1146,29 @@ mod tests {
+@@ -1144,6 +1144,29 @@ mod tests {
          assert_eq!(core.document.sections[1].paragraphs[0].text, "Xcd");
      }
  
@@ -33,10 +33,10 @@ index 5cbccf64..bee77fbd 100644
      #[test]
      fn erase_controls_inside_table_cells() {
 diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core/commands/object_ops/common.rs
-index ac4b00c7..53666f2b 100644
+index d4b6ba21..31d3f7c9 100644
 --- a/src/document_core/commands/object_ops/common.rs
 +++ b/src/document_core/commands/object_ops/common.rs
-@@ -859,6 +859,140 @@ impl crate::document_core::DocumentCore {
+@@ -971,6 +971,140 @@ impl crate::document_core::DocumentCore {
      }
  }
  
@@ -177,11 +177,63 @@ index ac4b00c7..53666f2b 100644
  impl crate::document_core::DocumentCore {
      /// [docwork] 한글 2022 정렬(셀 안): cell_path_json 이 가리키는 셀의 문단 first.. 을 order 순서로 바꾼다.
      /// 경로 마지막 칸의 cellParaIndex 는 보지 않는다. 결과 `{"ok":true}`.
+diff --git a/src/document_core/commands/object_ops/table.rs b/src/document_core/commands/object_ops/table.rs
+index 267e37a6..8f6411d4 100644
+--- a/src/document_core/commands/object_ops/table.rs
++++ b/src/document_core/commands/object_ops/table.rs
+@@ -680,7 +680,8 @@ impl DocumentCore {
+         // vert=Para(2), horz=Para(3), wrap=TopAndBottom(1)
+         // width_criterion=Absolute(4), height_criterion=Absolute(2)
+         // 새 표의 기본 번호 종류는 TABLE이다. 캡션의 존재가 번호 범주를 정하지 않는다.
+-        let flags: u32 = (2 << 3) | (3 << 8) | (4 << 15) | (2 << 18) | (1 << 21) | (2 << 26);
++        // [docwork] 한/글이 만든 이런 표는 '쪽 영역 안으로 제한'(비트 13)이 켜져 있다(공개 HWPX 2,100개 중 2,060개).
++        let flags: u32 = (2 << 3) | (3 << 8) | (1 << 13) | (4 << 15) | (2 << 18) | (1 << 21) | (2 << 26);
+         let outer_margin: i16 = 283; // ~1mm
+         let mut raw_ctrl_data = vec![0u8; 38];
+         raw_ctrl_data[common_obj_offsets::FLAGS].copy_from_slice(&flags.to_le_bytes());
+@@ -711,13 +712,9 @@ impl DocumentCore {
+             zones: Vec::new(),
+             cells,
+             cell_grid: Vec::new(),
+-            page_break: if options.repeat_header.is_some() {
+-                // HWPX CELL은 저장소 공통 IR의 RowBreak에 대응한다.
+-                TablePageBreak::RowBreak
+-            } else {
+-                TablePageBreak::None
+-            },
+-            repeat_header: options.repeat_header.unwrap_or(false),
++            // 한/글의 새 표: 쪽 경계에서 나눔(HWPX CELL), 제목 줄 자동 반복. raw_table_record_attr과 같은 값이어야 한다.
++            page_break: TablePageBreak::RowBreak,
++            repeat_header: options.repeat_header.unwrap_or(true),
+             caption: None,
+             common: crate::model::shape::CommonObjAttr {
+                 attr: flags,
+@@ -730,6 +727,7 @@ impl DocumentCore {
+                 },
+                 instance_id,
+                 treat_as_char: false,
++                flow_with_text: true,
+                 text_wrap: crate::model::shape::TextWrap::TopAndBottom,
+                 vert_rel_to: crate::model::shape::VertRelTo::Para,
+                 horz_rel_to: crate::model::shape::HorzRelTo::Para,
+@@ -745,10 +743,8 @@ impl DocumentCore {
+             outer_margin_bottom: 283,
+             raw_ctrl_data,
+             raw_ctrl_seal: None,
+-            raw_table_record_attr: options.repeat_header.map_or(0x00000006, |repeat| {
+-                // 새 표도 HWP5 저장기의 raw TABLE 레코드 우선 계약을 지킨다.
+-                2 | (u32::from(repeat) << 2) // HWPX CELL (HWP5 RowBreak) + repeatHeader
+-            }),
++            // 새 표도 HWP5 저장기의 raw TABLE 레코드 우선 계약을 지킨다.
++            raw_table_record_attr: 2 | (u32::from(options.repeat_header.unwrap_or(true)) << 2), // HWPX CELL (HWP5 RowBreak) + repeatHeader
+             // [#3570] 한컴은 TABLE 레코드를 zone 개수까지만 쓴다 — 여분 2바이트 없음.
+             raw_table_record_extra: Vec::new(),
+             layout_page_break_cache: Default::default(),
 diff --git a/src/document_core/commands/table_ops.rs b/src/document_core/commands/table_ops.rs
-index 55c41b77..18adc23a 100644
+index ce69bc27..8ea5ba37 100644
 --- a/src/document_core/commands/table_ops.rs
 +++ b/src/document_core/commands/table_ops.rs
-@@ -970,6 +970,19 @@ impl DocumentCore {
+@@ -1096,6 +1096,19 @@ impl DocumentCore {
          )))
      }
  
@@ -202,10 +254,10 @@ index 55c41b77..18adc23a 100644
      pub fn transpose_table_cells_in_place_native(
          &mut self,
 diff --git a/src/model/table.rs b/src/model/table.rs
-index 3a3d94b8..4f00a748 100644
+index 58fdccd1..c32bf656 100644
 --- a/src/model/table.rs
 +++ b/src/model/table.rs
-@@ -1378,6 +1378,60 @@ impl Table {
+@@ -1469,6 +1469,60 @@ impl Table {
          Ok(changed)
      }
  
@@ -310,10 +362,10 @@ index 4e818639..24a74bef 100644
 +    assert!(t.flip_table_in_place(9, false).is_err());
 +}
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 015849b8..1c0da8e8 100644
+index 850be222..0fd2199d 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -3226,6 +3226,11 @@ impl HwpDocument {
+@@ -3408,6 +3408,11 @@ impl HwpDocument {
          .map_err(|e| e.into())
      }
  
@@ -325,7 +377,7 @@ index 015849b8..1c0da8e8 100644
      /// 선택된 전체 표를 제자리에서 전치한다.
      ///
      /// 반환값: JSON `{"ok":true,"sourceRows":N,"sourceCols":N,"targetRows":N,"targetCols":N}`
-@@ -3334,6 +3339,38 @@ impl HwpDocument {
+@@ -3548,6 +3553,38 @@ impl HwpDocument {
          self.reorder_cell_paragraphs_native(section_idx as usize, parent_para_idx as usize, cell_path_json, first as usize, &order).map_err(|e| e.into())
      }
  
@@ -364,3 +416,108 @@ index 015849b8..1c0da8e8 100644
      #[wasm_bindgen(js_name = setPageNumberPos)]
      pub fn set_page_number_pos(
          &mut self,
+diff --git a/tests/cases/docwork_new_table_page_end.rs b/tests/cases/docwork_new_table_page_end.rs
+new file mode 100644
+index 00000000..d47b2787
+--- /dev/null
++++ b/tests/cases/docwork_new_table_page_end.rs
+@@ -0,0 +1,85 @@
++//! [docwork] 새 문서의 기본 표와 그 아래 본문은 쪽 본문 안에 그려지고, 저장본을 다시 연 것과 같은 자리에 온다(#124).
++#![cfg(not(target_arch = "wasm32"))]
++
++use rhwp::model::control::Control;
++use rhwp::model::table::TablePageBreak;
++use rhwp::DocumentCore;
++
++/// A4 새 문서의 본문 아래끝(px).
++const BODY_BOTTOM: f64 = 1009.1;
++
++fn body_lines(count: usize) -> DocumentCore {
++    let mut core = DocumentCore::new_empty();
++    core.create_blank_document_native().unwrap();
++    for i in 0..count {
++        core.insert_text_native(0, i, 0, "본문 글").unwrap();
++        if i + 1 < count {
++            core.split_paragraph_native(0, i, 4, None).unwrap();
++        }
++    }
++    core
++}
++
++/// 쪽마다 글자 기준선과 가로 표 선의 세로 자리(px).
++fn drawn(core: &DocumentCore) -> Vec<Vec<f64>> {
++    let attr = |tag: &str, name: &str| tag.split_once(&format!(" {name}=\"")).and_then(|(_, rest)| rest.split('"').next()?.parse::<f64>().ok());
++    (0..core.page_count())
++        .map(|page| {
++            let svg = core.render_page_svg_native(page).unwrap();
++            let texts = svg.split("<text").skip(1).filter_map(|t| attr(t.split('>').next()?, "y"));
++            let lines = svg.split("<line").skip(1).filter_map(|t| attr(t.split('>').next()?, "y2"));
++            texts.chain(lines).collect()
++        })
++        .collect()
++}
++
++fn check(core: &DocumentCore, name: &str) {
++    let live = drawn(core);
++    let lowest = live.iter().flatten().copied().fold(0.0, f64::max);
++    assert!(lowest <= BODY_BOTTOM, "{name}: {lowest}px까지 그려짐");
++    let saved = drawn(&DocumentCore::from_bytes(&core.export_hwpx_native().unwrap()).unwrap());
++    let close = |a: &[f64], b: &[f64]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1.0);
++    assert!(live.len() == saved.len() && live.iter().zip(&saved).all(|(a, b)| close(a, b)), "{name}: 다시 열면 자리가 달라짐");
++}
++
++fn table_para(core: &DocumentCore) -> usize {
++    core.document().sections[0].paragraphs.iter().position(|p| !p.controls.is_empty() && p.text.is_empty()).unwrap()
++}
++
++/// 한/글의 새 표: 쪽 영역 안으로 제한, 쪽 경계에서 나눔, 제목 줄 자동 반복. HWP와 HWPX에 같은 값이 적힌다.
++#[test]
++fn a_new_table_has_hancom_page_settings() {
++    let mut core = body_lines(1);
++    core.create_table_native(0, 0, 0, 2, 2).unwrap();
++    let settings = |core: &DocumentCore| {
++        let Some(Control::Table(table)) = core.document().sections[0].paragraphs[table_para(core)].controls.last() else { panic!("표가 없음") };
++        (table.common.flow_with_text, table.page_break, table.repeat_header)
++    };
++    let expected = (true, TablePageBreak::RowBreak, true);
++    assert_eq!(settings(&core), expected);
++    assert_eq!(settings(&DocumentCore::from_bytes(&core.export_hwpx_native().unwrap()).unwrap()), expected, "HWPX");
++    assert_eq!(settings(&DocumentCore::from_bytes(&core.export_hwp_native().unwrap()).unwrap()), expected, "HWP");
++}
++
++#[test]
++fn text_below_a_table_moves_on_when_a_cell_grows() {
++    // 나누지 않는 표는 적힌 높이로 흐르므로, 칸이 커지면 잰 높이를 써야 아래 본문이 밀린다.
++    for (page_break, repeat) in [(2, 0), (2, 60), (2, 180), (2, 800), (0, 60)] {
++        let mut core = body_lines(40);
++        core.create_table_native(0, 4, 0, 2, 2).unwrap();
++        let para = table_para(&core);
++        core.set_table_properties_native(0, para, 0, &format!(r#"{{"pageBreak":{page_break}}}"#)).unwrap();
++        if repeat > 0 {
++            core.insert_text_in_cell_native(0, para, 0, 0, 0, 0, &"가나다라 ".repeat(repeat)).unwrap();
++        }
++        check(&core, &format!("쪽 나눔 {page_break}, 칸 글 {}자", repeat * 5));
++    }
++}
++
++#[test]
++fn a_new_table_near_the_page_end_stays_in_the_body() {
++    let mut core = body_lines(35);
++    core.create_table_native(0, 34, 4, 10, 3).unwrap();
++    check(&core, "10×3 표");
++    assert_eq!(core.page_count(), 2);
++}
+diff --git a/tests/cases/issue_10272_local_text.rs b/tests/cases/issue_10272_local_text.rs
+index fab88938..4f7f7177 100644
+--- a/tests/cases/issue_10272_local_text.rs
++++ b/tests/cases/issue_10272_local_text.rs
+@@ -135,6 +135,9 @@ fn plain_table_cell_insert_rechecks_the_row_before_reusing_pagination() {
+         serde_json::from_str(&core.create_table_native(0, 0, 0, 1, 1).unwrap()).unwrap();
+     let paragraph = table["paraIdx"].as_u64().unwrap() as u32;
+     let control = table["controlIdx"].as_u64().unwrap() as u32;
++    // 제목 줄을 반복하는 표(새 표의 기본값)는 이 경로를 쓰지 않는다.
++    core.set_table_properties_native(0, paragraph as usize, control as usize, r#"{"repeatHeader":false}"#)
++        .unwrap();
+     core.insert_text_in_cell_native(0, paragraph as usize, control as usize, 0, 0, 0, "가나다")
+         .unwrap();
+     let start = NativeTextPosition {
