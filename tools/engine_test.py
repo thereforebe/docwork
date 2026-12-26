@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -57,8 +58,11 @@ def materials(tree: Path) -> Path | None:
     named = tuple(set(re.findall(rb'"[^"\n]*?((?:mydocs|pdf)/[^"{\n]*)', git("grep", "-hE", "(mydocs|pdf)/", "--", "*.rs"))) - whole)
     entries = [line.split(b"\t", 1) for line in git("ls-tree", "-r", "-z", "HEAD", "--", *MATERIALS, check=True).split(b"\0") if line]
     wanted = [(meta, path) for meta, path in entries if path.startswith((b"samples/", *named))]
-    place = tree.parent / "rhwp-samples" / hashlib.sha256(repr(wanted).encode()).hexdigest()[:16]
+    name = hashlib.sha256(repr(wanted).encode()).hexdigest()[:16]
+    # 부분 복제본에서는 없는 표본을 하나씩 받아 한 시간이 넘는다(2026-12-26). 옆 작업 폴더가 이미 꺼낸 것이 있으면 그것을 쓴다.
+    place = next(tree.parent.parent.glob(f"*/rhwp-samples/{name}"), tree.parent / "rhwp-samples" / name)
     if not place.exists():
+        print(f"표본 {len(wanted)}개를 처음 꺼낸다. 오래 걸릴 수 있다: {place}", file=sys.stderr, flush=True)
         part = place.with_name(f"{place.name}.{os.getpid()}")
         for name in MATERIALS:
             (part / name).mkdir(parents=True)
@@ -148,21 +152,28 @@ def main(argv: list[str]) -> int:
         return 1
     touch_changed(tree)
     check = cargo[:1] == ["check"]  # 컴파일만 본다(패치 스택 다시 얹기)
+    # 시험 실행 파일 하나를 짓는 rustc가 메모리를 4~5GB 쓴다. 11.6GB VM에서 여섯을 함께 지으면 메모리 부족으로 죽는다(2026-12-26).
+    one = check or (cargo.count("--lib") + cargo.count("--test") == 1 and not any("*" in arg for arg in cargo))
     # 컨테이너 제한(2026-11-24): 권한 제거·권한 상승 금지·네트워크 차단·소스 읽기 전용. 결과는 제한 없는 실행과 바이트 동일(QS 457/457 확인).
     # shortcut: 오프라인 고정(CARGO_NET_OFFLINE), 패치가 새 크레이트를 더하면 --network none을 잠시 빼고 받은 뒤 되돌린다.
     command = ["docker", "run", "--rm", "--name", CONTAINER, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--network", "none",
-               "--pids-limit", "4096", "-e", "CARGO_NET_OFFLINE=true", "-e", "CARGO_BUILD_JOBS=6",
+               "--pids-limit", "4096", "-e", "CARGO_NET_OFFLINE=true", "-e", f"CARGO_BUILD_JOBS={6 if one else 2}",
                "-v", f"{tree}:/src:ro", *(x for name in MATERIALS if place for x in ("-v", f"{place / name}:/src/{name}:ro")),
                "-v", "dw-cargo-reg:/opt/cargo/registry", "-v", f"{volume(tree)}:/src/target", "-w", "/src",
                *(x for name in sorted(os.environ) if name.startswith("RHWP_") for x in ("-e", name)),
                *registered_manifest(tree, cargo), *options, IMAGE, "cargo", *(["check"] if check else ["test", "--profile", "release-test"]), "-p", "rhwp", *cargo[check:]]
     ran, started = 0, time.time()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
-        for line in process.stdout:
-            sys.stdout.buffer.write(line)
-            sys.stdout.buffer.flush()
-            if m := RESULT.match(line):
-                ran += int(m[1]) + int(m[2])
+        try:
+            for line in process.stdout:
+                sys.stdout.buffer.write(line)
+                sys.stdout.buffer.flush()
+                if m := RESULT.match(line):
+                    ran += int(m[1]) + int(m[2])
+        except BaseException:  # 멈춰도 컨테이너의 cargo는 신호를 받지 않아 계속 돌고, 다음 실행을 막는다
+            subprocess.run(["docker", "kill", CONTAINER], capture_output=True)
+            raise
     if changed := changed_since(tree, started):
         for path in changed:
             os.utime(path)  # 다음 실행이 다시 짓게 한다
