@@ -834,17 +834,16 @@ index e6da6a95..56e459e0 100644
      pub fn delete_footnote(
 diff --git a/tests/cases/docwork_cell_delete_objects.rs b/tests/cases/docwork_cell_delete_objects.rs
 new file mode 100644
-index 00000000..2524a991
+index 00000000..53a4b97a
 --- /dev/null
 +++ b/tests/cases/docwork_cell_delete_objects.rs
-@@ -0,0 +1,340 @@
+@@ -0,0 +1,339 @@
 +//! 셀에서 논리 범위를 지우면 고른 글과 개체만 없어지고 나머지는 제자리에 남는다. 누름틀이 있는
 +//! 문단도 같다(누름틀 끝 표지는 컨트롤 목록에 없는 8유닛 자리를 차지한다). 모든 문서는 가상 자료다.
 +#![cfg(not(target_arch = "wasm32"))]
 +
 +use rhwp::document_core::hyperlink::HyperlinkTarget;
 +use rhwp::model::control::{AutoNumber, AutoNumberType, Control, PageHide};
-+use rhwp::model::image::Picture;
 +use rhwp::model::paragraph::{MarkpenMark, Paragraph};
 +use rhwp::wasm_api::HwpDocument;
 +
@@ -1158,7 +1157,7 @@ index 00000000..2524a991
 +#[test]
 +fn moving_an_object_that_owns_a_character_lands_at_the_caret() {
 +    let mark = PageHide { hide_header: true, ..Default::default() };
-+    for control in [Control::PageHide(mark.clone()), Control::Picture(Box::new(Picture::default()))] {
++    for control in [Control::PageHide(mark.clone()), Control::Picture(Box::default())] {
 +        let picture = matches!(control, Control::Picture(_));
 +        let mut doc = document("가");
 +        let mut source = doc.document().clone();
