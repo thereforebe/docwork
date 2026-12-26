@@ -37,13 +37,46 @@ export function commitStack(tree, base, patches, names) {
   } finally { rmSync(dir, {recursive: true}); }
 }
 
-/** 스테이징한 변경을 제목이 name인 커밋에 합친다. 작업 트리의 파일은 건드리지 않는다. */
-export function foldStack(tree, name) {
+/** before의 pub 함수 가운데 after에서 달라진 것의 이름. */
+function changedFunctions(tree, before, after) {
+  const names = new Set(); let functions;
+  for (const row of text(tree, ['diff', '-U0', '--no-renames', '--diff-filter=MD', before, after, '--', 'src/*.rs']).split('\n')) {
+    if (row.startsWith('--- a/')) {
+      const lines = git(tree, ['show', `${before}:${row.slice(6)}`]).toString().split('\n');
+      functions = lines.flatMap((line, start) => {
+        const [, indent, name] = /^(\s*)pub(?:\([^)]*\))? (?:const |async |unsafe )*fn (\w+)/.exec(line) ?? [];
+        return name ? [{name, start, end: /[;}]$/.test(line) ? start : lines.indexOf(indent + '}', start)}] : [];
+      });
+    }
+    const [, at, count = '1'] = /^@@ -(\d+)(?:,(\d+))?/.exec(row) ?? [];
+    const from = at - (count === '0' ? 0 : 1); // 0줄이면 at번째 줄 뒤에 끼워 넣은 것이다
+    if (at) for (const {name, start, end} of functions) if (start < from + Number(count) && end >= from) names.add(name);
+  }
+  return names;
+}
+
+/** 스테이징한 변경이 공용 함수(손대지 않은 파일 둘 이상이 부르는 pub 함수)를 바꾸면 멈춘다. */
+function refuseShared(tree, staged, allowed) {
+  const names = [...changedFunctions(tree, 'HEAD', staged)].filter(name => !allowed.includes(name));
+  if (!names.length) return;
+  const touched = text(tree, ['diff', '--no-renames', '--name-only', 'HEAD', staged]).split('\n');
+  const calls = spawnSync('grep', ['-rnoE', `\\b(${names.join('|')})\\(`, 'src', '--include=*.rs'], {cwd: tree, encoding: 'utf8', maxBuffer: 1 << 28}).stdout.split('\n').map(row => row.split(':'));
+  const found = names.map(name => [name, new Set(calls.filter(([file, , call]) => call === name + '(' && !touched.includes(file)
+    && !/^src\/(wasm_api|cli)\b/.test(file)).map(([file]) => file))]).filter(([, files]) => files.size > 1); // wasm_api·cli는 넘겨 주기만 한다
+  if (found.length) throw new Error(`리뷰 지적을 고치면서 여러 기능이 쓰는 공용 함수를 바꾼다:
+${found.map(([name, files]) => `  ${name}: ${[...files].join(', ')}`).join('\n')}
+main에도 있는 결함이면 되돌리고 PR의 Scope에 남겨 따로 고친다. 이 PR이 만든 결함이면 부르는 쪽에서 좁게 고친다.
+그래도 바꿔야 하면 위 파일이 부르는 자리를 모두 확인하고 사용자 승인을 받아 --shared ${found.map(([name]) => name).join(',')}를 붙인다.`);
+}
+
+/** 스테이징한 변경을 제목이 name인 커밋에 합친다. 작업 트리의 파일은 건드리지 않는다. allowed를 주면 거기 없는 공용 함수의 변경을 막는다. */
+export function foldStack(tree, name, allowed) {
   const history = text(tree, ['log', '--format=%H %s']).split('\n').map(line => ({commit: line.slice(0, 40), subject: line.slice(41)}));
   const at = history.findIndex(({subject}) => subject === name);
   if (at < 0) throw new Error(`제목이 ${name}인 커밋이 없다`);
   const head = text(tree, ['rev-parse', 'HEAD^{tree}']), staged = text(tree, ['write-tree']);
   if (staged === head) throw new Error('스테이징한 변경이 없다: 그 패치에 넣을 파일만 git add 한 뒤 부른다');
+  if (allowed) refuseShared(tree, staged, allowed);
   const env = Object.fromEntries(['AUTHOR', 'COMMITTER'].flatMap(who => [[`GIT_${who}_NAME`, 'patch-stack'], [`GIT_${who}_EMAIL`, 'patch-stack@example.invalid']]));
   let parent = text(tree, ['rev-parse', history[at].commit + '^']), previous;
   for (const {commit, subject} of history.slice(0, at + 1).reverse()) {
@@ -90,9 +123,9 @@ export function exportStack(tree, base, patches, names) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [command, folder, patch] = process.argv.slice(2);
+  const [command, folder, patch, option, shared] = process.argv.slice(2);
   try {
-    if (!['checkout', 'fold', 'export'].includes(command) || !folder || (command === 'fold') !== !!patch) throw new Error('사용법: node tools/patch-stack.mjs checkout|export <폴더>, fold <폴더> <패치 이름>');
+    if (!['checkout', 'fold', 'export'].includes(command) || !folder || (command === 'fold') !== !!patch || (option && !(option === '--shared' && shared))) throw new Error('사용법: node tools/patch-stack.mjs checkout|export <폴더>, fold <폴더> <패치 이름> [--shared <함수,...>]');
     // 다른 작업 폴더의 도구를 부르면 그 폴더의 패치를 고쳐 쓴다(2026-12-26).
     const here = spawnSync('git', ['rev-parse', '--show-toplevel'], {encoding: 'utf8', env: isolatedGit}).stdout?.trim();
     if (here && existsSync(join(here, 'editor/upstream.lock.json')) && realpathSync(here) !== realpathSync(repo)) {
@@ -114,7 +147,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       git(tree, ['checkout', '-q', 'docwork']);
       console.log(`${names.length}개 패치를 커밋으로 펼침: ${tree}`);
     } else if (command === 'fold') {
-      foldStack(tree, patch);
+      // PR에 올린 패치를 다시 고치는 때만 본다. 리뷰 지적을 고치며 remove_control(7개 파일이 부름)을 바꿔 새 지적이 9건 나왔다(2026-12-26 #133).
+      const pushed = spawnSync('git', ['diff', '--quiet', 'origin/main...@{u}', '--', 'editor/patches'], {cwd: repo, env: isolatedGit}).status === 1;
+      foldStack(tree, patch, pushed ? shared?.split(',') ?? [] : undefined);
       console.log('합침: ' + patch);
     } else {
       const changed = exportStack(tree, lock.rhwpCommit, patches, names);

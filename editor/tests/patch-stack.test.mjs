@@ -125,6 +125,28 @@ test('patch-stack: 다른 작업 폴더에서 부르면 이 폴더의 패치를 
   } finally { rmSync(other, {recursive: true}); }
 });
 
+test('patch-stack fold: 리뷰 지적을 고치면서 공용 함수를 바꾸면 멈춘다', () => {
+  const tree = mkdtempSync(join(tmpdir(), 'patch-stack-shared-'));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {cwd: tree, env: isolatedGit, stdio: ['ignore', 'pipe', 'pipe']}).toString().trim();
+  const write = (shared, other) => {
+    writeFileSync(join(tree, 'src/lib.rs'), `impl P {\n    pub(crate) fn shared(\n        &self,\n    ) -> u8 {\n        ${shared}\n    }\n\n    pub fn once(&self) -> u8 { ${other} }\n\n    fn hidden() -> u8 {\n        ${other}\n    }\n}\n`);
+    git('add', '.');
+  };
+  try {
+    git('init', '-q'); mkdirSync(join(tree, 'src'));
+    for (const name of ['a', 'b']) writeFileSync(join(tree, `src/${name}.rs`), 'p.shared(); hidden();\n');
+    for (const name of ['c', 'wasm_api']) writeFileSync(join(tree, `src/${name}.rs`), 'p.once();\n');
+    write(1, 1); git('commit', '-qm', 'base'); write(2, 1); git('commit', '-qm', 'wasm/a.patch');
+
+    write(2, 3); foldStack(tree, 'wasm/a.patch', []); // 한 곳만 부르는 것과 밖에서 못 부르는 것
+    write(4, 3);
+    const head = git('rev-parse', 'HEAD');
+    assert.throws(() => foldStack(tree, 'wasm/a.patch', []), {message: /^  shared: src\/a\.rs, src\/b\.rs$[^]*--shared shared/m});
+    assert.equal(git('rev-parse', 'HEAD'), head);
+    foldStack(tree, 'wasm/a.patch', ['shared']);
+  } finally { rmSync(tree, {recursive: true}); }
+});
+
 test('patch-stack fold: 스테이징한 변경만 그 패치에 합치고 작업 트리는 건드리지 않는다', () => {
   // 2026-12-21·23: 합치려고 돌린 git rebase가 시험 중인 폴더의 표본과 소스를 바꾸었다.
   const dir = mkdtempSync(join(tmpdir(), 'patch-stack-fold-')), tree = join(dir, 'tree'), f = join(tree, 'f.txt'), g = join(tree, 'g.txt');
