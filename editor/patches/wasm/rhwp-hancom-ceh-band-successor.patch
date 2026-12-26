@@ -1,12 +1,61 @@
+diff --git a/src/document_core/commands/document/grown_table_heights.rs b/src/document_core/commands/document/grown_table_heights.rs
+index 12c23c26..f3c4fa4a 100644
+--- a/src/document_core/commands/document/grown_table_heights.rs
++++ b/src/document_core/commands/document/grown_table_heights.rs
+@@ -9,7 +9,7 @@ use crate::document_core::DocumentCore;
+ use crate::model::control::Control;
+ use crate::model::document::Document;
+ use crate::model::paragraph::Paragraph;
+-use crate::model::table::Table;
++use crate::model::table::{Table, TablePageBreak};
+ use crate::renderer::height_measurer::{HeightMeasurer, MeasuredTable};
+ use crate::renderer::px_to_hwpunit;
+ 
+@@ -55,19 +55,22 @@ fn is_new_table_laid_out_by_rows(table: &Table) -> bool {
+ /// (#8996, `samples/80168_regulatory_analysis.hwp` 표 184개 전부). rhwp 측정 높이로 키우면
+ /// 다시 열 때 그 선언 높이로 표를 통째로 다음 쪽에 넘겨 쪽 수가 157→159 로 갈렸다.
+ fn has_reflowed_cell_text(table: &Table) -> bool {
+-    table
+-        .cells
+-        .iter()
+-        .flat_map(|cell| &cell.paragraphs)
+-        .any(|paragraph| {
+-            // 재조판은 저장 태그를 보존하면서 새 줄·공백 규칙을 함께 발행할 수도 있다.
+-            // 그 발행 출처를 소비해야 중첩 셀의 정상 저장 태그를 미편집으로 오인하지 않는다.
+-            paragraph
+-                .layout_space_metrics
+-                .iter()
+-                .zip(&paragraph.line_segs)
+-                .any(|((start, _), line)| *start == line.text_start)
+-        })
++    // 빈 칸에서 문단만 늘리거나 안쪽 표만 고치면 아래의 흔적이 없다. 나누는 표는 비운 칸만으로도 원본 높이를
++    // 덮어쓰게 되고, 다시 열 때 잰 높이로 놓이므로 보지 않는다.
++    (table.page_break == TablePageBreak::None && table.has_edited_cell_lines())
++        || table
++            .cells
++            .iter()
++            .flat_map(|cell| &cell.paragraphs)
++            .any(|paragraph| {
++                // 재조판은 저장 태그를 보존하면서 새 줄·공백 규칙을 함께 발행할 수도 있다.
++                // 그 발행 출처를 소비해야 중첩 셀의 정상 저장 태그를 미편집으로 오인하지 않는다.
++                paragraph
++                    .layout_space_metrics
++                    .iter()
++                    .zip(&paragraph.line_segs)
++                    .any(|((start, _), line)| *start == line.text_start)
++            })
+ }
+ 
+ impl DocumentCore {
 diff --git a/src/renderer/render_normalization.rs b/src/renderer/render_normalization.rs
-index d49dbaff..cc07d17f 100644
+index d49dbaff..48452b31 100644
 --- a/src/renderer/render_normalization.rs
 +++ b/src/renderer/render_normalization.rs
 @@ -104,6 +104,8 @@ pub struct RenderNormalizationOverlay {
      nested_table_widths_by_path: HashMap<RenderPath, Arc<NestedTableWidthProjection>>,
      nested_table_widths_by_pointer: HashMap<usize, Arc<NestedTableWidthProjection>>,
      text_reflowed_tables_by_pointer: HashSet<usize>,
-+    /// 편집 명령이 다시 조판한 표. 저장이 잰 높이를 적는 표와 같다. 여는 때 관측한 표는 들어가지 않는다.
++    /// 편집 명령이 다시 조판한 표. 여는 때 관측한 표는 들어가지 않는다.
 +    edited_tables_by_pointer: HashSet<usize>,
      rendered_cell_frame_changes: HashMap<usize, HashSet<(u16, u16)>>,
      cell_text_reflow_starts: HashMap<usize, (u16, usize)>,
@@ -31,7 +80,7 @@ index d49dbaff..cc07d17f 100644
      pub(crate) fn table_text_reflowed(&self, table: &Table) -> bool {
          self.text_reflowed_tables_by_pointer
 diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
-index ce9b2d02..b264084b 100755
+index ce9b2d02..6f86b6cf 100755
 --- a/src/renderer/typeset.rs
 +++ b/src/renderer/typeset.rs
 @@ -413,6 +413,8 @@ pub struct TypesetEngine {
@@ -75,10 +124,10 @@ index ce9b2d02..b264084b 100755
  
 -fn fresh_lone_host_physical_hu(table: &crate::model::table::Table) -> i32 {
 +impl TypesetEngine {
-+    /// 이번 편집에서 칸의 글이 바뀐 표는 적힌 높이가 옛 값이다. 저장할 때 적을 잰 높이로 센다.
++    /// 이번 편집에서 칸의 글이 바뀐 표는 적힌 높이가 옛 값이다. 저장할 때 적을 잰 높이로 센다. 작아진 표는 적힌 높이로 둔다.
 +    fn flow_table_height_hu(&self, table: &crate::model::table::Table) -> i64 {
 +        let declared = i64::from(table.common.height.min(i32::MAX as u32));
-+        if self.render_normalization.table_edited(table) {
++        if self.render_normalization.table_edited(table) || table.has_edited_cell_lines() {
 +            declared.max(crate::renderer::px_to_hwpunit(self.block_table_height.get(), self.dpi).into())
 +        } else {
 +            declared
