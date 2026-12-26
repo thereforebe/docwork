@@ -12,7 +12,7 @@ index 2292e5c9..ecb36d1f 100644
                      fill_type: 0,
                  }],
 diff --git a/src/document_core/commands/track_changes.rs b/src/document_core/commands/track_changes.rs
-index 8c83398a..3043ade8 100644
+index 8c83398a..57de5c04 100644
 --- a/src/document_core/commands/track_changes.rs
 +++ b/src/document_core/commands/track_changes.rs
 @@ -7,7 +7,7 @@ use std::collections::HashMap;
@@ -78,7 +78,7 @@ index 8c83398a..3043ade8 100644
                      text(data, "</hp:p></hs:sec>", &format!("</hp:p>{NEXT_PARAS}</hs:sec>"))
                  }
                  _ => data,
-@@ -364,6 +388,161 @@ mod tests {
+@@ -364,6 +388,175 @@ mod tests {
          assert_eq!(losses[0].subject, crate::serializer::content_loss::ContentLossSubject::TrackChanges);
      }
  
@@ -177,6 +177,20 @@ index 8c83398a..3043ade8 100644
 +            let mut core = tracked_core(&header, &runs);
 +            core.resolve_all_track_changes_native(false).unwrap();
 +            assert_eq!(texts(&core)[..2], ["가나다 ABC 123", "원래글뒤"]);
++        }
++    }
++
++    /// 되풀이된 시작과 삭제 끝도 원래 글을 변경으로 끌어들이지 않는다.
++    #[test]
++    fn repeated_starts_and_delete_ends_do_not_take_original_text() {
++        for (text, accept) in [
++            (r#"앞<hp:deleteBegin Id="5" TcId="2"/>지움<hp:deleteEnd Id="5" TcId="2" paraend="0"/>뒤<hp:deleteEnd Id="5" TcId="2" paraend="0"/>"#, true),
++            (r#"앞<hp:deleteBegin Id="5" TcId="2"/>지<hp:deleteBegin Id="5" TcId="2"/>움<hp:deleteEnd Id="5" TcId="2" paraend="0"/>뒤"#, true),
++            (r#"앞<hp:insertBegin Id="5" TcId="1"/>새<hp:insertBegin Id="5" TcId="1"/>글<hp:insertEnd Id="5" TcId="1" paraend="0"/>뒤"#, false),
++        ] {
++            let mut core = tracked_core(TRACK_HEADER, &format!(r#"<hp:run charPrIDRef="0"><hp:t>{text}</hp:t></hp:run>"#));
++            core.resolve_all_track_changes_native(accept).unwrap();
++            assert_eq!(texts(&core)[0], "앞뒤", "{text}");
 +        }
 +    }
 +
