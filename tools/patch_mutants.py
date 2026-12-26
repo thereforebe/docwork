@@ -2,7 +2,7 @@
 
 사용: python3 tools/patch_mutants.py <트리> <패치 이름> -- <cargo test 인자 ...>
   예: python3 tools/patch_mutants.py output/<폴더>/merge wasm/rhwp-edited-tac-table-growth.patch -- --lib -- tac_host_rows
-트리는 patch-stack.mjs checkout으로 펼친 것이고 건드리지 않는다(고친 파일만 컨테이너에 얹는다). 덩어리마다 엔진을 다시 컴파일해 몇 분씩 걸린다.
+트리는 patch-stack.mjs checkout으로 펼친 것이고 건드리지 않는다(고친 파일만 컨테이너에 얹는다). 덩어리마다 엔진을 다시 컴파일해 1분쯤 걸린다.
 빼면 컴파일되지 않는 덩어리(새로 더한 함수처럼 다른 곳이 부르는 것)는 판정하지 못한다. 그런 함수 안의 조건은 손으로 바꿔 본다.
 """
 from __future__ import annotations  # macOS의 python3은 3.9다
@@ -49,8 +49,8 @@ def product_changes(tree: Path, commit: str) -> list[tuple[str, int, str]]:
 
 def run_engine(tree: Path, cargo: list[str], overlay: dict[str, Path]) -> tuple[int, str]:
     mounts = [arg for path, file in overlay.items() for arg in ("-v", f"{file}:/src/{path}:ro")]
-    # 최적화 3에서는 한 번에 9분이 넘었다.
-    speed = ["-e", "CARGO_PROFILE_RELEASE_TEST_INCREMENTAL=true", "-e", "CARGO_PROFILE_RELEASE_TEST_OPT_LEVEL=1"]
+    # 덩어리마다 최적화 3은 9분, 1은 5분, 0은 1분 걸린다(첫 빌드는 7분).
+    speed = ["-e", "CARGO_PROFILE_RELEASE_TEST_INCREMENTAL=true", "-e", "CARGO_PROFILE_RELEASE_TEST_OPT_LEVEL=0"]
     done = subprocess.run([sys.executable, str(ENGINE_TEST), str(tree), *mounts, *speed, "--", *cargo],
                           env={**os.environ, "DOCWORK_TARGET_SUFFIX": "-mutant"}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     return done.returncode, done.stdout.decode(errors="replace")
