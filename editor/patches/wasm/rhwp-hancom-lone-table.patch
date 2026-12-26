@@ -1,8 +1,8 @@
 diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
-index 6922748c..b028896e 100644
+index ffafbc71..715dc196 100644
 --- a/src/renderer/float_placement.rs
 +++ b/src/renderer/float_placement.rs
-@@ -11382,6 +11382,15 @@ pub(crate) fn stored_empty_offset_rowbreak_fragment_repeats_outer_margin(
+@@ -12627,6 +12627,15 @@ pub(crate) fn stored_empty_offset_rowbreak_fragment_repeats_outer_margin(
  
  /// [docwork] 새 재조판(합성 lineseg) 빈 문단의 단독 문단 기준 자리차지 표. 한글 2022는 위·아래
  /// 바깥 여백까지 흐름에 쓴다(요청 T3e). 조판·배치·쪽 끝 여유 판정이 이 조건을 함께 쓴다.
@@ -19,10 +19,10 @@ index 6922748c..b028896e 100644
      if !super::para_has_no_stored_line_segs(para) || para_has_non_whitespace_text(para) {
          return None;
 diff --git a/src/renderer/layout/integration_tests.rs b/src/renderer/layout/integration_tests.rs
-index 5f1aa108..50708e20 100644
+index eb929e12..fa62cab9 100644
 --- a/src/renderer/layout/integration_tests.rs
 +++ b/src/renderer/layout/integration_tests.rs
-@@ -1156,6 +1156,84 @@ mod tests {
+@@ -1161,6 +1161,86 @@ mod tests {
          }
      }
  
@@ -53,6 +53,8 @@ index 5f1aa108..50708e20 100644
 +                (283, 3846, 283, 0),
 +                "요청 U1 입력과 같은 표"
 +            );
++            table.page_break = crate::model::table::TablePageBreak::None;
++            table.repeat_header = false;
 +            table.common.flow_with_text = flow_with_text;
 +            let mut pd: serde_json::Value = serde_json::from_str(&core.get_page_def_native(0).unwrap()).unwrap();
 +            let g = |k: &str| pd[k].as_i64().unwrap();
@@ -108,10 +110,10 @@ index 5f1aa108..50708e20 100644
      /// 본문 하단보다 HU로 작아야 그 쪽에 들어가고, 같으면 다음 쪽으로 간다(`bodyHeight > vertpos + textheight`).
      /// 기대값은 한/글 2022가 같은 조건 문서에서 1 HU 단위로 찾은 수용/이동 본문 높이다.
 diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
-index 5b0ff214..8c2e2f40 100644
+index 75fa8421..91bd6948 100644
 --- a/src/renderer/layout/table_layout.rs
 +++ b/src/renderer/layout/table_layout.rs
-@@ -7973,7 +7973,18 @@ impl LayoutEngine {
+@@ -8337,7 +8337,18 @@ impl LayoutEngine {
                  // 156726353 1쪽 문단 8 실측: offset 9507HU 표가 raw 954.0 → 클램프 937.0 로
                  // 끌려와 직전 줄(926.4..945.1)을 8.1px 침범(한글 952.9).
                  let host_has_painted_text = self.para_float_host_has_text.get();
@@ -132,10 +134,10 @@ index 5b0ff214..8c2e2f40 100644
                  } else {
                      let clamped = pushed.clamp(min_y, body_bottom.max(min_y));
 diff --git a/src/renderer/typeset/state/transition.rs b/src/renderer/typeset/state/transition.rs
-index 2a4bb562..10731805 100644
+index bebefa0f..ec3ab523 100644
 --- a/src/renderer/typeset/state/transition.rs
 +++ b/src/renderer/typeset/state/transition.rs
-@@ -1095,7 +1095,17 @@ impl TypesetState {
+@@ -1116,7 +1116,17 @@ impl TypesetState {
              let common = match ctrl {
                  Control::Picture(picture) => &picture.common,
                  Control::Shape(shape) => shape.common(),
@@ -155,10 +157,10 @@ index 2a4bb562..10731805 100644
              };
              // 단 폭을 채운 어울림 개체는 옆에 글 차선이 없어 자리차지 밴드와 같이 글줄을
 diff --git a/src/renderer/typeset/table/block/entry.rs b/src/renderer/typeset/table/block/entry.rs
-index b82a4527..e431de4b 100644
+index e984ea56..0bfc49fc 100644
 --- a/src/renderer/typeset/table/block/entry.rs
 +++ b/src/renderer/typeset/table/block/entry.rs
-@@ -238,7 +238,34 @@ impl TypesetEngine {
+@@ -275,7 +275,34 @@ impl TypesetEngine {
              composed_all,
              ..
          } = input;
@@ -194,7 +196,7 @@ index b82a4527..e431de4b 100644
              return None;
          }
          // 원본 개체의 다음 쪽 상자와 본문 재시작은 같은 계획을 소비한다.
-@@ -3448,6 +3475,26 @@ impl TypesetEngine {
+@@ -3712,6 +3739,26 @@ impl TypesetEngine {
              stored_completed_row_frames,
          })
      }
