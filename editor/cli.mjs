@@ -33,7 +33,8 @@ const dot={env:{...process.env,NODE_OPTIONS:[process.env.NODE_OPTIONS,'--test-re
 const GATES={
   docs:()=>run(python,['tools/audit_git_documents.py']),
   python:()=>{run(python,['-m','pytest','-q'],{env:{...process.env,PYTHONPATH:join(root,'src')+':'+root}});run('sh',['mcp/test.sh'],{env:{...process.env,PYTHON:python}});},
-  node:()=>{run('npm',['test','--prefix','web'],dot);run('npm',['test','--prefix','apps/macos'],dot);run(process.execPath,['--test','apps/ipad/Checks/scripts.test.mjs'],dot);}, // web의 npm test가 editor/tests도 돈다
+  node:()=>{run('npm',['test','--prefix','web'],dot);run('npm',['test','--prefix','apps/macos'],dot);run(process.execPath,['--test','apps/ipad/Checks/scripts.test.mjs'],dot);
+    run(python,['tools/unseen_changes.py','origin/main...HEAD','web/src','--',process.execPath,'--test','web/scripts/*.test.mjs']);}, // web의 npm test가 editor/tests도 돈다
   'swift-checks':swiftChecks,
   native:()=>{run('npm',['run','editor:native']);run('npm',['run','prepare:native']);},
   'app-checks':async()=>{run(process.execPath,[fileURLToPath(import.meta.url),'check-native']);await runAppChecks(root);},
