@@ -129,4 +129,7 @@ test('verify-local은 실패한 검사와 돌리지 않은 검사를 적는다',
   assert.match(r.stdout, /실패: app-checks\n돌리지 않음: .*rust-lint/); // 2026-12-17: clippy를 돌리지 않은 것을 모르고 push했다
   const typo = spawnSync(process.execPath, [join(temp, 'editor/cli.mjs'), 'verify-local', 'lint'], { cwd: temp, encoding: 'utf8' });
   assert.match(typo.stderr, /lint.*rust-lint/s);
+  // 인자 없이 부르면 가벼운 검사만 돈다: 전체를 push마다 되풀이해 42분씩 들었다(2026-12-26)
+  const light = spawnSync(process.execPath, [join(temp, 'editor/cli.mjs'), 'verify-local'], { cwd: temp, encoding: 'utf8', env: { ...process.env, PATH: '' } });
+  assert.match(light.stdout, /실패: docs, python, node\n돌리지 않음: .*native.*rust-tests/);
 });

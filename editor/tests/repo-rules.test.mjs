@@ -118,7 +118,7 @@ const ciChecks = (text) => [...new Set([...text.matchAll(/--target[ =]([\w-]+)|n
   .map((match) => match.slice(1).find(Boolean)))];
 
 // 빠진 검사가 push 뒤에 실패했다(2026-11-14 runtime 이미지, 12-17 clippy, 12-22 앱 점검). PowerShell 검사는 Mac에 pwsh가 없어 뺀다.
-test('verify:local은 CI가 돌리는 검사를 모두 돈다', () => {
+test('verify:local -- all은 CI가 돌리는 검사를 모두 돈다', () => {
   const gates = read('editor/cli.mjs').match(/^const GATES=\{$[\s\S]+?^\};$/m)?.[0] ?? '';
   assert.deepEqual(ciChecks(read('.github/workflows/ci.yml')).filter((name) => !gates.includes(`'${name}'`)), [],
     'CI에 더한 검사를 editor/cli.mjs GATES에도 더한다');

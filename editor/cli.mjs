@@ -43,6 +43,8 @@ const GATES={
   'rust-lint':()=>dockerCheck('rust-lint'),
   'rust-tests':()=>dockerCheck('rust-tests'),
 };
+// 인자 없이 부르면 도는 검사. 나머지는 PR의 CI가 한 번 돈다. 모두 돌리면 40분이 넘어 push마다 되풀이하지 않는다(2026-12-26).
+const LIGHT=['docs','python','node'];
 const cacheArgs=scope=>process.env.DOCWORK_DOCKER_CACHE==='gha'
   ?[...['nas','native','rust','runtime'].flatMap(s=>['--cache-from','type=gha,scope='+s]),...(process.env.DOCWORK_CACHE_SAVE?['--cache-to','type=gha,mode=max,ignore-error=true,scope='+scope]:[])]:[];
 const fast=process.argv.includes('--fast'),log=process.argv.includes('--log');
@@ -89,9 +91,9 @@ try{
     }
     console.log(`네이티브 자원 일치: ${source.engineId}`);
   }else if(command==='verify-local'){
-    const failed=[],unknown=names.find(name=>!GATES[name]);
-    if(unknown)throw new Error(`없는 검사 ${unknown}: ${Object.keys(GATES).join(', ')} 중에서 고른다(비우면 모두)`);
-    const chosen=names.length?names:Object.keys(GATES);
+    const failed=[],unknown=names.find(name=>!GATES[name]&&name!=='all');
+    if(unknown)throw new Error(`없는 검사 ${unknown}: ${Object.keys(GATES).join(', ')} 중에서 고른다(비우면 ${LIGHT.join(', ')}, all이면 모두)`);
+    const chosen=names.includes('all')?Object.keys(GATES):names.length?names:LIGHT;
     for(const name of chosen){
       console.log(`\n▶ ${name}`);
       try{await GATES[name]();}catch(error){console.error(error.message);failed.push(name);}
@@ -104,5 +106,5 @@ try{
     swiftChecks();
   }else if(command==='app-checks'){
     await runAppChecks(root,arg);
-  }else throw new Error('사용법: build nas|native, prepare, check-native [ipad|macos], verify-local [검사 이름...], swift-checks, app-checks [묶음]');
+  }else throw new Error('사용법: build nas|native, prepare, check-native [ipad|macos], verify-local [검사 이름...|all], swift-checks, app-checks [묶음]');
 }catch(error){console.error(error.message);process.exitCode=1;}

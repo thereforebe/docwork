@@ -32,7 +32,7 @@
 | 규칙 | 강제 수단 |
 |---|---|
 | PR을 병합해도 된다고 알리기 전에 `node tools/pr-review.mjs <번호>`를 돌린다. 지적은 고치거나 까닭을 답한다(본문에만 적힌 지적은 제목을 적은 댓글로). Codex가 최신 커밋을 검토하지 못했다고 나오면 그것도 알린다 | CI 실패나 답 없는 지적이 있으면 도구가 실패함(최근 병합된 PR에 뒤늦게 온 지적도 셈). 줄에 단 지적은 GitHub ruleset이 병합을 막음 |
-| push 전에 `npm run verify:local -- docs python node`를 돌린다. 엔진을 고쳤으면 관련된 원본 엔진 시험도 한 번 돌린다(CI가 돌리지 않는다). 나머지 검사는 PR의 CI가 하고, 모두 통과하기 전에는 병합해도 된다고 알리지 않는다 | CI가 실패했거나 도는 중이면 `tools/pr-review.mjs`가 실패함. CI가 부르는 스크립트·npm 명령·Docker 단계가 목록에 없으면 `repo-rules.test.mjs`가 실패함(PowerShell 검사는 Windows에서만 돎) |
+| push 전에 `npm run verify:local`(문서·Python·Node만 돈다)을 돌린다. 엔진을 고쳤으면 관련된 원본 엔진 시험도 한 번 돌린다(CI가 돌리지 않는다). 나머지 검사는 PR의 CI가 하고, 모두 통과하기 전에는 병합해도 된다고 알리지 않는다 | CI가 실패했거나 도는 중이면 `tools/pr-review.mjs`가 실패함. CI가 부르는 스크립트·npm 명령·Docker 단계가 목록에 없으면 `repo-rules.test.mjs`가 실패함(PowerShell 검사는 Windows에서만 돎) |
 | 패치는 `tools/patch-stack.mjs`로 펼치고(`checkout`), 고친 것을 그 패치에 합치고(`fold`), 내보낸다(`export`). 손으로 고치거나 `git rebase`·일회용 스크립트로 하지 않는다 | 합치기는 작업 트리를 건드리지 않고 부딪치면 멈춤. 내보내기는 전체 재적용 결과를 대조하고 다르면 되돌림 |
 | rhwp 엔진 트리의 cargo 시험은 `tools/engine_test.py`로만, 탐침은 `tools/hancom_layout_probe.sh`로만 돌린다. `docker run`을 손으로 쓰거나 트리에 표본을 채우지 않는다 | 도구가 트리별 target 볼륨, 바뀐 소스의 수정 시각, 표본, 새 시험의 등록을 맡고, 다른 실행이 돌고 있으면 시작하지 않음. 시험이 0개이거나 결과 줄이 모자라거나 도는 사이에 소스가 바뀌면 실패함 |
 | 회귀 시험은 수정 전 코드에서 실패하는 것을 확인한다. 저장이나 글 삭제처럼 문서를 잃을 수 있는 엔진 수정은 `tools/patch_mutants.py`로 고친 자리마다 확인하고, PR의 CI가 도는 동안 돌린다 | 빼도 시험이 통과하는 변경이 있으면 도구가 실패함. 돌리는 것은 판단: 커밋 메시지나 PR에 수정 전 실패를 적는다 |
