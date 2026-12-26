@@ -41,6 +41,23 @@ def test_removing_unused_code_is_only_noted(tmp_path):
     assert result.returncode == 0 and "보지 않는 삭제 1곳" in result.stdout
 
 
+def test_a_comment_inside_a_line_is_not_a_change(tmp_path):
+    before = "export const add = (a: any, b: any) => a + b;\n\nexport const other = () => { try { add(1, 1); } catch {/* one */} };\n"
+    assert run(tmp_path, before, before.replace("one", "two")).returncode == 0
+
+
+def test_a_seen_change_does_not_stay_reverted_for_the_next_one(tmp_path):
+    # 사본은 셋뿐이라 덩어리가 더 많으면 다시 쓴다
+    rest = "".join(f"\nexport const v{i} = 1;\n" for i in range(7))
+    result = run(tmp_path, "export const add = (a: any, b: any) => a - b;\n" + rest, "export const add = (a: any, b: any) => a + b;\n" + rest.replace("= 1;", "= 2;"))
+    assert "제품 변경 8곳 중 시험이 보지 않는 것 7곳, 판정하지 못한 것 0곳" in result.stdout, result.stdout + result.stderr
+
+
+def test_a_failing_baseline_stops_and_shows_why(tmp_path):
+    result = run(tmp_path, "export const add = 1;\n", "export const add = () => { throw new Error('까닭'); };\n")
+    assert result.returncode == 2 and "까닭" in result.stderr
+
+
 def test_a_revert_that_breaks_the_syntax_is_only_noted(tmp_path):
     before = "export const add = (a: any, b: any) => {\n  a;\n  return a + b + 1;\n};\n"
     after = "export const add = (a: any, b: any) => {\n  if (b) {\n  a;\n  }\n  return a + b;\n};\n"

@@ -30,7 +30,7 @@ RUNNING: set[subprocess.Popen] = set()
 LOCAL = set(subprocess.run(["git", "rev-parse", "--local-env-vars"], check=True, capture_output=True, encoding="utf-8").stdout.split())
 ENV = {name: value for name, value in os.environ.items() if name not in LOCAL - {"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}}
 # 자료형·주석·빈칸을 뺀 실행 코드
-STRIP = "let s='';process.stdin.setEncoding('utf8').on('data',d=>s+=d).on('end',()=>process.stdout.write(require('node:module').stripTypeScriptTypes(s).replace(/^\\s*\\/\\*[^]*?\\*\\//gm,'').replace(/(^|\\s)\\/\\/.*$/gm,'').replace(/\\s+/g,'')))"
+STRIP = "let s='';process.stdin.setEncoding('utf8').on('data',d=>s+=d).on('end',()=>process.stdout.write(require('node:module').stripTypeScriptTypes(s).replace(/^\\s*\\/\\*[^]*?\\*\\/|\\/\\*.*?\\*\\//gm,'').replace(/(^|\\s)\\/\\/.*$/gm,'').replace(/\\s+/g,'')))"
 
 
 def git(folder: Path | str, *args: str, **options) -> str:
@@ -56,9 +56,9 @@ def changes(folder: Path | str, revisions: str, paths: list[str]) -> list[tuple[
     return found
 
 
-def finish(command: list[str], folder: Path, limit: float | None) -> int | None:
+def finish(command: list[str], folder: Path, limit: float | None, log=subprocess.DEVNULL) -> int | None:
     """종료 코드. 제한 시간을 넘기면 시험이 띄운 것까지 끊고 None."""
-    process = subprocess.Popen(command, cwd=folder, env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    process = subprocess.Popen(command, cwd=folder, env=ENV, stdout=log, stderr=log, start_new_session=True)
     RUNNING.add(process)
     try:
         return process.wait(limit)
@@ -99,9 +99,11 @@ def main(argv: list[str]) -> int:
             git(copy, "checkout", "-q", end)
             copies.put(copy)
         started = time.monotonic()
-        if finish(command, copies.queue[0], None) != 0:
-            print("되돌리지 않은 사본에서 시험이 통과하지 않아 견줄 수 없다", file=sys.stderr)
-            return 2
+        with open(Path(temp, "log"), "w+", encoding="utf-8", errors="replace") as log:
+            if finish(command, copies.queue[0], None, log) != 0:
+                log.seek(0)
+                print("되돌리지 않은 사본에서 시험이 통과하지 않아 견줄 수 없다\n" + log.read()[-4000:], file=sys.stderr)
+                return 2
         limit = 10 + 5 * (time.monotonic() - started)
 
         def judge(change: tuple[str, int, str]) -> str:
