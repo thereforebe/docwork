@@ -5,12 +5,12 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-async function loadHost(newDocument, {closeWindow, pickSaveFile, saveFile, openDroppedFile, open, initialized = true} = {}) {
+async function loadHost(newDocument, {closeWindow, pickSaveFile, saveFile, openDroppedFile, open, initialized = true, studioFailed} = {}) {
   const source = readFileSync(new URL('../../packages/native-host/host.js', import.meta.url), 'utf8')
     .replace("import { createStudio } from './sdk/index.js';", 'const createStudio = globalThis.__createStudio;');
   const file = join(mkdtempSync(join(tmpdir(), 'native-host-')), 'host.mjs');
   writeFileSync(file, source);
-  const calls = {closed: 0, windowClosed: 0, loaded: [], errors: [], files: [], ready: 0};
+  const calls = {closed: 0, windowClosed: 0, loaded: [], errors: [], files: [], ready: 0, failed: []};
   let studioCloseHandler, studioPicker, studioDrop, loadFile, handle = null, next = null;
   let command;
   const timers = [], watchers = new Set();
@@ -28,6 +28,7 @@ async function loadHost(newDocument, {closeWindow, pickSaveFile, saveFile, openD
   };
   Object.assign(globalThis, {
     window: {hwpHost: {onLoadFile: (fn) => { loadFile = fn; }, onCommand: (fn) => { command = fn; }, setTitle() {}, documentClosed: () => calls.closed++, studioReady: () => calls.ready++,
+      ...(studioFailed ? {studioFailed: (e) => calls.failed.push(e.message)} : {}),
       ...(closeWindow ? {closeWindow: () => calls.windowClosed++} : {}),
       ...(pickSaveFile ? {pickSaveFile, saveFile, setFile: (id) => calls.files.push(id)} : {}),
       ...(openDroppedFile ? {openDroppedFile} : {})}},
@@ -175,11 +176,13 @@ test('시작 화면에서 연 암호 문서: 암호 창이 뜨면 비켜나고, 
   }
 });
 
-test('시작 화면에서 연 문서가 취소가 아닌 까닭으로 끝나면, 늦게 열릴 수 있으므로 시작 화면으로 덮지 않는다', async () => {
-  const h = await loadHost(async () => ({pageCount: 1}), {open: async () => { h.setDialog(true); h.setDialog(false); }});
-  await h.run();
-  await h.load('slow.hwp', 1).catch(() => {});
-  assert.notEqual(h.nodes.empty.style.display, 'flex');
+test('시작 화면에서 연 문서가 열리지 않으면 시작 화면으로 돌아가고, 시간 초과면 늦게 열릴 수 있으므로 덮지 않는다', async () => {
+  for (const [message, back] of [['손상된 문서', true], ['Request timeout: loadFile', false]]) {
+    const h = await loadHost(async () => ({pageCount: 1}), {open: async () => { h.setDialog(true); h.setDialog(false); throw new Error(message); }});
+    await h.run();
+    await h.load('암호.hwp', 1).catch(() => {});
+    assert.equal(h.nodes.empty.style.display === 'flex', back, message);
+  }
 });
 
 test('시작 화면에 놓은 HWP·HWPX·HML을 앱에 맡기고, 문서가 열릴 때까지 시작 화면을 그대로 둔다', async () => {
@@ -199,10 +202,10 @@ test('Studio 대화상자를 둔 채 문서를 닫아도 시작 화면이 보인
   assert.equal(h.nodes.empty.style.display, 'flex');
 });
 
-test('엔진까지 준비된 뒤에만 준비됐다고 알린다', async () => {
-  for (const [initialized, ready, shown] of [[true, 1, false], [false, 0, true]]) {
-    const h = await loadHost(async () => ({pageCount: 1}), {initialized});
+test('엔진까지 준비된 뒤에만 준비됐다고 알리고, 받지 못하면 앱(iPad)에 맡기거나 화면에 알린다', async () => {
+  for (const [initialized, studioFailed, ready, shown, failed] of [[true, true, 1, false, 0], [false, false, 0, true, 0], [false, true, 0, false, 1]]) {
+    const h = await loadHost(async () => ({pageCount: 1}), {initialized, studioFailed});
     await tick();
-    assert.deepEqual([h.calls.ready, h.nodes.error.style.display === 'block'], [ready, shown], `엔진 ${initialized}`);
+    assert.deepEqual([h.calls.ready, h.nodes.error.style.display === 'block', h.calls.failed.length], [ready, shown, failed], `엔진 ${initialized}, 앱 ${studioFailed}`);
   }
 });

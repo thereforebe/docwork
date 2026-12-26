@@ -21,6 +21,12 @@ extension EditorViewController: WKScriptMessageHandler {
             } else {
                 deliverPending()
             }
+        case "failed" where isMain:
+            // 앱을 벗어나 끊긴 것이면 돌아올 때 startServer가 다시 불러온다.
+            if reloadDeferred { return }
+            showAlert("편집기를 불러오지 못했습니다", body["message"] as? String ?? "", button: "다시 불러오기") { [weak self] in
+                if let self, !self.pageReady { self.reloadPage(terminated: false) }
+            }
         case "title" where isMain:
             navigationItem.title = body["title"] as? String
             if let name = body["name"] as? String {

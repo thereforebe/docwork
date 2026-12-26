@@ -55,7 +55,11 @@ const ready = createStudio('#studio', {
   return studio;
 });
 // iPad: 엔진까지 준비된 뒤에 알린다. 그 전에 앱을 벗어나면 받던 파일이 끊기므로, 돌아왔을 때 화면을 다시 불러온다(AppDelegate.swift).
-ready.then(() => host.studioReady?.(), showError);
+// 엔진을 받지 못했으면 iPad 앱이 알리고 다시 불러온다. 앱은 준비된 화면에만 문서를 넘기므로, 두면 그 뒤 연 문서가 말없이 열리지 않는다.
+ready.then(() => host.studioReady?.(), (e) => {
+  if (typeof host.studioFailed === 'function') host.studioFailed(e);
+  else showError(e);
+});
 
 // 앱이 경로를 아는 파일의 핸들. Studio는 브라우저 파일 핸들처럼 문서에 붙여 두고 '저장' 때 쓰며, 문서가 바뀌면 뗀다.
 // 경로는 넘기지 않고 앱이 창마다 매긴 번호(id)만 쓴다.
@@ -138,13 +142,13 @@ host.onLoadFile((name, bytes, id) =>
   }),
 );
 
-// 시작 화면에서 열다 암호 창 등에서 취소하면 빈 새 문서가 아니라 시작 화면으로 돌아간다.
+// 시작 화면에서 연 문서가 열리지 않으면 빈 새 문서가 아니라 시작 화면으로 돌아간다. 시간 초과(sdk/transport.js)면 늦게 열릴 수 있어 덮지 않는다.
 async function openHere(s, bytes, name) {
   const wasEmpty = document.getElementById('empty')?.style.display === 'flex';
   try {
     await s.loadFile(bytes, name);
   } catch (e) {
-    if (wasEmpty && isCancelled(e)) showEmpty(true);
+    if (wasEmpty && !/^Request timeout: /.test(e?.message)) showEmpty(true);
     throw e;
   }
   showEmpty(false);

@@ -238,16 +238,22 @@ app.whenReady().then(async () => {
     const last = await reopen('종료 뒤.hwpx');
     await js(second, 'void (window.__letGo = true)');
     await until('비정상 종료한 창의 문서', async () => (await offered(last)).includes(path.basename(G)), 10000);
-    await js(last, `(() => { const d = window.__hwpStudio.element.contentDocument;
+    // 두 창이 같은 후보를 물으면 먼저 고른 창만 복구한다. 복구한 문서는 그 복구본을 이어 써서, 다음 자동 저장 전에 창이 또 죽어도 글이 남는다.
+    const restore = (w) => js(w, `(() => { const d = window.__hwpStudio.element.contentDocument;
       [...d.querySelectorAll('.recovery-dialog label')].find((l) => l.textContent.includes(${JSON.stringify(path.basename(G))})).click();
       d.querySelector('.recovery-dialog .dialog-btn-primary').click(); })()`);
+    const late = await reopen('같이 물은 창.hwpx');
+    await until('같은 후보', async () => (await offered(late)).includes(path.basename(G)), 10000);
+    await restore(last);
     await until('복구한 글', async () => { const f = file('i', '확인.hwpx');
       fs.writeFileSync(f, Buffer.from(await js(last, 'window.__hwpStudio.exportHwpx().then((b) => Array.from(b), () => [])')));
       return (await text(last, f).catch(() => ''))?.includes('못 쓰는 글'); }, 15000);
     await until('파일에서 떨어짐', () => shown(last) === '', 5000);
-    // 복구한 글은 다음 자동 저장(10초)을 기다리지 않고 새 복구본이 된 뒤에 옛 복구본이 지워진다. 그 사이에 창이 또 죽어도 남는다.
-    // 앱에 없는 글꼴을 쓰는 문서면 Studio가 글꼴 목록을 볼지 먼저 묻는다. 답할 때까지는 옛 복구본이 그대로다.
-    await until('복구한 글의 새 복구본', async () => { await js(last, `window.__hwpStudio.element.contentDocument.querySelector('.modal-overlay .dialog-close')?.click()`); const names = await drafts(last); return names.includes('문서 복구본.hwp') && !names.includes(path.basename(G)); }, 5000);
+    await restore(late);
+    await until('다른 창에서 복구했다는 알림', () => js(late, `window.__hwpStudio.element.contentDocument.body.textContent.includes('다른 창에서 복구했습니다')`), 5000);
+    assert.strictEqual(path.basename(shown(late)), '같이 물은 창.hwpx', '늦게 고른 창의 문서는 그대로');
+    // 앱에 없는 글꼴을 쓰는 문서면 Studio가 글꼴 목록을 볼지 먼저 묻는다.
+    await until('이어 쓴 복구본', async () => { await js(last, `window.__hwpStudio.element.contentDocument.querySelector('.modal-overlay .dialog-close')?.click()`); const names = await drafts(last); return names.includes('문서 복구본.hwp') && !names.includes(path.basename(G)); }, 30000);
     // '삭제'는 보여 준 후보만 지운다. 다른 창이 고치고 있는 문서의 복구본은 남는다.
     await drafts(last, '남은 글.hwp');
     const cleared = await reopen('삭제.hwpx');

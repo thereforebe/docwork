@@ -34,9 +34,10 @@ extension EditorViewController {
     func reloadPage(terminated: Bool) {
         // 처음 여는 것이 아니면(웹 프로세스 종료·포트 변경) 다시 불러온 화면은 빈 상태다. 원본을 바로 다시 넘기지 않고
         // 새 화면이 준비된 뒤 resumeAfterRestart가 정한다.
-        if reloadDeferred, var r = restart {
-            // 미뤘던 다시 불러오기: 처음 기록(웹 프로세스 종료 여부)은 두고, 서버가 다른 포트로 떴으면 옛 origin만 적는다
-            // (자동 저장본은 origin별이라 옛 origin을 잃으면 복구본을 못 찾고 원본을 다시 연다).
+        if var r = restart {
+            // 앞서 다시 불러온 화면이 아직 준비되지 않았다(미뤘거나 편집기를 불러오지 못함): 처음 기록은 두고, 웹 프로세스가 종료됐거나
+            // 서버가 다른 포트로 떴으면 그것만 더한다(자동 저장본은 origin별이라 옛 origin을 잃으면 복구본을 못 찾고 원본을 다시 연다).
+            r.terminated = r.terminated || terminated
             // 그사이 또 미뤄졌어도 처음 적은 옛 origin을 둔다(loadedOrigin은 불러오지 못한 주소로 이미 바뀌었을 수 있다).
             let old = r.oldOrigin ?? loadedOrigin
             r.oldOrigin = old == server.origin ? nil : old

@@ -39,6 +39,9 @@
     studioReady() {
       post({ type: 'ready' });
     },
+    studioFailed(e) {
+      post({ type: 'failed', message: String((e && e.message) || e) });
+    },
     onCommand(fn) {
       command = fn;
     },

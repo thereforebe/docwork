@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { writeOpenedFile } = require('../host-save');
+const { writeOpenedFile, saveErrorText } = require('../host-save');
 
 test('Finder로 연 파일에 저장 바이트를 바꿔 넣고 임시 파일을 남기지 않는다', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opened-file-'));
@@ -85,4 +85,11 @@ test('같은 폴더의 두 파일을 같은 ms에 저장해도 둘 다 성공한
   } finally { Date.now = now; }
   assert.deepStrictEqual([...fs.readFileSync(a), ...fs.readFileSync(b)], [1, 2]);
   assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['a.hwpx', 'b.hwpx']);
+});
+
+test('저장 실패 까닭에 영문 오류나 임시 파일 경로를 보이지 않는다', () => {
+  const text = (code) => saveErrorText(Object.assign(new Error(`${code}: i/o error, rename '/Volumes/a/.hwp-save-1.tmp'`), { code }));
+  for (const code of ['EIO', 'ENXIO', 'ETIMEDOUT', 'EBUSY', 'ENAMETOOLONG']) assert.doesNotMatch(text(code), /[A-Za-z/]/, code);
+  assert.strictEqual(text('EXDEV'), '알 수 없는 오류입니다(EXDEV).');
+  assert.strictEqual(saveErrorText(new Error('.hwp 확장자로 저장해야 합니다.')), '.hwp 확장자로 저장해야 합니다.');
 });
