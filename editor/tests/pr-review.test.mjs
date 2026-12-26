@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {codexNote, lateItems, missingReviews, openItems} from '../../tools/pr-review.mjs';
+import {askUser, codexNote, lateItems, missingReviews, openItems} from '../../tools/pr-review.mjs';
 
 const finding = title => `**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  ${title}**\n\n설명`;
 const passed = {checks: [{name: 'test', conclusion: 'SUCCESS'}], threads: [], reviews: [], comments: []};
@@ -51,6 +51,20 @@ test('Claude Duet의 최신 커밋 검토나 독립 검토가 없으면 끝난 �
   // PR #135: Duet이 한 번도 보지 않은 PR에는 아무 말도 하지 않아, 리뷰가 오기 15분 전에 병합했다
   assert.match(missingReviews({head, body, reviews: [{body: '### Codex Review', commit: {oid: head}}]})[0], /이 PR의 리뷰 없음/);
   for (const text of ['독립 검토는 아직 받지 않음', '독립 검토(40db7a9): 지적 없음']) assert.match(missingReviews({head, body: text, reviews: [duet(head, '')]})[0], /독립 검토\(9526428\)/);
+});
+
+test('Claude Duet의 리뷰가 나뉘어 올 수 있는 동안에는 끝난 것이 아니다', () => {
+  // PR #133: 첫 리뷰 4분 뒤에 같은 커밋의 지적 2건이 더 왔다
+  const pr = {head: 'a', body: '독립 검토(a): 지적 없음', reviews: [duet('a', '')]}, at = minutes => Date.parse(pr.reviews[0].submittedAt) + minutes * 60000;
+  assert.match(missingReviews(pr, at(5))[0], /55분 뒤에 다시/);
+  assert.deepEqual(missingReviews(pr, at(60)), []);
+});
+
+test('외부 기여자의 PR과 새 시험 예외는 사용자에게 넘긴다', () => {
+  const diff = (file, line) => `diff --git a/${file} b/${file}\n@@ -1 +1 @@\n${line}\n`, exempt = '// 시험 없음(2027-01-31까지): 브라우저만 봄';
+  assert.deepEqual(askUser({external: false, diff: diff('web/src/a.ts', '+x') + diff('editor/tests/a.mjs', '+' + exempt) + diff('web/src/b.ts', '-' + exempt)}), []);
+  assert.match(askUser({external: false, diff: diff('README.md', '+x') + diff('web/src/a.ts', '+' + exempt)})[0], /새 시험 예외/);
+  assert.match(askUser({external: true, diff: ''})[0], /외부 기여자/);
 });
 
 test('병합한 뒤에 달린 지적도 답할 때까지 알린다', () => {
