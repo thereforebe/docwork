@@ -71,6 +71,7 @@ export const askUser = ({external, diff}) => [
   diff.split(/^diff --git /m).some(file => file.startsWith('a/web/src/') && /^\+.*시험 없음\(\d/m.test(file)) && '새 시험 예외(`시험 없음(…)`)가 있음: 사용자에게 보이고 병합할지 묻는다',
 ].filter(Boolean);
 
+// shortcut: 대화마다 뒤 댓글 20개만 본다(지금까지 최대 5개), 남의 댓글이 그만큼 이어지면 닫은 뒤에 온 답을 놓치므로 그때 늘린다.
 const FIELDS = `number body isCrossRepository
   commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{... on CheckRun{name conclusion detailsUrl} ... on StatusContext{name:context conclusion:state detailsUrl:targetUrl}}}}}}}
   reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved path comments(first:1){nodes{body}} last:comments(last:20){nodes{authorAssociation body}}}}

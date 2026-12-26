@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {delimiter, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -129,9 +129,10 @@ test('남은 것이 하나라도 있으면 1로, 모두 끝났으면 0으로 끝
     return spawnSync(process.execPath, [fileURLToPath(new URL('../../tools/pr-review.mjs', import.meta.url)), '1'], {encoding: 'utf8', env: {...process.env, PATH: dir + delimiter + process.env.PATH}});
   };
   try {
-    writeFileSync(join(dir, 'gh'), `#!/bin/sh\n[ "$1" = api ] && exec cat '${dir}/graph'\nexec cat '${dir}/diff'\n`, {mode: 0o755});
+    writeFileSync(join(dir, 'gh'), `#!/bin/sh\n[ "$1" = api ] && echo "$@" > '${dir}/query' && exec cat '${dir}/graph'\nexec cat '${dir}/diff'\n`, {mode: 0o755});
     const done = run(pr());
     assert.equal(done.status, 0, done.stdout + done.stderr);
+    assert.match(readFileSync(join(dir, 'query'), 'utf8'), /last:comments[^}]*authorAssociation/); // 빠지면 닫은 뒤에 온 답을 놓치고 0으로 끝난다
     assert.match(done.stdout, /남은 지적 없음[^]*PR #2 대화 a: 늦은 지적/); // 다른 PR의 지적은 알리기만 한다
     for (const [name, change, diff] of [['CI', pr('FAILURE')], ['독립 검토', {...pr(), body: ''}], ['Claude Duet', {...pr(), reviews: list()}], ['Claude Duet', {...pr(), reviews: list({...review, authorAssociation: 'NONE'})}],
       ['닫은 뒤에 온 답', {...pr(), reviewThreads: list({isResolved: true, path: 'a', comments: {nodes: [{body: '지적'}]}, last: {nodes: [{authorAssociation: 'OWNER', body: '[Claude Duet 자동 리뷰]\n\n부분 해결'}, {authorAssociation: 'NONE', body: '남의 댓글'}]}})}], ['외부 기여자', {...pr(), isCrossRepository: true}],
