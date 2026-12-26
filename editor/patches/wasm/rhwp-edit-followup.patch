@@ -12,7 +12,7 @@ index 2292e5c9..ecb36d1f 100644
                      fill_type: 0,
                  }],
 diff --git a/src/document_core/commands/track_changes.rs b/src/document_core/commands/track_changes.rs
-index 8c83398a..67f0a046 100644
+index 8c83398a..3043ade8 100644
 --- a/src/document_core/commands/track_changes.rs
 +++ b/src/document_core/commands/track_changes.rs
 @@ -7,7 +7,7 @@ use std::collections::HashMap;
@@ -78,7 +78,7 @@ index 8c83398a..67f0a046 100644
                      text(data, "</hp:p></hs:sec>", &format!("</hp:p>{NEXT_PARAS}</hs:sec>"))
                  }
                  _ => data,
-@@ -364,6 +388,152 @@ mod tests {
+@@ -364,6 +388,161 @@ mod tests {
          assert_eq!(losses[0].subject, crate::serializer::content_loss::ContentLossSubject::TrackChanges);
      }
  
@@ -178,6 +178,15 @@ index 8c83398a..67f0a046 100644
 +            core.resolve_all_track_changes_native(false).unwrap();
 +            assert_eq!(texts(&core)[..2], ["가나다 ABC 123", "원래글뒤"]);
 +        }
++    }
++
++    /// 변경한 글의 앞부분만 복사해 붙이면 끝 없는 시작이 저장된다. 뒤 문단의 같은 번호 변경은 그대로 짝이 맞는다.
++    #[test]
++    fn a_start_without_its_end_does_not_break_a_later_change() {
++        let runs = r#"<hp:run charPrIDRef="0"><hp:t>첫째<hp:insertBegin Id="1" TcId="1"/>새</hp:t></hp:run></hp:p><hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>원래글<hp:insertBegin Id="1" TcId="1"/>새글<hp:insertEnd Id="1" TcId="1" paraend="0"/>뒤</hp:t></hp:run>"#;
++        let mut core = tracked_core(TRACK_HEADER, runs);
++        core.resolve_all_track_changes_native(false).unwrap();
++        assert_eq!(texts(&core)[..2], ["첫째", "원래글뒤"]);
 +    }
 +
 +    /// 변경한 글 안에서 문단을 나누면 시작과 끝이 다른 문단에 저장된다. 다시 열어도 둘 다 변경이다.
@@ -876,7 +885,7 @@ index 8302bcd8..2315d729 100644
      fn test_parse_simple_section() {
          let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 diff --git a/src/parser/hwpx/tracked_changes.rs b/src/parser/hwpx/tracked_changes.rs
-index 800488f6..eaf5a3b3 100644
+index 800488f6..5fddef17 100644
 --- a/src/parser/hwpx/tracked_changes.rs
 +++ b/src/parser/hwpx/tracked_changes.rs
 @@ -3,6 +3,7 @@
@@ -935,26 +944,29 @@ index 800488f6..eaf5a3b3 100644
              .map_err(|e| structure(&e.to_string()))
      }
  }
-@@ -182,6 +186,45 @@ fn append(stack: &mut [Node], roots: &mut Vec<Node>, node: Node) {
+@@ -182,6 +186,48 @@ fn append(stack: &mut [Node], roots: &mut Vec<Node>, node: Node) {
          roots.push(node);
      }
  }
 +/// 변경의 시작과 끝을 문서 순서로 짝짓고, 짝 없는 끝과 되풀이된 표시를 버린다. 한/글은 닫은 변경의 끝을
 +/// 되풀이해 적거나 시작 없이 적기도 한다(`samples/issue9026`). 남기면 모두 취소가 문단 처음부터 원래 글을 지운다.
-+/// 시작과 끝이 다른 문단에 있으면 남긴다. 변경한 글 안에서 문단을 나누면 그렇게 저장된다.
++/// 시작과 끝이 다른 문단에 있으면 남긴다. 변경한 글 안에서 문단을 나누면 그렇게 저장된다. 앞 문단에 끝 없는
++/// 시작이 있어도 새 시작은 남긴다. 변경한 글의 앞부분만 복사해 붙이면 그런 시작이 저장된다.
 +pub(super) fn drop_unpaired_marks(sections: &mut [crate::model::document::Section]) {
 +    use crate::model::{identity::walk, paragraph::TrackMarkKind};
-+    let mut open = std::collections::HashSet::new();
++    let mut open = std::collections::HashMap::new();
++    let mut at = 0usize;
 +    for section in sections {
 +        let _ = walk::walk(&mut section.paragraphs, |node| {
 +            if let walk::Node::Paragraph(para) = node {
++                at += 1;
 +                para.markpen_marks.retain(|mark| match &mark.track {
 +                    None => true,
 +                    Some(t) => match t.kind {
-+                        TrackMarkKind::InsertBegin => open.insert((false, t.id)),
-+                        TrackMarkKind::InsertEnd => open.remove(&(false, t.id)),
-+                        TrackMarkKind::DeleteBegin => open.insert((true, t.id)),
-+                        TrackMarkKind::DeleteEnd => open.remove(&(true, t.id)),
++                        TrackMarkKind::InsertBegin => open.insert((false, t.id), at) != Some(at),
++                        TrackMarkKind::InsertEnd => open.remove(&(false, t.id)).is_some(),
++                        TrackMarkKind::DeleteBegin => open.insert((true, t.id), at) != Some(at),
++                        TrackMarkKind::DeleteEnd => open.remove(&(true, t.id)).is_some(),
 +                    },
 +                });
 +            }
@@ -981,7 +993,7 @@ index 800488f6..eaf5a3b3 100644
  fn clear_lines(node: &mut Node) {
      node.children
          .retain(|n| !n.is(b"linesegarray") && !n.is(b"lineseg"));
-@@ -346,6 +389,7 @@ fn project_lists(nodes: &mut Vec<Node>, visibility: &Visibility) -> Result<(), H
+@@ -346,6 +392,7 @@ fn project_lists(nodes: &mut Vec<Node>, visibility: &Visibility) -> Result<(), H
              clear_lines(&mut output[previous]);
              clear_lines(&mut node);
              if join {
@@ -989,7 +1001,7 @@ index 800488f6..eaf5a3b3 100644
                  output[previous].children.extend(node.children);
                  continue;
              }
-@@ -435,6 +479,8 @@ fn project_content(
+@@ -435,6 +482,8 @@ fn project_content(
                              Some("1" | "true")
                          );
                      }
