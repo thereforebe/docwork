@@ -16,7 +16,9 @@ const titles = body => {
   // 본문의 꼴이 바뀔 때마다 지적을 놓쳤다(#18·#79·#88·#134). 읽지 못한 꼴이면 그 줄을 지적으로 센다.
   return found.length ? found : (text.match(/인라인 밖.{0,40}/) ?? []);
 };
-const isDuet = ({body}) => body.startsWith('[Claude Duet 자동 리뷰]');
+// 공개 저장소라 누구나 PR에 리뷰와 댓글을 단다. 병합을 풀어 주는 글(Duet 리뷰, 지적에 단 답)은 저장소 주인 계정의 것만 센다.
+const byOwner = ({authorAssociation}) => authorAssociation === 'OWNER';
+const DUET = '[Claude Duet 자동 리뷰]', isDuet = review => byOwner(review) && review.body.startsWith(DUET);
 
 /** 아직 끝나지 않은 것의 목록. 비었으면 병합해도 된다. */
 export function openItems({checks, threads, reviews, comments, truncated}) {
@@ -26,12 +28,12 @@ export function openItems({checks, threads, reviews, comments, truncated}) {
   for (const {name, conclusion, detailsUrl} of checks) if (!['SUCCESS', 'SKIPPED', 'NEUTRAL'].includes(conclusion)) items.push(`CI ${name}: ${conclusion || '진행 중'}${detailsUrl ? ' ' + detailsUrl : ''}`);
   for (const {isResolved, path, body, last = body} of threads) {
     if (!isResolved) items.push(`대화 ${path}: ${titles(body)[0] ?? body.slice(0, 80)}`);
-    else if (last !== body && isDuet({body: last}) && !/해결 확인|^(?:#\d+의 )?[0-9a-f]{7,40}에서 해결된 것을 확인했습니다/m.test(last)) items.push(`대화 ${path}(닫은 뒤에 온 답): ${last.split('\n').filter(Boolean)[1]?.slice(0, 80)}`);
+    else if (last !== body && last.startsWith(DUET) && !/해결 확인|^(?:#\d+의 )?[0-9a-f]{7,40}에서 해결된 것을 확인했습니다/m.test(last)) items.push(`대화 ${path}(닫은 뒤에 온 답): ${last.split('\n').filter(Boolean)[1]?.slice(0, 80)}`);
   }
   // Claude Duet이 뒤의 리뷰에 다시 적은 지적은 그 리뷰의 것으로 센다(남음은 다시 세고, 해결 확인은 세지 않는다).
   for (const [at, review] of reviews.entries()) for (const title of titles(review.body)) {
     if (isDuet(review) && reviews.slice(at + 1).some(later => isDuet(later) && later.body.includes(title))) continue;
-    if (!comments.some(comment => comment.createdAt > review.submittedAt && comment.body.includes(title))) items.push(`리뷰 본문: ${title}`);
+    if (!comments.some(comment => byOwner(comment) && comment.createdAt > review.submittedAt && comment.body.includes(title))) items.push(`리뷰 본문: ${title}`);
   }
   return items;
 }
@@ -71,9 +73,9 @@ export const askUser = ({external, diff}) => [
 
 const FIELDS = `number body isCrossRepository
   commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{... on CheckRun{name conclusion detailsUrl} ... on StatusContext{name:context conclusion:state detailsUrl:targetUrl}}}}}}}
-  reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved path comments(first:1){nodes{body}} last:comments(last:1){nodes{body}}}}
-  reviews(first:100){pageInfo{hasNextPage} nodes{body submittedAt commit{oid}}}
-  comments(first:100){pageInfo{hasNextPage} nodes{author{login} body createdAt}}`;
+  reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved path comments(first:1){nodes{body}} last:comments(last:20){nodes{authorAssociation body}}}}
+  reviews(first:100){pageInfo{hasNextPage} nodes{authorAssociation body submittedAt commit{oid}}}
+  comments(first:100){pageInfo{hasNextPage} nodes{author{login} authorAssociation body createdAt}}`;
 // shortcut: 마지막으로 바뀐(늦은 지적도 바꾼다) 30개만 본다, 답 없는 지적이 그보다 밀리면 쪽을 넘긴다.
 const QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){${FIELDS}}
   pullRequests(states:MERGED,first:30,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{${FIELDS}}}}}`;
@@ -84,7 +86,7 @@ function read(pr) {
     number: pr.number, head: oid, body: pr.body, external: pr.isCrossRepository,
     truncated: [checks, pr.reviewThreads, pr.reviews, pr.comments].some(list => list?.pageInfo.hasNextPage),
     checks: checks?.nodes ?? [],
-    threads: pr.reviewThreads.nodes.map(({isResolved, path, comments, last}) => ({isResolved, path, body: comments.nodes[0]?.body ?? '', last: last.nodes[0]?.body})),
+    threads: pr.reviewThreads.nodes.map(({isResolved, path, comments, last}) => ({isResolved, path, body: comments.nodes[0]?.body ?? '', last: last.nodes.findLast(byOwner)?.body})),
     reviews: pr.reviews.nodes,
     comments: pr.comments.nodes,
   };
