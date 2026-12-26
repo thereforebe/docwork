@@ -23,7 +23,11 @@ extension EditorViewController {
         guard pageReady else { return }
         let app = UIApplication.shared
         var task = UIBackgroundTaskIdentifier.invalid
-        let finish = { app.endBackgroundTask(task); task = .invalid }
+        let finish = {
+            guard task != .invalid else { return } // 시간이 다 돼 끝낸 뒤 저장도 끝나면 두 번 온다
+            app.endBackgroundTask(task)
+            task = .invalid
+        }
         task = app.beginBackgroundTask(withName: "draft", expirationHandler: finish)
         webView.callAsyncJavaScript("await window.hwpHost.__flushDraft()", arguments: [:], in: nil, in: .page) { [weak self] result in
             if case .failure(let error) = result { self?.log.error("draft flush failed: \(error, privacy: .private)") }

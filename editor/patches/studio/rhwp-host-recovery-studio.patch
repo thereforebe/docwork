@@ -1,5 +1,5 @@
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index 4a3a6847..168f4ba7 100644
+index 4a3a6847..3cb7b875 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
 @@ -95,7 +95,7 @@ import {
@@ -20,12 +20,13 @@ index 4a3a6847..168f4ba7 100644
    // [docwork] 앱(iPad)의 진단 실행을 도구 메뉴 끝에 넣는다.
    tools: { setDiagnostics: setHostDiagnostics },
  };
-@@ -2272,26 +2274,36 @@ async function offerAutosaveRecoveryIfIdle(): Promise<void> {
+@@ -2272,26 +2274,46 @@ async function offerAutosaveRecoveryIfIdle(): Promise<void> {
    if (documentOpenSession.pending || viewportSession) return;
  
    try {
 -    const drafts = (await listAutosaveDrafts()).filter((draft) => draft.data.byteLength > 0);
-+    const drafts = (await listAbandonedAutosaveDrafts()).filter((draft) => draft.data.byteLength > 0);
++    const abandoned = await listAbandonedAutosaveDrafts();
++    const drafts = abandoned.filter((draft) => draft.data.byteLength > 0);
      if (drafts.length === 0) return;
 -    if (documentOpenSession.pending || viewportSession) return;
 -    if (wasm.pageCount > 0 || documentState.isDirty()) return;
@@ -36,12 +37,22 @@ index 4a3a6847..168f4ba7 100644
 -    if (viewportSession) return;
      if (choice.action === 'delete-all') {
 -      await clearAutosaveDrafts();
-+      // [docwork] 묻는 사이 다른 창이 복구한 것은 남긴다.
-+      for (const draft of drafts) {
-+        const release = await tryClaimAutosaveDraft(draft.id);
-+        if (release) await deleteAutosaveDraft(draft.id).finally(release);
+-      showToast({ message: '복구 후보를 삭제했습니다.', durationMs: 2200 });
++      // [docwork] 묻는 사이 다른 창이 복구한 것은 남긴다. 후보로 보이지 않은 빈 복구본도 지운다.
++      let kept = 0;
++      for (const draft of abandoned) {
++        try {
++          const release = await tryClaimAutosaveDraft(draft.id);
++          if (release) await deleteAutosaveDraft(draft.id).finally(release);
++          else kept += 1;
++        } catch (error) {
++          kept += 1;
++          console.warn('[autosave] 복구 후보 삭제 실패:', error);
++        }
 +      }
-       showToast({ message: '복구 후보를 삭제했습니다.', durationMs: 2200 });
++      showToast(kept
++        ? { message: `복구 후보 ${kept}개를 지우지 못했습니다. 다른 창에서 쓰고 있을 수 있습니다.`, durationMs: 5000 }
++        : { message: '복구 후보를 삭제했습니다.', durationMs: 2200 });
        return;
      }
  
@@ -64,7 +75,7 @@ index 4a3a6847..168f4ba7 100644
        showLoadErrorUnlessCancelled(error);
      }
    } catch (error) {
-@@ -2299,7 +2311,7 @@ async function offerAutosaveRecoveryIfIdle(): Promise<void> {
+@@ -2299,7 +2321,7 @@ async function offerAutosaveRecoveryIfIdle(): Promise<void> {
    }
  }
  
@@ -73,7 +84,7 @@ index 4a3a6847..168f4ba7 100644
    const fileName = recoveryFileName(draft.fileName);
    const generation = wasm.documentGeneration;
    let data: Uint8Array = new Uint8Array(draft.data);
-@@ -2326,8 +2338,9 @@ async function restoreAutosaveDraft(draft: AutosaveDraft): Promise<void> {
+@@ -2326,8 +2348,9 @@ async function restoreAutosaveDraft(draft: AutosaveDraft): Promise<void> {
      });
    } catch (error) { cipher?.dispose(); throw error; }
    finally { if (draft.protection) data.fill(0); }

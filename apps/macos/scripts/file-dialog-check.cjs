@@ -221,7 +221,7 @@ app.whenReady().then(async () => {
     // 복구본의 문서 이름들. copyAs를 주면 맨 앞 복구본을 그 이름의 새 복구본으로도 넣는다(비정상 종료로 남은 것처럼).
     const drafts = (w, copyAs) => js(w, `new Promise((done) => { const r = indexedDB.open('rhwpStudioAutosave');
       r.onsuccess = () => { const store = r.result.transaction('drafts', 'readwrite').objectStore('drafts'), q = store.getAll(), copyAs = ${JSON.stringify(copyAs ?? null)};
-        q.onsuccess = () => { if (copyAs) store.put({ ...q.result[0], id: copyAs, fileName: copyAs }); r.result.close(); done(q.result.map((d) => d.fileName)); }; }; })`);
+        q.onsuccess = () => { if (copyAs) store.put({ ...q.result[0], id: copyAs, fileName: copyAs, ...(copyAs === '빈 글.hwp' && { data: new ArrayBuffer(0) }) }); r.result.close(); done(q.result.map((d) => d.fileName)); }; }; })`);
     await until('자동 저장', async () => (await drafts(third)).includes(path.basename(G)), 30000);
     const reopen = async (name) => {
       const f = file('i', name), open = BrowserWindow.getAllWindows();
@@ -258,13 +258,16 @@ app.whenReady().then(async () => {
     await restore(late);
     await until('다른 창에서 복구한다는 알림', () => js(late, `window.__hwpStudio.element.contentDocument.body.textContent.includes('다른 창에서 복구하고 있습니다')`), 5000);
     assert.strictEqual(path.basename(shown(late)), '같이 물은 창.hwpx', '늦게 고른 창의 문서는 그대로');
-    // '삭제'는 보여 준 후보만 지운다. 다른 창이 고치고 있는 문서의 복구본은 남는다.
-    await drafts(last, '남은 글.hwp');
+    // '삭제'는 후보와 빈 복구본을 지운다. 다른 창이 고치고 있는 문서의 복구본은 남고, 묻는 사이 다른 창이 잡은 후보는 지우지 못했다고 알린다.
+    for (const name of ['남은 글.hwp', '잡힌 글.hwp', '빈 글.hwp']) await drafts(last, name);
     const cleared = await reopen('삭제.hwpx');
     const shownDrafts = await until('남은 글의 복구 창', async () => { const names = await offered(cleared); return names.includes('남은 글.hwp') && names; }, 10000);
     assert.ok(!shownDrafts.includes('문서 복구본.hwp'), '고치고 있는 문서는 후보가 아니다');
+    assert.ok(!shownDrafts.includes('빈 글.hwp'), '빈 복구본은 후보가 아니다');
+    await js(last, `new Promise((held) => { navigator.locks.request('rhwp-autosave-draft:잡힌 글.hwp', () => { held(); return new Promise(() => {}); }); })`);
     await js(cleared, `[...window.__hwpStudio.element.contentDocument.querySelectorAll('.recovery-dialog .dialog-btn')].find((b) => b.textContent === '삭제').click()`);
-    await until('후보 삭제', async () => !(await drafts(cleared)).includes('남은 글.hwp'), 5000);
+    await until('지우지 못한 후보 알림', () => js(cleared, `window.__hwpStudio.element.contentDocument.body.textContent.includes('복구 후보 1개를 지우지 못했습니다')`), 5000);
+    assert.deepStrictEqual((await drafts(cleared)).filter((n) => / 글.hwp$/.test(n)), ['잡힌 글.hwp'], '지운 뒤 남은 복구본');
     assert.ok((await drafts(cleared)).includes('문서 복구본.hwp'), '고치고 있는 창의 복구본');
 
     // 3. 같은 창에서 새 문서로 바꿈. 창이 모두 숨으면 화면의 타이머가 크게 늦춰지므로, 그때도 제한 시간(60초) 안에 끝나는지 본다.
