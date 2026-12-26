@@ -12,7 +12,7 @@ index 2292e5c9..ecb36d1f 100644
                      fill_type: 0,
                  }],
 diff --git a/src/document_core/commands/track_changes.rs b/src/document_core/commands/track_changes.rs
-index 8c83398a..ed708b94 100644
+index 8c83398a..67f0a046 100644
 --- a/src/document_core/commands/track_changes.rs
 +++ b/src/document_core/commands/track_changes.rs
 @@ -7,7 +7,7 @@ use std::collections::HashMap;
@@ -78,7 +78,7 @@ index 8c83398a..ed708b94 100644
                      text(data, "</hp:p></hs:sec>", &format!("</hp:p>{NEXT_PARAS}</hs:sec>"))
                  }
                  _ => data,
-@@ -364,6 +388,129 @@ mod tests {
+@@ -364,6 +388,152 @@ mod tests {
          assert_eq!(losses[0].subject, crate::serializer::content_loss::ContentLossSubject::TrackChanges);
      }
  
@@ -165,6 +165,29 @@ index 8c83398a..ed708b94 100644
 +        // 번호는 삽입과 삭제가 따로 센다. 사이에 같은 번호의 삭제가 있어도 되풀이다.
 +        let runs = FIRST_RUNS.replace("ABC </hp:t>", r#"<hp:deleteBegin Id="1" TcId="2"/>AB<hp:deleteEnd Id="1" TcId="2" paraend="0"/>C<hp:insertEnd Id="1" TcId="1" paraend="0"/> </hp:t>"#);
 +        assert_eq!(tracked_core(TRACK_HEADER, &runs).document.sections[0].paragraphs[0].track_change_ranges(), [(4, 6, false), (6, 8, true)]);
++    }
++
++    /// 시작이 없거나 앞 문단에서 이미 닫힌 끝 표시는 숨긴 변경이 있는 문서에서도 원래 글을 지우지 않는다.
++    #[test]
++    fn an_end_mark_without_its_start_does_not_take_original_text() {
++        let runs = format!(
++            r#"{FIRST_RUNS}</hp:p><hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>원래글<hp:insertEnd Id="1" TcId="1" paraend="0"/>뒤<hp:insertEnd Id="9" TcId="1" paraend="1"/></hp:t></hp:run>"#
++        );
++        for header in [TRACK_HEADER.to_string(), hide(2)] {
++            let mut core = tracked_core(&header, &runs);
++            core.resolve_all_track_changes_native(false).unwrap();
++            assert_eq!(texts(&core)[..2], ["가나다 ABC 123", "원래글뒤"]);
++        }
++    }
++
++    /// 변경한 글 안에서 문단을 나누면 시작과 끝이 다른 문단에 저장된다. 다시 열어도 둘 다 변경이다.
++    #[test]
++    fn a_change_split_over_two_paragraphs_survives_saving() {
++        let mut core = c1_core();
++        core.split_paragraph_native(0, 0, 5, None).unwrap();
++        let ranges = |core: &DocumentCore| core.document.sections[0].paragraphs[..2].iter().map(Paragraph::track_change_ranges).collect::<Vec<_>>();
++        assert_eq!(ranges(&core), [vec![(4, 5, false)], vec![(0, 1, false)]]);
++        assert_eq!(ranges(&DocumentCore::from_bytes(&core.export_hwpx_native().unwrap()).unwrap()), ranges(&core), "저장본");
 +    }
 +
 +    /// 다른 문서에 끼워 넣으면 변경 기록은 따라가지 않는다. 숨긴 변경이 있던 문서의 표시만 옮기면 짝 없는 번호가 된다.
@@ -617,7 +640,7 @@ index 15f1206c..4c60b64d 100644
  /// (또는 자기닫힘 `<hh:memoProperties .../>`) 블록을 그대로 추출한다.
  /// `parse_memo_shape`가 만드는 HWPTAG_MEMO_SHAPE 바이너리는 hwpx→hwp5
 diff --git a/src/parser/hwpx/mod.rs b/src/parser/hwpx/mod.rs
-index 4e287b98..f59f80fd 100644
+index 4e287b98..6b622a4d 100644
 --- a/src/parser/hwpx/mod.rs
 +++ b/src/parser/hwpx/mod.rs
 @@ -879,9 +879,16 @@ fn parse_hwpx_package(
@@ -640,8 +663,16 @@ index 4e287b98..f59f80fd 100644
          let master_page_refs = match section::collect_hwpx_section_master_page_refs(&section_xml) {
              Ok(refs) => refs,
              Err(e) => {
+@@ -959,6 +966,7 @@ fn parse_hwpx_package(
+     // [#6868 잔여] 구역 경계를 넘는 누름틀의 종료 마커를 잇는다 — 구역 하나를 파싱하는
+     // 동안에는 앞 구역에서 열린 필드를 볼 수 없다.
+     section::link_orphan_field_ends_across_sections(&mut sections);
++    tracked_changes::drop_unpaired_marks(&mut sections);
+     if let Some(first) = sections.first_mut() {
+         drop_first_section_def_like_hancom(first);
+     }
 diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
-index 8302bcd8..791df33f 100644
+index 8302bcd8..2315d729 100644
 --- a/src/parser/hwpx/section.rs
 +++ b/src/parser/hwpx/section.rs
 @@ -479,7 +479,7 @@ fn parse_section_def_start(e: &quick_xml::events::BytesStart, sec_def: &mut Sect
@@ -690,7 +721,7 @@ index 8302bcd8..791df33f 100644
              _ => {
                  visible_char_idx += part.chars().count();
              }
-@@ -1277,7 +1284,25 @@ fn parse_paragraph_body(
+@@ -1277,7 +1284,18 @@ fn parse_paragraph_body(
                          color: (p != MARKPEN_END_PART)
                              .then(|| p[MARKPEN_BEGIN_PART_PREFIX.len()..].to_string()),
                          utf16_pos: Some(utf16_pos),
@@ -698,14 +729,7 @@ index 8302bcd8..791df33f 100644
 +                    });
 +            }
 +            p if p.starts_with(TRACK_PART_PREFIX) => {
-+                // 한/글은 닫은 변경의 끝 표시를 되풀이해 적기도 한다. 남기면 짝 없는 끝이 되어, 모두 취소가 문단 처음부터 지운다.
-+                use crate::model::paragraph::{TrackMark, TrackMarkKind};
-+                let deletes = |t: &TrackMark| matches!(t.kind, TrackMarkKind::DeleteBegin | TrackMarkKind::DeleteEnd);
-+                let closed = |t: &TrackMark| {
-+                    let earlier = para.markpen_marks.iter().rev().filter_map(|m| m.track.as_ref()).find(|e| e.id == t.id && deletes(e) == deletes(t));
-+                    earlier.is_some_and(|e| e.kind == t.kind)
-+                };
-+                if let Some(track) = parse_track_mark_part(p).filter(|t| !closed(t)) {
++                if let Some(track) = parse_track_mark_part(p) {
 +                    para.markpen_marks.push(crate::model::paragraph::MarkpenMark {
 +                        char_idx: visual_text.chars().count(),
 +                        color: None,
@@ -716,7 +740,7 @@ index 8302bcd8..791df33f 100644
              }
              "\u{0012}" => {
                  // [Task #1050] AUTO_NUMBER (0x12) — HWP PARA_TEXT 정합:
-@@ -1335,6 +1360,20 @@ fn parse_paragraph_body(
+@@ -1335,6 +1353,20 @@ fn parse_paragraph_body(
              char_shape_id: id,
          })
          .collect();
@@ -737,7 +761,7 @@ index 8302bcd8..791df33f 100644
  
      // [Task #1058 후속] column_type/raw_break_type — HWP 정합 (스펙 표 59):
      //   bit 0 (0x01) = 구역 나누기, bit 1 (0x02) = 다단 나누기,
-@@ -2266,6 +2305,50 @@ fn parse_lineseg_element(e: &quick_xml::events::BytesStart) -> LineSeg {
+@@ -2266,6 +2298,50 @@ fn parse_lineseg_element(e: &quick_xml::events::BytesStart) -> LineSeg {
  const MARKPEN_BEGIN_PART_PREFIX: &str = "\u{0007}B";
  /// [#6956] 형광펜 닫는 표지 sentinel.
  const MARKPEN_END_PART: &str = "\u{0007}E";
@@ -788,7 +812,7 @@ index 8302bcd8..791df33f 100644
  
  const TITLE_MARK_PART_IGNORE: &str = "\u{0008}1";
  /// `text_parts` 안의 제목 차례 표시 센티널 — `ignore="0"` 쪽.
-@@ -2281,7 +2364,7 @@ fn read_text_content(reader: &mut Reader<&[u8]>) -> Result<String, HwpxError> {
+@@ -2281,7 +2357,7 @@ fn read_text_content(reader: &mut Reader<&[u8]>) -> Result<String, HwpxError> {
          .parts
          .into_iter()
          .filter(|p| p != TITLE_MARK_PART_IGNORE && p != TITLE_MARK_PART_KEEP)
@@ -797,7 +821,7 @@ index 8302bcd8..791df33f 100644
          .collect())
  }
  
-@@ -2321,7 +2404,7 @@ fn visible_text_part_len(parts: &[String]) -> usize {
+@@ -2321,7 +2397,7 @@ fn visible_text_part_len(parts: &[String]) -> usize {
              | PAGE_FOOTER_SLOT_PART
              | TITLE_MARK_PART_IGNORE
              | TITLE_MARK_PART_KEEP => 0,
@@ -806,7 +830,7 @@ index 8302bcd8..791df33f 100644
              part => part.chars().count(),
          })
          .sum()
-@@ -2428,6 +2511,12 @@ fn read_text_content_with_tabs(reader: &mut Reader<&[u8]>) -> Result<ParsedTextC
+@@ -2428,6 +2504,12 @@ fn read_text_content_with_tabs(reader: &mut Reader<&[u8]>) -> Result<ParsedTextC
                              parts.push(format!("{MARKPEN_BEGIN_PART_PREFIX}{color}"));
                          }
                      }
@@ -819,7 +843,7 @@ index 8302bcd8..791df33f 100644
                      // 소프트 하이픈 — 줄바꿈 자리에서만 보인다. 리터럴 '-' 와 구별해야
                      // 저장 왕복에서 단어가 갈라지지 않는다.
                      // [#7993] 한/글은 이 요소를 `hp:hypen` 으로 적는다(스키마 문서의 `hyphen`
-@@ -6194,7 +6283,7 @@ fn hwpx_part_utf16_width(s: &str, axis_5251: bool) -> u32 {
+@@ -6194,7 +6276,7 @@ fn hwpx_part_utf16_width(s: &str, axis_5251: bool) -> u32 {
          "\u{0002}" | "\u{0003}" | "\u{0004}" | "\u{0012}" => 8,
          TITLE_MARK_PART_IGNORE | TITLE_MARK_PART_KEEP => 8,
          // [#6956] 형광펜 표지는 글자 축을 소비하지 않는다.
@@ -828,7 +852,7 @@ index 8302bcd8..791df33f 100644
          PAGE_FOOTER_SLOT_PART => {
              if axis_5251 {
                  0
-@@ -7272,6 +7361,7 @@ fn calc_utf16_len_from_parts(parts: &[String]) -> u32 {
+@@ -7272,6 +7354,7 @@ fn calc_utf16_len_from_parts(parts: &[String]) -> u32 {
              TITLE_MARK_PART_IGNORE | TITLE_MARK_PART_KEEP => 8,
              // [#6956] 형광펜 표지는 글자 축을 소비하지 않는다.
              p if p.starts_with(MARKPEN_BEGIN_PART_PREFIX) || p == MARKPEN_END_PART => 0,
@@ -836,7 +860,7 @@ index 8302bcd8..791df33f 100644
              PAGE_FOOTER_SLOT_PART => 8,
              _ => s.chars().map(hwpx_char_utf16_width).sum(),
          })
-@@ -8202,6 +8292,14 @@ fn parse_common_shape_children(
+@@ -8202,6 +8285,14 @@ fn parse_common_shape_children(
  mod tests {
      use super::*;
  
@@ -852,7 +876,7 @@ index 8302bcd8..791df33f 100644
      fn test_parse_simple_section() {
          let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 diff --git a/src/parser/hwpx/tracked_changes.rs b/src/parser/hwpx/tracked_changes.rs
-index 800488f6..f78fad67 100644
+index 800488f6..eaf5a3b3 100644
 --- a/src/parser/hwpx/tracked_changes.rs
 +++ b/src/parser/hwpx/tracked_changes.rs
 @@ -3,6 +3,7 @@
@@ -911,10 +935,33 @@ index 800488f6..f78fad67 100644
              .map_err(|e| structure(&e.to_string()))
      }
  }
-@@ -182,6 +186,22 @@ fn append(stack: &mut [Node], roots: &mut Vec<Node>, node: Node) {
+@@ -182,6 +186,45 @@ fn append(stack: &mut [Node], roots: &mut Vec<Node>, node: Node) {
          roots.push(node);
      }
  }
++/// 변경의 시작과 끝을 문서 순서로 짝짓고, 짝 없는 끝과 되풀이된 표시를 버린다. 한/글은 닫은 변경의 끝을
++/// 되풀이해 적거나 시작 없이 적기도 한다(`samples/issue9026`). 남기면 모두 취소가 문단 처음부터 원래 글을 지운다.
++/// 시작과 끝이 다른 문단에 있으면 남긴다. 변경한 글 안에서 문단을 나누면 그렇게 저장된다.
++pub(super) fn drop_unpaired_marks(sections: &mut [crate::model::document::Section]) {
++    use crate::model::{identity::walk, paragraph::TrackMarkKind};
++    let mut open = std::collections::HashSet::new();
++    for section in sections {
++        let _ = walk::walk(&mut section.paragraphs, |node| {
++            if let walk::Node::Paragraph(para) = node {
++                para.markpen_marks.retain(|mark| match &mark.track {
++                    None => true,
++                    Some(t) => match t.kind {
++                        TrackMarkKind::InsertBegin => open.insert((false, t.id)),
++                        TrackMarkKind::InsertEnd => open.remove(&(false, t.id)),
++                        TrackMarkKind::DeleteBegin => open.insert((true, t.id)),
++                        TrackMarkKind::DeleteEnd => open.remove(&(true, t.id)),
++                    },
++                });
++            }
++            Ok(())
++        });
++    }
++}
 +/// 다음 문단이 이어 붙은 문단에는 제 끝이 없다. 끝에 걸쳤던 표시가 그대로면 모두 취소가 그다음 문단까지 붙인다.
 +fn clear_paragraph_ends(nodes: &mut [Node]) {
 +    for node in nodes.iter_mut().filter(|n| !n.is(b"p")) {
@@ -934,7 +981,7 @@ index 800488f6..f78fad67 100644
  fn clear_lines(node: &mut Node) {
      node.children
          .retain(|n| !n.is(b"linesegarray") && !n.is(b"lineseg"));
-@@ -346,6 +366,7 @@ fn project_lists(nodes: &mut Vec<Node>, visibility: &Visibility) -> Result<(), H
+@@ -346,6 +389,7 @@ fn project_lists(nodes: &mut Vec<Node>, visibility: &Visibility) -> Result<(), H
              clear_lines(&mut output[previous]);
              clear_lines(&mut node);
              if join {
@@ -942,7 +989,7 @@ index 800488f6..f78fad67 100644
                  output[previous].children.extend(node.children);
                  continue;
              }
-@@ -435,6 +456,8 @@ fn project_content(
+@@ -435,6 +479,8 @@ fn project_content(
                              Some("1" | "true")
                          );
                      }
