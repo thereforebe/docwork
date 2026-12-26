@@ -6,6 +6,7 @@ import errno
 import json
 import os
 import re
+import sqlite3
 import time
 import zipfile
 
@@ -32,11 +33,21 @@ def hwpx(text="가상 정책 연구자료", split=False):
 REPORT = {"schemaVersion": 1, "outputFormat": "hwpx", "count": 0, "losses": []}
 
 
+def assert_listing_matches(index):
+    """The searched listing always equals the documents."""
+    from docanalyzer.web.index import LISTED
+    with index.connection() as db:
+        assert [tuple(r) for r in db.execute("SELECT * FROM listing ORDER BY id")] == [
+            tuple(r) for r in db.execute(f"SELECT {LISTED} FROM documents ORDER BY id")]
+
+
 @pytest.fixture
 def storage(tmp_path):
     root = tmp_path / "docs"
     root.mkdir()
-    return Storage(root, tmp_path / "state")
+    storage = Storage(root, tmp_path / "state")
+    yield storage
+    assert_listing_matches(storage.index)
 
 
 @pytest.fixture
@@ -277,6 +288,83 @@ def test_full_text_rows_are_mapped_replaced_and_dropped_by_rowid(tmp_path):
     index.upsert("a.hwpx", "h", 1, "", "empty")
     with index.connection() as db:
         assert db.execute("SELECT count(*) FROM document_fts").fetchone()[0] == 0
+
+
+def test_literal_search_finds_exactly_the_documents_that_contain_every_term(tmp_path):
+    import random
+    import threading
+    from docanalyzer.web.index import Index, normalized
+    index, rnd = Index(tmp_path / "data"), random.Random(7)
+    texts = ["", "가", "나가", "가나다", "끝에만 있는 말 힣", "\"따옴표\" 100% a_b", "Straße İstanbul ﬁn", "제어\x01문자 \U0001f600끝", "깨진\x00 글\x00자"]
+    texts += ["".join(rnd.choices("가나다라 a1", k=rnd.randrange(1, 40))) for _ in range(120)]
+    documents = {}
+    for i, text in enumerate(texts):
+        path, status = f"{rnd.choice(['가나', '다', 'a'])}/{i}.hwp", "ready" if text.strip() else "empty"
+        index.upsert(path, "h", 1, text, status)
+        documents[path] = normalized(text) if status == "ready" else ""
+    queries = ["힣", "말 힣", "따옴표\"", "\"", "%", "_b", "SS", "i̇", "fi", "\x01", "\U0001f600끝", "😀", "글자", "자", "깨진 글자"]
+    queries += [" ".join("".join(rnd.choices("가나다라a1", k=rnd.randrange(1, 5))) for _ in range(rnd.randrange(1, 4))) for _ in range(150)]
+    for query, filled in [(query, False) for query in queries[::5]] + [(query, True) for query in queries]:
+        if filled and not index.listed():
+            index.fill_listing(threading.Event())
+        terms = normalized(query).split()
+        for path in (False, True):
+            expected = {name for name, body in documents.items()
+                        if all(term in body or path and term in normalized(name) for term in terms)}
+            assert {r["path"] for r in index.search(query, path=path)["results"]} == expected, (query, path, filled)
+    scanned = next(path for path, body in documents.items() if not body)  # no text to search, still found by its path
+    assert scanned in {r["path"] for r in index.search("0", path=True, word=True)["results"]}
+
+
+def test_an_older_index_is_searched_while_its_listing_is_filled(tmp_path, monkeypatch):
+    import threading
+    from docanalyzer.web import index as module
+    index = module.Index(tmp_path / "data")
+    for i in range(7):
+        index.upsert(f"{i}.hwp", "h", i, f"예산 문서 {i}", mtime=i + 1)
+    with index.connection() as db:  # as an app before the listing left it
+        for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type='trigger'").fetchall():
+            db.execute(f"DROP TRIGGER {name}")
+        db.execute("DROP TABLE listing")
+        db.execute("DROP TABLE document_terms")
+        db.execute("DELETE FROM app_state")
+        broken = "예산 문서 3\0 글자 끝"
+        db.execute("UPDATE documents SET text=?, search_text=? WHERE path='3.hwp'", (broken, broken))
+        db.execute("UPDATE document_fts SET body=? WHERE id=?", (broken, document_id("3.hwp")))
+        db.execute("CREATE INDEX document_terms ON documents(name)")
+    with pytest.raises(sqlite3.OperationalError):  # a start that fails half way leaves no half-made listing
+        module.Index(tmp_path / "data")
+    with index.connection() as db:
+        assert not db.execute("SELECT name FROM sqlite_master WHERE name LIKE 'listing%'").fetchall()
+        db.execute("DROP INDEX document_terms")
+    index, stop = module.Index(tmp_path / "data"), threading.Event()
+    found = lambda: [r["path"] for r in index.search("예산", sort="mtime", desc=True)["results"]]
+    assert found() == [f"{i}.hwp" for i in range(6, -1, -1)]
+    index.upsert("0.hwp", "h", 1, "바뀐 예산", mtime=9)  # changed and added before its turn
+    index.upsert("7.hwp", "h", 1, "예산 새 문서", mtime=8)
+    monkeypatch.setattr(module, "LISTING_BATCH", 3)
+    index.fill_listing(stop)
+    assert index.listed() and found() == ["0.hwp", "7.hwp", "6.hwp", "5.hwp", "4.hwp", "3.hwp", "2.hwp", "1.hwp"]
+    assert [(r["path"], r["contexts"][0]) for r in index.search("끝")["results"]] == [("3.hwp", "예산 문서 3 글자 끝")]
+    assert_listing_matches(index)
+    with index.connection() as db:
+        db.execute("UPDATE listing SET name='목록에만 있는 이름' WHERE path='7.hwp'")
+    assert index.search("목록에만", content=False)["total"] == 1  # read from the listing, not from the documents
+
+
+def test_the_running_app_fills_the_listing(storage):
+    import threading
+
+    class Stop(threading.Event):
+        def wait(self, timeout=None):
+            return super().wait(min(timeout, 0.01))
+    app = create_app(Settings(storage.root, storage.data_dir, password_hash("virtual-password")))
+    app.state.idle["stop"] = Stop()
+    with TestClient(app):
+        deadline = time.monotonic() + 10
+        while not storage.index.listed() and time.monotonic() < deadline:
+            time.sleep(0.01)
+    assert storage.index.listed()
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows chmod only toggles the read-only bit")
@@ -907,15 +995,13 @@ def test_synology_system_folders_hidden(storage):
     assert storage.index.search("삭제된")["total"] == 0
 
 
-def test_search_offset_pages_every_path(storage, monkeypatch):
-    import docanalyzer.web.index as index_module
-    monkeypatch.setattr(index_module, "MAX_RESULTS", 2)
+def test_search_offset_pages_every_path(storage):
     for number in range(5):
         storage.index.upsert(f"공통 문서 {number}.hwpx", "h", 1, f"가상 검색어 본문 {number}")
     cases = [dict(query="공통", content=False), dict(query="공통", content=False, regex=True), dict(query="검색어"),
              dict(query="검색어", path=True), dict(query="검색어", regex=True), dict(query="검색어", word=True)]
     for case in cases:
-        pages = [storage.index.search(**case, offset=offset) for offset in (0, 2, 4)]
+        pages = [storage.index.search(**case, offset=offset, limit=2) for offset in (0, 2, 4)]
         assert [len(page["results"]) for page in pages] == [2, 2, 1], case
         assert len({item["id"] for page in pages for item in page["results"]}) == 5
         assert [page["next_offset"] for page in pages] == [2, 4, None] and pages[0]["limited"] and not pages[2]["limited"]
@@ -933,6 +1019,7 @@ def test_search_filters_by_extension_and_modified_date(storage, client):
     login(client)
     names = lambda **params: sorted(item["name"] for item in client.get("/api/search", params={"q": "문서", **params}).json()["results"])
     assert names(ext="hwp") == ["문서a.hwp", "문서e.hwp"]  # .hwpx is not .hwp
+    assert names(ext="hwp", limit=1) == ["문서a.hwp"]
     assert names(ext="hwpx,pdf") == ["문서b.hwpx", "문서c.pdf", "문서d.hwpx"]
     assert names(modified_from="2026-12-01") == ["문서b.hwpx", "문서c.pdf", "문서e.hwp"]
     assert names(modified_from="2026-12-01", modified_to="2026-12-31") == ["문서b.hwpx", "문서c.pdf", "문서e.hwp"]
@@ -940,7 +1027,7 @@ def test_search_filters_by_extension_and_modified_date(storage, client):
     body = client.get("/api/search", params={"q": "가상", "content": "true", "path": "true", "ext": "hwp"}).json()
     assert sorted(item["name"] for item in body["results"]) == ["문서a.hwp", "문서e.hwp"]
     for bad in ({"ext": "doc"}, {"modified_from": "2026-13-01"}, {"modified_from": "2026-12-02", "modified_to": "2026-12-01"},
-                {"offset": "-1"}):
+                {"offset": "-1"}, {"limit": "0"}, {"limit": "201"}):
         assert client.get("/api/search", params={"q": "문서", **bad}).status_code == 400, bad
 
 
