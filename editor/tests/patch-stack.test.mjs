@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from 'node:fs';
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {readLock, sha256} from '../artifacts.mjs';
 import {isolatedGit} from '../git-env.mjs';
 import {commitStack, exportStack, foldStack} from '../../tools/patch-stack.mjs';
@@ -111,6 +112,17 @@ test('patch-stack: 펼친 커밋을 고쳐 내보내면 바뀐 패치만 다시 
     assert.throws(() => exportStack(tree, base, patches, names), /이름 없는 커밋/);
     assert.deepEqual(readFileSync(join(patches, names[0])), kept);
   } finally { rmSync(dir, {recursive: true}); }
+});
+
+test('patch-stack: 다른 작업 폴더에서 부르면 이 폴더의 패치를 고치지 않고 멈춘다', () => {
+  const other = mkdtempSync(join(tmpdir(), 'patch-stack-other-'));
+  try {
+    execFileSync('git', ['init', '-q', other], {env: isolatedGit});
+    mkdirSync(join(other, 'editor')); writeFileSync(join(other, 'editor/upstream.lock.json'), '{}');
+    const run = spawnSync(process.execPath, [fileURLToPath(new URL('../../tools/patch-stack.mjs', import.meta.url)), 'export', join(other, 'tree')], {cwd: other, encoding: 'utf8', env: isolatedGit});
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /지금 폴더의 것을 부른다: node .*patch-stack-other-.*tools\/patch-stack\.mjs export/);
+  } finally { rmSync(other, {recursive: true}); }
 });
 
 test('patch-stack fold: 스테이징한 변경만 그 패치에 합치고 작업 트리는 건드리지 않는다', () => {

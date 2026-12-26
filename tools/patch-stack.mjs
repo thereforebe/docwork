@@ -4,7 +4,7 @@
 //   (폴더에서 고치고, 한 패치에 넣을 파일만 git add 한다)
 //   node tools/patch-stack.mjs fold <폴더> <패치>   스테이징한 변경을 그 패치의 커밋에 합친다. 작업 트리의 파일은 건드리지 않는다
 //   node tools/patch-stack.mjs export <폴더>        내용이 바뀐 패치 파일만 다시 쓰고, 다시 적용한 트리가 폴더와 같은지 본다
-import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
@@ -93,6 +93,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const [command, folder, patch] = process.argv.slice(2);
   try {
     if (!['checkout', 'fold', 'export'].includes(command) || !folder || (command === 'fold') !== !!patch) throw new Error('사용법: node tools/patch-stack.mjs checkout|export <폴더>, fold <폴더> <패치 이름>');
+    // 다른 작업 폴더의 도구를 부르면 그 폴더의 패치를 고쳐 쓴다(2026-12-26).
+    const here = spawnSync('git', ['rev-parse', '--show-toplevel'], {encoding: 'utf8', env: isolatedGit}).stdout?.trim();
+    if (here && existsSync(join(here, 'editor/upstream.lock.json')) && realpathSync(here) !== realpathSync(repo)) {
+      throw new Error(`이 도구는 ${repo}의 패치를 다룬다. 지금 폴더의 것을 부른다: node ${join(here, 'tools/patch-stack.mjs')} ${process.argv.slice(2).join(' ')}`);
+    }
     const lock = JSON.parse(readFileSync(join(repo, 'editor/upstream.lock.json'), 'utf8'));
     const names = [...lock.wasmPatches, ...lock.sdkPatches, ...lock.studioPatches];
     const patches = join(repo, 'editor/patches'), tree = resolve(folder);
