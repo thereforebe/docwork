@@ -11,6 +11,148 @@ index 2292e5c9..ecb36d1f 100644
                      tab_type: 1, // 오른쪽 정렬 탭
                      fill_type: 0,
                  }],
+diff --git a/src/document_core/commands/track_changes.rs b/src/document_core/commands/track_changes.rs
+index 8c83398a..81aa5b75 100644
+--- a/src/document_core/commands/track_changes.rs
++++ b/src/document_core/commands/track_changes.rs
+@@ -7,7 +7,7 @@ use std::collections::HashMap;
+ 
+ use crate::document_core::DocumentCore;
+ use crate::error::HwpError;
+-use crate::model::document::Document;
++use crate::model::document::{Document, HiddenChanges};
+ use crate::model::identity::walk::every_paragraph;
+ use crate::model::paragraph::{Paragraph, TrackMarkKind, CHAR_TC_RANGE_KIND};
+ 
+@@ -128,8 +128,13 @@ impl DocumentCore {
+             }
+             Ok(())
+         })();
+-        if result.is_ok() && !has_tracked_paragraph(&self.document) {
+-            self.document.doc_info.track_changes_xml = None;
++        if result.is_ok() {
++            // 뺀 글은 지운 것을 적용하거나 넣은 것을 취소한 셈이다. 반대로는 되살릴 글이 없다.
++            let hidden = &mut self.document.doc_info.hidden_changes;
++            *(if accept { &mut hidden.deletes } else { &mut hidden.inserts }) = false;
++            if *hidden == HiddenChanges::default() && !has_tracked_paragraph(&self.document) {
++                self.document.doc_info.track_changes_xml = None;
++            }
+         }
+         self.document.doc_info.raw_stream_dirty = true;
+         self.rebuild_resolved_styles();
+@@ -153,6 +158,10 @@ mod tests {
+     const NEXT_PARAS: &str = r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>가나다 <hp:deleteBegin Id="2" TcId="2"/>ABC<hp:deleteEnd Id="2" TcId="2" paraend="0"/> 123<hp:insertBegin Id="4" TcId="1"/><hp:insertEnd Id="4" TcId="1" paraend="1"/></hp:t></hp:run></hp:p><hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t><hp:insertBegin Id="5" TcId="1"/>추가 문단<hp:insertEnd Id="5" TcId="1" paraend="0"/></hp:t></hp:run></hp:p>"#;
+ 
+     fn c1_core() -> DocumentCore {
++        tracked_core(TRACK_HEADER, FIRST_RUNS)
++    }
++
++    fn tracked_core(header: &str, first_runs: &str) -> DocumentCore {
+         let mut blank = DocumentCore::new_empty();
+         blank.create_blank_document_native().unwrap();
+         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(blank.export_hwpx_native().unwrap())).unwrap();
+@@ -168,9 +177,9 @@ mod tests {
+                 s.replace(from, to).into_bytes()
+             };
+             let data = match name.as_str() {
+-                "Contents/header.xml" => text(data, "</hh:refList>", &format!("{TRACK_HEADER}</hh:refList>")),
++                "Contents/header.xml" => text(data, "</hh:refList>", &format!("{header}</hh:refList>")),
+                 "Contents/section0.xml" => {
+-                    let data = text(data, r#"<hp:run charPrIDRef="0"><hp:t></hp:t></hp:run>"#, FIRST_RUNS);
++                    let data = text(data, r#"<hp:run charPrIDRef="0"><hp:t></hp:t></hp:run>"#, first_runs);
+                     text(data, "</hp:p></hs:sec>", &format!("</hp:p>{NEXT_PARAS}</hs:sec>"))
+                 }
+                 _ => data,
+@@ -364,6 +373,89 @@ mod tests {
+         assert_eq!(losses[0].subject, crate::serializer::content_loss::ContentLossSubject::TrackChanges);
+     }
+ 
++    /// 숨긴 변경의 글은 저장본에 담지 못한다. 숨기지 않은 표시는 남기고, 잃은 것은 손실로 알린다(#125).
++    #[test]
++    fn hidden_deletions_keep_visible_marks_and_report_the_loss() {
++        let header = TRACK_HEADER.replace(r#"hide="0" id="2""#, r#"hide="1" id="2""#);
++        let losses = |core: &DocumentCore| crate::serializer::hwpx::serialize_hwpx_with_report(&core.document).unwrap().content_loss().losses().len();
++        let mut core = tracked_core(&header, FIRST_RUNS);
++        assert_eq!(texts(&core), ["가나다 삽입ABC 123", "가나다  123", "추가 문단"]);
++        let marks = |core: &DocumentCore| core.document.sections[0].paragraphs.iter().map(Paragraph::track_change_ranges).collect::<Vec<_>>();
++        let visible = [vec![(4, 6, false)], vec![], vec![(0, 5, false)]];
++        assert_eq!(marks(&core), visible);
++        assert_eq!(losses(&core), 1);
++        let saved = DocumentCore::from_bytes(&core.export_hwpx_native().unwrap()).unwrap();
++        assert_eq!(marks(&saved), visible, "저장본");
++
++        core.resolve_all_track_changes_native(false).unwrap();
++        assert_eq!(texts(&core), ["가나다 ABC 123", "가나다  123"]);
++        assert!(core.has_track_changes_native(), "지운 글을 되돌리지 못했다");
++        assert_eq!(losses(&core), 1);
++        core.resolve_all_track_changes_native(true).unwrap();
++        assert!(!core.has_track_changes_native());
++        assert_eq!(losses(&core), 0);
++    }
++
++    /// 지운 문단 끝을 숨겨 두 문단이 이어졌으면, 앞 문단 끝에 걸친 표시는 더는 문단 끝을 품지 않는다.
++    #[test]
++    fn a_joined_paragraph_does_not_take_the_next_one_when_rejected() {
++        let header = TRACK_HEADER.replace(r#"hide="0" id="2""#, r#"hide="1" id="2""#);
++        let runs = r#"<hp:run charPrIDRef="0"><hp:t>앞<hp:insertBegin Id="7" TcId="1"/>새<hp:deleteBegin Id="8" TcId="2"/>글<hp:deleteEnd Id="8" TcId="2" paraend="1"/><hp:insertEnd Id="7" TcId="1" paraend="1"/></hp:t></hp:run></hp:p><hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>뒤</hp:t></hp:run>"#;
++        let mut core = tracked_core(&header, runs);
++        assert_eq!(texts(&core), ["앞새뒤", "가나다  123", "추가 문단"]);
++        core.resolve_all_track_changes_native(false).unwrap();
++        assert_eq!(texts(&core), ["앞뒤", "가나다  123"]);
++    }
++
++    /// 한/글이 되풀이해 적은 끝 표시(`samples/issue9026`)는 새 변경이 아니다. 원래 글을 지우지 않는다.
++    #[test]
++    fn a_repeated_end_mark_does_not_take_original_text() {
++        let runs = FIRST_RUNS.replace("ABC </hp:t>", r#"ABC<hp:insertEnd Id="1" TcId="1" paraend="0"/> </hp:t>"#);
++        let mut core = tracked_core(TRACK_HEADER, &runs);
++        assert_eq!(core.document.sections[0].paragraphs[0].track_change_ranges(), [(4, 6, false)]);
++        core.resolve_all_track_changes_native(false).unwrap();
++        assert_eq!(texts(&core), ["가나다 ABC 123", "가나다 ABC 123"]);
++    }
++
++    /// 다른 문서에 끼워 넣으면 변경 기록은 따라가지 않는다. 숨긴 변경이 있던 문서의 표시만 옮기면 짝 없는 번호가 된다.
++    #[test]
++    fn inserting_a_document_with_hidden_changes_brings_no_marks() {
++        let header = TRACK_HEADER.replace(r#"hide="0" id="2""#, r#"hide="1" id="2""#);
++        let source = tracked_core(&header, FIRST_RUNS);
++        assert!(source.has_track_changes_native());
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.paste_foreign_document_native(0, 0, 0, source.document.clone()).unwrap();
++        assert_eq!(texts(&core)[0], "가나다 삽입ABC 123");
++        assert!(core.document.sections[0].paragraphs.iter().all(|p| p.markpen_marks.is_empty()));
++    }
++
++    /// 변경 표시는 글자 자리를 차지하지 않는다. 뒤에 있는 링크가 밀리면 저장할 때마다 다음 글을 물고 들어간다(#125).
++    #[test]
++    fn a_link_after_a_change_mark_keeps_its_text() {
++        let link = r#"<hp:run charPrIDRef="0"><hp:ctrl><hp:fieldBegin id="9" type="HYPERLINK" name="" editable="0" dirty="0" zorder="-1" fieldid="9"><hp:parameters cnt="1" name=""><hp:stringParam name="Command">https\://example.com;1;0;0;</hp:stringParam></hp:parameters></hp:fieldBegin></hp:ctrl><hp:t>링크</hp:t><hp:ctrl><hp:fieldEnd beginIDRef="9" fieldid="9"/></hp:ctrl><hp:t> 뒤</hp:t></hp:run>"#;
++        let core = tracked_core(TRACK_HEADER, &format!("{FIRST_RUNS}{link}"));
++        let field = |core: &DocumentCore| {
++            let para = &core.document.sections[0].paragraphs[0];
++            let range = &para.field_ranges[0];
++            para.text.chars().skip(range.start_char_idx).take(range.end_char_idx - range.start_char_idx).collect::<String>()
++        };
++        assert_eq!(field(&core), "링크");
++        assert_eq!(field(&DocumentCore::from_bytes(&core.export_hwpx_native().unwrap()).unwrap()), "링크", "저장본");
++    }
++
++    /// 최종본 보기(`0x4`)로 저장한 공개 표본 다섯 개는 한/글 PDF에 변경 표시가 없다.
++    #[test]
++    fn final_view_draws_no_change_marks() {
++        let mut core = c1_core();
++        let mut document = core.document.clone();
++        let record = document.doc_info.extra_records.iter_mut().find(|r| r.tag_id == crate::parser::tags::HWPTAG_TRACKCHANGE).unwrap();
++        record.data[..4].copy_from_slice(&60u32.to_le_bytes());
++        core.set_document(document);
++        assert!(!core.render_page_svg_native(0).unwrap().contains("#ff0000"));
++        assert!(core.has_track_changes_native());
++    }
++
+     #[test]
+     fn reject_all_matches_hancom() {
+         let mut core = c1_core();
 diff --git a/src/document_core/html_table_import.rs b/src/document_core/html_table_import.rs
 index 21537c4d..a413f651 100644
 --- a/src/document_core/html_table_import.rs
@@ -38,30 +180,46 @@ index 21537c4d..a413f651 100644
 +    }
 +}
 diff --git a/src/model/document.rs b/src/model/document.rs
-index 729ec70e..ec0db4db 100644
+index 729ec70e..a4559136 100644
 --- a/src/model/document.rs
 +++ b/src/model/document.rs
-@@ -271,6 +271,7 @@ pub struct DocInfo {
+@@ -271,6 +271,9 @@ pub struct DocInfo {
      /// 라운드트립 시 refList에 재방출되지 않아, memoPr(메모 테두리/색상 모양)이
      /// 통째로 소실되는 문제를 splice 보존으로 막는다. 원본에 없으면 None.
      pub memo_properties_xml: Option<String>,
 +    pub track_changes_xml: Option<String>,
++    /// 화면처럼 숨겨 읽느라 본문에서 뺀 변경. 저장본에 담지 못한다.
++    pub hidden_changes: HiddenChanges,
      /// DISTRIBUTE_DOC_DATA 레코드 제거 플래그 (serializer에서 raw_stream surgical remove 수행)
      pub distribute_doc_data_removed: bool,
      /// raw_stream이 model 변경과 동기화되지 않음 (serializer에서 재생성 필요)
+@@ -291,6 +294,12 @@ pub struct DocInfo {
+     pub raw_provenance: Option<crate::model::raw_provenance::DocInfoSeal>,
+ }
+ 
++#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
++pub struct HiddenChanges {
++    pub inserts: bool,
++    pub deletes: bool,
++}
++
+ impl DocInfo {
+     /// 문서의 변경 추적 설정(`<hh:trackchageConfig flags>` · HWP5 `HWPTAG_TRACKCHANGE` 첫 `u32`).
+     ///
 diff --git a/src/model/owned_work.rs b/src/model/owned_work.rs
-index 2b50d1b0..c5e8a337 100644
+index 2b50d1b0..7749df6b 100644
 --- a/src/model/owned_work.rs
 +++ b/src/model/owned_work.rs
-@@ -316,6 +316,7 @@ pub(crate) fn document_retained_bytes(
+@@ -316,6 +316,8 @@ pub(crate) fn document_retained_bytes(
          bullet_count: _,
          memo_shape_count: _,
          memo_properties_xml,
 +        track_changes_xml,
++        hidden_changes: _,
          distribute_doc_data_removed: _,
          raw_stream_dirty: _,
          hwpx_head_tail,
-@@ -334,6 +335,7 @@ pub(crate) fn document_retained_bytes(
+@@ -334,6 +336,7 @@ pub(crate) fn document_retained_bytes(
          styles,
          extra_records,
          memo_properties_xml,
@@ -236,18 +394,19 @@ index 202148c6..9477e5c6 100644
  /// 표 뒤 본문 입력은 표를 건드리지 않고, 칸 글자 입력·행 추가는 표를 편집한 것으로 본다.
  #[test]
 diff --git a/src/model/raw_provenance.rs b/src/model/raw_provenance.rs
-index 3c90429d..00f7239e 100644
+index 3c90429d..6e2bee06 100644
 --- a/src/model/raw_provenance.rs
 +++ b/src/model/raw_provenance.rs
-@@ -145,6 +145,7 @@ pub fn doc_info_model_digest(doc_info: &DocInfo, doc_props: &DocProperties) -> [
+@@ -145,6 +145,8 @@ pub fn doc_info_model_digest(doc_info: &DocInfo, doc_props: &DocProperties) -> [
          bullet_count,
          memo_shape_count,
          memo_properties_xml,
 +        track_changes_xml,
++        hidden_changes: _,
          distribute_doc_data_removed: _,
          raw_stream_dirty: _,
          hwpx_head_tail,
-@@ -167,6 +168,7 @@ pub fn doc_info_model_digest(doc_info: &DocInfo, doc_props: &DocProperties) -> [
+@@ -167,6 +169,7 @@ pub fn doc_info_model_digest(doc_info: &DocInfo, doc_props: &DocProperties) -> [
          bullet_count: u32,
          memo_shape_count: u32,
          memo_properties_xml: &'a Option<String>,
@@ -255,7 +414,7 @@ index 3c90429d..00f7239e 100644
          hwpx_head_tail: &'a Option<String>,
          hwpml_version: &'a Option<String>,
          props: &'a DocProperties,
-@@ -186,6 +188,7 @@ pub fn doc_info_model_digest(doc_info: &DocInfo, doc_props: &DocProperties) -> [
+@@ -186,6 +189,7 @@ pub fn doc_info_model_digest(doc_info: &DocInfo, doc_props: &DocProperties) -> [
          bullet_count: *bullet_count,
          memo_shape_count: *memo_shape_count,
          memo_properties_xml,
@@ -402,8 +561,32 @@ index 15f1206c..4c60b64d 100644
  /// HWPX 헤더 원문에서 `<hh:memoProperties>...</hh:memoProperties>`
  /// (또는 자기닫힘 `<hh:memoProperties .../>`) 블록을 그대로 추출한다.
  /// `parse_memo_shape`가 만드는 HWPTAG_MEMO_SHAPE 바이너리는 hwpx→hwp5
+diff --git a/src/parser/hwpx/mod.rs b/src/parser/hwpx/mod.rs
+index 4e287b98..f59f80fd 100644
+--- a/src/parser/hwpx/mod.rs
++++ b/src/parser/hwpx/mod.rs
+@@ -879,9 +879,16 @@ fn parse_hwpx_package(
+             .as_ref()
+             .map(|_| crate::model::hwp3_page_ownership::digest(section_xml.as_bytes()));
+         let section_xml = canonicalize_bin_item_refs(&section_xml, &package_info.bin_data_items);
+-        let projected_xml = tracking_visibility.project(&section_xml)?;
+-        let can_restore_page_ownership = projected_xml.is_none();
+-        let section_xml = projected_xml.unwrap_or(section_xml);
++        let projected = tracking_visibility.project(&section_xml)?;
++        let can_restore_page_ownership = projected.is_none();
++        let section_xml = match projected {
++            Some((xml, hidden)) => {
++                doc_info.hidden_changes.inserts |= hidden.inserts;
++                doc_info.hidden_changes.deletes |= hidden.deletes;
++                xml
++            }
++            None => section_xml,
++        };
+         let master_page_refs = match section::collect_hwpx_section_master_page_refs(&section_xml) {
+             Ok(refs) => refs,
+             Err(e) => {
 diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
-index 8302bcd8..675d15e5 100644
+index 8302bcd8..75654a6d 100644
 --- a/src/parser/hwpx/section.rs
 +++ b/src/parser/hwpx/section.rs
 @@ -479,7 +479,7 @@ fn parse_section_def_start(e: &quick_xml::events::BytesStart, sec_def: &mut Sect
@@ -443,7 +626,16 @@ index 8302bcd8..675d15e5 100644
                      // 줄바꿈은 hp:t의 인라인 요소로만 처리한다.
                      b"textart" => {
                          let control = parse_text_art(ce, reader, true)?;
-@@ -1277,8 +1284,19 @@ fn parse_paragraph_body(
+@@ -1226,7 +1233,7 @@ fn parse_paragraph_body(
+             TITLE_MARK_PART_IGNORE | TITLE_MARK_PART_KEEP => {}
+             // [#9685] 형광펜 표지도 같은 센티널이다. 시작 표지는 색 값까지 9글자라, 세면 저장할
+             // 때마다 그 뒤 필드 범위가 밀리고 늘어난다.
+-            p if p.starts_with(MARKPEN_BEGIN_PART_PREFIX) || p == MARKPEN_END_PART => {}
++            p if p.starts_with('\u{0007}') => {}
+             _ => {
+                 visible_char_idx += part.chars().count();
+             }
+@@ -1277,8 +1284,24 @@ fn parse_paragraph_body(
                          color: (p != MARKPEN_END_PART)
                              .then(|| p[MARKPEN_BEGIN_PART_PREFIX.len()..].to_string()),
                          utf16_pos: Some(utf16_pos),
@@ -451,7 +643,12 @@ index 8302bcd8..675d15e5 100644
                      });
              }
 +            p if p.starts_with(TRACK_PART_PREFIX) => {
-+                if let Some(track) = parse_track_mark_part(p) {
++                // 한/글은 닫은 변경의 끝 표시를 되풀이해 적기도 한다. 남기면 짝 없는 끝이 되어, 모두 취소가 문단 처음부터 지운다.
++                let closed = |t: &crate::model::paragraph::TrackMark| {
++                    let earlier = para.markpen_marks.iter().rev().filter_map(|m| m.track.as_ref()).find(|e| e.id == t.id);
++                    earlier.is_some_and(|e| e.kind == t.kind)
++                };
++                if let Some(track) = parse_track_mark_part(p).filter(|t| !closed(t)) {
 +                    para.markpen_marks.push(crate::model::paragraph::MarkpenMark {
 +                        char_idx: visual_text.chars().count(),
 +                        color: None,
@@ -463,7 +660,7 @@ index 8302bcd8..675d15e5 100644
              "\u{0012}" => {
                  // [Task #1050] AUTO_NUMBER (0x12) — HWP PARA_TEXT 정합:
                  //   char_offsets.push(pos) + text.push(' ') (placeholder) + jump 8.
-@@ -1335,6 +1353,20 @@ fn parse_paragraph_body(
+@@ -1335,6 +1358,20 @@ fn parse_paragraph_body(
              char_shape_id: id,
          })
          .collect();
@@ -484,7 +681,7 @@ index 8302bcd8..675d15e5 100644
  
      // [Task #1058 후속] column_type/raw_break_type — HWP 정합 (스펙 표 59):
      //   bit 0 (0x01) = 구역 나누기, bit 1 (0x02) = 다단 나누기,
-@@ -2266,6 +2298,50 @@ fn parse_lineseg_element(e: &quick_xml::events::BytesStart) -> LineSeg {
+@@ -2266,6 +2303,50 @@ fn parse_lineseg_element(e: &quick_xml::events::BytesStart) -> LineSeg {
  const MARKPEN_BEGIN_PART_PREFIX: &str = "\u{0007}B";
  /// [#6956] 형광펜 닫는 표지 sentinel.
  const MARKPEN_END_PART: &str = "\u{0007}E";
@@ -535,7 +732,7 @@ index 8302bcd8..675d15e5 100644
  
  const TITLE_MARK_PART_IGNORE: &str = "\u{0008}1";
  /// `text_parts` 안의 제목 차례 표시 센티널 — `ignore="0"` 쪽.
-@@ -2281,7 +2357,7 @@ fn read_text_content(reader: &mut Reader<&[u8]>) -> Result<String, HwpxError> {
+@@ -2281,7 +2362,7 @@ fn read_text_content(reader: &mut Reader<&[u8]>) -> Result<String, HwpxError> {
          .parts
          .into_iter()
          .filter(|p| p != TITLE_MARK_PART_IGNORE && p != TITLE_MARK_PART_KEEP)
@@ -544,7 +741,16 @@ index 8302bcd8..675d15e5 100644
          .collect())
  }
  
-@@ -2428,6 +2504,12 @@ fn read_text_content_with_tabs(reader: &mut Reader<&[u8]>) -> Result<ParsedTextC
+@@ -2321,7 +2402,7 @@ fn visible_text_part_len(parts: &[String]) -> usize {
+             | PAGE_FOOTER_SLOT_PART
+             | TITLE_MARK_PART_IGNORE
+             | TITLE_MARK_PART_KEEP => 0,
+-            part if part.starts_with(MARKPEN_BEGIN_PART_PREFIX) || part == MARKPEN_END_PART => 0,
++            part if part.starts_with('\u{0007}') => 0,
+             part => part.chars().count(),
+         })
+         .sum()
+@@ -2428,6 +2509,12 @@ fn read_text_content_with_tabs(reader: &mut Reader<&[u8]>) -> Result<ParsedTextC
                              parts.push(format!("{MARKPEN_BEGIN_PART_PREFIX}{color}"));
                          }
                      }
@@ -557,7 +763,16 @@ index 8302bcd8..675d15e5 100644
                      // 소프트 하이픈 — 줄바꿈 자리에서만 보인다. 리터럴 '-' 와 구별해야
                      // 저장 왕복에서 단어가 갈라지지 않는다.
                      // [#7993] 한/글은 이 요소를 `hp:hypen` 으로 적는다(스키마 문서의 `hyphen`
-@@ -7272,6 +7354,7 @@ fn calc_utf16_len_from_parts(parts: &[String]) -> u32 {
+@@ -6194,7 +6281,7 @@ fn hwpx_part_utf16_width(s: &str, axis_5251: bool) -> u32 {
+         "\u{0002}" | "\u{0003}" | "\u{0004}" | "\u{0012}" => 8,
+         TITLE_MARK_PART_IGNORE | TITLE_MARK_PART_KEEP => 8,
+         // [#6956] 형광펜 표지는 글자 축을 소비하지 않는다.
+-        p if p.starts_with(MARKPEN_BEGIN_PART_PREFIX) || p == MARKPEN_END_PART => 0,
++        p if p.starts_with('\u{0007}') => 0,
+         PAGE_FOOTER_SLOT_PART => {
+             if axis_5251 {
+                 0
+@@ -7272,6 +7359,7 @@ fn calc_utf16_len_from_parts(parts: &[String]) -> u32 {
              TITLE_MARK_PART_IGNORE | TITLE_MARK_PART_KEEP => 8,
              // [#6956] 형광펜 표지는 글자 축을 소비하지 않는다.
              p if p.starts_with(MARKPEN_BEGIN_PART_PREFIX) || p == MARKPEN_END_PART => 0,
@@ -565,19 +780,120 @@ index 8302bcd8..675d15e5 100644
              PAGE_FOOTER_SLOT_PART => 8,
              _ => s.chars().map(hwpx_char_utf16_width).sum(),
          })
+diff --git a/src/parser/hwpx/tracked_changes.rs b/src/parser/hwpx/tracked_changes.rs
+index 800488f6..f78fad67 100644
+--- a/src/parser/hwpx/tracked_changes.rs
++++ b/src/parser/hwpx/tracked_changes.rs
+@@ -3,6 +3,7 @@
+ //! Hidden spans affect text and objects; paint and pagination consume one IR.
+ 
+ use super::{utils::local_name, HwpxError};
++use crate::model::document::HiddenChanges;
+ use quick_xml::{
+     events::{BytesStart, Event},
+     Reader, Writer,
+@@ -34,14 +35,15 @@ impl Visibility {
+         }
+         Ok(Self(hidden))
+     }
+-    pub(super) fn project(&self, xml: &str) -> Result<Option<String>, HwpxError> {
++    /// 숨긴 변경을 뺀 본문과, 그렇게 뺀 변경의 종류.
++    pub(super) fn project(&self, xml: &str) -> Result<Option<(String, HiddenChanges)>, HwpxError> {
+         if self.0.is_empty() {
+             return Ok(None);
+         }
+         // A header can retain unused history. Such a section must keep its
+         // original parsing path and stored paragraph/line partition.
+         let mut scan = Reader::from_str(xml);
+-        let mut used = false;
++        let mut used = HiddenChanges::default();
+         loop {
+             match scan.read_event().map_err(xml_error)? {
+                 Event::Start(e) | Event::Empty(e) => {
+@@ -55,15 +57,17 @@ impl Visibility {
+                     if attribute(&e, b"TcId")?
+                         .is_some_and(|id| self.0.get(&id).is_some_and(|k| k == kind))
+                     {
+-                        used = true;
+-                        break;
++                        match kind {
++                            "Insert" => used.inserts = true,
++                            _ => used.deletes = true,
++                        }
+                     }
+                 }
+                 Event::Eof => break,
+                 _ => {}
+             }
+         }
+-        if !used {
++        if used == HiddenChanges::default() {
+             return Ok(None);
+         }
+         let mut reader = Reader::from_str(xml);
+@@ -114,7 +118,7 @@ impl Visibility {
+             node.write(&mut writer)?;
+         }
+         String::from_utf8(writer.into_inner())
+-            .map(Some)
++            .map(|xml| Some((xml, used)))
+             .map_err(|e| structure(&e.to_string()))
+     }
+ }
+@@ -182,6 +186,22 @@ fn append(stack: &mut [Node], roots: &mut Vec<Node>, node: Node) {
+         roots.push(node);
+     }
+ }
++/// 다음 문단이 이어 붙은 문단에는 제 끝이 없다. 끝에 걸쳤던 표시가 그대로면 모두 취소가 그다음 문단까지 붙인다.
++fn clear_paragraph_ends(nodes: &mut [Node]) {
++    for node in nodes.iter_mut().filter(|n| !n.is(b"p")) {
++        let mark = node.is(b"insertEnd") || node.is(b"deleteEnd");
++        let element = match &mut node.event {
++            Some(Event::Empty(e)) => Some(e),
++            _ => node.start.as_mut(),
++        };
++        if let Some(element) = element.filter(|_| mark) {
++            let old = element.clone();
++            element.clear_attributes();
++            element.extend_attributes(old.attributes().flatten().filter(|a| a.key.as_ref().as_bytes() != b"paraend"));
++        }
++        clear_paragraph_ends(&mut node.children);
++    }
++}
+ fn clear_lines(node: &mut Node) {
+     node.children
+         .retain(|n| !n.is(b"linesegarray") && !n.is(b"lineseg"));
+@@ -346,6 +366,7 @@ fn project_lists(nodes: &mut Vec<Node>, visibility: &Visibility) -> Result<(), H
+             clear_lines(&mut output[previous]);
+             clear_lines(&mut node);
+             if join {
++                clear_paragraph_ends(&mut output[previous].children);
+                 output[previous].children.extend(node.children);
+                 continue;
+             }
+@@ -435,6 +456,8 @@ fn project_content(
+                             Some("1" | "true")
+                         );
+                     }
++                } else {
++                    output.push(node);
+                 }
+                 continue;
+             }
 diff --git a/src/parser/pdf/allocation.rs b/src/parser/pdf/allocation.rs
-index e7339879..ba95f3bd 100644
+index e7339879..f7737a42 100644
 --- a/src/parser/pdf/allocation.rs
 +++ b/src/parser/pdf/allocation.rs
-@@ -320,6 +320,7 @@ impl Allocation<'_> {
+@@ -320,6 +320,8 @@ impl Allocation<'_> {
              bullet_count: _,
              memo_shape_count: _,
              memo_properties_xml,
 +            track_changes_xml,
++            hidden_changes: _,
              distribute_doc_data_removed: _,
              raw_stream_dirty: _,
              hwpx_head_tail,
-@@ -339,6 +340,7 @@ impl Allocation<'_> {
+@@ -339,6 +341,7 @@ impl Allocation<'_> {
              extra_records,
              raw_stream,
              memo_properties_xml,
@@ -585,6 +901,20 @@ index e7339879..ba95f3bd 100644
              hwpx_head_tail,
              hwpml_version,
          );
+diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
+index 83f58530..86b41039 100644
+--- a/src/renderer/style_resolver.rs
++++ b/src/renderer/style_resolver.rs
+@@ -1019,7 +1019,8 @@ impl ResolvedStyleSet {
+ }
+ 
+ fn document_has_track_changes(document: &Document) -> bool {
+-    document.doc_info.track_changes_xml.is_some()
++    // 0x4는 최종본 보기로 추정한다: 켜진 공개 표본 다섯 개의 한/글 PDF에는 변경 표시가 없다.
++    document.doc_info.track_changes_xml.is_some() && document.doc_info.track_change_flags() & 0x4 == 0
+ }
+ 
+ /// 대체 선언과 실제 선택을 구분한다. HFT의 원본 전진, 내장 프로그램,
 diff --git a/src/renderer/typeset/notes/endnotes/prepare.rs b/src/renderer/typeset/notes/endnotes/prepare.rs
 index 1158b199..478c8437 100644
 --- a/src/renderer/typeset/notes/endnotes/prepare.rs
@@ -602,7 +932,7 @@ index 1158b199..478c8437 100644
                  let sep_height = profile.separator_height_px(self.dpi);
                  // 새 쪽 첫 미주는 본문과 나눌 경계가 없다. 같은 쪽 본문 뒤에만
 diff --git a/src/serializer/cfb_writer.rs b/src/serializer/cfb_writer.rs
-index 74c20943..0542a7ab 100644
+index 74c20943..3b7ae281 100644
 --- a/src/serializer/cfb_writer.rs
 +++ b/src/serializer/cfb_writer.rs
 @@ -400,6 +400,9 @@ where
@@ -610,7 +940,7 @@ index 74c20943..0542a7ab 100644
  
      // 6. CFB 컨테이너 조립
 +    if doc.doc_info.track_changes_xml.is_some() {
-+        content_loss.record(super::content_loss::ContentLoss::track_changes_dropped());
++        content_loss.record(super::content_loss::ContentLoss::track_changes_dropped("변경 추적 기록"));
 +    }
      let mut extra_streams = storage
          .clone_record(&doc.extra_streams)
@@ -710,7 +1040,7 @@ index 9f77f952..9f756ec7 100644
 +    v
 +}
 diff --git a/src/serializer/content_loss.rs b/src/serializer/content_loss.rs
-index 73ebccbe..0d24dee8 100644
+index 73ebccbe..4f1bf7ea 100644
 --- a/src/serializer/content_loss.rs
 +++ b/src/serializer/content_loss.rs
 @@ -47,6 +47,7 @@ pub enum ContentLossSubject {
@@ -726,11 +1056,11 @@ index 73ebccbe..0d24dee8 100644
  }
  
 +impl ContentLoss {
-+    pub fn track_changes_dropped() -> Self {
++    pub fn track_changes_dropped(path: &str) -> Self {
 +        Self {
 +            code: ContentLossCode::MetadataReduced,
 +            subject: ContentLossSubject::TrackChanges,
-+            path: "변경 추적 기록".into(),
++            path: path.into(),
 +            reason: ContentLossReason::UnsupportedByOutputFormat,
 +            resource_id: None,
 +        }
@@ -830,6 +1160,25 @@ index 7b779448..6dfca1bb 100644
      end_tag(&mut w, "hh:refList", storage)?;
  
      // 문서 설정 tail: 원본 HWPX 가 있으면 그대로 splice(compatibleDocument/
+diff --git a/src/serializer/hwpx/mod.rs b/src/serializer/hwpx/mod.rs
+index 1675c30d..ab1ec25d 100644
+--- a/src/serializer/hwpx/mod.rs
++++ b/src/serializer/hwpx/mod.rs
+@@ -479,7 +479,13 @@ where
+         };
+         z.write_deflated(&entry.href, &chart_bytes)?;
+     }
+-    for loss in chart_losses {
++    let hidden = doc.doc_info.hidden_changes;
++    let hidden = [
++        (hidden.deletes, "숨긴 삭제 내용. '변경 내용 모두 적용'으로 확정하면 손실 없이 저장됨"),
++        (hidden.inserts, "숨긴 삽입 내용. '변경 내용 모두 취소'로 확정하면 손실 없이 저장됨"),
++    ];
++    let hidden_losses = hidden.into_iter().filter(|(lost, _)| *lost).map(|(_, path)| ContentLoss::track_changes_dropped(path));
++    for loss in chart_losses.into_iter().chain(hidden_losses) {
+         ctx.content_loss
+             .record_with_storage(loss, storage)
+             .map_err(context::context_error)?;
 diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
 index ce7bc3ef..421d5c01 100644
 --- a/src/serializer/hwpx/section.rs

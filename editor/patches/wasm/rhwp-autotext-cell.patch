@@ -1,5 +1,5 @@
 diff --git a/src/document_core/commands/foreign_paste.rs b/src/document_core/commands/foreign_paste.rs
-index 5912ee17..7b1be660 100755
+index 054884e0..0c94e228 100755
 --- a/src/document_core/commands/foreign_paste.rs
 +++ b/src/document_core/commands/foreign_paste.rs
 @@ -53,79 +53,11 @@ impl crate::document_core::DocumentCore {
@@ -83,7 +83,7 @@ index 5912ee17..7b1be660 100755
          // ③ 삽입 — 이하 절차는 `paste_internal_native` 와 같다.
          self.document.sections[section_idx].raw_stream = None;
  
-@@ -269,6 +201,112 @@ impl crate::document_core::DocumentCore {
+@@ -269,6 +201,122 @@ impl crate::document_core::DocumentCore {
              last_para_idx, merge_point
          )))
      }
@@ -135,6 +135,16 @@ index 5912ee17..7b1be660 100755
 +        }
 +        for para in &mut foreign_paras {
 +            strip_section_scoped_controls(para);
++        }
++        // 숨긴 변경이 있던 문서의 표시는 변경 기록 없이 옮겨지면 짝 없는 번호가 된다.
++        if foreign.doc_info.hidden_changes != Default::default() {
++            use crate::model::identity::walk::{walk, Node};
++            let _ = walk(&mut foreign_paras, |node| {
++                if let Node::Paragraph(para) = node {
++                    para.markpen_marks.retain(|m| m.track.is_none());
++                }
++                Ok(())
++            });
 +        }
 +        crate::document_core::queries::memo_query::drop_memo_fields(&mut foreign_paras);
 +
@@ -196,7 +206,7 @@ index 5912ee17..7b1be660 100755
  }
  
  // ───────────────────────────── 서식표 대응 ─────────────────────────────
-@@ -683,6 +721,8 @@ struct RemapCtx<'a> {
+@@ -683,6 +731,8 @@ struct RemapCtx<'a> {
      pool: &'a mut BinPool,
      /// 누름틀 필드 id 는 문서 안에서 유일해야 한다 — 현재 문서 최대값 다음부터 채번한다.
      next_field_id: u32,
@@ -205,7 +215,7 @@ index 5912ee17..7b1be660 100755
  }
  
  impl RemapCtx<'_> {
-@@ -693,6 +733,9 @@ impl RemapCtx<'_> {
+@@ -693,6 +743,9 @@ impl RemapCtx<'_> {
              for char_shape in &mut para.char_shapes {
                  char_shape.char_shape_id = self.map.char_shape(char_shape.char_shape_id);
              }
@@ -215,7 +225,7 @@ index 5912ee17..7b1be660 100755
              for ctrl in &mut para.controls {
                  self.control(ctrl);
              }
-@@ -727,6 +770,7 @@ impl RemapCtx<'_> {
+@@ -727,6 +780,7 @@ impl RemapCtx<'_> {
              Control::Endnote(endnote) => self.paragraphs(&mut endnote.paragraphs),
              Control::HiddenComment(comment) => self.paragraphs(&mut comment.paragraphs),
              Control::Field(field) => {
