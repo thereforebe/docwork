@@ -57,6 +57,9 @@ function changedFunctions(tree, before, after) {
   return names;
 }
 
+/** 이 브랜치로 이미 올린 패치인가. 그런 패치를 다시 고치는 때만 공용 함수를 본다. 리뷰 지적을 고치며 remove_control(7개 파일이 부름)을 바꿔 새 지적이 9건 나왔다(2026-12-26 #133). */
+export const isPushed = (repo, patch) => spawnSync('git', ['diff', '--quiet', `origin/main...origin/${text(repo, ['branch', '--show-current'])}`, '--', 'editor/patches/' + patch], {cwd: repo, env: isolatedGit}).status === 1;
+
 /** 스테이징한 변경이 공용 함수(손대지 않은 파일 둘 이상이 부르는 pub 함수)를 바꾸면 멈춘다. new처럼 정의가 여럿인 이름은 누구를 부르는지 알 수 없어 보지 않는다. */
 function refuseShared(tree, staged, allowed) {
   const names = [...changedFunctions(tree, 'HEAD', staged)].filter(name => !allowed.includes(name));
@@ -154,11 +157,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       git(tree, ['checkout', '-q', 'docwork']);
       console.log(`${names.length}개 패치를 커밋으로 펼침: ${tree}`);
     } else if (command === 'fold') {
-      // PR에 올린 패치를 다시 고치는 때만 본다. 리뷰 지적을 고치며 remove_control(7개 파일이 부름)을 바꿔 새 지적이 9건 나왔다(2026-12-26 #133).
-      const first = text(repo, ['rev-list', 'origin/main..HEAD', '--', 'editor/patches/' + patch]).split('\n').at(-1);
-      const pushed = first && text(repo, ['branch', '-r', '--contains', first]);
+      const pushed = isPushed(repo, patch);
       foldStack(tree, patch, pushed ? shared?.split(',') ?? [] : undefined);
-      console.log('합침: ' + patch);
+      console.log('합침: ' + patch + (pushed ? '' : ' (이 브랜치로 올린 적이 없는 패치라 공용 함수를 바꿨는지는 보지 않음)'));
     } else {
       const changed = exportStack(tree, lock.rhwpCommit, patches, names);
       console.log(changed.length ? `다시 쓴 패치(${patches}):\n${changed.join('\n')}` : '바뀐 패치 없음');

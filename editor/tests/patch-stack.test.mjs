@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {readLock, sha256} from '../artifacts.mjs';
 import {isolatedGit} from '../git-env.mjs';
-import {commitStack, exportStack, foldStack} from '../../tools/patch-stack.mjs';
+import {commitStack, exportStack, foldStack, isPushed} from '../../tools/patch-stack.mjs';
 
 const AREAS = {wasmPatches: 'wasm', sdkPatches: 'sdk', studioPatches: 'studio'};
 
@@ -148,6 +148,36 @@ test('patch-stack fold: 리뷰 지적을 고치면서 공용 함수를 바꾸면
     assert.equal(git('rev-parse', 'HEAD'), head);
     foldStack(tree, 'wasm/a.patch', ['shared']);
   } finally { rmSync(tree, {recursive: true}); }
+});
+
+test('patch-stack fold: 함수 첫 줄 앞에 끼워 넣기만 해도 공용 함수를 바꾼 것이다', () => {
+  const tree = mkdtempSync(join(tmpdir(), 'patch-stack-insert-'));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {cwd: tree, env: isolatedGit, stdio: ['ignore', 'pipe', 'pipe']}).toString().trim();
+  const write = guard => { writeFileSync(join(tree, 'src/lib.rs'), `pub fn guarded() -> u8 {\n${guard}    1\n}\n`); git('add', '.'); };
+  try {
+    git('init', '-q'); mkdirSync(join(tree, 'src'));
+    for (const name of ['a', 'b']) writeFileSync(join(tree, `src/${name}.rs`), 'guarded();\n');
+    write(''); git('commit', '-qm', 'base'); writeFileSync(join(tree, 'x'), ''); git('add', '.'); git('commit', '-qm', 'wasm/a.patch');
+    write('    return 2;\n');
+    assert.throws(() => foldStack(tree, 'wasm/a.patch', []), /guarded: src\/a\.rs, src\/b\.rs/);
+  } finally { rmSync(tree, {recursive: true}); }
+});
+
+test('patch-stack fold: 이 브랜치로 올린 패치는 커밋을 고쳐 써도 올린 것으로 본다', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'patch-stack-pushed-')), file = name => join(repo, 'editor/patches/wasm', name);
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {cwd: repo, env: isolatedGit, stdio: ['ignore', 'pipe', 'pipe']}).toString().trim();
+  const commit = (...args) => { git('add', '.'); git('commit', '-qm', 'x', ...args); };
+  try {
+    git('init', '-q', '-b', 'fix/a'); mkdirSync(join(repo, 'editor/patches/wasm'), {recursive: true});
+    for (const name of ['a.patch', 'b.patch']) writeFileSync(file(name), '1\n');
+    commit(); git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    writeFileSync(file('a.patch'), '2\n'); commit();
+    assert.equal(isPushed(repo, 'wasm/a.patch'), false); // 아직 올리지 않음
+    git('update-ref', 'refs/remotes/origin/fix/a', 'HEAD');
+    writeFileSync(file('a.patch'), '3\n'); commit('--amend');
+    assert.equal(isPushed(repo, 'wasm/a.patch'), true);
+    assert.equal(isPushed(repo, 'wasm/b.patch'), false);
+  } finally { rmSync(repo, {recursive: true}); }
 });
 
 test('patch-stack fold: 스테이징한 변경만 그 패치에 합치고 작업 트리는 건드리지 않는다', () => {
