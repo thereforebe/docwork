@@ -69,7 +69,7 @@ function refuseShared(tree, staged, allowed) {
     return own.filter(use => use[2]).length === 1 && files.size > 1 ? [[name, files]] : [];
   });
   if (found.length) throw new Error(`리뷰 지적을 고치면서 여러 기능이 쓰는 공용 함수를 바꾼다:
-${found.map(([name, files]) => `  ${name}: ${[...files].join(', ')}`).join('\n')}
+${found.map(([name, files]) => `  ${name}: ${[...files].sort().join(', ')}`).join('\n')}
 main에도 있는 결함이면 되돌리고 PR의 Scope에 남겨 따로 고친다. 이 PR이 만든 결함이면 부르는 쪽에서 좁게 고친다.
 그래도 바꿔야 하면 위 파일이 부르는 자리를 모두 확인하고 사용자 승인을 받아 --shared ${found.map(([name]) => name).join(',')}를 붙인다.`);
 }
