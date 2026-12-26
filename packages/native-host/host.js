@@ -17,6 +17,8 @@ const ready = createStudio('#studio', {
   renderer: 'canvaskit',
   chrome: { menu: true, toolbar: true, statusbar: true },
 }).then(async (studio) => {
+  // Studio는 엔진(WASM)을 받지 못해도 준비됐다고 답한다.
+  if (!(await studio.getRendererDiagnostics()).initialized) throw new Error('편집기 엔진을 불러오지 못했습니다.');
   window.__hwpStudio = studio; // 실행 점검(main.js의 HWP_MAC_SMOKE)용
   followStudioTitle(studio.element.contentDocument);
   await supplyHancomFonts(studio.element.contentWindow).catch(showError);
@@ -49,20 +51,17 @@ const ready = createStudio('#studio', {
   if (typeof host.setEdited === 'function') followEdited(studio);
   // macOS: 문서 없이 앱을 열면 설정에 따라 시작 화면을 먼저 보인다(main.js가 창마다 정한다).
   // 시작 화면 여부를 묻지 못해도 편집기 준비는 끝낸다(점검 실행처럼 메인 프로세스 처리기가 없을 때).
-  if (typeof host.startScreen === 'function' && (await Promise.resolve(host.startScreen()).catch(() => false)) === true) {
-    showEmpty(true);
-    // Studio가 스스로 띄우는 대화상자(문서 복구 등)가 시작 화면에 가리지 않게, 대화상자가 나타나면 시작 화면을 닫는다.
-    // shortcut: Studio 대화상자의 공통 class(modal-overlay)에 기댄다, Studio가 대화상자 열림 이벤트를 주면 그것으로 바꾼다.
-    const doc = studio.element.contentDocument;
-    const watch = new MutationObserver(() => {
-      if (document.getElementById('empty')?.style.display !== 'flex') watch.disconnect();
-      else if (doc.querySelector('.modal-overlay')) { showEmpty(false); watch.disconnect(); }
-    });
-    if (doc?.body) { watch.observe(doc.body, { childList: true }); if (doc.querySelector('.modal-overlay')) showEmpty(false); }
-  }
+  if (typeof host.startScreen === 'function' && (await Promise.resolve(host.startScreen()).catch(() => false)) === true) showEmpty(!hasDialog());
   return studio;
 });
-ready.catch(showError);
+// iPad: 엔진까지 준비된 뒤에 알린다. 그 전에 앱을 벗어나면 받던 파일이 끊기므로, 돌아왔을 때 화면을 다시 불러온다(AppDelegate.swift).
+// 엔진을 받지 못했으면 iPad 앱이 알리고 다시 불러온다. 앱은 준비된 화면에만 문서를 넘기므로, 두면 그 뒤 연 문서가 말없이 열리지 않는다.
+ready.then(() => host.studioReady?.(), (e) => {
+  if (typeof host.studioFailed === 'function') {
+    console.error(e);
+    host.studioFailed(e);
+  } else showError(e);
+});
 
 // 앱이 경로를 아는 파일의 핸들. Studio는 브라우저 파일 핸들처럼 문서에 붙여 두고 '저장' 때 쓰며, 문서가 바뀌면 뗀다.
 // 경로는 넘기지 않고 앱이 창마다 매긴 번호(id)만 쓴다.
@@ -137,23 +136,33 @@ host.onLoadFile((name, bytes, id) =>
   run(async (s) => {
     if (id !== undefined) s.element.contentWindow.rhwpStudio?.files?.setNextHandle(fileHandle({ id, name }));
     try {
-      await s.loadFile(bytes, name);
+      await openHere(s, bytes, name);
     } finally {
       if (id !== undefined) reportFile(s, true); // 열기를 취소했거나 실패했으면 이 창은 그 파일의 창이 아니다
     }
     window.__hwpLoaded = name;
-    showEmpty(false);
   }),
 );
+
+// 시작 화면에서 연 문서가 열리지 않으면 빈 새 문서가 아니라 시작 화면으로 돌아간다. 시간 초과(sdk/transport.js)면 늦게 열릴 수 있어 덮지 않는다.
+async function openHere(s, bytes, name) {
+  const wasEmpty = document.getElementById('empty')?.style.display === 'flex';
+  try {
+    await s.loadFile(bytes, name);
+  } catch (e) {
+    if (wasEmpty && !/^Request timeout: /.test(e?.message)) showEmpty(true);
+    throw e;
+  }
+  showEmpty(false);
+}
 
 // 끌어다 놓은 문서: macOS는 그 파일 경로로 Finder 열기처럼 새 창에 연다. 경로가 없거나 iPad면 이 화면에 연다.
 // 이 화면에 연 문서는 앱이 연 파일이 아니므로 웹 화면 재시작 복구 기준에서 뺀다.
 function openDropped(file) {
   if (typeof host.openDroppedFile === 'function' && host.openDroppedFile(file) === true) return;
   return run(async (s) => {
-    await s.loadFile(new Uint8Array(await file.arrayBuffer()), file.name);
+    await openHere(s, new Uint8Array(await file.arrayBuffer()), file.name);
     host.documentClosed?.();
-    showEmpty(false);
   });
 }
 
@@ -164,14 +173,21 @@ function finishClose() {
   if (typeof host.closeWindow === 'function') host.closeWindow();
   else showEmpty(true);
 }
+// 시작 화면은 Studio 위를 덮으므로, Studio가 대화상자(암호 입력·문서 복구 등)를 띄우면 비켜난다.
+// shortcut: Studio 대화상자의 공통 class(modal-overlay)에 기댄다, Studio가 대화상자 열림 이벤트를 주면 그것으로 바꾼다.
+let dialogWatch = null;
+const hasDialog = () => Boolean(window.__hwpStudio?.element.contentDocument?.querySelector('.modal-overlay'));
 function showEmpty(on) {
   const empty = document.getElementById('empty');
   if (!empty) return;
+  dialogWatch?.disconnect();
   empty.style.display = on ? 'flex' : 'none';
-  if (on) {
-    document.getElementById('empty-new').focus(); // 숨은 빈 문서에 글자가 들어가지 않게 포커스를 옮긴다
-    renderRecent().catch(showError);
-  }
+  if (!on) return;
+  dialogWatch = new MutationObserver(() => { if (hasDialog()) showEmpty(false); });
+  const body = window.__hwpStudio?.element.contentDocument?.body;
+  if (body) dialogWatch.observe(body, { childList: true });
+  document.getElementById('empty-new').focus(); // 숨은 빈 문서에 글자가 들어가지 않게 포커스를 옮긴다
+  renderRecent().catch(showError);
 }
 document.getElementById('empty-new')?.addEventListener('click', () => run(async (s) => { await s.newDocument(); showEmpty(false); }));
 // 열기: 앱이 파일 위치를 알도록 앱의 열기 창을 쓴다(macOS 열기 대화상자, iPad 파일 앱). 없으면 Studio 열기.
@@ -191,8 +207,8 @@ emptyBox?.addEventListener('dragleave', () => emptyBox.classList.remove('drop-ta
 emptyBox?.addEventListener('drop', (e) => {
   e.preventDefault();
   emptyBox.classList.remove('drop-target');
-  const file = [...(e.dataTransfer?.files || [])].find((f) => /\.(hwp|hwpx)$/i.test(f.name));
-  if (file) Promise.resolve(openDropped(file)).then(() => showEmpty(false), () => {});
+  const file = [...(e.dataTransfer?.files || [])].find((f) => /\.(hwp|hwpx|hml)$/i.test(f.name));
+  if (file) openDropped(file)?.catch(() => {});
 });
 
 // 최근 문서(앱이 파일 위치를 기억한 것): 이름·위치·시각. 누르면 앱이 그 파일을 연다.

@@ -1,0 +1,403 @@
+diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
+index 4a3a6847..3cb7b875 100644
+--- a/rhwp-studio/src/main.ts
++++ b/rhwp-studio/src/main.ts
+@@ -95,7 +95,7 @@ import {
+ } from '@/core/local-fonts';
+ import { userSettings } from '@/core/user-settings';
+ import { AutosaveManager, type AutosaveScheduleSettings, type AutosaveStatus } from '@/recovery/autosave-manager';
+-import { clearAutosaveDrafts, deleteAutosaveDraft, getAutosaveDraft, listAutosaveDrafts, type AutosaveDraft } from '@/recovery/autosave-store';
++import { deleteAutosaveDraft, getAutosaveDraft, listAbandonedAutosaveDrafts, tryClaimAutosaveDraft, type AutosaveDraft } from '@/recovery/autosave-store';
+ import { recoveryFileName } from '@/recovery/recovery-format';
+ import { showAutosaveRecoveryDialog } from '@/recovery/recovery-ui';
+ import { CellSelectionRenderer } from '@/engine/cell-selection-renderer';
+@@ -269,6 +269,8 @@ async function completeHostSave(
+     setNextHandle: (handle: typeof wasm.currentFileHandle) => { nextHostHandle = handle; },
+     setDropHandler: (fn: unknown) => { hostDropHandler = typeof fn === 'function' ? fn as (file: File) => unknown : null; },
+   },
++  // [docwork] 앱을 벗어날 때(iPad) 예약된 자동 저장을 바로 끝낸다.
++  recovery: { flush: () => viewportSession ? viewportSession.flushDraft() : autosaveManager.flush() },
+   // [docwork] 앱(iPad)의 진단 실행을 도구 메뉴 끝에 넣는다.
+   tools: { setDiagnostics: setHostDiagnostics },
+ };
+@@ -2272,26 +2274,46 @@ async function offerAutosaveRecoveryIfIdle(): Promise<void> {
+   if (documentOpenSession.pending || viewportSession) return;
+ 
+   try {
+-    const drafts = (await listAutosaveDrafts()).filter((draft) => draft.data.byteLength > 0);
++    const abandoned = await listAbandonedAutosaveDrafts();
++    const drafts = abandoned.filter((draft) => draft.data.byteLength > 0);
+     if (drafts.length === 0) return;
+-    if (documentOpenSession.pending || viewportSession) return;
+-    if (wasm.pageCount > 0 || documentState.isDirty()) return;
+ 
+     const choice = await showAutosaveRecoveryDialog(drafts);
+     if (choice.action === 'later') return;
+-    if (documentOpenSession.pending || wasm.pageCount > 0 || documentState.isDirty()) return;
+-    if (viewportSession) return;
+     if (choice.action === 'delete-all') {
+-      await clearAutosaveDrafts();
+-      showToast({ message: '복구 후보를 삭제했습니다.', durationMs: 2200 });
++      // [docwork] 묻는 사이 다른 창이 복구한 것은 남긴다. 후보로 보이지 않은 빈 복구본도 지운다.
++      let kept = 0;
++      for (const draft of abandoned) {
++        try {
++          const release = await tryClaimAutosaveDraft(draft.id);
++          if (release) await deleteAutosaveDraft(draft.id).finally(release);
++          else kept += 1;
++        } catch (error) {
++          kept += 1;
++          console.warn('[autosave] 복구 후보 삭제 실패:', error);
++        }
++      }
++      showToast(kept
++        ? { message: `복구 후보 ${kept}개를 지우지 못했습니다. 다른 창에서 쓰고 있을 수 있습니다.`, durationMs: 5000 }
++        : { message: '복구 후보를 삭제했습니다.', durationMs: 2200 });
+       return;
+     }
+ 
+     const draft = drafts.find((item) => item.id === choice.draftId);
+     if (!draft) return;
++    // [docwork] 여러 창이 같은 후보를 물을 수 있다(파일 여러 개를 열며 시작). 먼저 고른 창만 복구한다.
++    const release = await tryClaimAutosaveDraft(draft.id);
++    if (!release) {
++      showToast({ message: `"${draft.fileName}" 문서는 다른 창에서 복구하고 있습니다.`, durationMs: 5000 });
++      return;
++    }
+     try {
+-      await restoreAutosaveDraft(draft);
++      // [docwork] 복구본을 읽거나 답하는 사이 앱이 파일을 열었을 수 있다(파일을 열며 시작). 다 열린 뒤, 고친 것이 있으면 묻고 복구본으로 바꾼다.
++      while (documentOpenSession.pending) await new Promise((resolve) => setTimeout(resolve, 100));
++      if (!await canReplaceCurrentDocument()) return release();
++      await restoreAutosaveDraft(draft, release);
+     } catch (error) {
++      release();
+       showLoadErrorUnlessCancelled(error);
+     }
+   } catch (error) {
+@@ -2299,7 +2321,7 @@ async function offerAutosaveRecoveryIfIdle(): Promise<void> {
+   }
+ }
+ 
+-async function restoreAutosaveDraft(draft: AutosaveDraft): Promise<void> {
++async function restoreAutosaveDraft(draft: AutosaveDraft, release: () => void): Promise<void> {
+   const fileName = recoveryFileName(draft.fileName);
+   const generation = wasm.documentGeneration;
+   let data: Uint8Array = new Uint8Array(draft.data);
+@@ -2326,8 +2348,9 @@ async function restoreAutosaveDraft(draft: AutosaveDraft): Promise<void> {
+     });
+   } catch (error) { cipher?.dispose(); throw error; }
+   finally { if (draft.protection) data.fill(0); }
+-  await deleteAutosaveDraft(draft.id);
++  autosaveManager.adoptDraft(draft.id, release);
+   documentState.markDirty('autosave-recovered');
++  void autosaveManager.flushNow('autosave-recovered'); // [docwork] 저장 시각을 새로 한다. iPad는 이 화면이 뜬 뒤의 복구본만 센다(resumeAfterRestart).
+   showToast({
+     message: `"${fileName}" 복구본을 열었습니다.\n원본 파일은 자동으로 덮어쓰지 않습니다.`,
+     durationMs: 5000,
+diff --git a/rhwp-studio/src/recovery/autosave-manager.ts b/rhwp-studio/src/recovery/autosave-manager.ts
+index e475767d..6f9bb238 100644
+--- a/rhwp-studio/src/recovery/autosave-manager.ts
++++ b/rhwp-studio/src/recovery/autosave-manager.ts
+@@ -1,6 +1,7 @@
+ import type { DirtyStateChange } from '@/core/document-dirty-state';
+ import type { EventBus } from '@/core/event-bus';
+ import {
++  claimAutosaveDraft,
+   createAutosaveDraftId,
+   deleteAutosaveDraft,
+   saveAutosaveDraft,
+@@ -16,6 +17,8 @@ export interface AutosaveDocumentMeta {
+ export interface AutosaveStoreLike {
+   saveDraft(draft: AutosaveDraft): Promise<void>;
+   deleteDraft(id: string): Promise<void>;
++  /** [docwork] 이 창이 쓰는 복구본임을 알리고, 놓는 함수를 돌려준다. */
++  claimDraft?(id: string): () => void;
+ }
+ 
+ export interface AutosaveScheduleSettings {
+@@ -76,7 +79,8 @@ export class AutosaveManager {
+   private idleTimer: ReturnType<typeof setTimeout> | null = null;
+   private recoveryTimer: ReturnType<typeof setTimeout> | null = null;
+   private lastSavedAt = 0;
+-  private saving = false;
++  private saving: Promise<void> | null = null;
++  private releaseDraft: (() => void) | undefined;
+   private pendingReason: string | null = null;
+   /** discard 세대 — 진행 중이던 saveDraft가 discard 이후 완료되며 draft를 부활시키는 경합 감지용 */
+   private discardGeneration = 0;
+@@ -98,6 +102,7 @@ export class AutosaveManager {
+     this.store = options.store ?? {
+       saveDraft: saveAutosaveDraft,
+       deleteDraft: deleteAutosaveDraft,
++      claimDraft: claimAutosaveDraft,
+     };
+     this.logger = options.logger ?? console;
+     this.onStatus = options.onStatus;
+@@ -138,6 +143,8 @@ export class AutosaveManager {
+       fileName: meta.fileName,
+       sourceFormat: meta.sourceFormat,
+     };
++    this.releaseDraft?.();
++    this.releaseDraft = undefined;
+ 
+     if (options.discardPreviousDraft && previousDraftId && previousDraftId !== this.current.draftId) {
+       await this.deleteDraft(previousDraftId, 'document-replaced');
+@@ -145,6 +152,15 @@ export class AutosaveManager {
+     return this.current.draftId;
+   }
+ 
++  /** [docwork] 복구한 문서는 고른 복구본을 이어 쓴다. 다음 자동 저장이 덮어쓰고, 문서를 저장하거나 버리면 지운다. release는 이 복구본을 놓는다. */
++  adoptDraft(draftId: string, release: () => void): void {
++    if (!this.current) return release();
++    this.discardGeneration += 1;
++    this.releaseDraft?.();
++    this.releaseDraft = release;
++    this.current = { ...this.current, draftId };
++  }
++
+   getCurrentDraftId(): string | null {
+     return this.current?.draftId ?? null;
+   }
+@@ -185,6 +201,12 @@ export class AutosaveManager {
+     }
+   }
+ 
++  /** [docwork] 예약된 저장을 기다리지 않고 지금 끝낸다(앱을 벗어날 때). 저장할 변경이 없으면 아무것도 하지 않는다. */
++  async flush(): Promise<void> {
++    await this.saving; // 도는 사이에 생긴 변경은 다시 예약돼 있다
++    if (this.idleTimer || this.recoveryTimer) await this.flushNow('app-leaving');
++  }
++
+   async flushNow(reason = 'manual'): Promise<void> {
+     const current = this.current;
+     if (!current) return;
+@@ -202,7 +224,8 @@ export class AutosaveManager {
+       return;
+     }
+ 
+-    this.saving = true;
++    let finish = () => {};
++    this.saving = new Promise((resolve) => { finish = resolve; });
+     this.cancelTimers();
+     this.onStatus?.({ state: 'saving', reason });
+     try {
+@@ -221,6 +244,7 @@ export class AutosaveManager {
+       };
+       if (this.protectDraft) draft = await this.protectDraft(draft);
+       if (this.discardGeneration !== generationAtStart || this.current !== current) return;
++      this.releaseDraft ??= this.store.claimDraft?.(draft.id);
+       await this.store.saveDraft(draft);
+       if (this.discardGeneration !== generationAtStart) {
+         // 저장 진행 중 discard가 끼어듦 — 방금 저장으로 부활한 draft를 재삭제한다
+@@ -234,7 +258,8 @@ export class AutosaveManager {
+       this.logger.warn('[autosave] draft save failed:', error);
+       this.onStatus?.({ state: 'error', reason, error });
+     } finally {
+-      this.saving = false;
++      this.saving = null;
++      finish();
+       const pending = this.pendingReason;
+       this.pendingReason = null;
+       if (pending && this.current) {
+diff --git a/rhwp-studio/src/recovery/autosave-store.ts b/rhwp-studio/src/recovery/autosave-store.ts
+index 82f12912..3a97a6a7 100644
+--- a/rhwp-studio/src/recovery/autosave-store.ts
++++ b/rhwp-studio/src/recovery/autosave-store.ts
+@@ -181,6 +181,33 @@ export async function listAutosaveDrafts(): Promise<AutosaveDraft[]> {
+   );
+ }
+ 
++const OWNER_LOCK = 'rhwp-autosave-draft:';
++
++/** [docwork] 이 창이 쓰는 복구본임을 다른 창에 알린다. 창이 닫히거나 죽으면 브라우저가 풀어 다시 복구 후보가 된다. */
++export function claimAutosaveDraft(id: string): () => void {
++  let release = () => {};
++  const released = new Promise<void>((resolve) => { release = resolve; });
++  void navigator.locks?.request(OWNER_LOCK + id, () => released);
++  return release;
++}
++
++/** [docwork] 복구하거나 지울 복구본을 잡는다. 다른 창이 쓰고 있으면 null. */
++export async function tryClaimAutosaveDraft(id: string): Promise<(() => void) | null> {
++  if (!navigator.locks) return () => {};
++  return new Promise((resolve, reject) => {
++    navigator.locks.request(OWNER_LOCK + id, { ifAvailable: true }, (lock) => (
++      lock ? new Promise<void>((release) => resolve(release)) : resolve(null)
++    )).catch(reject);
++  });
++}
++
++/** [docwork] 복구 후보: 다른 창이 지금 고치고 있는 문서의 복구본은 뺀다. */
++export async function listAbandonedAutosaveDrafts(): Promise<AutosaveDraft[]> {
++  const drafts = await listAutosaveDrafts();
++  const owned = new Set((await navigator.locks?.query())?.held?.map((lock) => lock.name));
++  return drafts.filter((draft) => !owned.has(OWNER_LOCK + draft.id));
++}
++
+ export async function deleteAutosaveDraft(id: string): Promise<void> {
+   memory.delete(id);
+   await withDb(
+diff --git a/rhwp-studio/src/view/viewport-document-session.ts b/rhwp-studio/src/view/viewport-document-session.ts
+index b7f2a11f..5cc8eec2 100644
+--- a/rhwp-studio/src/view/viewport-document-session.ts
++++ b/rhwp-studio/src/view/viewport-document-session.ts
+@@ -21,6 +21,7 @@ export interface ViewportDocumentSession {
+   sourceFormat: 'hwp' | 'hwpx';
+   confirmReplace(): Promise<boolean>;
+   setReplacementPending(pending: boolean): void;
++  flushDraft(): Promise<void>;
+   close(): void;
+ }
+ 
+@@ -222,7 +223,7 @@ export async function openViewportDocument(
+     options.signal.removeEventListener('abort', abort);
+     window.addEventListener('beforeunload', beforeUnload);
+     return {
+-      sourceFormat, confirmReplace, setReplacementPending,
++      sourceFormat, confirmReplace, setReplacementPending, flushDraft: () => recovery.flush(),
+       close: () => {
+         void recovery.endDocument();
+         close();
+diff --git a/rhwp-studio/tests/autosave-manager.test.ts b/rhwp-studio/tests/autosave-manager.test.ts
+index d41afa54..28f18a91 100644
+--- a/rhwp-studio/tests/autosave-manager.test.ts
++++ b/rhwp-studio/tests/autosave-manager.test.ts
+@@ -428,3 +428,89 @@ test('문서가 교체되면 늦게 도착한 워커 바이트를 보호·저장
+   assert.equal(saved.length, 0);
+   manager.dispose();
+ });
++
++test('flush는 예약된 저장을 기다리지 않고 끝내며, 저장하는 사이의 변경도 담는다', async () => {
++  const { store, saved } = createStore();
++  let text = 'a';
++  let exporting = (): void => {};
++  const eventBus = new EventBus();
++  const manager = new AutosaveManager({
++    exportBytes: async () => { const bytes = new TextEncoder().encode(text); exporting(); await tick(); return bytes; },
++    idFactory: () => 'draft-flush', store, logger: { debug() {}, warn() {} },
++  });
++  const texts = () => saved.map((draft) => new TextDecoder().decode(draft.data));
++  manager.connect(eventBus);
++  await manager.beginDocument({ fileName: 'a.hwp', sourceFormat: 'hwp' });
++  await manager.flush();
++  assert.deepEqual(texts(), [], '저장할 변경이 없음');
++
++  eventBus.emit('document-mutated', 'typing'); // 기본 간격(10초·10분) 전에 앱을 벗어남
++  await manager.flush();
++  assert.deepEqual(texts(), ['a']);
++
++  exporting = () => { exporting = () => {}; text = 'ab'; eventBus.emit('document-mutated', 'typing'); };
++  eventBus.emit('document-mutated', 'typing');
++  const running = manager.flushNow('typing');
++  await manager.flush();
++  await running;
++  assert.deepEqual(texts(), ['a', 'a', 'ab']);
++  manager.dispose();
++});
++
++test('복구본을 처음 저장할 때 이 창의 것으로 알리고, 새 문서를 시작하면 놓는다', async () => {
++  const claims: string[] = [];
++  const { store } = createStore();
++  const manager = new AutosaveManager({
++    exportBytes: () => new Uint8Array(), logger: { debug() {}, warn() {} },
++    store: { ...store, claimDraft: (id) => { claims.push(`+${id}`); return () => claims.push(`-${id}`); } },
++  });
++  await manager.beginDocument({ fileName: 'a.hwp', sourceFormat: 'hwp', draftId: 'a' });
++  assert.deepEqual(claims, [], '복구본이 없으면 잡지 않는다');
++  await manager.flushNow();
++  await manager.flushNow();
++  await manager.beginDocument({ fileName: 'b.hwp', sourceFormat: 'hwp', draftId: 'b' });
++  await manager.flushNow();
++  assert.deepEqual(claims, ['+a', '-a', '+b']);
++});
++
++test('복구한 문서는 고른 복구본을 이어 쓴다: 자동 저장을 모두 꺼도 저장하면 지워지고, 그 전에는 남는다', async () => {
++  const claims: string[] = [];
++  const { store, saved, deleted } = createStore();
++  const eventBus = new EventBus();
++  const documentState = new DocumentDirtyState(eventBus);
++  const manager = new AutosaveManager({
++    exportBytes: () => new Uint8Array([1]), idFactory: () => 'new', logger: { debug() {}, warn() {} },
++    schedule: { recoveryEnabled: false, idleEnabled: false },
++    store: { ...store, claimDraft: (id) => { claims.push(`+${id}`); return () => claims.push(`-${id}`); } },
++  });
++  manager.connect(eventBus);
++  await manager.beginDocument({ fileName: 'a.hwp', sourceFormat: 'hwp' });
++  manager.adoptDraft('old', () => claims.push('-old'));
++  documentState.markDirty('autosave-recovered');
++  assert.deepEqual([saved, deleted], [[], []]);
++
++  await manager.flushNow();
++  assert.deepEqual([saved.map((draft) => draft.id), claims], [['old'], []], '이미 잡은 복구본은 다시 잡지 않는다');
++  documentState.markClean('file-save');
++  assert.deepEqual(deleted, ['old']);
++  await manager.beginDocument({ fileName: 'b.hwp', sourceFormat: 'hwp' });
++  assert.deepEqual(claims, ['-old']);
++  manager.dispose();
++});
++
++test('여는 사이 시작된 자동 저장이 끝나기 전에 복구본을 이어 쓰면, 그 저장이 남긴 복구본은 지운다', async () => {
++  const { store, deleted } = createStore();
++  let started = (): void => {};
++  const saving = new Promise<void>((resolve) => { started = resolve; });
++  const manager = new AutosaveManager({
++    exportBytes: () => new Uint8Array([1]), idFactory: () => 'new', logger: { debug() {}, warn() {} },
++    store: { ...store, saveDraft: async () => { started(); await tick(); } },
++  });
++  await manager.beginDocument({ fileName: 'a.hwp', sourceFormat: 'hwp' });
++  const running = manager.flushNow();
++  await saving;
++  manager.adoptDraft('old', () => {});
++  await running;
++  assert.deepEqual(deleted, ['new']);
++  manager.dispose();
++});
+diff --git a/rhwp-studio/tests/autosave-store.test.ts b/rhwp-studio/tests/autosave-store.test.ts
+index 7452b0e0..81cf7aef 100644
+--- a/rhwp-studio/tests/autosave-store.test.ts
++++ b/rhwp-studio/tests/autosave-store.test.ts
+@@ -2,11 +2,14 @@ import test from 'node:test';
+ import assert from 'node:assert/strict';
+ 
+ import {
++  claimAutosaveDraft,
+   clearAutosaveDrafts,
+   deleteAutosaveDraft,
+   getAutosaveDraft,
++  listAbandonedAutosaveDrafts,
+   listAutosaveDrafts,
+   saveAutosaveDraft,
++  tryClaimAutosaveDraft,
+ } from '../src/recovery/autosave-store.ts';
+ 
+ test('autosave store는 IndexedDB가 없으면 메모리 폴백으로 draft를 저장한다', async () => {
+@@ -60,3 +63,28 @@ test('autosave store는 draft 데이터를 복사해서 외부 변경과 분리
+   assert.ok(loadedAgain);
+   assert.deepEqual([...loadedAgain.data], [7, 8, 9]);
+ });
++
++test('다른 창이 쓰는 복구본은 복구 후보에서 빼고, 그 창이 놓으면 다시 넣는다', async () => {
++  await clearAutosaveDrafts();
++  for (const id of ['draft-open', 'draft-left']) {
++    await saveAutosaveDraft({ id, fileName: `${id}.hwp`, sourceFormat: 'hwp', savedAt: 1, byteLength: 1, data: new Uint8Array([1]) });
++  }
++  const candidates = async () => (await listAbandonedAutosaveDrafts()).map((draft) => draft.id).sort();
++  const release = claimAutosaveDraft('draft-open');
++  assert.deepEqual(await candidates(), ['draft-left']);
++  release();
++  await new Promise((resolve) => setTimeout(resolve, 10));
++  assert.deepEqual(await candidates(), ['draft-left', 'draft-open']);
++  await clearAutosaveDrafts();
++});
++
++test('복구본은 한 창만 복구할 수 있고, 그 창이 놓으면 다른 창이 잡는다', async () => {
++  const release = await tryClaimAutosaveDraft('draft-once');
++  assert.ok(release);
++  assert.equal(await tryClaimAutosaveDraft('draft-once'), null);
++  release();
++  await new Promise((resolve) => setTimeout(resolve, 10));
++  const next = await tryClaimAutosaveDraft('draft-once');
++  assert.ok(next);
++  next();
++});

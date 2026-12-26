@@ -183,7 +183,8 @@
     "studio/rhwp-replace-in-place-studio.patch",
     "studio/rhwp-snapshot-repaginate-studio.patch",
     "studio/rhwp-hidden-window-open-studio.patch",
-    "studio/rhwp-test-vite-cache-studio.patch"
+    "studio/rhwp-test-vite-cache-studio.patch",
+    "studio/rhwp-host-recovery-studio.patch"
   ],
   "studioTests": [
     "tests/*.test.ts",

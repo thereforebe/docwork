@@ -12,6 +12,7 @@ extension EditorViewController: WKScriptMessageHandler {
         switch type {
         case "ready" where isMain:
             pageReady = true
+            reloadDeferred = false // 벗어난 사이에 준비가 끝났으면 다시 불러올 까닭이 없다
             pageReadyAt = Date()
             publishRecentNames()
             if let r = restart {
@@ -19,6 +20,14 @@ extension EditorViewController: WKScriptMessageHandler {
                 resumeAfterRestart(r)
             } else {
                 deliverPending()
+            }
+        case "failed" where isMain:
+            let message = body["message"] as? String ?? ""
+            log.error("editor load failed: \(message, privacy: .public)")
+            // 앱을 벗어나 끊긴 것이면 돌아올 때 startServer가 다시 불러온다.
+            if reloadDeferred { return }
+            showAlert("편집기를 불러오지 못했습니다", message, button: "다시 불러오기") { [weak self] in
+                if let self, !self.pageReady { self.reloadPage(terminated: false) }
             }
         case "title" where isMain:
             navigationItem.title = body["title"] as? String

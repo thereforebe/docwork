@@ -230,9 +230,9 @@ final class EditorViewController: UIViewController {
 
     // MARK: - 알림
 
-    func showAlert(_ title: String, _ message: String) {
+    func showAlert(_ title: String, _ message: String, button: String = "확인", then: (() -> Void)? = nil) {
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "확인", style: .default))
+        alert.addAction(UIAlertAction(title: button, style: .default) { _ in then?() })
         (presentedViewController ?? self).present(alert, animated: true)
     }
 }

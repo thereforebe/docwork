@@ -30,7 +30,10 @@ for (const noNativeBase64 of [false, true]) {
     assert.strictEqual(JSON.stringify(await ack), '{"ok":true}');
     assert.deepStrictEqual(got.map((g) => g[0]), ['a.hwp']);
     assert.ok(got[0][1].equals(Buffer.from(bytes)));
-    assert.strictEqual(JSON.stringify(win.posted), JSON.stringify([{ type: 'ready' }])); // vm 컨텍스트 객체라 JSON으로 비교
+    assert.strictEqual(win.posted.length, 0, '엔진을 받기 전에 준비됐다고 알림(이때 앱을 벗어나면 멈춘 화면에 남음)');
+    win.hwpHost.studioReady();
+    win.hwpHost.studioFailed(new Error('엔진 없음'));
+    assert.strictEqual(JSON.stringify(win.posted), JSON.stringify([{ type: 'ready' }, { type: 'failed', message: '엔진 없음' }])); // vm 컨텍스트 객체라 JSON으로 비교
 
     win.__hwpStudio = { exportHwpx: async () => bytes, exportHwp: async () => new Uint8Array() };
     assert.strictEqual(await win.hwpHost.__exportRaw('hwpx'), Buffer.from(bytes).toString('base64'));
