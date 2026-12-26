@@ -66,6 +66,8 @@ npm run prepare:native
 
 실제 앱을 시험 전용 시뮬레이터에서 가상 문서로만 돌린다. 저장 왕복 시험은 `docanalyzer` 파서를 함께 쓴다(`DOCWORK_PYTHON`으로 Python 지정). 자동으로 보지 못한 것은 [UNTESTED.md](../../checks/ipad-ui/UNTESTED.md)에 있다.
 
+iOS 26 시뮬레이터에서는 큰 문서나 표가 많은 문서를 열다 엔진이 죽을 수 있다(첫 오류 `access to a null reference`, 화면에는 `recursive use of an object detected…`). 26 계열 WebKit이 WASM을 잘못 컴파일하는 결함이고 27.0에서 고쳐졌다([WebKit 587d98e](https://github.com/WebKit/WebKit/commit/587d98eac)). 이 오류로 시험이 실패하면 iOS 27 시뮬레이터나 iPadOS 27 실기기로 확인한다.
+
 ```bash
 xcrun simctl list devices available
 HWP_SIMULATOR_UDID=<시험 전용 iPad 시뮬레이터 ID> npm run test:ipad
