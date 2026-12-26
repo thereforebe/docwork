@@ -13,7 +13,8 @@ test('화면 점검은 멈추면 끊기고, 하나가 실패해도 나머지를 
   const stub = join(root, 'electron.sh');
   writeFileSync(stub, `#!/bin/sh\necho "$1" >> ${root}/ran\ncase $1 in *window-check*) exec sleep 30;; *file-dialog*) echo '{"ok":false}'; exit 1;; esac\necho '{"ok":true}'\n`, { mode: 0o755 });
   writeFileSync(join(electron, 'index.js'), `module.exports = ${JSON.stringify(stub)};`);
-  const error = await runAppChecks(root, 'app', { limitMs: 1500 }).then(() => null, (e) => e);
+  // macOS는 새 실행 파일을 처음 돌릴 때 검사한다. 바쁠 때는 이것만 1.2초가 걸려, 제한이 1.5초면 멀쩡한 점검도 끊겼다(2026-12-26).
+  const error = await runAppChecks(root, 'app', { limitMs: 5000 }).then(() => null, (e) => e);
   assert.match(error.message, /window-check\.cjs: .*끝나지 않아 끊었다/);
   assert.match(error.message, /file-dialog-check\.cjs: 종료 코드 1/);
   assert.equal(readFileSync(join(root, 'ran'), 'utf8').trim().split('\n').length, APP_CHECKS.app.length);
