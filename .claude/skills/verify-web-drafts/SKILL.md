@@ -13,9 +13,10 @@ description: 웹 화면의 "이 기기 임시저장"이 사용자가 친 글을 
 |---|---|---|
 | 1 | 기기에 임시저장된 글은 서버에 저장되거나, 사용자가 **그 글을** 버리겠다고 답하기 전에는 지워지지 않는다. 답한 뒤 다음 물음을 취소하거나 서버가 거절해 글이 화면에 남으면 버린 것이 아니다 | 브라우저가 꺼진 뒤 되찾을 글이 없다 |
 | 2 | 화면에 친 글은 묻지 않고 닫히거나 다른 내용으로 바뀌지 않는다 | 방금 친 글이 사라진다 |
-| 3 | 화면을 띄운 채 33초를 두면 고친 것이 모두 기기에 있다. '복구·버리기'를 묻는 중이거나 임시저장 실패를 화면에 알린 때는 뺀다 | 자동 저장을 믿고 있다가 잃는다 |
+| 3 | 화면을 띄운 채 33초를 두면 고친 것이 모두 기기에 있다. '복구·버리기'를 묻는 중이거나 임시저장 실패·암호 문서임을 화면에 알린 때는 뺀다 | 자동 저장을 믿고 있다가 잃는다 |
 | 4 | 로그아웃해 로그인 화면이 나오면 기기에 임시저장본이 없다 | 함께 쓰는 기기에 문서가 남는다 |
 | 5 | 목록에서 고른 임시저장본은 화면에 열리거나 '복구·버리기' 막대에서 묻는다 | 기기에 있어도 되찾지 못한다 |
+| 6 | 암호가 걸린 문서의 글은 서버에도 기기에도 암호 없이 저장되지 않는다 | 사용자가 모르는 사이 암호가 풀린다 |
 
 '버리고 닫기'를 누른 뒤 닫히기 전에 친 글은 그 답에 든 것으로 본다. 로그아웃이 임시저장본을 지우는 것과, 아직 자동 저장되지 않은 글이 강제 종료로 사라지는 것은 정해진 동작이라 어긋남으로 치지 않는다.
 
@@ -33,7 +34,7 @@ git diff --stat 2bb7b5e -- web/index.html web/src/main.ts web/src/drafts.ts web/
 | `main.ts` 전체. 특히 `saveDraft` `scheduleDraft` `dropDraft` `setDraftAside` `openDraft` `persist` `closeTab` `load` `open` `activate` `refreshDirty` `ensureEditor`의 `changed`, `draft-restore`·`draft-drop`·`reopen`·`delete`·`logout`·`close-sheet`·`popstate`·`visibilitychange` 처리기 | 그대로 실행 |
 | `drafts.ts`, `ui-helpers.mjs`, `index.html` | 그대로 실행(화면 구조는 `index.html`에서 읽음) |
 | `storage.py`의 `save` `delete` `path_for_id`, `app.py`의 문서 주소와 로그인 확인 | `web/scripts/page/world.mjs`의 `serve`가 거절 규칙(401·404·409·412)만 흉내 냄 |
-| 편집기 `@rhwp/editor`와 Studio(`editor/upstream.lock.json`의 원본과 `editor/patches`) | `world.mjs`의 `editor`가 흉내 냄(아래 '가정'). 패치 대부분은 조판이라 닿지 않는다. 입력 사건·`loadFile`·`notifySaved`·`isDirty`가 바뀌었는지만 본다 |
+| 편집기 `@rhwp/editor`와 Studio(`editor/upstream.lock.json`의 원본과 `editor/patches`) | `world.mjs`의 `editor`가 흉내 냄(아래 '가정'). 패치 대부분은 조판이라 닿지 않는다. 입력 사건·`loadFile`·`notifySaved`·`getSaveProtectionState`·`isDirty`가 바뀌었는지만 본다 |
 | 법령·연구자료 탭(`law.ts` `research.ts`) | 빈 함수로 바꿈. 임시저장과 닿지 않음 |
 
 ## 실행
@@ -41,8 +42,8 @@ git diff --stat 2bb7b5e -- web/index.html web/src/main.ts web/src/drafts.ts web/
 저장소 최상위에서 돌린다.
 
 ```bash
-node .claude/skills/verify-web-drafts/check.mjs           # 모든 순서, 1~2분. --steps 2면 약 25초
-node .claude/skills/verify-web-drafts/check.mjs --break   # 일부러 깬 코드를 모두 잡는지, 약 10초
+node .claude/skills/verify-web-drafts/check.mjs           # 모든 순서, 2~3분. --steps 2면 약 30초
+node .claude/skills/verify-web-drafts/check.mjs --break   # 일부러 깬 코드를 모두 잡는지, 약 20초
 ```
 
 - 통과: `새 어긋남 0종류`, 종료 코드 0. `known.json`의 결함은 이미 알려 고치기를 기다리는 것이라 통과를 막지 않는다. **통과가 결함이 없다는 뜻은 아니다.** 보고에 알려진 어긋남 수도 적는다.
@@ -70,6 +71,6 @@ node .claude/skills/verify-web-drafts/check.mjs --break   # 일부러 깬 코드
 
 **다 해 본 범위.** 시작 상태 일곱 가지(처음, 임시저장본이 남음, 새 문서의 임시저장본, 원본 이름이 바뀜, 원본 없이 연 임시저장본, '복구·버리기'에 답하지 않고 고침, 문서 둘을 연 채 새로고침)에서 데스크톱과 휴대폰 화면으로 조작 세 걸음. 첫 걸음에는 끝나지 않은 일마다 끼어드는 일 하나와 그 뒤 끝나는 차례를 모두 해 본다(답하지 않고 고친 시작은 조작만). 글은 세 번까지 치고 탭은 둘까지 연다. 같은 상태는 한 번만 이어 간다(`fingerprint`). `fingerprint`에서 값을 빼면 놓치는 순서가 생기므로, `Tab`이나 화면 전역 값이 늘면 함께 넣는다.
 
-**가정.** 글자는 `keydown`과 `input`을, Enter·Backspace는 `keydown`만, 메뉴와 도구 단추는 `pointerup`만 낸다(웹 화면의 편집기에서 셈. iPhone·iPad에서는 세지 않음). 편집기는 요청을 받은 순서대로 처리하고 닫으면 기다리던 요청을 모두 거절한다고 본다. 거절은 `npm/editor`의 `destroy()`로 확인했지만, 순서는 편집기에 대기열이 없어 확인되지 않은 가정이다. IndexedDB 거래는 만든 순서대로 끝난다.
+**가정.** 글자는 `keydown`과 `input`을, Enter·Backspace는 `keydown`만, 메뉴와 도구 단추는 `pointerup`만 낸다(웹 화면의 편집기에서 셈. iPhone·iPad에서는 세지 않음). 편집기는 요청을 받은 순서대로 처리하고 닫으면 기다리던 요청을 모두 거절한다고 본다. 거절은 `npm/editor`의 `destroy()`로 확인했지만, 순서는 편집기에 대기열이 없어 확인되지 않은 가정이다. 암호 약속(6)도 이 순서에 기댄다: 내보내기를 먼저 청하고 암호를 물어야 그 답이 내보낸 글보다 옛것이 아니다. IndexedDB 거래는 만든 순서대로 끝난다.
 
-**보지 않는 것.** 네 걸음 이상 이어져야 드러나는 순서, 두 브라우저 창이 같은 문서를 여는 경우, 강제 종료 때 아직 기기에 없던 글(화면이 가려질 때의 저장과 쉬지 않고 칠 때의 저장은 보통 시험이 본다), 밖에서 고친 원본을 덮어쓰는지(보통 시험), 저장 공간 부족(보통 시험), 내용 손실이 보고되는 내보내기, 7일이 지난 임시저장본, 정전으로 끊긴 서버 저장, 이전 버전 복원, 파일 올리기, 실제 Safari의 IndexedDB와 화면 숨김 동작.
+**보지 않는 것.** 네 걸음 이상 이어져야 드러나는 순서, 두 브라우저 창이 같은 문서를 여는 경우, 강제 종료 때 아직 기기에 없던 글(화면이 가려질 때의 저장과 쉬지 않고 칠 때의 저장은 보통 시험이 본다), 밖에서 고친 원본을 덮어쓰는지(보통 시험), 저장 공간 부족(보통 시험), 내용 손실이 보고되는 내보내기, 편집기가 암호 여부를 답하지 못하거나 기다리다 포기한 뒤 암호를 넣는 경우(보통 시험), 7일이 지난 임시저장본, 정전으로 끊긴 서버 저장, 이전 버전 복원, 파일 올리기, 실제 Safari의 IndexedDB와 화면 숨김 동작.

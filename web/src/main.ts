@@ -13,7 +13,10 @@ type Tab = {doc: Doc | null; law: LawRef | null; view: ResearchView | null; etag
   // Device draft: key in IndexedDB, last autosave time or problem, the autosave timer with the time of the first input not stored yet
   // and the longest wait after it, an offered draft from an earlier visit, whether one was restored,
   // and the draft this tab came from when its original is gone (keeps its name, format and link to the original).
-  draftKey: string; draftAt: number; draftNote: string; draftTimer: number; draftSince: number; draftWait: number; offered: Draft | null; restored: boolean; lost: Draft | null};
+  draftKey: string; draftAt: number; draftNote: string; draftTimer: number; draftSince: number; draftWait: number; offered: Draft | null; restored: boolean; lost: Draft | null;
+  // The NAS file has an open password. The editor exports without it, so nothing from this tab may be stored.
+  locked: boolean | null};  // null: the editor could not say, so it is asked again before anything is stored
+const LOCKED = '암호 문서입니다. 여기서 저장하면 암호가 풀리므로 저장과 임시저장을 막았습니다. 고치려면 NAS의 원본 파일을 한/글에서 여세요';
 const tabName = (tab: Tab) => tab.doc?.name ?? tab.lost?.name ?? tab.view?.name ?? (tab.law ? `${tab.law.name} (${ymd(tab.law.effective)})` : '새 문서');
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const input = (id: string) => element<HTMLInputElement>(id);
@@ -74,8 +77,8 @@ function updateControls() {
   documentArea.classList.toggle('no-doc', !active); documentArea.classList.toggle('dirty', !!active?.dirty);
   document.querySelector<HTMLElement>('.dirty-label')!.hidden = !active?.dirty;
   const autosave = element('autosave');
-  autosave.textContent = active?.offered ? '· 임시저장 멈춤(복구·버리기 선택 필요)' : active?.draftNote || (active?.draftAt ? `· 이 기기에 임시저장 ${shortTime(active.draftAt).split(' ').pop()}` : '');
-  autosave.hidden = !active?.dirty || !autosave.textContent;
+  autosave.textContent = active?.locked ? '· 암호 문서라 저장·임시저장 안 됨' : active?.offered ? '· 임시저장 멈춤(복구·버리기 선택 필요)' : active?.draftNote || (active?.draftAt ? `· 이 기기에 임시저장 ${shortTime(active.draftAt).split(' ').pop()}` : '');
+  autosave.hidden = !(active?.dirty || active?.locked) || !autosave.textContent;
   element('draft-bar').hidden = !active?.offered;
   if (active?.offered) element('draft-text').textContent = `이 기기에 임시저장본이 있습니다 · ${shortTime(active.offered.savedAt)}`
     + (active.offered.etag !== active.etag ? ' · 그 뒤 원본이 바뀌었습니다' : '');
@@ -109,7 +112,7 @@ function newTab(doc: Doc | null, law: LawRef | null = null, view: ResearchView |
   const close = document.createElement('button'); close.className = 'close'; close.textContent = '×';
   button.append(name, close); element('tabs').append(button);
   const tab: Tab = {doc, law, view, etag: '', editor: null, pdfUrl: '', dirty: false, creating: false, loaded: false, pane, button,
-    draftKey: doc ? `doc:${doc.id}` : `new:${Date.now()}`, draftAt: 0, draftNote: '', draftTimer: 0, draftSince: 0, draftWait: DRAFT_DELAY_MS, offered: null, restored: false, lost: null};
+    draftKey: doc ? `doc:${doc.id}` : `new:${Date.now()}`, draftAt: 0, draftNote: '', draftTimer: 0, draftSince: 0, draftWait: DRAFT_DELAY_MS, offered: null, restored: false, lost: null, locked: false};
   name.onclick = action(async () => activate(tab), '문서 여는 중');
   close.onclick = action(async () => closeTab(tab));
   button.onauxclick = event => {if (event.button === 1) void action(async () => closeTab(tab))();};
@@ -185,6 +188,16 @@ async function ensureEditor(tab: Tab) {
   for (const type of ['keydown', 'pointerup', 'paste', 'drop']) editor.element.contentWindow!.addEventListener(type, () => scheduleDraft(tab), true);
   return editor;
 }
+// The editor answers for HWP and HWPX only; other content it can open (HML named .hwp) has no password.
+const hasPassword = (editor: RhwpEditor) => editor.getSaveProtectionState().then(state => state.requiresPasswordForSave,
+  error => {if (error.code !== 'UNSUPPORTED_SAVE_FORMAT') throw new Error('암호 문서인지 확인하지 못해 멈췄습니다. 다시 시도하세요'); return false;});
+/** The only way text leaves a tab to be stored. The editor is asked again in the same breath: the file may be read again meanwhile,
+ * or its password typed after load() gave up waiting. */
+async function exportToStore(tab: Tab, editor: RhwpEditor, format: 'hwp' | 'hwpx') {
+  const [exported, secret] = await Promise.all([editor.exportWithReport(format), hasPassword(editor)]);
+  if (secret) tab.locked = true;
+  return exported;
+}
 function saveKey(event: KeyboardEvent) {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
     event.preventDefault(); event.stopImmediatePropagation(); void action(save)();
@@ -211,12 +224,16 @@ async function load(tab: Tab) {
     }
     frame.src = tab.pdfUrl;
   } else {
-    await (await ensureEditor(tab)).loadFile(bytes, doc.name, {skipUnsavedGuard:true, suppressDialogs:true});
+    const editor = await ensureEditor(tab);
+    await editor.loadFile(bytes, doc.name, {skipUnsavedGuard:true, suppressDialogs:true});
+    // Kept on the tab: a draft restored later replaces what the editor knows, not what is on the NAS.
+    tab.locked = await hasPassword(editor).catch(() => null);
   }
   tab.etag = etag; tab.loaded = true; tab.creating = false; tab.dirty = false; tab.restored = false; tab.draftAt = 0; tab.draftNote = '';
   tab.offered = isPdf(doc) ? null : await getDraft(tab.draftKey) ?? null;
   rememberOpened(doc);
-  message('문서 열기 완료'); updateControls();
+  if (tab.locked) message(LOCKED, true); else message('문서 열기 완료');
+  updateControls();
 }
 async function openLaw(law: LawRef) {
   const existing = tabs.find(tab => tab.law?.mst === law.mst && tab.law.effective === law.effective);
@@ -446,6 +463,7 @@ function rememberOpened(doc: Doc) {
   renderRecent();
 }
 function showSaveDialog() {
+  if (active?.locked) {message(LOCKED, true); return;}
   const doc = active?.doc ?? active?.lost;
   input('save-folder').value = doc?.path.includes('/') ? doc.path.slice(0,doc.path.lastIndexOf('/')) : folder;
   input('save-name').value = doc?.name.replace(/\.(hwp|hwpx)$/i,'') ?? '새 문서';
@@ -458,6 +476,7 @@ async function persist(path: string, original: boolean) {
   const editor = tab.editor;
   const format = formatOf(path);
   const closeAfter = closeAfterSave; closeAfterSave = false;
+  if (tab.locked) throw new Error(LOCKED);
   // The server refuses a path that has a file. When that file is gone but a tab still holds it, both tabs would share its id and draft key.
   const target = path.normalize('NFC').split('/').filter(part => part && part !== '.').join('/');  // a folder keeps its own spelling on the server, so both sides are compared in NFC
   if (!original && tabs.some(other => other !== tab && (other.doc ?? other.lost)?.path.normalize('NFC') === target))
@@ -466,7 +485,8 @@ async function persist(path: string, original: boolean) {
   tab.pane.inert = true;
   editor.element.blur();
   try {
-    const exported = await editor.exportWithReport(format);
+    const exported = await exportToStore(tab, editor, format);
+    if (tab.locked) throw new Error(LOCKED);
     if (lossy(exported)) {
       throw new Error(`내용 손실 ${exported.contentLoss.count}건: 원본 저장 차단. ${exported.contentLoss.losses.map(loss=>`${loss.code} (${loss.path})`).join(', ')}`);
     }
@@ -795,12 +815,13 @@ function scheduleDraft(tab: Tab) {
 async function saveDraft(tab: Tab) {
   clearTimeout(tab.draftTimer); tab.draftSince = 0;
   // While a draft is offered in the bar, the stored copy is that one: saving now would replace it unanswered.
-  const {editor} = tab, wanted = () => tab.dirty && !tab.offered && tabs.includes(tab);
+  const {editor} = tab, wanted = () => tab.dirty && !tab.offered && !tab.locked && tabs.includes(tab);
   if (!editor || !wanted()) return;
   const doc = tab.doc ?? tab.lost, format = formatOf(doc?.name), started = Date.now();
   try {
-    const exported = await editor.exportWithReport(format);
+    const exported = await exportToStore(tab, editor, format);
     tab.draftWait = Date.now() - started > 200 ? 4 * DRAFT_DELAY_MS : DRAFT_DELAY_MS;
+    if (tab.locked) {if (tab === active) message(LOCKED, true); updateControls(); return;}
     if (!wanted()) return;  // saved, discarded or closed meanwhile
     // A lossy export must not become a way around the save block in persist().
     if (lossy(exported)) {tab.draftNote = '· 임시저장 불가(내용 손실 위험)'; updateControls(); return;}
@@ -830,11 +851,12 @@ element('draft-restore').onclick = action(async () => {
   const tab = active, draft = tab?.offered;
   if (!tab?.editor || !draft) return;
   if (await refreshDirty(tab) && !confirm('미저장 변경을 버리고 진행할까요?')) return;
+  tab.locked ??= await hasPassword(tab.editor);  // while the editor still holds the file
   await tab.editor.loadFile(draft.bytes, tab.doc?.name ?? draft.name, {skipUnsavedGuard: true, suppressDialogs: true});
   const changed = draft.etag !== tab.etag;
   // Keep the draft's version so saving over an original that changed since is refused (If-Match) instead of overwriting it.
   tab.etag = draft.etag; tab.restored = true; tab.dirty = true; tab.offered = null; tab.draftAt = draft.savedAt;
-  message(changed ? '임시저장본 복구 · 그 뒤 원본이 바뀌어 원본에 저장하면 충돌로 거절됩니다. 다른 이름으로 저장하세요' : '임시저장본을 복구했습니다');
+  message(tab.locked ? LOCKED : changed ? '임시저장본 복구 · 그 뒤 원본이 바뀌어 원본에 저장하면 충돌로 거절됩니다. 다른 이름으로 저장하세요' : '임시저장본을 복구했습니다', !!tab.locked);
 }, '임시저장본 여는 중');
 element('draft-drop').onclick = action(async () => {
   const tab = active;
