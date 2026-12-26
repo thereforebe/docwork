@@ -27,6 +27,9 @@ INDEX_VERSION = 2  # of the text rules; an older index re-reads the formats they
 # An unchanged file in one of these states is not parsed again.
 SETTLED = frozenset({"ready", "empty", "error", "deferred"})
 MAX_RESULTS = 200
+# The columns searches filter, sort and show, and the last two characters of the body (no index term starts with those).
+LISTED = "id,path,name,size,status,indexed_at,mtime,fts_rowid,substr(search_text,-2) AS tail"
+LISTING_BATCH = 100
 ADVANCED_TIMEOUT = 60
 SORTS = {"name": "d.name COLLATE NOCASE", "path": "d.path", "size": "d.size", "mtime": "d.mtime"}
 # In-Python order for regex/word/case results, matching SORTS.
@@ -37,7 +40,8 @@ SKIP_DIRS = frozenset({".git", ".venv", "__pycache__", "#recycle", "@eaDir", "#s
 
 
 def normalized(text: str) -> str:
-    return " ".join(unicodedata.normalize("NFC", text).casefold().split())
+    # NUL (some PDFs, a TXT in a broken encoding) goes: the full-text index and SQLite's substr stop at it.
+    return " ".join(unicodedata.normalize("NFC", text).casefold().replace("\0", "").split())
 
 
 def storable(path: str) -> bool:
@@ -86,6 +90,7 @@ class Index:
                     key TEXT PRIMARY KEY, value TEXT NOT NULL, updated REAL NOT NULL
                 );
             """)
+            db.execute("BEGIN IMMEDIATE")  # all or nothing: a table left without its triggers would miss an older app's writes
             # Additive column for sorting by modification time; older databases gain it in place.
             columns = {row[1] for row in db.execute("PRAGMA table_info(documents)")}
             if "mtime" not in columns:
@@ -101,8 +106,44 @@ class Index:
             db.execute("CREATE INDEX IF NOT EXISTS documents_status ON documents(status)")
             # Grouping by hash for duplicates() would otherwise read every row the same way.
             db.execute("CREATE INDEX IF NOT EXISTS documents_hash ON documents(hash)")
+            # Reading mtime from documents walks past both texts of the row: a file-name search took 7 s over 25,000 NAS
+            # documents (median, 2026-12). Triggers keep this copy without the texts; fill_listing() adds the older rows.
+            db.execute(f"CREATE TABLE IF NOT EXISTS listing AS SELECT {LISTED} FROM documents WHERE 0")
+            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS listing_id ON listing(id)")
+            names = [row[1] for row in db.execute("PRAGMA table_info(listing)")]
+            new = [f"NEW.{name}" for name in names[:-1]] + ["substr(NEW.search_text,-2)"]
+            db.execute(f"CREATE TRIGGER IF NOT EXISTS listing_insert AFTER INSERT ON documents BEGIN "
+                       f"INSERT INTO listing VALUES({','.join(new)}); END")
+            db.execute(f"CREATE TRIGGER IF NOT EXISTS listing_update AFTER UPDATE ON documents BEGIN "
+                       f"UPDATE listing SET ({','.join(names)})=({','.join(new)}) WHERE id=NEW.id; END")
+            db.execute("CREATE TRIGGER IF NOT EXISTS listing_delete AFTER DELETE ON documents BEGIN "
+                       "DELETE FROM listing WHERE id=OLD.id; END")
+            # The terms of the full-text index with their documents, for words shorter than its three-character terms.
+            db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS document_terms USING fts5vocab(document_fts, instance)")
             # Older versions marked slow files 'timeout'; they now wait in the idle queue.
             db.execute(f"UPDATE documents SET status='deferred', error='{DEFERRED_NOTE}' WHERE status='timeout'")
+
+    def listed(self) -> bool:
+        return self.get_state("index.listing") is not None
+
+    def fill_listing(self, stop):
+        """Copies the rows of an older index into the listing in short transactions: one statement over the whole NAS
+        index at startup has filled the container's /tmp and rolled a deploy back. Until it is done, searches read documents."""
+        after = 0
+        while not self.listed() and not stop.wait(0.05):  # the pause lets a waiting save or login write
+            with self.connection() as db:
+                db.execute("BEGIN IMMEDIATE")
+                last = db.execute("SELECT max(rowid) FROM (SELECT rowid FROM documents WHERE rowid>? ORDER BY rowid LIMIT ?)",
+                                  (after, LISTING_BATCH)).fetchone()[0]
+                for id, fts_rowid, text in db.execute("""SELECT id, fts_rowid, text FROM documents
+                        WHERE rowid>? AND rowid<=? AND instr(search_text,char(0))""", (after, last)).fetchall():
+                    text = normalized(text)  # indexed before NUL was dropped
+                    db.execute("UPDATE document_fts SET body=? WHERE rowid=?", (text, fts_rowid))
+                    db.execute("UPDATE documents SET search_text=? WHERE id=?", (text, id))
+                db.execute(f"INSERT OR IGNORE INTO listing SELECT {LISTED} FROM documents WHERE rowid>? AND rowid<=?", (after, last))
+            if last is None:
+                self.set_state("index.listing", {"filled_at": time.time()})
+            after = last
 
     @contextmanager
     def connection(self):
@@ -171,40 +212,31 @@ class Index:
     def search(self, query: str, folder: str = ".", *, regex: bool = False, word: bool = False,
                case: bool = False, path: bool = False, sort: str = "name", desc: bool = False,
                content: bool = True, exts: tuple = (), mtime_from: float | None = None, mtime_to: float | None = None,
-               offset: int = 0) -> dict:
-        """MAX_RESULTS results from `offset`. exts ("hwp", ...) and the indexed mtime range narrow the folder scope."""
+               offset: int = 0, limit: int = MAX_RESULTS) -> dict:
+        """`limit` results from `offset`. exts ("hwp", ...) and the indexed mtime range narrow the folder scope."""
         if sort not in SORTS:
             raise ValueError("정렬 기준을 확인하세요")
         scope = (folder, tuple(exts), mtime_from, mtime_to)
         if not content:
-            return self._names(query, scope, regex, word, case, path, sort, desc, offset)
+            return self._names(query, scope, regex, word, case, path, sort, desc, offset, limit)
         if regex or word or case:
-            return self._advanced(query, scope, regex, word, case, path, sort, desc, offset)
+            return self._advanced(query, scope, regex, word, case, path, sort, desc, offset, limit)
         terms = list(dict.fromkeys(normalized(query).split()))
         if not terms:
             return self._page(0, [], offset)
         where, args = self._literal_filter(terms, scope, path)
         order = f"{SORTS[sort]} {'DESC' if desc else 'ASC'}, d.path"
-        fields = "d.id,d.path,d.name,d.size,d.status,d.indexed_at,d.mtime"
-        # One pass over the FTS content only (not documents.text), counting with a window function.
-        sql = f"""SELECT {fields}, f.rowid AS body_row, count(*) OVER () AS total
-            FROM document_fts f CROSS JOIN documents d ON d.id = f.id WHERE {where}"""
-        if path:  # documents without extracted text can still match on their path
-            path_only = " AND ".join("instr(docwork_norm(d.path),?)>0" for _ in terms)
-            sql = f"""SELECT *, count(*) OVER () AS total FROM (
-                SELECT {fields}, f.rowid AS body_row FROM document_fts f CROSS JOIN documents d ON d.id = f.id WHERE {where}
-                UNION ALL SELECT {fields}, NULL FROM documents d
-                WHERE d.status!='ready' AND {path_only}{self._scope_sql(scope)}) d"""
-            args = args + terms + self._scope_args(scope)
+        source = self._listing()
         with self.connection() as db:
-            rows = db.execute(f"{sql} ORDER BY {order} LIMIT {MAX_RESULTS} OFFSET ?", args + [offset]).fetchall()
-            ids = [row["body_row"] for row in rows if row["body_row"] is not None]
+            rows = db.execute(f"SELECT d.*, count(*) OVER () AS total FROM {source} d WHERE {where} ORDER BY {order} LIMIT ? OFFSET ?",
+                              args + [limit, offset]).fetchall()
+            ids = [row["fts_rowid"] for row in rows if row["fts_rowid"] is not None]
             bodies = dict(db.execute(f"SELECT rowid, body FROM document_fts WHERE rowid IN ({','.join('?' * len(ids))})",
                                      ids).fetchall()) if ids else {}
         total = rows[0]["total"] if rows else 0
         results = []
         for row in rows:
-            text = bodies.get(row["body_row"], "")
+            text = bodies.get(row["fts_rowid"], "")
             contexts = []
             for term in terms:
                 position = text.find(term)
@@ -219,10 +251,14 @@ class Index:
         return {"total": total, "results": results, "limited": more, "offset": offset,
                 "next_offset": offset + len(results) if more else None}
 
-    def _names(self, query, scope, regex, word, case, path, sort, desc, offset) -> dict:
+    def _listing(self) -> str:
+        """What a search reads as `d`: the listing, or the same columns of documents until fill_listing() is done."""
+        return "listing" if self.listed() else f"(SELECT {LISTED} FROM documents)"
+
+    def _names(self, query, scope, regex, word, case, path, sort, desc, offset, limit) -> dict:
         """File-name search (or full path with `path`): reads no document text, so it stays fast."""
         column = "d.path" if path else "d.name"
-        fields = "d.id,d.path,d.name,d.size,d.status,d.indexed_at,d.mtime"
+        source = self._listing()
         if not (regex or word or case):
             terms = list(dict.fromkeys(normalized(query).split()))
             if not terms:
@@ -230,9 +266,9 @@ class Index:
             where = " AND ".join(f"instr(docwork_norm({column}),?)>0" for _ in terms)
             order = f"{SORTS[sort]} {'DESC' if desc else 'ASC'}, d.path"
             with self.connection() as db:
-                rows = db.execute(f"""SELECT {fields}, count(*) OVER () AS total FROM documents d
-                    WHERE {where}{self._scope_sql(scope)} ORDER BY {order} LIMIT {MAX_RESULTS} OFFSET ?""",
-                                  terms + self._scope_args(scope) + [offset]).fetchall()
+                rows = db.execute(f"""SELECT d.*, count(*) OVER () AS total FROM {source} d
+                    WHERE {where}{self._scope_sql(scope)} ORDER BY {order} LIMIT ? OFFSET ?""",
+                                  terms + self._scope_args(scope) + [limit, offset]).fetchall()
             total = rows[0]["total"] if rows else 0
             return self._page(total, [self._result(row, []) for row in rows], offset)
         flags = 0 if case else rx.IGNORECASE
@@ -251,7 +287,7 @@ class Index:
         deadline = time.monotonic() + ADVANCED_TIMEOUT
         matches = []
         with self.connection() as db:
-            for row in db.execute(f"SELECT {fields} FROM documents d WHERE 1{self._scope_sql(scope)}",
+            for row in db.execute(f"SELECT d.* FROM {source} d WHERE 1{self._scope_sql(scope)}",
                                   self._scope_args(scope)):
                 left = deadline - time.monotonic()
                 try:
@@ -264,7 +300,7 @@ class Index:
                 if found:
                     matches.append(self._result(row, []))
         matches.sort(key=RESULT_KEYS[sort], reverse=desc)
-        return self._page(len(matches), matches[offset:offset + MAX_RESULTS], offset)
+        return self._page(len(matches), matches[offset:offset + limit], offset)
 
     @staticmethod
     def _scope_sql(scope) -> str:
@@ -285,13 +321,14 @@ class Index:
     def _literal_filter(self, terms: list[str], scope, path: bool) -> tuple[str, list]:
         where, args = [], []
         for term in terms:
-            body = "instr(f.body,?)>0"
-            term_args = [term]
-            if len(term) >= 3:  # the trigram index narrows candidates before the literal check
-                body = "f.rowid IN (SELECT rowid FROM document_fts WHERE document_fts MATCH ?) AND " + body
-                term_args.insert(0, '"' + term.replace('"', '""') + '"')
-            if path:
-                body = f"(({body}) OR instr(docwork_norm(d.path),?)>0)"
+            if len(term) >= 3:  # a phrase of the trigram index is an exact substring of the body
+                body = "d.fts_rowid IN (SELECT rowid FROM document_fts WHERE document_fts MATCH ?)"
+                term_args = ['"' + term.replace('"', '""') + '"']
+            else:
+                body = "(d.fts_rowid IN (SELECT doc FROM document_terms WHERE term>=? AND term<=?) OR instr(d.tail,?)>0)"
+                term_args = [term, term + "\U0010ffff", term]
+            if path:  # documents without extracted text can still match on their path
+                body = f"({body} OR instr(docwork_norm(d.path),?)>0)"
                 term_args.append(term)
             where.append(body)
             args += term_args
@@ -303,7 +340,7 @@ class Index:
         result["contexts"] = contexts
         return result
 
-    def _advanced(self, query, scope, regex, word, case, path, sort, desc, offset) -> dict:
+    def _advanced(self, query, scope, regex, word, case, path, sort, desc, offset, limit) -> dict:
         flags = 0 if case else rx.IGNORECASE
         # Whole-word literal search without case sensitivity can check the casefolded FTS body,
         # which avoids reading every candidate's original text.
@@ -321,21 +358,18 @@ class Index:
             patterns = [rx.compile(rf"\b(?:{source})\b" if word else source, flags) for source in sources]
         except rx.error as error:
             raise ValueError(f"정규식 오류: {error}") from error
-        fields = "d.id,d.path,d.name,d.size,d.status,d.indexed_at,d.mtime,d.text"
         if regex:
             status = "1" if path else "d.status='ready'"
-            sql = f"SELECT {fields} FROM documents d WHERE {status}{self._scope_sql(scope)}"
+            sql = f"""SELECT d.id,d.path,d.name,d.size,d.status,d.indexed_at,d.mtime,d.text FROM documents d
+                WHERE {status}{self._scope_sql(scope)}"""
             args = self._scope_args(scope)
         else:
             # Case-insensitive literal prefilter, then exact verification on the original text.
             terms = list(dict.fromkeys(normalized(query).split()))
             where, args = self._literal_filter(terms, scope, path)
-            body_fields = fields.replace("d.text", "f.body AS text") if light else fields
-            sql = f"SELECT {body_fields} FROM document_fts f CROSS JOIN documents d ON d.id = f.id WHERE {where}"
-            if path:
-                path_fields = fields.replace("d.text", "'' AS text")  # unindexed documents match on path only
-                sql += f" UNION ALL SELECT {path_fields} FROM documents d WHERE d.status!='ready'{self._scope_sql(scope)}"
-                args = args + self._scope_args(scope)
+            text = "coalesce(f.body,'')" if light else "t.text"
+            join = "document_fts f ON f.rowid=d.fts_rowid" if light else "documents t ON t.id=d.id"
+            sql = f"SELECT d.*, {text} AS text FROM {self._listing()} d LEFT JOIN {join} WHERE {where}"
         deadline = time.monotonic() + ADVANCED_TIMEOUT
         matches = []
         with self.connection() as db:
@@ -357,7 +391,7 @@ class Index:
                     contexts = [" ".join(haystack[max(0, m.start() - 80):m.end() + 120].split()) for m in found]
                     matches.append(self._result(row, contexts))
         matches.sort(key=RESULT_KEYS[sort], reverse=desc)
-        return self._page(len(matches), matches[offset:offset + MAX_RESULTS], offset)
+        return self._page(len(matches), matches[offset:offset + limit], offset)
 
     def set_job(self, id: str, state: str, progress: dict):
         with self.connection() as db:
