@@ -1,5 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {delimiter, join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {askUser, codexNote, lateItems, missingReviews, openItems} from '../../tools/pr-review.mjs';
 
 const finding = title => `**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  ${title}**\n\n설명`;
@@ -42,6 +47,11 @@ test('Claude Duet이 본문에 적은 지적은 마지막 리뷰의 것을 센�
   // PR #88: 등급만 굵게 적은 재리뷰의 본문 지적을 세지 못했다. 제목이 없으므로 앞 40자를 제목으로 본다.
   const plain = duet('c', '재리뷰: 앞서 단 중간 지적 해결. 새 지적 1건(낮음).\n\n- **해결:** 설명\n- **낮음:** PR 제목이 첫 커밋 기준');
   assert.deepEqual(openItems({...passed, reviews: [plain]}), ['리뷰 본문: PR 제목이 첫 커밋 기준']);
+  // PR #134: 플러그인마다 리뷰를 따로 올려 앞 리뷰의 본문 지적이 빠졌고, 그 꼴도 읽지 못했다. PR #131은 목록으로 적었다
+  const outside = duet('d', '중간 1건(인라인 3, 아래 1).\n\n**인라인 밖: 낮음, 복구본 경로에서 글이 사라집니다.** (전부터)\n- 설명');
+  const list = duet('d', '**앞선 지적 확인**\n- 중간(자동 저장): 해결.\n\n**새 지적(인라인 밖)**\n- 낮음, 시험: 조건을 지키는 시험이 없습니다.');
+  assert.deepEqual(openItems({...passed, reviews: [outside, list, duet('d', '지적 사항 없음.')]}), ['리뷰 본문: 복구본 경로에서 글이 사라집니다.', '리뷰 본문: 조건을 지키는 시험이 없습니다.']);
+  assert.deepEqual(openItems({...passed, reviews: [duet('e', '### 인라인 밖 1건\n> 처음 보는 꼴')]}), ['리뷰 본문: 인라인 밖 1건']);
 });
 
 test('Claude Duet의 최신 커밋 검토나 독립 검토가 없으면 끝난 것이 아니다', () => {
@@ -102,4 +112,29 @@ test('Codex가 최신 커밋을 검토하지 못했으면 지적 없음과 구�
 test('실패한 CI는 로그 링크를 함께 알린다', () => {
   const url = 'https://github.com/o/r/actions/runs/1/job/2';
   assert.deepEqual(openItems({...passed, checks: [{name: 'app', conclusion: 'FAILURE', detailsUrl: url}]}), [`CI app: FAILURE ${url}`]);
+});
+
+test('남은 것이 하나라도 있으면 1로, 모두 끝났으면 0으로 끝난다', {skip: process.platform === 'win32'}, () => {
+  // 에이전트가 이 종료 코드를 보고 묻지 않고 병합한다
+  const dir = mkdtempSync(join(tmpdir(), 'pr-review-')), list = (...nodes) => ({pageInfo: {hasNextPage: false}, nodes});
+  const review = {submittedAt: '2026-12-22T04:13:33Z', commit: {oid: 'abcdefg1'}, body: '[Claude Duet 자동 리뷰]\n\n지적 사항 없음.'};
+  const pr = (conclusion = 'SUCCESS') => ({number: 1, body: '독립 검토(abcdefg): 지적 없음', isCrossRepository: false, reviewThreads: list(), reviews: list(review), comments: list(),
+    commits: {nodes: [{commit: {oid: 'abcdefg1', statusCheckRollup: {contexts: list({name: 'test', conclusion})}}}]}});
+  const late = {...pr(), number: 2, reviewThreads: list({isResolved: false, path: 'a', comments: {nodes: [{body: '**[낮음] 늦은 지적**'}]}, last: {nodes: []}})};
+  const run = (pullRequest, diff = '') => {
+    writeFileSync(join(dir, 'graph'), JSON.stringify({data: {repository: {pullRequest, pullRequests: {nodes: [late]}}}}));
+    writeFileSync(join(dir, 'diff'), diff);
+    return spawnSync(process.execPath, [fileURLToPath(new URL('../../tools/pr-review.mjs', import.meta.url)), '1'], {encoding: 'utf8', env: {...process.env, PATH: dir + delimiter + process.env.PATH}});
+  };
+  try {
+    writeFileSync(join(dir, 'gh'), `#!/bin/sh\n[ "$1" = api ] && exec cat '${dir}/graph'\nexec cat '${dir}/diff'\n`, {mode: 0o755});
+    const done = run(pr());
+    assert.equal(done.status, 0, done.stdout + done.stderr);
+    assert.match(done.stdout, /남은 지적 없음[^]*PR #2 대화 a: 늦은 지적/); // 다른 PR의 지적은 알리기만 한다
+    for (const [name, change, diff] of [['CI', pr('FAILURE')], ['독립 검토', {...pr(), body: ''}], ['Claude Duet', {...pr(), reviews: list()}], ['외부 기여자', {...pr(), isCrossRepository: true}],
+      ['새 시험 예외', pr(), 'diff --git a/web/src/a.ts b/web/src/a.ts\n+// 시험 없음(2027-01-31까지): 까닭\n']]) {
+      const result = run(change, diff);
+      assert.equal(result.status, 1, name); assert.match(result.stdout, new RegExp(name));
+    }
+  } finally { rmSync(dir, {recursive: true}); }
 });

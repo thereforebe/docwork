@@ -9,8 +9,13 @@ import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 // Codex는 제목 앞에 배지 그림을, Claude Duet은 [Low]·[낮음] 같은 등급을 둔다. Duet 재리뷰의 '남음 — '은 세고 '해결 확인 — '은 세지 않는다.
-// Duet이 등급만 굵게 적으면(**낮음:** 설명, **중간** — 설명) 제목이 없으므로 설명의 앞 40자를 제목으로 본다.
-const titles = body => [...body.replace(/<[^>]*>/g, '').matchAll(/\*\*(?:(?:남음 — )?(?:!\[[^\]]*Badge\]\([^)]*\)|\[(?:[A-Z][a-z]+|높음|중간|낮음)\])\s*(.+?)\*\*|(?:높음|중간|낮음)(?::\*\*|\*\* —)\s*(.{1,40}))/g)].map(m => (m[1] ?? m[2]).trim());
+// Duet이 등급만 적으면(**낮음:** 설명, **중간** — 설명, - 낮음, 시험: 설명) 제목이 없으므로 설명의 앞 40자를 제목으로 본다.
+const SHAPES = /\*\*(?:(?:남음 — )?(?:!\[[^\]]*Badge\]\([^)]*\)|\[(?:[A-Z][a-z]+|높음|중간|낮음)\]|인라인 밖: (?:높음|중간|낮음),)\s*(.+?)\*\*|(?:높음|중간|낮음)(?::\*\*|\*\* —)\s*(.{1,40}))|^- (?:높음|중간|낮음)(?:, [^:\n]+)?: (.{1,40})/gm;
+const titles = body => {
+  const text = body.replace(/<[^>]*>/g, ''), found = [...text.matchAll(SHAPES)].map(m => (m[1] ?? m[2] ?? m[3]).trim());
+  // 본문의 꼴이 바뀔 때마다 지적을 놓쳤다(#18·#79·#88·#134). 읽지 못한 꼴이면 그 줄을 지적으로 센다.
+  return found.length ? found : (text.match(/인라인 밖.{0,40}/) ?? []);
+};
 const isDuet = ({body}) => body.startsWith('[Claude Duet 자동 리뷰]');
 
 /** 아직 끝나지 않은 것의 목록. 비었으면 병합해도 된다. */
@@ -23,9 +28,9 @@ export function openItems({checks, threads, reviews, comments, truncated}) {
     if (!isResolved) items.push(`대화 ${path}: ${titles(body)[0] ?? body.slice(0, 80)}`);
     else if (last !== body && isDuet({body: last}) && !/해결 확인|^(?:#\d+의 )?[0-9a-f]{7,40}에서 해결된 것을 확인했습니다/m.test(last)) items.push(`대화 ${path}(닫은 뒤에 온 답): ${last.split('\n').filter(Boolean)[1]?.slice(0, 80)}`);
   }
-  // Claude Duet은 재리뷰에 남은 지적을 다시 적으므로 마지막 것만 센다.
-  const lastDuet = reviews.findLast(isDuet);
-  for (const review of reviews.filter(review => !isDuet(review) || review === lastDuet)) for (const title of titles(review.body)) {
+  // Claude Duet이 뒤의 리뷰에 다시 적은 지적은 그 리뷰의 것으로 센다(남음은 다시 세고, 해결 확인은 세지 않는다).
+  for (const [at, review] of reviews.entries()) for (const title of titles(review.body)) {
+    if (isDuet(review) && reviews.slice(at + 1).some(later => isDuet(later) && later.body.includes(title))) continue;
     if (!comments.some(comment => comment.createdAt > review.submittedAt && comment.body.includes(title))) items.push(`리뷰 본문: ${title}`);
   }
   return items;
