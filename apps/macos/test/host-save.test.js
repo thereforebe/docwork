@@ -91,5 +91,5 @@ test('저장 실패 까닭에 영문 오류나 임시 파일 경로를 보이지
   const text = (code) => saveErrorText(Object.assign(new Error(`${code}: i/o error, rename '/Volumes/a/.hwp-save-1.tmp'`), { code }));
   for (const code of ['EIO', 'ENXIO', 'ETIMEDOUT', 'EBUSY', 'ENAMETOOLONG']) assert.doesNotMatch(text(code), /[A-Za-z/]/, code);
   assert.strictEqual(text('EXDEV'), '알 수 없는 오류입니다(EXDEV).');
-  assert.strictEqual(saveErrorText(new Error('.hwp 확장자로 저장해야 합니다.')), '.hwp 확장자로 저장해야 합니다.');
+  assert.strictEqual(saveErrorText(new Error('까닭')), '까닭');
 });

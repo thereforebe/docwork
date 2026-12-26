@@ -57,8 +57,10 @@ const ready = createStudio('#studio', {
 // iPad: 엔진까지 준비된 뒤에 알린다. 그 전에 앱을 벗어나면 받던 파일이 끊기므로, 돌아왔을 때 화면을 다시 불러온다(AppDelegate.swift).
 // 엔진을 받지 못했으면 iPad 앱이 알리고 다시 불러온다. 앱은 준비된 화면에만 문서를 넘기므로, 두면 그 뒤 연 문서가 말없이 열리지 않는다.
 ready.then(() => host.studioReady?.(), (e) => {
-  if (typeof host.studioFailed === 'function') host.studioFailed(e);
-  else showError(e);
+  if (typeof host.studioFailed === 'function') {
+    console.error(e);
+    host.studioFailed(e);
+  } else showError(e);
 });
 
 // 앱이 경로를 아는 파일의 핸들. Studio는 브라우저 파일 핸들처럼 문서에 붙여 두고 '저장' 때 쓰며, 문서가 바뀌면 뗀다.

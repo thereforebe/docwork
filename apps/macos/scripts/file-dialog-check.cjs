@@ -149,6 +149,10 @@ app.whenReady().then(async () => {
     await wait(1500);
     assert.deepStrictEqual([await dirty(first), await attached(first), errors.length], [true, path.basename(E), 1], '다른 창이 연 파일');
     assert.ok(other.equals(fs.readFileSync(B)), '다른 창의 파일은 그대로');
+    const wrong = file('w', '틀린 확장자.hwp');
+    await saveAs(first, 'file:save-as', wrong);
+    await wait(1500);
+    assert.deepStrictEqual([await dirty(first), await attached(first), errors.length, fs.existsSync(wrong)], [true, path.basename(E), 2, false], '확장자가 다른 이름');
     await saveAs(first, 'file:save-as-hwp', D);
     await until('HWP 저장', () => shown(first) === D, 10000);
     assert.strictEqual(fs.readFileSync(D).subarray(0, 4).toString('hex'), 'd0cf11e0');
@@ -245,15 +249,15 @@ app.whenReady().then(async () => {
     const late = await reopen('같이 물은 창.hwpx');
     await until('같은 후보', async () => (await offered(late)).includes(path.basename(G)), 10000);
     await restore(last);
+    // 쉰 뒤의 자동 저장(10초)을 기다리지 않고 이어 쓴다. 앱에 없는 글꼴을 쓰는 문서면 Studio가 글꼴 목록을 볼지 먼저 묻는다.
+    await until('이어 쓴 복구본', async () => { await js(last, `window.__hwpStudio.element.contentDocument.querySelector('.modal-overlay .dialog-close')?.click()`); const names = await drafts(last); return names.includes('문서 복구본.hwp') && !names.includes(path.basename(G)); }, 10000);
     await until('복구한 글', async () => { const f = file('i', '확인.hwpx');
       fs.writeFileSync(f, Buffer.from(await js(last, 'window.__hwpStudio.exportHwpx().then((b) => Array.from(b), () => [])')));
       return (await text(last, f).catch(() => ''))?.includes('못 쓰는 글'); }, 15000);
     await until('파일에서 떨어짐', () => shown(last) === '', 5000);
     await restore(late);
-    await until('다른 창에서 복구했다는 알림', () => js(late, `window.__hwpStudio.element.contentDocument.body.textContent.includes('다른 창에서 복구했습니다')`), 5000);
+    await until('다른 창에서 복구한다는 알림', () => js(late, `window.__hwpStudio.element.contentDocument.body.textContent.includes('다른 창에서 복구하고 있습니다')`), 5000);
     assert.strictEqual(path.basename(shown(late)), '같이 물은 창.hwpx', '늦게 고른 창의 문서는 그대로');
-    // 앱에 없는 글꼴을 쓰는 문서면 Studio가 글꼴 목록을 볼지 먼저 묻는다.
-    await until('이어 쓴 복구본', async () => { await js(last, `window.__hwpStudio.element.contentDocument.querySelector('.modal-overlay .dialog-close')?.click()`); const names = await drafts(last); return names.includes('문서 복구본.hwp') && !names.includes(path.basename(G)); }, 30000);
     // '삭제'는 보여 준 후보만 지운다. 다른 창이 고치고 있는 문서의 복구본은 남는다.
     await drafts(last, '남은 글.hwp');
     const cleared = await reopen('삭제.hwpx');

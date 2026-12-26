@@ -337,9 +337,12 @@ ipcMain.handle('pick-save-file', async (e, suggestedName) => {
     filters: [{ name: `${ext.slice(1).toUpperCase()} 문서`, extensions: [ext.slice(1)] }],
   });
   if (canceled || !filePath) return null;
+  if (path.extname(filePath).toLowerCase() !== ext) {
+    dialog.showErrorBox(`${ext} 문서로만 저장할 수 있습니다`, `이름 끝을 ${ext}로 두고 다시 저장하세요.`);
+    return null;
+  }
   const isNew = !fsSync.existsSync(filePath);
   try {
-    if (path.extname(filePath).toLowerCase() !== ext) throw new Error(`${ext} 확장자로 저장해야 합니다.`);
     await (await fs.open(filePath, 'a')).close(); // 브라우저 선택기처럼 새 파일을 먼저 만든다: 쓰기(writeOpenedFile)는 있는 파일을 바꿔 넣는다
   } catch (err) {
     await showSaveFailed(win, path.basename(filePath), saveErrorText(err));
