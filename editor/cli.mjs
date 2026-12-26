@@ -45,12 +45,17 @@ const GATES={
 };
 const cacheArgs=scope=>process.env.DOCWORK_DOCKER_CACHE==='gha'
   ?[...['nas','native','rust','runtime'].flatMap(s=>['--cache-from','type=gha,scope='+s]),...(process.env.DOCWORK_CACHE_SAVE?['--cache-to','type=gha,mode=max,ignore-error=true,scope='+scope]:[])]:[];
-const fast=process.argv.includes('--fast');
-const [command,arg]=process.argv.slice(2).filter(a=>a!=='--fast');
+const fast=process.argv.includes('--fast'),log=process.argv.includes('--log');
+const [command,...names]=process.argv.slice(2).filter(a=>a!=='--fast'&&a!=='--log'),[arg]=names;
 if(fast)process.env.DOCWORK_ALLOW_FAST_WASM='1';
 try{
   // --fast는 빠른 WASM을 만들고 앱에 넣는 두 명령에만 쓴다. 검사 명령에 붙이면 빠른 빌드 거부 검사를 건너뛰었다.
   if(fast&&!['build','prepare'].includes(command))throw new Error('--fast는 build·prepare에만 쓴다. 검사는 release 자원으로 한다(npm run editor:native 뒤 npm run prepare:native)');
+  if(log){
+    if(!['app-checks','verify-local'].includes(command))throw new Error('--log는 앱 화면 점검의 상세 로그다. app-checks나 verify-local app-checks에 쓴다');
+    const folder=process.env.DOCWORK_CHECK_LOG=join(root,'output/app-checks',new Date().toLocaleString('sv').replace(/\D/g,''));
+    mkdirSync(folder,{recursive:true});console.log('점검 상세 로그: '+folder);
+  }
   if(command==='build'){
     if(!['nas','native'].includes(arg))throw new Error('프로필은 nas 또는 native');
     const candidate=join(root,'.generated/editor',`.${arg}-${randomUUID()}`);
@@ -84,7 +89,7 @@ try{
     }
     console.log(`네이티브 자원 일치: ${source.engineId}`);
   }else if(command==='verify-local'){
-    const names=process.argv.slice(3),failed=[],unknown=names.find(name=>!GATES[name]);
+    const failed=[],unknown=names.find(name=>!GATES[name]);
     if(unknown)throw new Error(`없는 검사 ${unknown}: ${Object.keys(GATES).join(', ')} 중에서 고른다(비우면 모두)`);
     const chosen=names.length?names:Object.keys(GATES);
     for(const name of chosen){

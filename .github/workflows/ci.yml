@@ -295,4 +295,10 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install --quiet --no-deps -c src/constraints.txt . olefile pypdf
           echo "DOCWORK_PYTHON=$RUNNER_TEMP/venv/bin/python" >> "$GITHUB_ENV"
       - name: App screen checks (Electron)
-        run: node editor/cli.mjs app-checks ${{ matrix.group }}
+        run: node editor/cli.mjs app-checks ${{ matrix.group }} --log
+      - uses: actions/upload-artifact@v6
+        if: ${{ !success() }}
+        with:
+          name: app-checks-${{ matrix.group }}
+          retention-days: 14
+          path: output/app-checks
