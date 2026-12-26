@@ -4,7 +4,7 @@
   예: python3 tools/unseen_changes.py origin/main...HEAD web/src -- node --test 'web/scripts/*.test.mjs'
 TypeScript·JavaScript·Python을 본다. rhwp 엔진 패치는 tools/patch_mutants.py가 본다.
 작업 트리는 건드리지 않는다: 커밋한 내용의 사본 셋에서 나눠 돌린다. 커밋하지 않은 변경과 새 파일은 보지 않는다.
-되돌리면 문법이 깨지는 덩어리는 판정하지 못했다고 알리기만 한다. 되돌려 시험이 끝나지 않으면 시험이 본 것이다.
+되돌리면 문법이 깨지는 덩어리와, 지우기만 해서 되살려도 시험이 통과하는 덩어리는 알리기만 한다. 되돌려 시험이 끝나지 않으면 시험이 본 것이다.
 시험할 수 없는 덩어리는 그 안에 `시험 없음(YYYY-MM-DD까지): 까닭`을 적는다. 병합하는 사람이 보고 받아들이고, 기한이 지나면 이 도구가 실패한다.
 """
 from __future__ import annotations  # macOS의 python3은 3.9다
@@ -25,6 +25,7 @@ from queue import Queue
 CODE = (".ts", ".mjs", ".cjs", ".js", ".py")
 EXEMPT = re.compile(r"시험 없음\((\d{4}-\d\d-\d\d)까지\): \S")
 TODAY = str(datetime.date.today())
+RUNNING: set[subprocess.Popen] = set()
 # 훅과 git rebase --exec가 넘기는 GIT_DIR를 물려받으면 사본이 아니라 작업 중인 저장소를 고친다(editor/git-env.mjs와 같다).
 LOCAL = set(subprocess.run(["git", "rev-parse", "--local-env-vars"], check=True, capture_output=True, encoding="utf-8").stdout.split())
 ENV = {name: value for name, value in os.environ.items() if name not in LOCAL - {"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}}
@@ -58,12 +59,20 @@ def changes(folder: Path | str, revisions: str, paths: list[str]) -> list[tuple[
 def finish(command: list[str], folder: Path, limit: float | None) -> int | None:
     """종료 코드. 제한 시간을 넘기면 시험이 띄운 것까지 끊고 None."""
     process = subprocess.Popen(command, cwd=folder, env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    RUNNING.add(process)
     try:
         return process.wait(limit)
     except subprocess.TimeoutExpired:
+        return None
+    finally:
+        stop(process)
+
+
+def stop(process: subprocess.Popen) -> None:
+    if process.poll() is None:
         os.killpg(process.pid, signal.SIGKILL)
         process.wait()
-        return None
+    RUNNING.discard(process)
 
 
 def main(argv: list[str]) -> int:
@@ -106,20 +115,29 @@ def main(argv: list[str]) -> int:
                         return ""  # 실행되는 것이 같다
                 except (SyntaxError, subprocess.CalledProcessError):
                     return "판정 못 함"
-                return "안 보는 변경" if finish(command, copy, limit) == 0 else ""
+                if finish(command, copy, limit) != 0:
+                    return ""
+                return "안 보는 변경" if re.search(r"^\+", diff[diff.index("@@ "):], re.M) else "안 보는 삭제"
             finally:
                 git(copy, "reset", "-q", "--hard")
                 copies.put(copy)
 
         with ThreadPoolExecutor(copies.qsize()) as pool:
-            verdicts = list(pool.map(judge, found))
+            try:
+                verdicts = list(pool.map(judge, found))
+            except BaseException:  # Ctrl-C나 종료 신호에도 시험을 남기지 않는다
+                pool.shutdown(wait=False, cancel_futures=True)
+                for process in list(RUNNING):
+                    stop(process)
+                raise
     for (name, line, diff), verdict in zip(found, verdicts):
         if verdict:
             print(f"{verdict}  {name}:{line}\n" + diff[diff.index("@@ "):])
     unseen = verdicts.count("안 보는 변경")
-    print(f"제품 변경 {len(found)}곳 중 시험이 보지 않는 것 {unseen}곳, 판정하지 못한 것 {verdicts.count('판정 못 함')}곳")
+    print(f"제품 변경 {len(found)}곳 중 시험이 보지 않는 것 {unseen}곳, 판정하지 못한 것 {verdicts.count('판정 못 함')}곳, 시험이 보지 않는 삭제 {verdicts.count('안 보는 삭제')}곳")
     return 1 if unseen or expired else 0
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     sys.exit(main(sys.argv))

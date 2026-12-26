@@ -42,7 +42,7 @@ export function commitStack(tree, base, patches, names) {
 /** before의 pub 함수 가운데 after에서 달라진 것의 이름. */
 function changedFunctions(tree, before, after) {
   const names = new Set(); let functions;
-  for (const row of text(tree, ['diff', '-U0', '--no-renames', '--diff-filter=MD', '-I', '^\\s*//', before, after, '--', 'src/*.rs']).split('\n')) {
+  for (const row of text(tree, ['diff', '-U0', '--no-renames', '--diff-filter=MD', '-I', '^[[:space:]]*//', before, after, '--', 'src/*.rs']).split('\n')) {
     if (row.startsWith('--- a/')) {
       const lines = git(tree, ['show', `${before}:${row.slice(6)}`]).toString().split('\n');
       functions = lines.flatMap((line, start) => {
@@ -138,7 +138,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     if (command !== 'checkout') {
       const file = ownerFile(tree), owner = existsSync(file) && readFileSync(file, 'utf8').trim();
       if (!owner) throw new Error(`어느 작업 폴더의 패치를 펼친 것인지 적혀 있지 않다. docwork 작업 폴더의 경로를 적는다: ${file}`);
-      if (!existsSync(owner) || realpathSync(owner) !== realpathSync(repo)) throw new Error(`이 폴더는 ${owner}의 패치를 펼친 것이다: node ${join(owner, 'tools/patch-stack.mjs')} ${process.argv.slice(2).join(' ')}`);
+      if (!existsSync(owner) || realpathSync(owner) !== realpathSync(repo)) throw new Error(`이 폴더는 ${owner}의 패치를 펼친 것이다: node ${join(owner, 'tools/patch-stack.mjs')} ${process.argv.slice(2).join(' ')}\n주인이 바뀌었으면 ${file}을 고친다`);
     }
     // 부분 복제는 블롭을 받을 때마다 묶음 파일이 는다. 8천 개일 때 git 명령 하나가 2.5초였고, 색인 하나로 0.25초가 된다.
     if (command !== 'checkout') spawnSync('git', ['multi-pack-index', 'write', '--no-progress'], {cwd: tree, env: isolatedGit}); // 묶음이 없으면 실패하지만 속도만 다르다
@@ -155,7 +155,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       console.log(`${names.length}개 패치를 커밋으로 펼침: ${tree}`);
     } else if (command === 'fold') {
       // PR에 올린 패치를 다시 고치는 때만 본다. 리뷰 지적을 고치며 remove_control(7개 파일이 부름)을 바꿔 새 지적이 9건 나왔다(2026-12-26 #133).
-      const pushed = spawnSync('git', ['diff', '--quiet', `origin/main...origin/${text(repo, ['rev-parse', '--abbrev-ref', 'HEAD'])}`, '--', 'editor/patches/' + patch], {cwd: repo, env: isolatedGit}).status === 1;
+      const first = text(repo, ['rev-list', 'origin/main..HEAD', '--', 'editor/patches/' + patch]).split('\n').at(-1);
+      const pushed = first && text(repo, ['branch', '-r', '--contains', first]);
       foldStack(tree, patch, pushed ? shared?.split(',') ?? [] : undefined);
       console.log('합침: ' + patch);
     } else {

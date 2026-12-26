@@ -35,6 +35,12 @@ def test_types_comments_and_dated_exemptions_pass(tmp_path):
     assert run(tmp_path, before, after).returncode == 0
 
 
+def test_removing_unused_code_is_only_noted(tmp_path):
+    before = "export const add = (a: any, b: any) => a + b;\n\nexport const unused = 1;\n"
+    result = run(tmp_path, before, before.replace("\nexport const unused = 1;\n", ""))
+    assert result.returncode == 0 and "보지 않는 삭제 1곳" in result.stdout
+
+
 def test_a_revert_that_breaks_the_syntax_is_only_noted(tmp_path):
     before = "export const add = (a: any, b: any) => {\n  a;\n  return a + b + 1;\n};\n"
     after = "export const add = (a: any, b: any) => {\n  if (b) {\n  a;\n  }\n  return a + b;\n};\n"

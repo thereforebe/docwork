@@ -130,8 +130,8 @@ test('patch-stack: 다른 작업 폴더의 패치를 펼친 폴더면 고치지 
 test('patch-stack fold: 리뷰 지적을 고치면서 공용 함수를 바꾸면 멈춘다', () => {
   const tree = mkdtempSync(join(tmpdir(), 'patch-stack-shared-'));
   const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {cwd: tree, env: isolatedGit, stdio: ['ignore', 'pipe', 'pipe']}).toString().trim();
-  const write = (shared, other) => {
-    writeFileSync(join(tree, 'src/lib.rs'), `impl P {\n    pub(crate) fn shared(\n        &self,\n    ) -> u8 {\n        ${shared}\n    }\n\n    pub fn once(&self) -> u8 { ${other} }\n\n    pub fn many() -> u8 {\n        ${other}\n    }\n\n    fn hidden() -> u8 {\n        ${other}\n    }\n}\n`);
+  const write = (shared, other, note = '') => {
+    writeFileSync(join(tree, 'src/lib.rs'), `impl P {\n    pub(crate) fn shared(\n        &self,\n    ) -> u8 {\n        // ${note}\n        ${shared}\n    }\n\n    pub fn once(&self) -> u8 { ${other} }\n\n    pub fn many() -> u8 {\n        ${other}\n    }\n\n    fn hidden() -> u8 {\n        ${other}\n    }\n}\n`);
     git('add', '.');
   };
   try {
@@ -141,7 +141,7 @@ test('patch-stack fold: 리뷰 지적을 고치면서 공용 함수를 바꾸면
     writeFileSync(join(tree, 'src/d.rs'), 'impl Q {\n    pub fn many() -> u8 {\n        1\n    }\n}\n'); // 정의가 둘인 이름
     write(1, 1); git('commit', '-qm', 'base'); write(2, 1); git('commit', '-qm', 'wasm/a.patch');
 
-    write(2, 3); foldStack(tree, 'wasm/a.patch', []); // 한 곳만 부르는 것, 밖에서 못 부르는 것, 정의가 여럿이라 누구를 부르는지 모르는 것
+    write(2, 3, '설명'); foldStack(tree, 'wasm/a.patch', []); // 주석만 바뀐 것, 한 곳만 부르는 것, 밖에서 못 부르는 것, 정의가 여럿이라 누구를 부르는지 모르는 것
     write(4, 3);
     const head = git('rev-parse', 'HEAD');
     assert.throws(() => foldStack(tree, 'wasm/a.patch', []), {message: /^  shared: src\/a\.rs, src\/b\.rs$[^]*--shared shared/m});
