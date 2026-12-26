@@ -97,6 +97,19 @@ index aaf94e78..fdeb1027 100644
          Ok((last_para_idx, merge_point))
      }
  
+diff --git a/src/document_core/commands/control_codes.rs b/src/document_core/commands/control_codes.rs
+index c5e2dc34..3f4f3482 100644
+--- a/src/document_core/commands/control_codes.rs
++++ b/src/document_core/commands/control_codes.rs
+@@ -384,7 +384,7 @@ impl Walk<'_> {
+                 _ => Erase::Control(ci),
+             };
+             let width = match erase {
+-                Erase::Control(_) => usize::from(control.is_logical_inline()),
++                Erase::Control(ci) => usize::from(control.is_logical_inline()) + usize::from(p.placeholder_index(ci).is_some()),
+                 _ => 0,
+             };
+             self.push_wide(&kinds, at, pos, erase, width);
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
 index 2580e59d..7e5986fa 100644
 --- a/src/document_core/commands/footnote_ops.rs
@@ -340,6 +353,34 @@ index 2580e59d..7e5986fa 100644
      /// 본문 최상위(표/글상자 밖) 미주는 renumber_footnotes_in_section 의 바깥쪽 match 에
      /// Control::Endnote 분기가 없어 각주 삭제 후에도 번호가 갱신되지 않던 결함의 회귀 테스트.
      #[test]
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+index cbfc4ae2..c7a35e91 100644
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -3062,7 +3062,7 @@ impl DocumentCore {
+         page: u32,
+         para_idx: usize,
+         cell_path: &[(usize, usize, usize)],
+-        char_offset: usize,
++        mut char_offset: usize,
+         ph: crate::model::control::PageHide,
+     ) -> Result<String, crate::error::HwpError> {
+         use crate::error::HwpError;
+@@ -3095,8 +3095,12 @@ impl DocumentCore {
+         });
+         let mut reflow: Vec<(usize, Vec<(usize, usize, usize)>)> = Vec::new();
+         for source in &sources {
+-            self.page_hide_source_paragraph_mut(section_idx, source)?
+-                .remove_control(source.control);
++            let paragraph = self.page_hide_source_paragraph_mut(section_idx, source)?;
++            let placeholder = paragraph.placeholder_index(source.control);
++            paragraph.remove_control(source.control);
++            if source.para == para_idx && source.path == cell_path && placeholder.is_some_and(|at| at < char_offset) {
++                char_offset -= 1;
++            }
+             // 본문 문단의 조판 부호를 빼면 활성 누름틀의 뿌리 컨트롤 번호도 당긴다.
+             if source.path.is_empty() {
+                 Self::remap_active_field_root_control(
 diff --git a/src/document_core/commands/html_import.rs b/src/document_core/commands/html_import.rs
 index 291b8a59..3470cd8a 100644
 --- a/src/document_core/commands/html_import.rs
@@ -353,6 +394,32 @@ index 291b8a59..3470cd8a 100644
      pub fn paste_html_in_cell_native(
          &mut self,
          section_idx: usize,
+diff --git a/src/document_core/commands/object_ops/picture.rs b/src/document_core/commands/object_ops/picture.rs
+index 779041fc..676b6720 100644
+--- a/src/document_core/commands/object_ops/picture.rs
++++ b/src/document_core/commands/object_ops/picture.rs
+@@ -1329,7 +1329,7 @@ impl DocumentCore {
+         src_control: usize,
+         dst_section: usize,
+         dst_para: usize,
+-        dst_char_offset: usize,
++        mut dst_char_offset: usize,
+         dst_cell_path: &[(usize, usize, usize)],
+         horz_offset: i32,
+         vert_offset: i32,
+@@ -1372,7 +1372,12 @@ impl DocumentCore {
+                     ))
+                 }
+             }
++            let placeholder = para.placeholder_index(src_control);
+             let removed = para.remove_control(src_control);
++            let same_para = (src_section, src_para, src_cell_path) == (dst_section, dst_para, dst_cell_path);
++            if same_para && placeholder.is_some_and(|at| at < dst_char_offset) {
++                dst_char_offset -= 1;
++            }
+             Self::reflow_paragraph_line_segs_after_control_delete(para, &self.styles, self.dpi);
+             section.raw_stream = None;
+             removed
 diff --git a/src/document_core/commands/object_ops/table.rs b/src/document_core/commands/object_ops/table.rs
 index 09757ace..267e37a6 100644
 --- a/src/document_core/commands/object_ops/table.rs
@@ -367,10 +434,19 @@ index 09757ace..267e37a6 100644
          section_idx: usize,
          parent_para_idx: usize,
 diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
-index 63083d4a..55750f44 100644
+index 63083d4a..fff37755 100644
 --- a/src/document_core/commands/text_editing.rs
 +++ b/src/document_core/commands/text_editing.rs
-@@ -313,21 +313,6 @@ fn logical_cell_boundary(
+@@ -208,6 +208,8 @@ fn delete_paragraph_boundary(
+                 Control::Table(_) | Control::Picture(_)
+             ) && at >= start
+                 && (at < end || (at == end && end_after))
++                // 자리표 글자가 있는 개체는 아래에서 그 글자와 함께 지워진다.
++                && paragraph.placeholder_index(control).is_none()
+             {
+                 paragraph.remove_control(control);
+             }
+@@ -313,21 +315,6 @@ fn logical_cell_boundary(
                  .then_some(index)
          })
          .collect();
@@ -392,7 +468,23 @@ index 63083d4a..55750f44 100644
      Ok((start, end, controls))
  }
  
-@@ -2676,6 +2661,7 @@ impl DocumentCore {
+@@ -335,8 +322,14 @@ fn delete_logical_cell_boundary(
+     paragraph: &mut Paragraph,
+     (start, end, controls): (usize, usize, Vec<usize>),
+ ) {
++    let mut end = end;
+     for index in controls.into_iter().rev() {
+-        paragraph.remove_control(index);
++        // 자리표 글자가 있는 개체는 아래에서 그 글자와 함께 지운다. 캐럿이 개체와 자리표 사이에
++        // 있으면 자리표가 끝 경계 바로 뒤에 있다.
++        match paragraph.placeholder_index(index) {
++            Some(at) => end = end.max(at + 1),
++            None => drop(paragraph.remove_control(index)),
++        }
+     }
+     crate::document_core::queries::memo_query::delete_text_at_keeping_memos(
+         paragraph,
+@@ -2676,6 +2669,7 @@ impl DocumentCore {
      ) -> Result<String, HwpError> {
          let normalized = normalize_text_newlines(text);
          let text = normalized.as_ref();
@@ -400,7 +492,7 @@ index 63083d4a..55750f44 100644
          let new_chars_count = text.chars().count();
          let focused_target_is_table_cell = !paginate_immediately
              && is_focused_table_cell_target(
-@@ -2740,7 +2726,7 @@ impl DocumentCore {
+@@ -2740,7 +2734,7 @@ impl DocumentCore {
                  false,
              ),
              None => {
@@ -409,7 +501,7 @@ index 63083d4a..55750f44 100644
              }
          };
          debug_assert_eq!(deleted_count, delete_count);
-@@ -7486,7 +7472,12 @@ impl DocumentCore {
+@@ -7486,7 +7480,12 @@ impl DocumentCore {
          let range = if at_caret {
              self.cell_caret_text_range(section_idx, parent_para_idx, path, offset, count)?
          } else {
@@ -423,28 +515,43 @@ index 63083d4a..55750f44 100644
          };
          self.apply_cell_text_range(section_idx, parent_para_idx, path, range, text, None)?;
          Ok(super::super::helpers::json_ok_with(&format!(
-@@ -7617,6 +7608,10 @@ impl DocumentCore {
+@@ -7617,6 +7616,17 @@ impl DocumentCore {
      ) -> Result<String, HwpError> {
          let paragraphs =
              self.get_cell_paragraphs_mut_by_path(section_idx, parent_para_idx, path)?;
-+        let has_notes = paragraphs
-+            .iter()
-+            .flat_map(|p| &p.controls)
-+            .any(|c| matches!(c, Control::Footnote(_) | Control::Endnote(_)));
++        // 안쪽 표에 든 각주도 센다.
++        let notes = |paragraphs: &mut [Paragraph]| -> Result<usize, HwpError> {
++            use crate::model::identity::walk::{walk, Node};
++            let mut count = 0;
++            walk(paragraphs, |node| {
++                count += usize::from(matches!(node, Node::Control(Control::Footnote(_) | Control::Endnote(_))));
++                Ok(())
++            })?;
++            Ok(count)
++        };
++        let notes_before = notes(paragraphs)?;
          let changed = if logical {
              delete_cell_range_logical(paragraphs, start_para, start_offset, end_para, end_offset)?
          } else {
-@@ -7640,7 +7635,15 @@ impl DocumentCore {
+@@ -7628,6 +7638,7 @@ impl DocumentCore {
+                 start_para, start_offset
+             )));
+         }
++        let notes_deleted = notes(paragraphs)? != notes_before;
+ 
+         // [#2755] flat `delete_range_native` 셀 분기와 동일하게 병합 생존 문단(start_para)을
+         // 셀 폭 기준으로 재래핑한다. by_path 리플로우는 최내곽 셀 폭을 해석하므로 깊이 1·2+ 를
+@@ -7640,7 +7651,15 @@ impl DocumentCore {
          self.mark_cell_control_dirty(section_idx, parent_para_idx, outer_ctrl);
          self.document.sections[section_idx].raw_stream = None;
          self.mark_section_dirty(section_idx);
-+        if has_notes {
++        if notes_deleted {
 +            self.renumber_footnotes_in_section(section_idx);
 +            self.refresh_endnote_numbers(section_idx);
 +            self.recompose_section(section_idx);
 +        }
          self.paginate_if_needed();
-+        if has_notes {
++        if notes_deleted {
 +            self.refresh_footnote_numbers(section_idx);
 +        }
          self.event_log.push(DocumentEvent::CellTextChanged {
@@ -474,10 +581,10 @@ index 62c8ae51..958a93ee 100644
  /// text_offset 위치 앞에 있는 컨트롤 수만큼 논리적 위치가 밀림.
  pub(crate) fn text_to_logical_offset(para: &Paragraph, text_offset: usize) -> usize {
 diff --git a/src/model/paragraph.rs b/src/model/paragraph.rs
-index 1bbf0393..c3a9c552 100644
+index 1bbf0393..5a51a5e0 100644
 --- a/src/model/paragraph.rs
 +++ b/src/model/paragraph.rs
-@@ -1701,27 +1701,13 @@ impl Paragraph {
+@@ -1701,33 +1701,25 @@ impl Paragraph {
      /// 형광펜 표지를 모두 8유닛 당기고, 뒤 누름틀 범위의 컨트롤 번호도 하나씩 줄인다.
      /// 종전에는 경로마다 `char_offsets` 만 당겨 개체 뒤 글자모양 경계가 8유닛 뒤에 남았다.
      pub(crate) fn remove_control(&mut self, control_idx: usize) -> Control {
@@ -501,18 +608,48 @@ index 1bbf0393..c3a9c552 100644
 -        // 텍스트 뒤에 놓인 컨트롤
 -        if slot_start.is_none() && control_idx >= ci {
 -            slot_start = Some(prev_end + (control_idx - ci) as u32 * CTRL_CHAR_CODE_UNITS);
--        }
 +        // 필드 끝·제목 차례 표시도 8유닛을 차지하므로 공용 결과로 자리를 찾는다.
-+        // 글자를 겸하는 컨트롤(자동 번호)은 따로 걷어낼 자리가 없다.
-+        let slot_start = self
-+            .control_source_positions()
-+            .get(control_idx)
-+            .filter(|slot| !slot.owns_char)
-+            .map(|slot| slot.utf16);
-         if let Some(start) = slot_start {
-             self.remove_stream_slot(start, true);
++        if let Some(at) = self.placeholder_index(control_idx) {
++            let control = self.controls[control_idx].clone();
++            self.delete_text_at_removing_owned_controls(at, 1);
++            return control;
          }
-@@ -1750,6 +1736,10 @@ impl Paragraph {
+-        if let Some(start) = slot_start {
+-            self.remove_stream_slot(start, true);
++        if let Some(slot) = self.control_source_positions().get(control_idx) {
++            self.remove_stream_slot(slot.utf16, true);
+         }
+         self.remove_control_entry(control_idx)
+     }
+ 
++    /// 컨트롤이 겸하는 자리표 글자의 번호. 자동 번호의 공백과 HWP3 개체의 U+FFFC가 그렇다.
++    /// 컨트롤을 지우면 이 글자도 없어진다.
++    pub(crate) fn placeholder_index(&self, control_idx: usize) -> Option<usize> {
++        let slots = self.control_source_positions();
++        slots.get(control_idx).filter(|slot| slot.owns_char).map(|slot| slot.char_index)
++    }
++
+     /// [#8306] HWPX 저장이 접는 컨트롤(같은 문단의 두 번째 이후 쪽 번호 위치, #6869)의
+     /// 자리를 저장기와 같은 좌표로 걷어낸다.
+     ///
+@@ -1743,6 +1735,16 @@ impl Paragraph {
+     }
+ 
+     fn remove_control_entry(&mut self, control_idx: usize) -> Control {
++        let removed = self.take_control(control_idx);
++        self.char_count = self.char_count.saturating_sub(CTRL_CHAR_CODE_UNITS);
++        self.control_mask =
++            Self::compute_control_mask_for(&self.text, &self.controls, &self.field_ranges);
++        self.forget_para_text_if_emptied();
++        removed
++    }
++
++    /// 컨트롤과 그 기록을 빼고 누름틀 범위의 컨트롤 번호와 감싼 개체 수를 맞춘다.
++    fn take_control(&mut self, control_idx: usize) -> Control {
+         let removed = self.controls.remove(control_idx);
+         if control_idx < self.ctrl_data_records.len() {
+             self.ctrl_data_records.remove(control_idx);
+@@ -1750,12 +1752,12 @@ impl Paragraph {
          for range in &mut self.field_ranges {
              if range.control_idx > control_idx {
                  range.control_idx -= 1;
@@ -522,8 +659,77 @@ index 1bbf0393..c3a9c552 100644
 +                range.inner_slot_count -= 1;
              }
          }
-         self.char_count = self.char_count.saturating_sub(CTRL_CHAR_CODE_UNITS);
-@@ -3451,10 +3441,7 @@ impl Paragraph {
+-        self.char_count = self.char_count.saturating_sub(CTRL_CHAR_CODE_UNITS);
+-        self.control_mask =
+-            Self::compute_control_mask_for(&self.text, &self.controls, &self.field_ranges);
+-        self.forget_para_text_if_emptied();
+         removed
+     }
+ 
+@@ -2386,17 +2388,15 @@ impl Paragraph {
+ 
+         // 자동 번호의 공백 자리표시자처럼 컨트롤이 차지한 글자를 지우면 그 컨트롤도 함께 지운다.
+         // 남기면 번호가 글 뒤로 밀려 다시 그려지고, 자리표시자의 8유닛 중 7유닛이 주인 없이 남는다.
+-        let owned_controls: Vec<usize> = if !remove_owned_controls {
++        let owned_controls: Vec<(usize, usize)> = if !remove_owned_controls {
+             Vec::new()
+         } else {
+-            let positions = self.control_text_positions();
+-            (0..self.controls.len())
+-                .filter(|&ci| {
+-                    positions.get(ci).is_some_and(|&at| {
+-                        (char_offset..del_end).contains(&at)
+-                            && self.control_owns_char(ci, at, &text_chars, &self.char_offsets)
+-                    })
+-                })
++            // 한 글자에는 컨트롤 하나만 든다. 같은 자리의 앞 컨트롤(구역 정의 등)은 남긴다.
++            self.control_source_positions()
++                .iter()
++                .enumerate()
++                .filter(|(_, slot)| slot.owns_char && (char_offset..del_end).contains(&slot.char_index))
++                .map(|(ci, slot)| (ci, slot.char_index))
+                 .collect()
+         };
+ 
+@@ -2416,20 +2416,17 @@ impl Paragraph {
+             .iter()
+             .map(|c| Self::char_stream_len(*c))
+             .sum::<u32>()
+-            + owned_controls.len() as u32 * (CTRL_CHAR_CODE_UNITS - 1);
++            // HWPX로 바뀐 HWP3 문서의 자리표는 8유닛이 아니라 글자 하나만 차지한다.
++            + owned_controls
++                .iter()
++                .filter(|&&(ci, at)| self.control_owns_char(ci, at, &text_chars, &self.char_offsets))
++                .count() as u32
++                * (CTRL_CHAR_CODE_UNITS - 1);
+         let utf16_end = utf16_start + utf16_delta;
+ 
+         // 뒤 컨트롤부터 빼야 앞 컨트롤 번호가 그대로다. 문단 길이는 아래에서 utf16_delta로 줄인다.
+-        for &ci in owned_controls.iter().rev() {
+-            self.controls.remove(ci);
+-            if ci < self.ctrl_data_records.len() {
+-                self.ctrl_data_records.remove(ci);
+-            }
+-            for range in &mut self.field_ranges {
+-                if range.control_idx > ci {
+-                    range.control_idx -= 1;
+-                }
+-            }
++        for &(ci, _) in owned_controls.iter().rev() {
++            self.take_control(ci);
+         }
+ 
+         self.literal_figure_spaces
+@@ -2587,7 +2584,7 @@ impl Paragraph {
+         }
+ 
+         // 6. char_count 갱신
+-        self.char_count -= utf16_delta;
++        self.char_count = self.char_count.saturating_sub(utf16_delta);
+         self.forget_para_text_if_emptied();
+ 
+         actual_count
+@@ -3451,10 +3448,7 @@ impl Paragraph {
      fn control_owns_char(&self, ci: usize, at: usize, chars: &[char], offsets: &[u32]) -> bool {
          let marker = match chars.get(at) {
              Some('\u{FFFC}') => true,
@@ -628,15 +834,18 @@ index e6da6a95..56e459e0 100644
      pub fn delete_footnote(
 diff --git a/tests/cases/docwork_cell_delete_objects.rs b/tests/cases/docwork_cell_delete_objects.rs
 new file mode 100644
-index 00000000..997bc0a1
+index 00000000..2524a991
 --- /dev/null
 +++ b/tests/cases/docwork_cell_delete_objects.rs
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,340 @@
 +//! 셀에서 논리 범위를 지우면 고른 글과 개체만 없어지고 나머지는 제자리에 남는다. 누름틀이 있는
 +//! 문단도 같다(누름틀 끝 표지는 컨트롤 목록에 없는 8유닛 자리를 차지한다). 모든 문서는 가상 자료다.
 +#![cfg(not(target_arch = "wasm32"))]
 +
-+use rhwp::model::{control::Control, paragraph::Paragraph};
++use rhwp::document_core::hyperlink::HyperlinkTarget;
++use rhwp::model::control::{AutoNumber, AutoNumberType, Control, PageHide};
++use rhwp::model::image::Picture;
++use rhwp::model::paragraph::{MarkpenMark, Paragraph};
 +use rhwp::wasm_api::HwpDocument;
 +
 +const PATH: &str = r#"[{"controlIndex":0,"cellIndex":0,"cellParaIndex":0}]"#;
@@ -685,6 +894,29 @@ index 00000000..997bc0a1
 +    &table.cells[0].paragraphs[0]
 +}
 +
++/// 칸의 문단을 직접 고친 문서.
++fn edited(mut doc: HwpDocument, edit: impl FnOnce(&mut Paragraph)) -> HwpDocument {
++    let mut source = doc.document().clone();
++    let Some(Control::Table(table)) = source.sections[0].paragraphs[0]
++        .controls
++        .iter_mut()
++        .find(|c| matches!(c, Control::Table(_)))
++    else {
++        panic!("표가 없음");
++    };
++    edit(&mut table.cells[0].paragraphs[0]);
++    doc.set_document(source);
++    doc
++}
++
++fn note_numbers(doc: &HwpDocument) -> Vec<u16> {
++    let notes = cell(doc).controls.iter().filter_map(|c| match c {
++        Control::Footnote(note) => Some(note.number),
++        _ => None,
++    });
++    notes.collect()
++}
++
 +fn read(paragraph: &Paragraph) -> String {
 +    let mut slots: Vec<char> = paragraph.text.chars().collect();
 +    for (at, control) in paragraph
@@ -721,21 +953,43 @@ index 00000000..997bc0a1
 +#[test]
 +fn every_cell_range_deletes_only_what_is_selected() {
 +    for text in ["금액■합계", "서명■", "가■나다■■", "■가¹나■", "가나¹다■라"] {
-+        for field_at in [None, Some(0), Some(1)] {
++        for case in ["글만", "누름틀 0", "누름틀 1", "링크", "형광펜"] {
 +            let slots: Vec<char> = text.chars().collect();
 +            for from in 0..slots.len() {
 +                for to in from + 1..=slots.len() {
 +                    let mut doc = document(text);
-+                    if let Some(at) = field_at {
-+                        doc.insert_click_here_field_by_path_api(
-+                            0, 0, PATH, at, "안내", "", "이름", true,
-+                        )
-+                        .unwrap();
++                    let len = cell(&doc).text.chars().count();
++                    match case {
++                        "누름틀 0" | "누름틀 1" => {
++                            let at = u32::from(case.ends_with('1'));
++                            doc.insert_click_here_field_by_path_api(
++                                0, 0, PATH, at, "안내", "", "이름", true,
++                            )
++                            .unwrap();
++                        }
++                        "링크" => {
++                            let target = HyperlinkTarget { section: 0, para: 0, cell_path: vec![(0, 0, 0)] };
++                            // 링크는 개체가 섞인 범위에 걸리지 않는다. 걸 수 있는 첫 글자에 건다.
++                            let url = "https://example.com";
++                            let linked = (0..len).any(|at| doc.insert_hyperlink_native(&target, at, at + 1, url).is_ok());
++                            assert!(linked, "{text}");
++                        }
++                        "형광펜" => {
++                            doc = edited(doc, |p| {
++                                let mark = |char_idx, color: Option<&str>| MarkpenMark {
++                                    char_idx,
++                                    color: color.map(str::to_string),
++                                    ..Default::default()
++                                };
++                                p.markpen_marks = vec![mark(0, Some("#FFFF00")), mark(len, None)];
++                            });
++                        }
++                        _ => {}
 +                    }
 +                    assert_eq!(read(cell(&doc)), text);
 +                    delete(&mut doc, from, to);
 +                    let expected: String = slots[..from].iter().chain(&slots[to..]).collect();
-+                    let case = format!("{text} 누름틀 {field_at:?} {from}..{to}");
++                    let case = format!("{text} {case} {from}..{to}");
 +                    assert_eq!(read(cell(&doc)), expected, "{case}");
 +                    for saved in reopened(&doc) {
 +                        assert_eq!(read(cell(&saved)), expected, "저장한 뒤 {case}");
@@ -793,15 +1047,21 @@ index 00000000..997bc0a1
 +fn deleting_a_note_in_a_cell_renumbers_the_rest() {
 +    let mut doc = document("가¹나¹다¹");
 +    delete(&mut doc, 1, 2);
-+    let numbers: Vec<u16> = cell(&doc)
-+        .controls
-+        .iter()
-+        .filter_map(|c| match c {
-+            Control::Footnote(note) => Some(note.number),
-+            _ => None,
-+        })
-+        .collect();
-+    assert_eq!(numbers, [1, 2]);
++    assert_eq!(note_numbers(&doc), [1, 2]);
++
++    // 안쪽 표에 든 각주가 표와 함께 지워져도 같다.
++    let mut doc = document("가¹나■다¹");
++    assert_eq!(read(cell(&doc)), "가¹나■다¹");
++    let nested = r#"[{"controlIndex":0,"cellIndex":0,"cellParaIndex":0},{"controlIndex":1,"cellIndex":0,"cellParaIndex":0}]"#;
++    doc.insert_footnote_by_path(0, 0, nested, 0).unwrap();
++    let mut doc = edited(doc, |p| {
++        if let Some(Control::Footnote(note)) = p.controls.last_mut() {
++            note.number = 3;
++        }
++    });
++    assert_eq!(note_numbers(&doc), [1, 3]);
++    delete(&mut doc, 3, 4);
++    assert_eq!(note_numbers(&doc), [1, 2]);
 +}
 +
 +/// 뒤 본문에 그려진 미주 번호도 함께 바뀐다.
@@ -826,4 +1086,95 @@ index 00000000..997bc0a1
 +        .unwrap();
 +    assert_eq!(erased, 1);
 +    assert_eq!(cell(&doc).char_offsets, [0, 1]);
++}
++
++/// 자동 번호와 HWP3 개체는 자리표 글자가 곧 제자리다. 개체를 지우면 그 글자도 없어지고 옆의 글은 남는다.
++#[test]
++fn an_object_that_owns_a_character_is_deleted_with_it() {
++    // HWP3에서 온 개체: `가[표]나다`
++    let hwp3 = || {
++        edited(document("가■나다"), |p| {
++            p.text = "가\u{FFFC}나다".into();
++            p.char_offsets = vec![0, 1, 9, 10];
++        })
++    };
++    let slots = read(cell(&hwp3()));
++    let chars = |s: &str| s.chars().count();
++    let (before, after) = (chars(slots.split(['■', '\u{FFFC}']).next().unwrap()), chars(&slots) - 2);
++    assert_eq!((before, after), (1, 3), "{slots}");
++    // 캐럿은 개체와 자리표 글자 사이(2)에도 선다.
++    for (from, to, left) in [
++        (1, 3, "가나다"),
++        (1, 2, "가나다"),
++        (2, 3, "가나다"),
++        (1, 4, "가다"),
++        (0, 3, "나다"),
++        (0, 2, "나다"),
++        (0, 5, ""),
++    ] {
++        let mut doc = hwp3();
++        delete(&mut doc, from, to);
++        for doc in reopened(&doc).iter().chain([&doc]) {
++            let p = cell(doc);
++            assert_eq!(read(p), left, "{from}..{to}");
++            assert_eq!(p.char_offsets, (0..chars(left) as u32).collect::<Vec<_>>(), "{from}..{to}");
++            assert_eq!(p.char_count as usize, chars(left) + 1, "{from}..{to}");
++        }
++    }
++
++    // HWPX로 바뀐 HWP3 문서는 자리표가 글자 하나만 차지한다.
++    for (text, offsets, left) in [("가\u{FFFC}나", vec![0, 1, 2], "가나"), ("가\u{FFFC}", vec![0, 1], "가")] {
++        let mut doc = edited(document(&text.replace('\u{FFFC}', "■")), |p| {
++            p.text = text.into();
++            p.char_count = offsets.len() as u32 + 1;
++            p.char_offsets = offsets;
++        });
++        delete(&mut doc, 1, 3);
++        for doc in reopened(&doc).iter().chain([&doc]) {
++            assert_eq!(read(cell(doc)), left);
++        }
++    }
++
++    // 캡션처럼 번호가 글 가운데나 끝에 있는 문단
++    for (text, offsets, left) in [("그림 나", vec![0, 1, 2, 10], "그림나"), ("그림 ", vec![0, 1, 2], "그림")] {
++        let mut doc = edited(document("가"), |p| {
++            p.text = text.into();
++            p.char_offsets = offsets;
++            p.char_count = chars(text) as u32 + 8;
++            p.controls = vec![Control::AutoNumber(AutoNumber { number_type: AutoNumberType::Picture, ..Default::default() })];
++        });
++        let kinds = ["그림 번호".to_string()];
++        assert_eq!(doc.control_codes_native(&kinds)[0].width, 1, "지우면 자리표 글자만큼 줄어든다");
++        assert_eq!(doc.erase_control_codes_native(&kinds, None).unwrap(), 1);
++        for doc in reopened(&doc).iter().chain([&doc]) {
++            let p = cell(doc);
++            assert_eq!((p.text.as_str(), p.controls.len()), (left, 0));
++            assert_eq!(p.char_count as usize, chars(left) + 1);
++        }
++    }
++}
++
++/// 자리표 글자가 있는 개체를 같은 문단 안에서 옮기면 고른 글자 사이에 놓인다.
++#[test]
++fn moving_an_object_that_owns_a_character_lands_at_the_caret() {
++    let mark = PageHide { hide_header: true, ..Default::default() };
++    for control in [Control::PageHide(mark.clone()), Control::Picture(Box::new(Picture::default()))] {
++        let picture = matches!(control, Control::Picture(_));
++        let mut doc = document("가");
++        let mut source = doc.document().clone();
++        let body = &mut source.sections[0].paragraphs[1];
++        body.text = "\u{FFFC}본문".into();
++        body.char_offsets = vec![0, 8, 9];
++        body.char_count = 11;
++        body.controls = vec![control];
++        doc.set_document(source);
++        // `본`과 `문` 사이
++        if picture {
++            doc.relocate_floating_picture_native(0, 1, &[], 0, 0, 1, 2, &[], 0, 0).unwrap();
++        } else {
++            doc.set_page_hide_on_page_native(0, 1, &[], 2, mark.clone()).unwrap();
++        }
++        let body = &doc.document().sections[0].paragraphs[1];
++        assert_eq!((body.text.as_str(), body.control_text_positions()), ("본문", vec![1]), "그림 {picture}");
++    }
 +}

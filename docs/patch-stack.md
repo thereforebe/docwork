@@ -14,7 +14,7 @@
 | W6 `rhwp-table-caret.patch` | 전체 폭 인라인 표 뒤 캐럿 |
 | W7 `rhwp-paste-logical.patch` | 본문 붙여넣기 논리 위치 |
 | W8 `rhwp-autotext-logical.patch` | 상용구 논리 선택·삽입과 통합 시험. `Cargo.toml` 시험 항목은 원본 생성 블록(`# END RHWP GENERATED TEST TARGETS`) 뒤에 둔다. 블록 안에 두면 원본 `rust-test-suite-manifest.mjs --prepare`가 drift로 실패한다(2026-12-06) |
-| W9 `rhwp-inline-object-delete.patch` | 인라인 개체 삭제·셀 붙여넣기 논리 위치. 개체 자리는 원본 `control_source_positions`로 찾아 누름틀 끝·제목 차례 표시까지 센다 |
+| W9 `rhwp-inline-object-delete.patch` | 인라인 개체 삭제·셀 붙여넣기 논리 위치. 개체 자리는 원본 `control_source_positions`로 찾아 누름틀 끝·제목 차례 표시까지 센다. 자동 번호와 HWP3 개체는 자리표 글자(공백·U+FFFC)와 함께 지운다 |
 | W10.1 `rhwp-edit-basics.patch` | 편집 키·붙여넣기 보정·쉬운 계산·쪽 번호(구역 나누기는 원본 `split_section_native`) |
 | W10.2 `rhwp-edit-table-tools.patch` | 표 자동 채우기·셀 블록 키·다단 나누기·표 뒤집기 |
 | W10.3 `rhwp-edit-text-convert.patch` | 대소문자·전각 반각 바꾸기, 정렬, 조판 부호 지우기 |
