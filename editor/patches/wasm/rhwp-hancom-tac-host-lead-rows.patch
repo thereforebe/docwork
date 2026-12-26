@@ -142,7 +142,7 @@ index 3e347ed3..dc40a60e 100644
  ///
  /// 쪽 번호 감추기 같은 컨트롤만 남은 줄도 한/글은 줄 상자(높이+간격)를 쌓는다.
 diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
-index 4e0e7d06..a1b89acb 100755
+index f5d51c67..7f154858 100755
 --- a/src/renderer/typeset.rs
 +++ b/src/renderer/typeset.rs
 @@ -5318,6 +5318,7 @@ impl TypesetEngine {
@@ -322,7 +322,7 @@ index 88324460..8ed4eb1c 100644
              .first()
 diff --git a/tests/cases/w88_tac_lead_rows.rs b/tests/cases/w88_tac_lead_rows.rs
 new file mode 100644
-index 00000000..99e29c2f
+index 00000000..aed0a337
 --- /dev/null
 +++ b/tests/cases/w88_tac_lead_rows.rs
 @@ -0,0 +1,285 @@
@@ -380,7 +380,7 @@ index 00000000..99e29c2f
 +    core.create_blank_document_native().expect("빈 문서");
 +    let made: serde_json::Value = serde_json::from_str(&core.create_table_native(0, 0, 0, 1, 1).expect("표")).unwrap();
 +    let at = |key: &str| made[key].as_u64().unwrap() as usize;
-+    core.set_table_properties_native(0, at("paraIdx"), at("controlIdx"), r#"{"restrictInPage":false,"pageBreak":0,"repeatHeader":false}"#).unwrap();
++    core.set_table_properties_native(0, at("paraIdx"), at("controlIdx"), r#"{"pageBreak":0}"#).unwrap();
 +    let mut doc = core.document().clone();
 +    let paras = &mut doc.sections[0].paragraphs;
 +    let host_index = paras
