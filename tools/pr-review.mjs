@@ -49,8 +49,8 @@ export function codexNote({head, comments}) {
 export function missingReviews({head, reviews, body}) {
   const oid = reviews.findLast(isDuet)?.commit?.oid;
   return [
-    oid !== head && `Claude Duet: 최신 커밋 ${head.slice(0, 7)} 검토 전(${oid ? '마지막 리뷰: ' + oid.slice(0, 7) : '이 PR의 리뷰 없음'}). 올 때까지 기다린다`,
-    !body.includes('독립 검토') && "독립 검토: PR 본문에 결과가 없음. 읽기 전용 서브에이전트의 검토를 받고 Verification에 '독립 검토'로 적는다",
+    oid !== head && `Claude Duet: 최신 커밋 ${head.slice(0, 7)} 검토 전(${oid ? '마지막 리뷰: ' + oid.slice(0, 7) : '이 PR의 리뷰 없음'}). 올 때까지 기다리고, 오지 않으면 병합할 사람에게 묻는다`,
+    !body.includes(`독립 검토(${head.slice(0, 7)})`) && `독립 검토: 최신 커밋의 결과가 PR 본문에 없음. 읽기 전용 서브에이전트의 검토를 받고 Verification에 '독립 검토(${head.slice(0, 7)}): 결과'로 적는다`,
   ].filter(Boolean);
 }
 

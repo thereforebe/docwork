@@ -20,6 +20,8 @@ function git(cwd, args, {env, input} = {}) {
   return result.stdout;
 }
 const text = (...args) => git(...args).toString().trim();
+// 펼친 폴더의 주인. git config는 worktree끼리 함께 쓰므로 폴더마다 있는 git 폴더에 적는다.
+const ownerFile = tree => join(text(tree, ['rev-parse', '--absolute-git-dir']), 'docwork-repo');
 
 /** base 위에 패치를 순서대로 커밋하고 마지막 커밋을 돌려준다. 작업 트리는 건드리지 않는다. */
 export function commitStack(tree, base, patches, names) {
@@ -40,7 +42,7 @@ export function commitStack(tree, base, patches, names) {
 /** before의 pub 함수 가운데 after에서 달라진 것의 이름. */
 function changedFunctions(tree, before, after) {
   const names = new Set(); let functions;
-  for (const row of text(tree, ['diff', '-U0', '--no-renames', '--diff-filter=MD', before, after, '--', 'src/*.rs']).split('\n')) {
+  for (const row of text(tree, ['diff', '-U0', '--no-renames', '--diff-filter=MD', '-I', '^\\s*//', before, after, '--', 'src/*.rs']).split('\n')) {
     if (row.startsWith('--- a/')) {
       const lines = git(tree, ['show', `${before}:${row.slice(6)}`]).toString().split('\n');
       functions = lines.flatMap((line, start) => {
@@ -55,14 +57,17 @@ function changedFunctions(tree, before, after) {
   return names;
 }
 
-/** 스테이징한 변경이 공용 함수(손대지 않은 파일 둘 이상이 부르는 pub 함수)를 바꾸면 멈춘다. */
+/** 스테이징한 변경이 공용 함수(손대지 않은 파일 둘 이상이 부르는 pub 함수)를 바꾸면 멈춘다. new처럼 정의가 여럿인 이름은 누구를 부르는지 알 수 없어 보지 않는다. */
 function refuseShared(tree, staged, allowed) {
   const names = [...changedFunctions(tree, 'HEAD', staged)].filter(name => !allowed.includes(name));
   if (!names.length) return;
   const touched = text(tree, ['diff', '--no-renames', '--name-only', 'HEAD', staged]).split('\n');
-  const calls = spawnSync('grep', ['-rnoE', `\\b(${names.join('|')})\\(`, 'src', '--include=*.rs'], {cwd: tree, encoding: 'utf8', maxBuffer: 1 << 28}).stdout.split('\n').map(row => row.split(':'));
-  const found = names.map(name => [name, new Set(calls.filter(([file, , call]) => call === name + '(' && !touched.includes(file)
-    && !/^src\/(wasm_api|cli)\b/.test(file)).map(([file]) => file))]).filter(([, files]) => files.size > 1); // wasm_api·cli는 넘겨 주기만 한다
+  const uses = spawnSync('grep', ['-rnoE', `\\b(fn )?(${names.join('|')})(\\(|::<|<)`, 'src', '--include=*.rs'], {cwd: tree, encoding: 'utf8', maxBuffer: 1 << 28}).stdout;
+  const found = names.flatMap(name => {
+    const own = [...uses.matchAll(/^(.+?):\d+:(fn )?(\w+)/gm)].filter(use => use[3] === name);
+    const files = new Set(own.filter(([, file, fn]) => !fn && !touched.includes(file) && !/^src\/(wasm_api|cli)\b/.test(file)).map(use => use[1])); // wasm_api·cli는 넘겨 주기만 한다
+    return own.filter(use => use[2]).length === 1 && files.size > 1 ? [[name, files]] : [];
+  });
   if (found.length) throw new Error(`리뷰 지적을 고치면서 여러 기능이 쓰는 공용 함수를 바꾼다:
 ${found.map(([name, files]) => `  ${name}: ${[...files].join(', ')}`).join('\n')}
 main에도 있는 결함이면 되돌리고 PR의 Scope에 남겨 따로 고친다. 이 PR이 만든 결함이면 부르는 쪽에서 좁게 고친다.
@@ -126,19 +131,21 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const [command, folder, patch, option, shared] = process.argv.slice(2);
   try {
     if (!['checkout', 'fold', 'export'].includes(command) || !folder || (command === 'fold') !== !!patch || (option && !(option === '--shared' && shared))) throw new Error('사용법: node tools/patch-stack.mjs checkout|export <폴더>, fold <폴더> <패치 이름> [--shared <함수,...>]');
-    // 다른 작업 폴더의 도구를 부르면 그 폴더의 패치를 고쳐 쓴다(2026-12-26).
-    const here = spawnSync('git', ['rev-parse', '--show-toplevel'], {encoding: 'utf8', env: isolatedGit}).stdout?.trim();
-    if (here && existsSync(join(here, 'editor/upstream.lock.json')) && realpathSync(here) !== realpathSync(repo)) {
-      throw new Error(`이 도구는 ${repo}의 패치를 다룬다. 지금 폴더의 것을 부른다: node ${join(here, 'tools/patch-stack.mjs')} ${process.argv.slice(2).join(' ')}`);
-    }
     const lock = JSON.parse(readFileSync(join(repo, 'editor/upstream.lock.json'), 'utf8'));
     const names = [...lock.wasmPatches, ...lock.sdkPatches, ...lock.studioPatches];
     const patches = join(repo, 'editor/patches'), tree = resolve(folder);
+    // 다른 작업 폴더의 도구로 내보내면 그 폴더의 패치를 고쳐 쓴다(2026-12-26). 펼칠 때 적어 둔 폴더의 도구만 받는다.
+    if (command !== 'checkout') {
+      const file = ownerFile(tree), owner = existsSync(file) && readFileSync(file, 'utf8').trim();
+      if (!owner) throw new Error(`어느 작업 폴더의 패치를 펼친 것인지 적혀 있지 않다. docwork 작업 폴더의 경로를 적는다: ${file}`);
+      if (!existsSync(owner) || realpathSync(owner) !== realpathSync(repo)) throw new Error(`이 폴더는 ${owner}의 패치를 펼친 것이다: node ${join(owner, 'tools/patch-stack.mjs')} ${process.argv.slice(2).join(' ')}`);
+    }
     // 부분 복제는 블롭을 받을 때마다 묶음 파일이 는다. 8천 개일 때 git 명령 하나가 2.5초였고, 색인 하나로 0.25초가 된다.
-    if (command !== 'checkout') git(tree, ['multi-pack-index', 'write', '--no-progress']);
+    if (command !== 'checkout') spawnSync('git', ['multi-pack-index', 'write', '--no-progress'], {cwd: tree, env: isolatedGit}); // 묶음이 없으면 실패하지만 속도만 다르다
     if (command === 'checkout') {
       if (existsSync(tree)) throw new Error('이미 있는 폴더: ' + tree);
       git(repo, ['init', '-q', tree]);
+      writeFileSync(ownerFile(tree), repo);
       git(tree, ['remote', 'add', 'origin', 'https://github.com/edwardkim/rhwp.git']);
       git(tree, ['sparse-checkout', 'set', '--no-cone', '/*', '!/mydocs/', '!/pdf/', '!/samples/']);
       git(tree, ['fetch', '-q', '--depth', '1', '--filter=blob:none', 'origin', lock.rhwpCommit]);
@@ -148,7 +155,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       console.log(`${names.length}개 패치를 커밋으로 펼침: ${tree}`);
     } else if (command === 'fold') {
       // PR에 올린 패치를 다시 고치는 때만 본다. 리뷰 지적을 고치며 remove_control(7개 파일이 부름)을 바꿔 새 지적이 9건 나왔다(2026-12-26 #133).
-      const pushed = spawnSync('git', ['diff', '--quiet', 'origin/main...@{u}', '--', 'editor/patches'], {cwd: repo, env: isolatedGit}).status === 1;
+      const pushed = spawnSync('git', ['diff', '--quiet', `origin/main...origin/${text(repo, ['rev-parse', '--abbrev-ref', 'HEAD'])}`, '--', 'editor/patches/' + patch], {cwd: repo, env: isolatedGit}).status === 1;
       foldStack(tree, patch, pushed ? shared?.split(',') ?? [] : undefined);
       console.log('합침: ' + patch);
     } else {

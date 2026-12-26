@@ -45,12 +45,12 @@ test('Claude Duet이 본문에 적은 지적은 마지막 리뷰의 것을 센�
 });
 
 test('Claude Duet의 최신 커밋 검토나 독립 검토가 없으면 끝난 것이 아니다', () => {
-  const [head, old, body] = ['9526428aaaa', '40db7a9bbbb', '- 독립 검토: 지적 없음'];
+  const [head, old, body] = ['9526428aaaa', '40db7a9bbbb', '- 독립 검토(9526428): 지적 없음'];
   assert.match(missingReviews({head, body, reviews: [duet(old, '')]})[0], /9526428 검토 전.*40db7a9/);
   assert.deepEqual(missingReviews({head, body, reviews: [duet(old, ''), duet(head, '')]}), []);
   // PR #135: Duet이 한 번도 보지 않은 PR에는 아무 말도 하지 않아, 리뷰가 오기 15분 전에 병합했다
   assert.match(missingReviews({head, body, reviews: [{body: '### Codex Review', commit: {oid: head}}]})[0], /이 PR의 리뷰 없음/);
-  assert.match(missingReviews({head, body: '## Why', reviews: [duet(head, '')]})[0], /독립 검토/);
+  for (const text of ['독립 검토는 아직 받지 않음', '독립 검토(40db7a9): 지적 없음']) assert.match(missingReviews({head, body: text, reviews: [duet(head, '')]})[0], /독립 검토\(9526428\)/);
 });
 
 test('병합한 뒤에 달린 지적도 답할 때까지 알린다', () => {

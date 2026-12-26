@@ -1,7 +1,9 @@
 """tools/unseen_changes.py: 되돌려도 시험이 통과하는 변경만 짚는다."""
 import datetime
+import runpy
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 TOOL = Path(__file__).parents[1] / "tools/unseen_changes.py"
@@ -33,6 +35,22 @@ def test_types_comments_and_dated_exemptions_pass(tmp_path):
     assert run(tmp_path, before, after).returncode == 0
 
 
+def test_a_revert_that_breaks_the_syntax_is_only_noted(tmp_path):
+    before = "export const add = (a: any, b: any) => {\n  a;\n  return a + b + 1;\n};\n"
+    after = "export const add = (a: any, b: any) => {\n  if (b) {\n  a;\n  }\n  return a + b;\n};\n"
+    result = run(tmp_path, before, after)
+    assert result.returncode == 0, result.stdout
+    assert "판정하지 못한 것 2곳" in result.stdout  # 여는 괄호와 닫는 괄호가 다른 덩어리다
+
+
+def test_a_test_that_never_ends_is_stopped_with_its_children(tmp_path):
+    # 1f12e75의 한 줄을 되돌리자 시험이 끝나지 않아 CI를 90분 붙잡을 뻔했다
+    assert runpy.run_path(str(TOOL))["finish"](["sh", "-c", "(sleep 3; touch late) & wait"], tmp_path, 0.5) is None
+    time.sleep(3)
+    assert not (tmp_path / "late").exists()
+
+
 def test_an_expired_exemption_is_reported(tmp_path):
     before = "export const add = (a: any, b: any) => a + b;\n\nexport const other = 1;\n"
-    assert run(tmp_path, before, before.replace("other = 1;", "other = 2; // 시험 없음(2026-01-01까지): 지난 까닭")).returncode == 1
+    result = run(tmp_path, before, before.replace("other = 1;", "other = 2; // 시험 없음(2026-01-01까지): 지난 까닭"))
+    assert result.returncode == 1 and "기한이 지난 예외  src/a.ts:3" in result.stdout
