@@ -470,7 +470,7 @@ index 35c7f8b4..d4b6ba21 100644
 +    }
 +}
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 56e459e0..850be222 100644
+index 56e459e0..60364a9b 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
 @@ -3542,6 +3542,36 @@ impl HwpDocument {
@@ -510,15 +510,30 @@ index 56e459e0..850be222 100644
      #[wasm_bindgen(js_name = insertNewNumber)]
      pub fn insert_new_number(
          &mut self,
-@@ -7142,6 +7172,11 @@ impl HwpDocument {
-         .map_err(|e| e.into())
+@@ -7123,23 +7153,9 @@ impl HwpDocument {
+             .map_err(|e| e.into())
      }
  
+-    #[wasm_bindgen(js_name = getInlineObjectsInRange)]
+-    pub fn get_inline_objects_in_range(
+-        &self,
+-        section_idx: u32,
+-        para_idx: u32,
+-        cell_path_json: &str,
+-        from: u32,
+-        to: u32,
+-    ) -> Result<String, JsValue> {
+-        self.get_inline_objects_in_range_native(
+-            section_idx as usize,
+-            para_idx as usize,
+-            cell_path_json,
+-            from as usize,
+-            to as usize,
+-        )
+-        .map_err(|e| e.into())
 +    #[wasm_bindgen(js_name = moveParagraph)]
 +    pub fn move_paragraph(&mut self, section_idx: u32, para_idx: u32, up: bool) -> Result<String, JsValue> {
 +        self.move_paragraph_native(section_idx as usize, para_idx as usize, up).map_err(|e| e.into())
-+    }
-+
+     }
+ 
      /// 본문 각주 컨트롤을 삭제한다.
-     #[wasm_bindgen(js_name = deleteFootnote)]
-     pub fn delete_footnote(

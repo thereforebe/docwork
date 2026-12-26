@@ -423,12 +423,12 @@ index bb8aacac..4512cd66 100644
      const key = Object.entries(values).find(([, target]) => 'command' in target && target.command === command && !target.params)?.[0];
      if (key) return `Ctrl+${prefix.toUpperCase()},${key.toUpperCase()}`;
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index a60cae30..cfa0eeb3 100644
+index 801ef349..c97feaf5 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -3486,6 +3486,27 @@ export class WasmBridge {
+@@ -3459,6 +3459,27 @@ export class WasmBridge {
+   }
  
-   /** [docwork] 논리 오프셋 [from, to) 안의 글자처럼 취급 개체(컨트롤 순서). 옛 WASM이면 빈 목록. */
    /** [docwork] 본문 문단을 위·아래 이웃과 바꾼다(한글 2022 Alt+Shift+↑/↓). */
 +  /** [docwork] 정렬: 셀(cellPathJson) 문단 first.. 을 order 순서로 바꾼다. */
 +  reorderCellParagraphs(sec: number, ppi: number, cellPathJson: string, first: number, order: number[]): string {
@@ -620,10 +620,10 @@ index 32fbe977..6a62d309 100755
      if (c.isInHeaderFooter()) this.replaceHeaderFooterSelection(texts[action], { operationType: 'hancomText', allowCollapsed: true });
      else pastePlainText.call(this, texts[action], c.hasSelection());
 diff --git a/rhwp-studio/src/engine/input-handler-text.ts b/rhwp-studio/src/engine/input-handler-text.ts
-index 53905daf..e0e0bead 100644
+index dc1522b5..52bd7ec5 100644
 --- a/rhwp-studio/src/engine/input-handler-text.ts
 +++ b/rhwp-studio/src/engine/input-handler-text.ts
-@@ -812,6 +812,18 @@ export function onInput(this: any, e?: InputEvent, committed?: string): void {
+@@ -813,6 +813,18 @@ export function onInput(this: any, e?: InputEvent, committed?: string): void {
      if (raw && value === raw && (!this._iosAnchor || this._iosLength === 0)) this._iosStaleSyllable = null;
      if (!this._iosAnchor) {
        if (!value) return;

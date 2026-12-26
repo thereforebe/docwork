@@ -121,12 +121,12 @@ index a8e92021..88f7353c 100644
 +  },
  ];
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 09c9e987..abcc8442 100644
+index 07bb866d..86dbb06c 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -3486,6 +3486,11 @@ export class WasmBridge {
+@@ -3459,6 +3459,11 @@ export class WasmBridge {
+   }
  
-   /** [docwork] 논리 오프셋 [from, to) 안의 글자처럼 취급 개체(컨트롤 순서). 옛 WASM이면 빈 목록. */
    /** [docwork] 본문 문단을 위·아래 이웃과 바꾼다(한글 2022 Alt+Shift+↑/↓). */
 +  overwriteChars(sec: number, para: number, cellPathJson: string, logicalStart: number, text: string): string {
 +    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
@@ -136,7 +136,7 @@ index 09c9e987..abcc8442 100644
    /** [docwork] 한글 2022 표 뒤집기. kind: 0 줄 기준, 1 칸 기준, 2 줄/칸, 3 반시계 90도, 4 180도, 5 시계 90도. */
    flipTable(sec: number, para: number, ci: number, kind: number, swapPadding: boolean): { ok: boolean } {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
-@@ -3493,12 +3498,28 @@ export class WasmBridge {
+@@ -3466,12 +3471,28 @@ export class WasmBridge {
    }
  
    /** [docwork] 차례 만들기(asField: 필드로 넣기, 아니면 문자열로 넣기, 글자 위치). 모을 항목이 없으면 throw. end = 넣은 차례 뒤 커서. */

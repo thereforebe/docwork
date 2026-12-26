@@ -17,7 +17,7 @@ npx electron ../../.claude/skills/verify-hwp-editor/drive.cjs ../../output/verif
 ```
 
 - 단계 문법은 인자 없이 실행하면 나온다. 명령 id는 Studio 메뉴와 같다(예: `view:para-mark` 문단 부호, `view:ctrl-mark` 조판 부호). 점검이 쓰는 것은 `grep -oh "commands.execute('[a-z:-]*" apps/macos/scripts/*.cjs | sort -u`로 찾는다.
-- 문서는 `new`나 `apps/macos/static/studio/samples/`의 표본을 쓴다. 실제 업무 문서는 열지 않는다.
+- 문서는 `new`나 `apps/macos/static/studio/samples/`의 표본을 쓴다. 표본에 없는 구조는 가상 글로 만든다. HWPML 문자열을 `new HwpDocument(bytes)`로 열고, HWPML로 넣지 못하는 각주·누름틀은 `insert…ByPath`로 넣은 뒤 `exportHwpx()`로 낸다(틀: `rhwp-studio/tests/support/cell-delete-wasm.runner.mjs`). 실제 업무 문서는 열지 않는다.
 - 앱 자원이 지금 소스와 다르면 구동기가 시작하지 않고 만들 명령을 알려 준다. 되풀이 확인은 빠른 빌드로, 마지막 증거는 릴리스로 남긴다. 어느 빌드였는지는 마지막 줄의 `engine`에 나온다.
 - 대화상자를 여는 명령은 `cmd:`로 열고 `click:<선택자>`로 고른다. 선택자의 예는 `apps/macos/scripts/hancom2022-check.cjs`에 있다.
 - 커서는 문서에 저장된 자리에서 시작한다(`new`는 첫 자리). 다른 문단으로는 `key:ArrowDown`을 되풀이해 옮기고, 글이 어디에 들어갔는지는 `result.txt`로 확인한다.

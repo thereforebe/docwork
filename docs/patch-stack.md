@@ -14,7 +14,7 @@
 | W6 `rhwp-table-caret.patch` | 전체 폭 인라인 표 뒤 캐럿 |
 | W7 `rhwp-paste-logical.patch` | 본문 붙여넣기 논리 위치 |
 | W8 `rhwp-autotext-logical.patch` | 상용구 논리 선택·삽입과 통합 시험. `Cargo.toml` 시험 항목은 원본 생성 블록(`# END RHWP GENERATED TEST TARGETS`) 뒤에 둔다. 블록 안에 두면 원본 `rust-test-suite-manifest.mjs --prepare`가 drift로 실패한다(2026-12-06) |
-| W9 `rhwp-inline-object-delete.patch` | 인라인 개체 삭제·셀 붙여넣기 논리 위치 |
+| W9 `rhwp-inline-object-delete.patch` | 인라인 개체 삭제·셀 붙여넣기 논리 위치. 개체 자리는 원본 `control_source_positions`로 찾아 누름틀 끝·제목 차례 표시까지 센다 |
 | W10.1 `rhwp-edit-basics.patch` | 편집 키·붙여넣기 보정·쉬운 계산·쪽 번호(구역 나누기는 원본 `split_section_native`) |
 | W10.2 `rhwp-edit-table-tools.patch` | 표 자동 채우기·셀 블록 키·다단 나누기·표 뒤집기 |
 | W10.3 `rhwp-edit-text-convert.patch` | 대소문자·전각 반각 바꾸기, 정렬, 조판 부호 지우기 |
@@ -117,7 +117,7 @@
 | S14 `rhwp-hancom-keys-studio.patch` | 한글 단축키·메뉴·새 문서 설정 |
 | S15 `rhwp-inline-offset-studio.patch` | 인라인 개체 논리 위치의 Studio 전달 |
 | S16 `rhwp-ios-trackpad-studio.patch` | iOS 스페이스 트랙패드 |
-| S18 `rhwp-inline-object-delete-studio.patch` | 인라인 개체 삭제·선택의 Studio 전달. 중첩 셀 편집(`atCaret`)은 원본 논리 캐럿 API를 쓰고, 깊이 1 셀은 원본에 같은 API가 없어 `cellMutate`를 쓴다 |
+| S18 `rhwp-inline-object-delete-studio.patch` | 인라인 개체 삭제·선택의 Studio 전달. 중첩 셀 편집(`atCaret`)과 모든 셀 범위 삭제는 원본 논리 캐럿 API를 쓰고, 깊이 1 셀의 나머지 편집은 원본에 같은 API가 없어 `cellMutate`를 쓴다 |
 | S19 `rhwp-recent-close-studio.patch` | 최근 문서 호스트 재열기·닫기 |
 | S20 `rhwp-table-corner-select-studio.patch` | 표 꼭짓점 선택 우선순위 |
 | S21 `rhwp-autotext-ios-session-studio.patch` | iOS 잔존 조합 음절·상용구·클립보드 |
