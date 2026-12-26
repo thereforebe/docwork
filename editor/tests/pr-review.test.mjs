@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {codexNote, duetNote, lateItems, openItems} from '../../tools/pr-review.mjs';
+import {codexNote, lateItems, missingReviews, openItems} from '../../tools/pr-review.mjs';
 
 const finding = title => `**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  ${title}**\n\n설명`;
 const passed = {checks: [{name: 'test', conclusion: 'SUCCESS'}], threads: [], reviews: [], comments: []};
@@ -44,11 +44,13 @@ test('Claude Duet이 본문에 적은 지적은 마지막 리뷰의 것을 센�
   assert.deepEqual(openItems({...passed, reviews: [plain]}), ['리뷰 본문: PR 제목이 첫 커밋 기준']);
 });
 
-test('Claude Duet이 최신 커밋을 다시 보지 않았으면 알린다', () => {
-  const [head, old] = ['9526428aaaa', '40db7a9bbbb'];
-  assert.match(duetNote({head, reviews: [duet(old, '')]}), /9526428 재리뷰 전.*40db7a9/);
-  assert.equal(duetNote({head, reviews: [duet(old, ''), duet(head, '')]}), '');
-  assert.equal(duetNote({head, reviews: [{body: '### Codex Review', commit: {oid: old}}]}), '');
+test('Claude Duet의 최신 커밋 검토나 독립 검토가 없으면 끝난 것이 아니다', () => {
+  const [head, old, body] = ['9526428aaaa', '40db7a9bbbb', '- 독립 검토: 지적 없음'];
+  assert.match(missingReviews({head, body, reviews: [duet(old, '')]})[0], /9526428 검토 전.*40db7a9/);
+  assert.deepEqual(missingReviews({head, body, reviews: [duet(old, ''), duet(head, '')]}), []);
+  // PR #135: Duet이 한 번도 보지 않은 PR에는 아무 말도 하지 않아, 리뷰가 오기 15분 전에 병합했다
+  assert.match(missingReviews({head, body, reviews: [{body: '### Codex Review', commit: {oid: head}}]})[0], /이 PR의 리뷰 없음/);
+  assert.match(missingReviews({head, body: '## Why', reviews: [duet(head, '')]})[0], /독립 검토/);
 });
 
 test('병합한 뒤에 달린 지적도 답할 때까지 알린다', () => {

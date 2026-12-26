@@ -45,13 +45,16 @@ export function codexNote({head, comments}) {
   return `Codex: 최신 커밋 ${head.slice(0, 7)} 검토가 끝나지 않음(마지막 기록: ${review.commit_sha.slice(0, 7)} ${review.status})`;
 }
 
-/** Claude Duet이 리뷰한 PR인데 최신 커밋은 아직 다시 보지 않았으면 그 사실. */
-export function duetNote({head, reviews}) {
+/** 받아야 하는 검토 가운데 아직 없는 것. Duet은 PR 33개 중 32개를 몇 분에서 몇 시간 안에 검토했고, 넷은 그 전에 병합해 지적이 뒤늦게 왔다(#100·#101·#132·#135). */
+export function missingReviews({head, reviews, body}) {
   const oid = reviews.findLast(isDuet)?.commit?.oid;
-  return !oid || oid === head ? '' : `Claude Duet: 최신 커밋 ${head.slice(0, 7)} 재리뷰 전(마지막 리뷰: ${oid.slice(0, 7)})`;
+  return [
+    oid !== head && `Claude Duet: 최신 커밋 ${head.slice(0, 7)} 검토 전(${oid ? '마지막 리뷰: ' + oid.slice(0, 7) : '이 PR의 리뷰 없음'}). 올 때까지 기다린다`,
+    !body.includes('독립 검토') && "독립 검토: PR 본문에 결과가 없음. 읽기 전용 서브에이전트의 검토를 받고 Verification에 '독립 검토'로 적는다",
+  ].filter(Boolean);
 }
 
-const FIELDS = `number
+const FIELDS = `number body
   commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{... on CheckRun{name conclusion detailsUrl} ... on StatusContext{name:context conclusion:state detailsUrl:targetUrl}}}}}}}
   reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved path comments(first:1){nodes{body}} last:comments(last:1){nodes{body}}}}
   reviews(first:100){pageInfo{hasNextPage} nodes{body submittedAt commit{oid}}}
@@ -63,7 +66,7 @@ const QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner
 function read(pr) {
   const {oid, statusCheckRollup} = pr.commits.nodes[0].commit, checks = statusCheckRollup?.contexts;
   return {
-    number: pr.number, head: oid,
+    number: pr.number, head: oid, body: pr.body,
     truncated: [checks, pr.reviewThreads, pr.reviews, pr.comments].some(list => list?.pageInfo.hasNextPage),
     checks: checks?.nodes ?? [],
     threads: pr.reviewThreads.nodes.map(({isResolved, path, comments, last}) => ({isResolved, path, body: comments.nodes[0]?.body ?? '', last: last.nodes[0]?.body})),
@@ -76,9 +79,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const result = spawnSync('gh', ['api', 'graphql', '-f', 'query=' + QUERY, '-F', 'owner={owner}', '-F', 'name={repo}', '-F', 'number=' + process.argv[2]], {encoding: 'utf8', maxBuffer: 1 << 26});
   if (result.status !== 0) { console.error(result.stderr || String(result.error)); process.exit(2); }
   const {pullRequest, pullRequests} = JSON.parse(result.stdout).data.repository;
-  const pr = read(pullRequest), items = openItems(pr), late = lateItems(pullRequests.nodes.map(read).filter(({number}) => number !== pr.number));
+  const pr = read(pullRequest), items = [...openItems(pr), ...missingReviews(pr)], late = lateItems(pullRequests.nodes.map(read).filter(({number}) => number !== pr.number));
   // 한도 소진은 여기서 풀 수 없어 실패로 세지 않고, 병합할 사람이 알도록 함께 적는다.
-  console.log([...(items.length ? items : ['CI 통과, 남은 지적 없음']), codexNote(pr), duetNote(pr),
+  console.log([...(items.length ? items : ['CI 통과, 남은 지적 없음']), codexNote(pr),
     late.length && `\n병합된 PR에 답 없는 지적 ${late.length}건(이 PR의 병합은 막지 않는다. 고치거나 까닭을 그 PR에 답한다):`, ...late].filter(Boolean).join('\n'));
   process.exitCode = items.length || late.length ? 1 : 0;
 }
