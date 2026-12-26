@@ -41,7 +41,7 @@ npm run prepare:native
    cd apps/ipad && for x in build/Payload build/HwpEditor.ipa; do [ -e "$x" ] && mv "$x" "$HOME/.Trash/hwp-ipad-$(basename "$x")-$(date +%Y%m%d%H%M%S)"; done; mkdir -p build/Payload && cp -R build/HwpEditor.xcarchive/Products/Applications/HwpEditor.app build/Payload/ && (cd build && zip -qry HwpEditor.ipa Payload) && ls -lh build/HwpEditor.ipa
    ```
    이전 `Payload`·IPA는 휴지통으로 옮긴다. 기존 IPA에 `zip`을 다시 실행하면 지워진 파일이 IPA에 남기 때문이다.
-4. Sideloadly로 `build/HwpEditor.ipa` 설치 → iPad 설정에서 개발자 모드 켜기·개발자 앱 신뢰.
+4. SideStore로 `build/HwpEditor.ipa` 설치 → iPad 설정에서 개발자 모드 켜기·개발자 앱 신뢰.
 5. (대안) Xcode로 실기기에 직접 설치: Xcode › Settings › Accounts에 Apple ID를 넣고 HwpEditor 타깃 Team을 Personal Team으로 고른 뒤
    ```bash
    xcodebuild -project HwpEditor.xcodeproj -scheme HwpEditor -configuration Debug -destination "id=<iPad UDID>" -derivedDataPath build/DeviceData -allowProvisioningUpdates build
