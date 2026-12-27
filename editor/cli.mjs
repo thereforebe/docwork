@@ -57,7 +57,8 @@ try{
   if(fast&&!['build','prepare'].includes(command))throw new Error('--fast는 build·prepare에만 쓴다. 검사는 release 자원으로 한다(npm run editor:native 뒤 npm run prepare:native)');
   if(log){
     if(!['app-checks','verify-local'].includes(command))throw new Error('--log는 app-checks와 verify-local에만 쓴다');
-    process.env.PYTEST_ADDOPTS=[process.env.PYTEST_ADDOPTS,'-vv --durations=20'].filter(Boolean).join(' ');
+    process.env.PYTEST_ADDOPTS=[process.env.PYTEST_ADDOPTS,'-vvv --durations=20'] // 검사가 붙이는 -q가 하나를 지운다
+      .filter(Boolean).join(' ');
     const folder=process.env.DOCWORK_CHECK_LOG=join(root,'output',command,new Date().toLocaleString('sv').replace(/\D/g,''));
     mkdirSync(folder,{recursive:true});console.log('점검 상세 로그: '+folder);
   }
@@ -101,7 +102,11 @@ try{
       console.log(`\n▶ ${name}`);
       const file=log&&join(process.env.DOCWORK_CHECK_LOG,name+'.log');
       if(file)sink=openSync(file,'a');
-      try{await GATES[name]();}catch(error){
+      try{
+        await GATES[name]();
+        // 통과해도 사람이 볼 안내(tools/unseen_changes.py)는 화면에도 보인다.
+        if(file)for(const note of readFileSync(file,'utf8').match(/^(판정 못 함|안 보는 삭제|제품 변경) .*/gm)??[])console.log(note);
+      }catch(error){
         if(file){console.error(readFileSync(file,'utf8').trimEnd().split('\n').slice(-40).join('\n'));writeSync(sink,`\n${error.message}\n`);}
         console.error(error.message);failed.push(name);
       }
