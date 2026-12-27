@@ -297,6 +297,22 @@ test('a restored draft does not overwrite an original that changed since', async
   assert.deepEqual(user.world.files.get(DOC), ['원본', '밖에서 고침']); assert.ok(user.shows('글1'));
 });
 
+test('a save the server refuses keeps the draft', async () => {
+  const user = await visit(); await user.open(); await user.type(); await user.wait(33000); assert.ok(user.has('글1'));
+  user.world.files.set(DOC, ['원본', '밖에서 고침']); await user.click('save');
+  assert.deepEqual(user.world.files.get(DOC), ['원본', '밖에서 고침']); assert.ok(user.has('글1')); assert.ok(user.shows('글1'));
+});
+
+test('an export that loses content is stored nowhere, and the earlier draft stays', async () => {
+  const user = await visit(); await user.open(); await user.type(); await user.wait(33000); await user.type();
+  user.world.losses = [{code: 'metadataReduced', path: 'section[0]'}];
+  await user.click('save'); assert.match(user.world.page.element('message').textContent, /내용 손실 1건/);
+  await user.saveAs('새 이름'); await user.wait(33000);
+  assert.deepEqual([...user.world.files], [[DOC, ['원본']]]); assert.ok(user.has('글1') && !user.has('글2')); assert.ok(user.shows('글2'));
+  user.world.losses = []; await user.click('save');
+  assert.ok(user.world.onServer().has('글2'), 'saved once nothing is lost');
+});
+
 test('a new document drafts under its file once it is saved', async () => {
   const user = await visit(); await user.click('new'); await user.type(); await user.saveAs('새 이름');
   await user.type(); await user.wait(33000); await user.crash();

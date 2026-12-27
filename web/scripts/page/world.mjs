@@ -160,7 +160,7 @@ export class World {
     this.page = page;
   }
   offered = new Set(); shown = new Set();  // look()가 채운다
-  ids = 0; exports = []; exportMs = 0;  // 내보낸 형식들과 한 번에 걸리는 시간
+  ids = 0; exports = []; exportMs = 0; losses = [];  // 내보낸 형식들, 한 번에 걸리는 시간, 내보낼 때 잃는 내용
   /** 화면을 끈다. 기기에 없는 글은 함께 사라지는 것이 알려진 한계다(자동 저장 간격 30초). */
   kill(keepSession) {
     const device = this.onDevice(), server = this.onServer();
@@ -217,7 +217,7 @@ export class World {
         const words = decode(bytes); editor.locked = words.includes(LOCK); editor.words = words.filter(word => word !== LOCK); editor.isDirty = false; world.inspect(where);})
         .then(() => editor.dead ? Promise.reject(new Error('Editor destroyed')) : world.wait(`${channel}-load`, '문서 열림', () => {})),
       newDocument: () => ask('편집기 새 문서', () => {editor.words = []; editor.isDirty = false;}),
-      exportWithReport: format => ask('편집기 내보내기', () => {world.exports.push(format); world.clock += world.exportMs; return encode(editor.words);}).then(bytes => ({bytes, contentLoss: {count: 0, losses: []}})),
+      exportWithReport: format => ask('편집기 내보내기', () => {world.exports.push(format); world.clock += world.exportMs; return encode(editor.words);}).then(bytes => ({bytes, contentLoss: {count: world.losses.length, losses: world.losses}})),
       getSaveProtectionState: () => ask('편집기에 암호 묻기', () => {
         if (editor.words.includes(HML)) throw Object.assign(new Error('Unsupported save format'), {code: 'UNSUPPORTED_SAVE_FORMAT'});
         return {requiresPasswordForSave: editor.locked};
