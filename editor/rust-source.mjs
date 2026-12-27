@@ -22,8 +22,8 @@ export function prepareTestSources({withIncludedDocs=false}={}){
 }
 export function restoreFiles(names,label){
   for(const name of names){
-    const result=fetchingGit(['show','HEAD:'+name],{cwd:source,maxBuffer:64*1024*1024});
-    if(result.status!==0)throw new Error(`${label} missing: ${name}`);
+    const result=fetchingGit(['show','HEAD:'+name],{cwd:source,stdio:['ignore','pipe','inherit'],maxBuffer:64*1024*1024});
+    if(result.status!==0)throw new Error(`${label}: git show HEAD:${name} failed (${result.status})`);
     mkdirSync(dirname(source+'/'+name),{recursive:true});writeFileSync(source+'/'+name,result.stdout);
   }
 }
