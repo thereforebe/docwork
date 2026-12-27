@@ -299,6 +299,8 @@ jobs:
       - name: Install app check tools
         run: |
           npm ci --prefix apps/macos
+          # Electron은 처음 부를 때 받는다. 받기 실패가 화면 점검 실패로 보고되지 않게 여기서 받고, 한 번 더 해 본다(51372726906).
+          node apps/macos/node_modules/electron/install.js || node apps/macos/node_modules/electron/install.js
           python -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet --no-deps -c src/constraints.txt . olefile pypdf
           echo "DOCWORK_PYTHON=$RUNNER_TEMP/venv/bin/python" >> "$GITHUB_ENV"
