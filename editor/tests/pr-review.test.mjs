@@ -5,7 +5,7 @@ import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {delimiter, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {askUser, codexNote, lateItems, missingReviews, openItems} from '../../tools/pr-review.mjs';
+import {askUser, codexNote, lateItems, missingReviews, openItems, textMark} from '../../tools/pr-review.mjs';
 
 const finding = title => `**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  ${title}**\n\n설명`;
 const passed = {checks: [{name: 'test', conclusion: 'SUCCESS'}], threads: [], reviews: [], comments: []};
@@ -57,7 +57,7 @@ test('Claude Duet이 본문에 적은 지적은 마지막 리뷰의 것을 센�
 });
 
 test('Claude Duet의 최신 커밋 검토나 독립 검토가 없으면 끝난 것이 아니다', () => {
-  const [head, old, body] = ['9526428aaaa', '40db7a9bbbb', '- 독립 검토(9526428): 지적 없음'];
+  const [head, old, body] = ['9526428aaaa', '40db7a9bbbb', `- 독립 검토(9526428): 글 ${textMark('')}. 지적 없음`];
   assert.match(missingReviews({head, body, reviews: [duet(old, '')]})[0], /9526428 검토 전.*40db7a9/);
   assert.deepEqual(missingReviews({head, body, reviews: [duet(old, ''), duet(head, '')]}), []);
   // PR #135: Duet이 한 번도 보지 않은 PR에는 아무 말도 하지 않아, 리뷰가 오기 15분 전에 병합했다
@@ -65,9 +65,19 @@ test('Claude Duet의 최신 커밋 검토나 독립 검토가 없으면 끝난 �
   for (const text of ['독립 검토는 아직 받지 않음', '독립 검토(40db7a9): 지적 없음']) assert.match(missingReviews({head, body: text, reviews: [duet(head, '')]})[0], /독립 검토\(9526428\)/);
 });
 
+test('검토를 받은 뒤 PR 글을 고치면 끝난 것이 아니다', () => {
+  // PR #138: 검토를 맡긴 뒤 시험 문서 하나만 보고 '우리 편집기로 고쳐 저장한 HWPX에는 줄 정보가 없다'를 Scope 초안에 더했다. 표본 94개를 재니 92개에 남았다
+  const text = '## Scope\n\n- 공개 표본 3,339번 가운데 156번\n', body = (scope, mark = textMark(text)) => `${scope}\n- 독립 검토(9526428): 글 ${mark}. 승인\n`;
+  const left = body => missingReviews({head: '9526428aaaa', body, reviews: [duet('9526428aaaa', '')]});
+  assert.deepEqual(left(body(text)), []);
+  assert.deepEqual(left(body(text).replaceAll('\n', '\r\n')), []); // GitHub 화면에서 고친 글
+  assert.match(left(body(text + '- 우리 편집기로 고쳐 저장한 HWPX에는 줄 정보가 없다\n'))[0], /PR 글이 바뀌었거나/);
+  assert.match(left(`${text}\n- 독립 검토(9526428): 승인`)[0], /글 표식이 없음/);
+});
+
 test('Claude Duet의 리뷰가 나뉘어 올 수 있는 동안에는 끝난 것이 아니다', () => {
   // PR #133: 첫 리뷰 4분 뒤에 같은 커밋의 지적 2건이 더 왔다
-  const pr = {head: 'a', body: '독립 검토(a): 지적 없음', reviews: [duet('a', '')]}, at = minutes => Date.parse(pr.reviews[0].submittedAt) + minutes * 60000;
+  const pr = {head: 'a', body: `독립 검토(a): 글 ${textMark('')}. 지적 없음`, reviews: [duet('a', '')]}, at = minutes => Date.parse(pr.reviews[0].submittedAt) + minutes * 60000;
   assert.match(missingReviews(pr, at(5))[0], /55분 뒤에 다시/);
   assert.deepEqual(missingReviews(pr, at(60)), []);
 });
@@ -120,7 +130,7 @@ test('남은 것이 하나라도 있으면 1로, 모두 끝났으면 0으로 끝
   // 에이전트가 이 종료 코드를 보고 묻지 않고 병합한다
   const dir = mkdtempSync(join(tmpdir(), 'pr-review-')), list = (...nodes) => ({pageInfo: {hasNextPage: false}, nodes});
   const review = {authorAssociation: 'OWNER', submittedAt: '2026-12-22T04:13:33Z', commit: {oid: 'abcdefg1'}, body: '[Claude Duet 자동 리뷰]\n\n지적 사항 없음.'};
-  const pr = (conclusion = 'SUCCESS') => ({number: 1, body: '독립 검토(abcdefg): 지적 없음', isCrossRepository: false, reviewThreads: list(), reviews: list(review), comments: list(),
+  const pr = (conclusion = 'SUCCESS') => ({number: 1, body: `독립 검토(abcdefg): 글 ${textMark('')}. 지적 없음`, isCrossRepository: false, reviewThreads: list(), reviews: list(review), comments: list(),
     commits: {nodes: [{commit: {oid: 'abcdefg1', statusCheckRollup: {contexts: list({name: 'test', conclusion})}}}]}});
   const late = {...pr(), number: 2, reviewThreads: list({isResolved: false, path: 'a', comments: {nodes: [{body: '**[낮음] 늦은 지적**'}]}, last: {nodes: []}})};
   const run = (pullRequest, diff = '') => {
