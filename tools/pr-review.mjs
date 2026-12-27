@@ -55,19 +55,15 @@ export function codexNote({head, comments}) {
   return `Codex: 최신 커밋 ${head.slice(0, 7)} 검토가 끝나지 않음(마지막 기록: ${review.commit_sha.slice(0, 7)} ${review.status})`;
 }
 
-// 같은 커밋의 리뷰가 나뉘어 온다. 최근 커밋 56개 중 넷이 그랬고 간격은 4~51분이었다(#133·#88·#103·#102).
-const SETTLE = 60;
-
 /** 검토자가 읽은 PR 글의 표식. 결과를 적는 '독립 검토(' 줄은 뺀다. */
 export const textMark = body => createHash('sha256').update(body.split(/\r?\n/).filter(line => !line.includes('독립 검토(')).join('\n').trim()).digest('hex').slice(0, 6);
 
 /** 받아야 하는 검토 가운데 아직 없는 것. Duet은 PR 33개 중 32개를 몇 분에서 몇 시간 안에 검토했고, 넷은 그 전에 병합해 지적이 뒤늦게 왔다(#100·#101·#132·#135). */
-export function missingReviews({head, reviews, body}, now = Date.now()) {
-  const last = reviews.findLast(isDuet), oid = last?.commit?.oid, rest = Math.ceil(SETTLE - (now - Date.parse(last?.submittedAt)) / 60000);
+export function missingReviews({head, reviews, body}) {
+  const last = reviews.findLast(isDuet), oid = last?.commit?.oid;
   const review = body.split('\n').find(line => line.includes(`독립 검토(${head.slice(0, 7)})`));
   return [
-    oid !== head && `Claude Duet: 최신 커밋 ${head.slice(0, 7)} 검토 전(${oid ? '마지막 리뷰: ' + oid.slice(0, 7) : '이 PR의 리뷰 없음'}). 올 때까지 기다리고, 오지 않으면 사용자에게 묻는다`,
-    oid === head && rest > 0 && `Claude Duet: 리뷰가 나뉘어 올 수 있음. ${rest}분 뒤에 다시 돌린다`,
+    !reviews.some(review => isDuet(review) && review.commit?.oid === head) && `Claude Duet: 최신 커밋 ${head.slice(0, 7)} 검토 전(${oid ? '마지막 리뷰: ' + oid.slice(0, 7) : '이 PR의 리뷰 없음'}). 올 때까지 기다리고, 오지 않으면 사용자에게 묻는다`,
     !review ? `독립 검토: 최신 커밋의 결과가 PR 본문에 없음. 읽기 전용 서브에이전트에게 커밋과 PR 글을 보이고 Verification에 '독립 검토(${head.slice(0, 7)}): 글 <표식>. 결과'로 적는다`
       : !review.includes(`글 ${textMark(body)}`) && '독립 검토: 검토를 받은 뒤 PR 글이 바뀌었거나 글 표식이 없음. 바뀐 문장의 근거를 검토받고 검토자가 `node tools/pr-review.mjs --text <글 파일>`로 읽은 표식을 적는다',
   ].filter(Boolean);
