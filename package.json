@@ -6,7 +6,7 @@
     "editor:native": "node editor/cli.mjs build native",
     "editor:native:fast": "node editor/cli.mjs build native --fast && node editor/cli.mjs prepare --fast",
     "prepare:native": "node editor/cli.mjs prepare",
-    "verify:local": "node editor/cli.mjs verify-local",
+    "verify:local": "node editor/cli.mjs verify-local --log",
     "test:ipad": "bash apps/ipad/scripts/test-ui.sh"
   }
 }

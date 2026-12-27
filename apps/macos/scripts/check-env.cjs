@@ -63,7 +63,7 @@ function startLog(folder) {
  * @param {{ override?: string }} [options] 일부러 골라 볼 다른 빌드의 폴더. 돌려주는 staticDir를 띄우지 않는 점검은 null을 넘긴다.
  */
 module.exports = (directory, { override = process.env.HWP_STATIC } = {}) => {
-  if (process.env.DOCWORK_CHECK_LOG) startLog(process.env.DOCWORK_CHECK_LOG); // app-checks --log가 폴더를 만들고 넣는다
+  if (process.env.DOCWORK_CHECK_LOG) startLog(process.env.DOCWORK_CHECK_LOG); // --log를 준 editor/cli.mjs가 폴더를 만들고 넣는다
   // 쓰는 중인 폴더는 끝날 때 지울 수 없어, 손으로 돌린 점검이 남긴 것은 다음 실행이 지운다(app-checks는 TMPDIR째 지운다).
   for (const name of fs.readdirSync(os.tmpdir())) {
     const old = path.join(os.tmpdir(), name);
