@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from 'node:fs';
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {readLock, sha256} from '../artifacts.mjs';
 import {isolatedGit} from '../git-env.mjs';
-import {commitStack, exportStack, foldStack} from '../../tools/patch-stack.mjs';
+import {commitStack, exportStack, foldStack, isPushed} from '../../tools/patch-stack.mjs';
 
 const AREAS = {wasmPatches: 'wasm', sdkPatches: 'sdk', studioPatches: 'studio'};
 
@@ -111,6 +112,72 @@ test('patch-stack: 펼친 커밋을 고쳐 내보내면 바뀐 패치만 다시 
     assert.throws(() => exportStack(tree, base, patches, names), /이름 없는 커밋/);
     assert.deepEqual(readFileSync(join(patches, names[0])), kept);
   } finally { rmSync(dir, {recursive: true}); }
+});
+
+test('patch-stack: 다른 작업 폴더의 패치를 펼친 폴더면 고치지 않고 멈춘다', () => {
+  const tree = mkdtempSync(join(tmpdir(), 'patch-stack-other-')), tool = fileURLToPath(new URL('../../tools/patch-stack.mjs', import.meta.url));
+  const run = () => spawnSync(process.execPath, [tool, 'export', tree], {encoding: 'utf8', env: isolatedGit});
+  try {
+    execFileSync('git', ['init', '-q', tree], {env: isolatedGit});
+    assert.match(run().stderr, /적혀 있지 않다.*\.git\/docwork-repo/);
+    writeFileSync(join(tree, '.git/docwork-repo'), '/other/docwork');
+    const result = run();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /node \/other\/docwork\/tools\/patch-stack\.mjs export/);
+  } finally { rmSync(tree, {recursive: true}); }
+});
+
+test('patch-stack fold: 리뷰 지적을 고치면서 공용 함수를 바꾸면 멈춘다', () => {
+  const tree = mkdtempSync(join(tmpdir(), 'patch-stack-shared-'));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {cwd: tree, env: isolatedGit, stdio: ['ignore', 'pipe', 'pipe']}).toString().trim();
+  const write = (shared, other, note = '') => {
+    writeFileSync(join(tree, 'src/lib.rs'), `impl P {\n    pub(crate) fn shared(\n        &self,\n    ) -> u8 {\n        // ${note}\n        ${shared}\n    }\n\n    pub fn once(&self) -> u8 { ${other} }\n\n    pub fn many() -> u8 {\n        ${other}\n    }\n\n    fn hidden() -> u8 {\n        ${other}\n    }\n}\n`);
+    git('add', '.');
+  };
+  try {
+    git('init', '-q'); mkdirSync(join(tree, 'src'));
+    for (const name of ['a', 'b']) writeFileSync(join(tree, `src/${name}.rs`), 'p.shared::<u8>(); hidden(); P::many();\n');
+    for (const name of ['c', 'wasm_api']) writeFileSync(join(tree, `src/${name}.rs`), 'p.once();\n');
+    writeFileSync(join(tree, 'src/d.rs'), 'impl Q {\n    pub fn many() -> u8 {\n        1\n    }\n}\n'); // 정의가 둘인 이름
+    write(1, 1); git('commit', '-qm', 'base'); write(2, 1); git('commit', '-qm', 'wasm/a.patch');
+
+    write(2, 3, '설명'); foldStack(tree, 'wasm/a.patch', []); // 주석만 바뀐 것, 한 곳만 부르는 것, 밖에서 못 부르는 것, 정의가 여럿이라 누구를 부르는지 모르는 것
+    write(4, 3);
+    const head = git('rev-parse', 'HEAD');
+    assert.throws(() => foldStack(tree, 'wasm/a.patch', []), {message: /^  shared: src\/a\.rs, src\/b\.rs$[^]*--shared shared/m});
+    assert.equal(git('rev-parse', 'HEAD'), head);
+    foldStack(tree, 'wasm/a.patch', ['shared']);
+  } finally { rmSync(tree, {recursive: true}); }
+});
+
+test('patch-stack fold: 함수 첫 줄 앞에 끼워 넣기만 해도 공용 함수를 바꾼 것이다', () => {
+  const tree = mkdtempSync(join(tmpdir(), 'patch-stack-insert-'));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {cwd: tree, env: isolatedGit, stdio: ['ignore', 'pipe', 'pipe']}).toString().trim();
+  const write = guard => { writeFileSync(join(tree, 'src/lib.rs'), `pub fn guarded() -> u8 {\n${guard}    1\n}\n`); git('add', '.'); };
+  try {
+    git('init', '-q'); mkdirSync(join(tree, 'src'));
+    for (const name of ['a', 'b']) writeFileSync(join(tree, `src/${name}.rs`), 'guarded();\n');
+    write(''); git('commit', '-qm', 'base'); writeFileSync(join(tree, 'x'), ''); git('add', '.'); git('commit', '-qm', 'wasm/a.patch');
+    write('    return 2;\n');
+    assert.throws(() => foldStack(tree, 'wasm/a.patch', []), /guarded: src\/a\.rs, src\/b\.rs/);
+  } finally { rmSync(tree, {recursive: true}); }
+});
+
+test('patch-stack fold: 이 브랜치로 올린 패치는 커밋을 고쳐 써도 올린 것으로 본다', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'patch-stack-pushed-')), file = name => join(repo, 'editor/patches/wasm', name);
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {cwd: repo, env: isolatedGit, stdio: ['ignore', 'pipe', 'pipe']}).toString().trim();
+  const commit = (...args) => { git('add', '.'); git('commit', '-qm', 'x', ...args); };
+  try {
+    git('init', '-q', '-b', 'fix/a'); mkdirSync(join(repo, 'editor/patches/wasm'), {recursive: true});
+    for (const name of ['a.patch', 'b.patch']) writeFileSync(file(name), '1\n');
+    commit(); git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    writeFileSync(file('a.patch'), '2\n'); commit();
+    assert.equal(isPushed(repo, 'wasm/a.patch'), false); // 아직 올리지 않음
+    git('update-ref', 'refs/remotes/origin/fix/a', 'HEAD');
+    writeFileSync(file('a.patch'), '3\n'); commit('--amend');
+    assert.equal(isPushed(repo, 'wasm/a.patch'), true);
+    assert.equal(isPushed(repo, 'wasm/b.patch'), false);
+  } finally { rmSync(repo, {recursive: true}); }
 });
 
 test('patch-stack fold: 스테이징한 변경만 그 패치에 합치고 작업 트리는 건드리지 않는다', () => {

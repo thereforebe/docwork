@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// PR을 병합해도 되는지 CI와 남은 리뷰 지적을 함께 본다. 남은 것이 있으면 1로 끝난다. Codex가 검토하지 못한 커밋이면 그것도 적는다.
-// 리뷰는 병합한 뒤에도 오므로 최근 병합된 PR에 답 없이 남은 지적도 함께 알리고 1로 끝난다.
+// PR을 묻지 않고 병합해도 되는지 CI와 남은 리뷰 지적을 함께 본다. 남은 것이 있으면 1로 끝난다. Codex가 검토하지 못한 커밋이면 그것도 적는다.
+// 리뷰는 병합한 뒤에도 오므로 최근 병합된 PR에 답 없이 남은 지적도 함께 알린다. 이 PR의 결과는 바꾸지 않는다.
 //   node tools/pr-review.mjs <PR 번호>
 // GitHub ruleset은 줄에 단 지적(대화)만 막는다. Codex는 줄을 찾지 못한 지적을 리뷰 본문에 적으므로 그것도 센다.
 // 본문 지적은 대화가 없으니, 그 제목을 적은 댓글로 답한다.
@@ -9,9 +9,16 @@ import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 // Codex는 제목 앞에 배지 그림을, Claude Duet은 [Low]·[낮음] 같은 등급을 둔다. Duet 재리뷰의 '남음 — '은 세고 '해결 확인 — '은 세지 않는다.
-// Duet이 등급만 굵게 적으면(**낮음:** 설명, **중간** — 설명) 제목이 없으므로 설명의 앞 40자를 제목으로 본다.
-const titles = body => [...body.replace(/<[^>]*>/g, '').matchAll(/\*\*(?:(?:남음 — )?(?:!\[[^\]]*Badge\]\([^)]*\)|\[(?:[A-Z][a-z]+|높음|중간|낮음)\])\s*(.+?)\*\*|(?:높음|중간|낮음)(?::\*\*|\*\* —)\s*(.{1,40}))/g)].map(m => (m[1] ?? m[2]).trim());
-const isDuet = ({body}) => body.startsWith('[Claude Duet 자동 리뷰]');
+// Duet이 등급만 적으면(**낮음:** 설명, **중간** — 설명, - 낮음, 시험: 설명) 제목이 없으므로 설명의 앞 40자를 제목으로 본다.
+const SHAPES = /\*\*(?:(?:남음 — )?(?:!\[[^\]]*Badge\]\([^)]*\)|\[(?:[A-Z][a-z]+|높음|중간|낮음)\]|인라인 밖: (?:높음|중간|낮음),)\s*(.+?)\*\*|(?:높음|중간|낮음)(?::\*\*|\*\* —)\s*(.{1,40}))|^- (?:높음|중간|낮음)(?:, [^:\n]+)?: (.{1,40})/gm;
+const titles = body => {
+  const text = body.replace(/<[^>]*>/g, ''), found = [...text.matchAll(SHAPES)].map(m => (m[1] ?? m[2] ?? m[3]).trim());
+  // 본문의 꼴이 바뀔 때마다 지적을 놓쳤다(#18·#79·#88·#134). 읽지 못한 꼴이면 그 줄을 지적으로 센다.
+  return found.length ? found : (text.match(/인라인 밖.{0,40}/) ?? []);
+};
+// 공개 저장소라 누구나 PR에 리뷰와 댓글을 단다. 병합을 풀어 주는 글(Duet 리뷰, 지적에 단 답)은 저장소 주인 계정의 것만 센다.
+const byOwner = ({authorAssociation}) => authorAssociation === 'OWNER';
+const DUET = '[Claude Duet 자동 리뷰]', isDuet = review => byOwner(review) && review.body.startsWith(DUET);
 
 /** 아직 끝나지 않은 것의 목록. 비었으면 병합해도 된다. */
 export function openItems({checks, threads, reviews, comments, truncated}) {
@@ -21,12 +28,12 @@ export function openItems({checks, threads, reviews, comments, truncated}) {
   for (const {name, conclusion, detailsUrl} of checks) if (!['SUCCESS', 'SKIPPED', 'NEUTRAL'].includes(conclusion)) items.push(`CI ${name}: ${conclusion || '진행 중'}${detailsUrl ? ' ' + detailsUrl : ''}`);
   for (const {isResolved, path, body, last = body} of threads) {
     if (!isResolved) items.push(`대화 ${path}: ${titles(body)[0] ?? body.slice(0, 80)}`);
-    else if (last !== body && isDuet({body: last}) && !/해결 확인|^(?:#\d+의 )?[0-9a-f]{7,40}에서 해결된 것을 확인했습니다/m.test(last)) items.push(`대화 ${path}(닫은 뒤에 온 답): ${last.split('\n').filter(Boolean)[1]?.slice(0, 80)}`);
+    else if (last !== body && last.startsWith(DUET) && !/해결 확인|^(?:#\d+의 )?[0-9a-f]{7,40}에서 해결된 것을 확인했습니다/m.test(last)) items.push(`대화 ${path}(닫은 뒤에 온 답): ${last.split('\n').filter(Boolean)[1]?.slice(0, 80)}`);
   }
-  // Claude Duet은 재리뷰에 남은 지적을 다시 적으므로 마지막 것만 센다.
-  const lastDuet = reviews.findLast(isDuet);
-  for (const review of reviews.filter(review => !isDuet(review) || review === lastDuet)) for (const title of titles(review.body)) {
-    if (!comments.some(comment => comment.createdAt > review.submittedAt && comment.body.includes(title))) items.push(`리뷰 본문: ${title}`);
+  // Claude Duet이 뒤의 리뷰에 다시 적은 지적은 그 리뷰의 것으로 센다(남음은 다시 세고, 해결 확인은 세지 않는다).
+  for (const [at, review] of reviews.entries()) for (const title of titles(review.body)) {
+    if (isDuet(review) && reviews.slice(at + 1).some(later => isDuet(later) && later.body.includes(title))) continue;
+    if (!comments.some(comment => byOwner(comment) && comment.createdAt > review.submittedAt && comment.body.includes(title))) items.push(`리뷰 본문: ${title}`);
   }
   return items;
 }
@@ -45,17 +52,31 @@ export function codexNote({head, comments}) {
   return `Codex: 최신 커밋 ${head.slice(0, 7)} 검토가 끝나지 않음(마지막 기록: ${review.commit_sha.slice(0, 7)} ${review.status})`;
 }
 
-/** Claude Duet이 리뷰한 PR인데 최신 커밋은 아직 다시 보지 않았으면 그 사실. */
-export function duetNote({head, reviews}) {
-  const oid = reviews.findLast(isDuet)?.commit?.oid;
-  return !oid || oid === head ? '' : `Claude Duet: 최신 커밋 ${head.slice(0, 7)} 재리뷰 전(마지막 리뷰: ${oid.slice(0, 7)})`;
+// 같은 커밋의 리뷰가 나뉘어 온다. 최근 커밋 56개 중 넷이 그랬고 간격은 4~51분이었다(#133·#88·#103·#102).
+const SETTLE = 60;
+
+/** 받아야 하는 검토 가운데 아직 없는 것. Duet은 PR 33개 중 32개를 몇 분에서 몇 시간 안에 검토했고, 넷은 그 전에 병합해 지적이 뒤늦게 왔다(#100·#101·#132·#135). */
+export function missingReviews({head, reviews, body}, now = Date.now()) {
+  const last = reviews.findLast(isDuet), oid = last?.commit?.oid, rest = Math.ceil(SETTLE - (now - Date.parse(last?.submittedAt)) / 60000);
+  return [
+    oid !== head && `Claude Duet: 최신 커밋 ${head.slice(0, 7)} 검토 전(${oid ? '마지막 리뷰: ' + oid.slice(0, 7) : '이 PR의 리뷰 없음'}). 올 때까지 기다리고, 오지 않으면 사용자에게 묻는다`,
+    oid === head && rest > 0 && `Claude Duet: 리뷰가 나뉘어 올 수 있음. ${rest}분 뒤에 다시 돌린다`,
+    !body.includes(`독립 검토(${head.slice(0, 7)})`) && `독립 검토: 최신 커밋의 결과가 PR 본문에 없음. 읽기 전용 서브에이전트의 검토를 받고 Verification에 '독립 검토(${head.slice(0, 7)}): 결과'로 적는다`,
+  ].filter(Boolean);
 }
 
-const FIELDS = `number
+/** 에이전트가 묻지 않고 병합하면 안 되는 PR. 시험 예외는 tools/unseen_changes.py가 받아들이므로 여기서 사람에게 넘긴다. */
+export const askUser = ({external, diff}) => [
+  external && '외부 기여자의 PR: 사용자가 병합한다',
+  diff.split(/^diff --git /m).some(file => file.startsWith('a/web/src/') && /^\+.*시험 없음\(\d/m.test(file)) && '새 시험 예외(`시험 없음(…)`)가 있음: 사용자에게 보이고 병합할지 묻는다',
+].filter(Boolean);
+
+// shortcut: 대화마다 뒤 댓글 20개만 본다(지금까지 최대 5개), 남의 댓글이 그만큼 이어지면 닫은 뒤에 온 답을 놓치므로 그때 늘린다.
+const FIELDS = `number body isCrossRepository
   commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{... on CheckRun{name conclusion detailsUrl} ... on StatusContext{name:context conclusion:state detailsUrl:targetUrl}}}}}}}
-  reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved path comments(first:1){nodes{body}} last:comments(last:1){nodes{body}}}}
-  reviews(first:100){pageInfo{hasNextPage} nodes{body submittedAt commit{oid}}}
-  comments(first:100){pageInfo{hasNextPage} nodes{author{login} body createdAt}}`;
+  reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved path comments(first:1){nodes{body}} last:comments(last:20){nodes{authorAssociation body}}}}
+  reviews(first:100){pageInfo{hasNextPage} nodes{authorAssociation body submittedAt commit{oid}}}
+  comments(first:100){pageInfo{hasNextPage} nodes{author{login} authorAssociation body createdAt}}`;
 // shortcut: 마지막으로 바뀐(늦은 지적도 바꾼다) 30개만 본다, 답 없는 지적이 그보다 밀리면 쪽을 넘긴다.
 const QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){${FIELDS}}
   pullRequests(states:MERGED,first:30,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{${FIELDS}}}}}`;
@@ -63,22 +84,25 @@ const QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner
 function read(pr) {
   const {oid, statusCheckRollup} = pr.commits.nodes[0].commit, checks = statusCheckRollup?.contexts;
   return {
-    number: pr.number, head: oid,
+    number: pr.number, head: oid, body: pr.body, external: pr.isCrossRepository,
     truncated: [checks, pr.reviewThreads, pr.reviews, pr.comments].some(list => list?.pageInfo.hasNextPage),
     checks: checks?.nodes ?? [],
-    threads: pr.reviewThreads.nodes.map(({isResolved, path, comments, last}) => ({isResolved, path, body: comments.nodes[0]?.body ?? '', last: last.nodes[0]?.body})),
+    threads: pr.reviewThreads.nodes.map(({isResolved, path, comments, last}) => ({isResolved, path, body: comments.nodes[0]?.body ?? '', last: last.nodes.findLast(byOwner)?.body})),
     reviews: pr.reviews.nodes,
     comments: pr.comments.nodes,
   };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const result = spawnSync('gh', ['api', 'graphql', '-f', 'query=' + QUERY, '-F', 'owner={owner}', '-F', 'name={repo}', '-F', 'number=' + process.argv[2]], {encoding: 'utf8', maxBuffer: 1 << 26});
-  if (result.status !== 0) { console.error(result.stderr || String(result.error)); process.exit(2); }
-  const {pullRequest, pullRequests} = JSON.parse(result.stdout).data.repository;
-  const pr = read(pullRequest), items = openItems(pr), late = lateItems(pullRequests.nodes.map(read).filter(({number}) => number !== pr.number));
+  const gh = (...args) => {
+    const result = spawnSync('gh', args, {encoding: 'utf8', maxBuffer: 1 << 28});
+    if (result.status !== 0) { console.error(result.stderr || String(result.error)); process.exit(2); }
+    return result.stdout;
+  };
+  const {pullRequest, pullRequests} = JSON.parse(gh('api', 'graphql', '-f', 'query=' + QUERY, '-F', 'owner={owner}', '-F', 'name={repo}', '-F', 'number=' + process.argv[2])).data.repository;
+  const pr = read(pullRequest), items = [...openItems(pr), ...missingReviews(pr), ...askUser({...pr, diff: gh('pr', 'diff', process.argv[2])})], late = lateItems(pullRequests.nodes.map(read).filter(({number}) => number !== pr.number));
   // 한도 소진은 여기서 풀 수 없어 실패로 세지 않고, 병합할 사람이 알도록 함께 적는다.
-  console.log([...(items.length ? items : ['CI 통과, 남은 지적 없음']), codexNote(pr), duetNote(pr),
+  console.log([...(items.length ? items : ['CI 통과, 남은 지적 없음']), codexNote(pr),
     late.length && `\n병합된 PR에 답 없는 지적 ${late.length}건(이 PR의 병합은 막지 않는다. 고치거나 까닭을 그 PR에 답한다):`, ...late].filter(Boolean).join('\n'));
-  process.exitCode = items.length || late.length ? 1 : 0;
+  process.exitCode = items.length ? 1 : 0;
 }

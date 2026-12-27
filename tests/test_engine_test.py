@@ -1,6 +1,9 @@
 import os
+import shutil
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -92,6 +95,39 @@ def test_samples_come_from_the_commit_not_the_tree(sparse_tree, docker):
     assert [str(path.relative_to(mounts["/src/mydocs"])) for path in Path(mounts["/src/mydocs"]).rglob("*.md")] == ["manual/a.md"]
     assert sorted(path.name for path in Path(mounts["/src/pdf"]).rglob("*.pdf")) == ["가.pdf", "이름 빈칸.pdf"]
     assert not list((sparse_tree / "samples").iterdir()), "트리 안에는 채우지 않는다"
+
+
+def test_samples_already_taken_out_next_door_are_reused(tmp_path, sparse_tree):
+    # 2026-12-26: 같은 표본이 옆 작업 폴더에 있는데 부분 복제본에서 하나씩 다시 받아 한 시간이 넘게 걸렸다.
+    first, second = tmp_path / "a/tree", tmp_path / "b/tree"
+    for tree in (first, second):
+        shutil.copytree(sparse_tree, tree)
+    place = materials(first)
+    assert place.is_relative_to(tmp_path / "a") and materials(second) == place
+
+
+@pytest.mark.parametrize("cargo, jobs", [(["--lib"], 6), (["--test", "one"], 6), (["check"], 6), (["--test", "*"], 2), (["--no-fail-fast"], 2)])
+def test_many_targets_build_with_fewer_jobs(tmp_path, docker, cargo, jobs):
+    # 2026-12-26: 시험 파일 여섯을 함께 짓다가 메모리 부족으로 시험을 하나도 돌리지 못했다.
+    args = docker("test result: ok. 1 passed; 0 failed")
+    assert main(["", str(_tree(tmp_path / "t", with_doc=True)), "--", *cargo]) == 0
+    assert f"CARGO_BUILD_JOBS={jobs}" in args.read_text().split("\n")
+
+
+def test_stopping_the_tool_stops_the_container(tmp_path, docker):
+    # 멈춘 뒤에도 컨테이너가 남아 다음 실행이 거절됐다.
+    started = tmp_path / "started"
+    args = docker("", edits=f"import time; pathlib.Path({str(started)!r}).touch(); time.sleep(2)")
+    tool = Path(__file__).parents[1] / "tools/engine_test.py"
+    running = subprocess.Popen([sys.executable, str(tool), str(_tree(tmp_path / "t", with_doc=True)), "--", "--lib"])
+    while not started.exists():
+        assert running.poll() is None
+        time.sleep(0.05)
+    running.send_signal(signal.SIGTERM)
+    while running.poll() is None and not (args.exists() and args.read_text().startswith("kill")):
+        time.sleep(0.05)
+    assert args.read_text().split("\n") == ["kill", "dw-engine-test"]
+    assert running.wait() == 1
 
 
 def test_tree_whose_repository_is_gone_is_a_plain_folder(tmp_path):

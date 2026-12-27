@@ -1,6 +1,6 @@
 // 앱 화면 점검(Electron)의 목록과 실행기. verify-local과 CI가 같은 목록을 이 실행기로 돈다.
 import {spawn} from 'node:child_process';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {appendFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {basename,dirname,join} from 'node:path';
@@ -30,7 +30,7 @@ export const MANUAL_CHECKS={
 
 /** 점검이 통과했다고 볼 수 없는 까닭. 통과면 null. */
 export function checkFailure({status,stdout,stderr,timedOut}){
-  if(timedOut)return '제한 시간 안에 끝나지 않아 끊었다. 마지막 출력 다음에 기다리는 자리를 본다: executeJavaScript는 페이지가 멈추면 끝나지 않는다';
+  if(timedOut)return '제한 시간 안에 끝나지 않아 끊었다. 마지막 출력 다음에 기다리는 자리를 본다: executeJavaScript는 페이지가 멈추면 끝나지 않는다. --log로 돌리면 끝나지 않은 호출이 상세 로그에 ▶만 있는 줄로 남는다';
   // 점검은 시작 화면 없이 빈 문서로 시작하므로 start-screen에는 답하지 않는다.
   const unanswered=stderr.match(/No handler registered for '(?!start-screen')[^']+'/);
   if(unanswered)return `앱이 부르는 IPC에 점검이 답하지 않는다(${unanswered[0]}): apps/macos/preload.cjs가 부르는 이름으로 ipcMain.handle을 둔다`;
@@ -51,6 +51,8 @@ async function runCheck(root,file,limitMs){
   for(const name of ['stdout','stderr'])child[name].setEncoding('utf8').on('data',text=>{out[name]+=text;process[name].write(text);});
   const status=await new Promise((resolve,reject)=>{child.on('error',reject);child.on('close',(code,signal)=>resolve(code??signal));});
   rmSync(temp,{recursive:true,force:true});
+  // 상세 로그(점검이 한 일)는 check-env.cjs가 쓴다. 점검과 Electron이 찍은 글을 그 뒤에 붙인다.
+  if(process.env.DOCWORK_CHECK_LOG)appendFileSync(join(process.env.DOCWORK_CHECK_LOG,basename(file,'.cjs')+'.log'),`\n== 종료 ${status}, 출력\n${out.stdout}${out.stderr}`);
   const failure=checkFailure({status,...out,timedOut:child.killed});
   if(failure)throw new Error(`${file}: ${failure}`);
 }

@@ -1,6 +1,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {codexNote, duetNote, lateItems, openItems} from '../../tools/pr-review.mjs';
+import {spawnSync} from 'node:child_process';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {delimiter, join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {askUser, codexNote, lateItems, missingReviews, openItems} from '../../tools/pr-review.mjs';
 
 const finding = title => `**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  ${title}**\n\n설명`;
 const passed = {checks: [{name: 'test', conclusion: 'SUCCESS'}], threads: [], reviews: [], comments: []};
@@ -26,12 +31,14 @@ test('해결로 닫은 뒤에 리뷰어가 남은 것을 적으면 끝난 것이
 test('리뷰 본문에만 적힌 지적은 제목을 적은 댓글로 답해야 끝난다', () => {
   // PR #18: 대화가 없어 GitHub ruleset이 막지 못한 지적
   const reviews = [{submittedAt: '2026-12-11T07:40:11Z', body: `### Codex Review\n${finding('First')}\n---\n${finding('Second')}`}];
-  const at = (createdAt, body) => ({createdAt, body});
+  const at = (createdAt, body, authorAssociation = 'OWNER') => ({createdAt, body, authorAssociation});
   assert.deepEqual(openItems({...passed, reviews}), ['리뷰 본문: First', '리뷰 본문: Second']);
   assert.deepEqual(openItems({...passed, reviews, comments: [at('2026-12-11T07:50:00Z', 'First: 고침'), at('2026-12-11T07:00:00Z', 'Second')]}), ['리뷰 본문: Second']);
+  // 공개 저장소라 누구나 댓글을 단다
+  assert.deepEqual(openItems({...passed, reviews, comments: [at('2026-12-11T07:50:00Z', 'First, Second', 'NONE')]}), ['리뷰 본문: First', '리뷰 본문: Second']);
 });
 
-const duet = (oid, body) => ({submittedAt: '2026-12-22T04:13:33Z', commit: {oid}, body: `[Claude Duet 자동 리뷰]\n\n${body}`});
+const duet = (oid, body) => ({authorAssociation: 'OWNER', submittedAt: '2026-12-22T04:13:33Z', commit: {oid}, body: `[Claude Duet 자동 리뷰]\n\n${body}`});
 
 test('Claude Duet이 본문에 적은 지적은 마지막 리뷰의 것을 센다', () => {
   // PR #79: 재리뷰 본문에 지적 2건이 남았는데 '남은 지적 없음'으로 알렸다
@@ -42,13 +49,34 @@ test('Claude Duet이 본문에 적은 지적은 마지막 리뷰의 것을 센�
   // PR #88: 등급만 굵게 적은 재리뷰의 본문 지적을 세지 못했다. 제목이 없으므로 앞 40자를 제목으로 본다.
   const plain = duet('c', '재리뷰: 앞서 단 중간 지적 해결. 새 지적 1건(낮음).\n\n- **해결:** 설명\n- **낮음:** PR 제목이 첫 커밋 기준');
   assert.deepEqual(openItems({...passed, reviews: [plain]}), ['리뷰 본문: PR 제목이 첫 커밋 기준']);
+  // PR #134: 플러그인마다 리뷰를 따로 올려 앞 리뷰의 본문 지적이 빠졌고, 그 꼴도 읽지 못했다. PR #131은 목록으로 적었다
+  const outside = duet('d', '중간 1건(인라인 3, 아래 1).\n\n**인라인 밖: 낮음, 복구본 경로에서 글이 사라집니다.** (전부터)\n- 설명');
+  const list = duet('d', '**앞선 지적 확인**\n- 중간(자동 저장): 해결.\n\n**새 지적(인라인 밖)**\n- 낮음, 시험: 조건을 지키는 시험이 없습니다.');
+  assert.deepEqual(openItems({...passed, reviews: [outside, list, duet('d', '지적 사항 없음.')]}), ['리뷰 본문: 복구본 경로에서 글이 사라집니다.', '리뷰 본문: 조건을 지키는 시험이 없습니다.']);
+  assert.deepEqual(openItems({...passed, reviews: [duet('e', '### 인라인 밖 1건\n> 처음 보는 꼴')]}), ['리뷰 본문: 인라인 밖 1건']);
 });
 
-test('Claude Duet이 최신 커밋을 다시 보지 않았으면 알린다', () => {
-  const [head, old] = ['9526428aaaa', '40db7a9bbbb'];
-  assert.match(duetNote({head, reviews: [duet(old, '')]}), /9526428 재리뷰 전.*40db7a9/);
-  assert.equal(duetNote({head, reviews: [duet(old, ''), duet(head, '')]}), '');
-  assert.equal(duetNote({head, reviews: [{body: '### Codex Review', commit: {oid: old}}]}), '');
+test('Claude Duet의 최신 커밋 검토나 독립 검토가 없으면 끝난 것이 아니다', () => {
+  const [head, old, body] = ['9526428aaaa', '40db7a9bbbb', '- 독립 검토(9526428): 지적 없음'];
+  assert.match(missingReviews({head, body, reviews: [duet(old, '')]})[0], /9526428 검토 전.*40db7a9/);
+  assert.deepEqual(missingReviews({head, body, reviews: [duet(old, ''), duet(head, '')]}), []);
+  // PR #135: Duet이 한 번도 보지 않은 PR에는 아무 말도 하지 않아, 리뷰가 오기 15분 전에 병합했다
+  assert.match(missingReviews({head, body, reviews: [{body: '### Codex Review', commit: {oid: head}}]})[0], /이 PR의 리뷰 없음/);
+  for (const text of ['독립 검토는 아직 받지 않음', '독립 검토(40db7a9): 지적 없음']) assert.match(missingReviews({head, body: text, reviews: [duet(head, '')]})[0], /독립 검토\(9526428\)/);
+});
+
+test('Claude Duet의 리뷰가 나뉘어 올 수 있는 동안에는 끝난 것이 아니다', () => {
+  // PR #133: 첫 리뷰 4분 뒤에 같은 커밋의 지적 2건이 더 왔다
+  const pr = {head: 'a', body: '독립 검토(a): 지적 없음', reviews: [duet('a', '')]}, at = minutes => Date.parse(pr.reviews[0].submittedAt) + minutes * 60000;
+  assert.match(missingReviews(pr, at(5))[0], /55분 뒤에 다시/);
+  assert.deepEqual(missingReviews(pr, at(60)), []);
+});
+
+test('외부 기여자의 PR과 새 시험 예외는 사용자에게 넘긴다', () => {
+  const diff = (file, line) => `diff --git a/${file} b/${file}\n@@ -1 +1 @@\n${line}\n`, exempt = '// 시험 없음(2027-01-31까지): 브라우저만 봄';
+  assert.deepEqual(askUser({external: false, diff: diff('web/src/a.ts', '+x') + diff('editor/tests/a.mjs', '+' + exempt) + diff('web/src/b.ts', '-' + exempt)}), []);
+  assert.match(askUser({external: false, diff: diff('README.md', '+x') + diff('web/src/a.ts', '+' + exempt)})[0], /새 시험 예외/);
+  assert.match(askUser({external: true, diff: ''})[0], /외부 기여자/);
 });
 
 test('병합한 뒤에 달린 지적도 답할 때까지 알린다', () => {
@@ -86,4 +114,31 @@ test('Codex가 최신 커밋을 검토하지 못했으면 지적 없음과 구�
 test('실패한 CI는 로그 링크를 함께 알린다', () => {
   const url = 'https://github.com/o/r/actions/runs/1/job/2';
   assert.deepEqual(openItems({...passed, checks: [{name: 'app', conclusion: 'FAILURE', detailsUrl: url}]}), [`CI app: FAILURE ${url}`]);
+});
+
+test('남은 것이 하나라도 있으면 1로, 모두 끝났으면 0으로 끝난다', {skip: process.platform === 'win32'}, () => {
+  // 에이전트가 이 종료 코드를 보고 묻지 않고 병합한다
+  const dir = mkdtempSync(join(tmpdir(), 'pr-review-')), list = (...nodes) => ({pageInfo: {hasNextPage: false}, nodes});
+  const review = {authorAssociation: 'OWNER', submittedAt: '2026-12-22T04:13:33Z', commit: {oid: 'abcdefg1'}, body: '[Claude Duet 자동 리뷰]\n\n지적 사항 없음.'};
+  const pr = (conclusion = 'SUCCESS') => ({number: 1, body: '독립 검토(abcdefg): 지적 없음', isCrossRepository: false, reviewThreads: list(), reviews: list(review), comments: list(),
+    commits: {nodes: [{commit: {oid: 'abcdefg1', statusCheckRollup: {contexts: list({name: 'test', conclusion})}}}]}});
+  const late = {...pr(), number: 2, reviewThreads: list({isResolved: false, path: 'a', comments: {nodes: [{body: '**[낮음] 늦은 지적**'}]}, last: {nodes: []}})};
+  const run = (pullRequest, diff = '') => {
+    writeFileSync(join(dir, 'graph'), JSON.stringify({data: {repository: {pullRequest, pullRequests: {nodes: [late]}}}}));
+    writeFileSync(join(dir, 'diff'), diff);
+    return spawnSync(process.execPath, [fileURLToPath(new URL('../../tools/pr-review.mjs', import.meta.url)), '1'], {encoding: 'utf8', env: {...process.env, PATH: dir + delimiter + process.env.PATH}});
+  };
+  try {
+    writeFileSync(join(dir, 'gh'), `#!/bin/sh\n[ "$1" = api ] && echo "$@" > '${dir}/query' && exec cat '${dir}/graph'\nexec cat '${dir}/diff'\n`, {mode: 0o755});
+    const done = run(pr());
+    assert.equal(done.status, 0, done.stdout + done.stderr);
+    assert.match(readFileSync(join(dir, 'query'), 'utf8'), /last:comments[^}]*authorAssociation/); // 빠지면 닫은 뒤에 온 답을 놓치고 0으로 끝난다
+    assert.match(done.stdout, /남은 지적 없음[^]*PR #2 대화 a: 늦은 지적/); // 다른 PR의 지적은 알리기만 한다
+    for (const [name, change, diff] of [['CI', pr('FAILURE')], ['독립 검토', {...pr(), body: ''}], ['Claude Duet', {...pr(), reviews: list()}], ['Claude Duet', {...pr(), reviews: list({...review, authorAssociation: 'NONE'})}],
+      ['닫은 뒤에 온 답', {...pr(), reviewThreads: list({isResolved: true, path: 'a', comments: {nodes: [{body: '지적'}]}, last: {nodes: [{authorAssociation: 'OWNER', body: '[Claude Duet 자동 리뷰]\n\n부분 해결'}, {authorAssociation: 'NONE', body: '남의 댓글'}]}})}], ['외부 기여자', {...pr(), isCrossRepository: true}],
+      ['새 시험 예외', pr(), 'diff --git a/web/src/a.ts b/web/src/a.ts\n+// 시험 없음(2027-01-31까지): 까닭\n']]) {
+      const result = run(change, diff);
+      assert.equal(result.status, 1, name); assert.match(result.stdout, new RegExp(name));
+    }
+  } finally { rmSync(dir, {recursive: true}); }
 });

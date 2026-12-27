@@ -22,6 +22,6 @@ DOCWORK_ALLOW_FAST_WASM=1 npm start --prefix apps/macos   # 빠른 빌드로 앱
 
 ## 검증
 
-`npm run verify:local`이 CI가 돌리는 검사를 모두 돌린다(Windows에서만 도는 PowerShell 검사는 빼고). `npm run verify:local -- node app-checks`처럼 고를 수 있고, 돌리지 않은 것은 끝에 나온다. 시험이 보지 않는 것은 [TESTS.md](../TESTS.md)에 있다.
+`npm run verify:local`이 push 전에 돌릴 가벼운 검사(문서·Python·Node)를 돌린다. `npm run verify:local -- all`은 CI가 돌리는 검사를 모두(Windows에서만 도는 PowerShell 검사는 빼고) 돌린다. `npm run verify:local -- node app-checks`처럼 고를 수 있고, 돌리지 않은 것은 끝에 나온다. 시험이 보지 않는 것은 [TESTS.md](../TESTS.md)에 있다.
 
 NAS는 병합하면 자동으로 배포된다. 개인 NAS에는 기존 데이터 마운트로 글꼴을 따로 공급할 수 있다.

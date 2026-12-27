@@ -74,6 +74,8 @@ jobs:
         if: env.CODE != 'false'
         run: nohup sh -c 'sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; df -h /' >/dev/null 2>&1 &
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # unseen_changes.py가 main과 견준다
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
@@ -99,6 +101,9 @@ jobs:
       - name: Editor manifest and host tests
         if: env.CODE != 'false'
         run: node --test editor/tests/*.test.mjs web/scripts/*.test.mjs apps/ipad/Checks/scripts.test.mjs
+      - name: Web changes no test sees
+        if: env.CODE != 'false' && github.event_name == 'pull_request'
+        run: python tools/unseen_changes.py origin/main...HEAD web/src -- node --test 'web/scripts/*.test.mjs'
       # Docker 단계를 GitHub Actions 캐시로 재사용한다. 입력(패치·고정 커밋·스크립트)이 그대로인 단계는
       # 다시 실행하지 않는다(cargo target은 BuildKit 캐시 마운트라 호스트 실행기에서는 매번 비어 있다). Studio 패치 목록만 바뀐 lock은
       # WASM 입력이 같아 WASM·Rust 층을 그대로 쓴다(Dockerfile wasm-lock 단계).
@@ -197,7 +202,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 25  # 끝난 87번은 모두 8분 안이었다. 더 걸리면 실행기가 멈춘 것이다(2026-12-25 62분, 12-26 46분)
     env:
       CACHE_FROM: --cache-from type=gha,scope=nas --cache-from type=gha,scope=rust
     steps:
@@ -295,4 +300,10 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install --quiet --no-deps -c src/constraints.txt . olefile pypdf
           echo "DOCWORK_PYTHON=$RUNNER_TEMP/venv/bin/python" >> "$GITHUB_ENV"
       - name: App screen checks (Electron)
-        run: node editor/cli.mjs app-checks ${{ matrix.group }}
+        run: node editor/cli.mjs app-checks ${{ matrix.group }} --log
+      - uses: actions/upload-artifact@v6
+        if: ${{ !success() }}
+        with:
+          name: app-checks-${{ matrix.group }}
+          retention-days: 14
+          path: output/app-checks
