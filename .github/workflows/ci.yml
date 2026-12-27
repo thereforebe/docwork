@@ -202,7 +202,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25  # 끝난 87번은 모두 8분 안이었다. 더 걸리면 실행기가 멈춘 것이다(2026-12-25 62분, 12-26 46분)
+    timeout-minutes: 25  # 통과한 401번은 모두 11분 안이었다. 51948967575는 git 받기가 멎어 한 시간 멈췄다(editor/git-fetch.mjs)
     env:
       CACHE_FROM: --cache-from type=gha,scope=nas --cache-from type=gha,scope=rust
     steps:

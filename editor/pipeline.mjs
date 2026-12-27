@@ -3,6 +3,7 @@ import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {readLock,writeManifest,verifyArtifacts,FAST_WASM_MARKER} from './artifacts.mjs';
 import {withFreshSources} from './fresh-sources.mjs';
+import {fetchingGit} from './git-fetch.mjs';
 const lock=readLock(), source='/build/rhwp', editor='/build/editor';
 function run(cmd,args,options={}){
   const result=spawnSync(cmd,args,{stdio:'inherit',...options});
@@ -21,8 +22,8 @@ if(action==='checkout'){
   // e2e/canvas-render-diff.test.mjs의 ALL_FIXTURES 중 원본 samples/에서 내주는 6개. 그 목록이 바뀌면 이 시험이 실패하므로 여기를 맞춘다.
   const samples=['hml/aligns.hml','basic/KTX.hwp','biz_plan.hwp','footnote-01.hwp','kps-ai.hwp','shift-return.hwp','tac-case-001.hwp'];
   writeFileSync(join(source,'.git/info/sparse-checkout'),['/*','!/mydocs/','!/pdf/','!/samples/',...samples.map(name=>'/samples/'+name)].join('\n')+'\n');
-  run('git',['fetch','--depth','1','--filter=blob:none','origin',lock.rhwpCommit],{cwd:source});
-  run('git',['checkout','--detach','FETCH_HEAD'],{cwd:source});
+  for(const args of [['fetch','--depth','1','--filter=blob:none','origin',lock.rhwpCommit],['checkout','--detach','FETCH_HEAD']])
+    if(fetchingGit(args,{cwd:source,stdio:'inherit'}).status!==0)throw new Error(`git ${args[0]} failed`);
   const r=spawnSync('git',['rev-parse','HEAD'],{cwd:source,encoding:'utf8'});
   if(r.status!==0||r.stdout.trim()!==lock.rhwpCommit)throw new Error('rhwp source mismatch');
   const version=readFileSync(join(source,'Cargo.toml'),'utf8').split(/^\[/m).find(t=>t.startsWith('package]'))?.match(/^version\s*=\s*"([^"]+)"/m)?.[1];

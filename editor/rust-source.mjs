@@ -1,6 +1,7 @@
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {fetchingGit} from './git-fetch.mjs';
 export const source='/build/rhwp';
 export function run(command,args,env={}){
   const r=spawnSync(command,args,{cwd:source,stdio:'inherit',env:{...process.env,CARGO_BUILD_JOBS:'6',...env}});
@@ -15,14 +16,13 @@ function includedDocs(){
 }
 export function prepareTestSources({withIncludedDocs=false}={}){
   writeFileSync(source+'/.git/info/sparse-checkout',['/*','!/mydocs/','!/pdf/',...(withIncludedDocs?includedDocs():[])].join('\n')+'\n');
-  run('git',['read-tree','-mu','HEAD']);
+  if(fetchingGit(['read-tree','-mu','HEAD'],{cwd:source,stdio:'inherit'}).status!==0)throw new Error('git read-tree failed');
   // 원본 lib 시험(cursor_rect.rs·integration_tests.rs)이 mydocs/ 아래 표본을 읽는다.
   restoreFiles(['mydocs/pr/assets/issue7445/ktx-toc27/KTX.hwp','mydocs/pr/assets/issue7445/aift74/aift.hwp'],'upstream test sample');
 }
 export function restoreFiles(names,label){
   for(const name of names){
-    const result=spawnSync('git',['show','HEAD:'+name],{cwd:source,maxBuffer:64*1024*1024});
-    if(result.error)throw result.error;
+    const result=fetchingGit(['show','HEAD:'+name],{cwd:source,maxBuffer:64*1024*1024});
     if(result.status!==0)throw new Error(`${label} missing: ${name}`);
     mkdirSync(dirname(source+'/'+name),{recursive:true});writeFileSync(source+'/'+name,result.stdout);
   }
