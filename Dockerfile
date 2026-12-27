@@ -17,7 +17,7 @@ RUN node editor/toolchain.mjs
 
 # 여기부터 lock은 WASM 입력(기준 커밋·도구·Rust 패치 목록)만 든 사본이다. Studio·SDK 패치·프로필은 editor-tested에서 전체 editor 폴더로 덮어쓴다.
 COPY --link --from=locks /wasm/upstream.lock.json ./editor/
-COPY editor/pipeline.mjs editor/artifacts.mjs editor/fresh-sources.mjs ./editor/
+COPY editor/pipeline.mjs editor/artifacts.mjs editor/fresh-sources.mjs editor/git-fetch.mjs ./editor/
 RUN node editor/pipeline.mjs checkout
 COPY editor/patches/wasm ./editor/patches/wasm
 # Rust 패치를 적용한 원본. WASM 빌드(engine-build)와 Rust 시험(rust-lib-tests)이 여기서 갈라져 서로 기다리지 않는다
@@ -91,7 +91,7 @@ RUN --mount=type=cache,id=docwork-rhwp-target,target=/build/rhwp/target,sharing=
 FROM editor-tested AS studio-node-tests
 WORKDIR /build/rhwp
 COPY --from=node-wasm /build/rhwp/pkg-node ./pkg-node
-RUN git show HEAD:samples/2010-01-06.hwp > samples/2010-01-06.hwp
+RUN git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 show HEAD:samples/2010-01-06.hwp > samples/2010-01-06.hwp
 WORKDIR /build/rhwp/rhwp-studio
 # pkg-node가 없으면 두 시험은 건너뛴 채 통과한다.
 RUN test -f ../pkg-node/rhwp.js && node --test tests/pending-char-shape.test.ts tests/mixed-char-format.test.ts
