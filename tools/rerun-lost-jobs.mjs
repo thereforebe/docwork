@@ -5,9 +5,10 @@ import {spawnSync} from 'node:child_process';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-// 배정받지 못했거나, 실행기가 답하지 않아 시간 제한 뒤에도 끝나지 않은 단계가 남은 작업. 그 전에 실패한 단계가 있으면 진짜 실패다.
-const lost = ({messages, steps}) => messages.some(message => message.includes('was not acquired by Runner')
-  || message.includes('exceeded the maximum execution time') && steps.some(({status}) => status !== 'completed') && !steps.some(({conclusion}) => conclusion === 'failure'));
+// 배정받지 못했거나, 연결이 끊겼거나, 답하지 않아 시간 제한 뒤에도 끝나지 않은 단계가 남은 작업. 그 전에 실패한 단계가 있으면 진짜 실패다.
+const lost = ({messages, steps}) => !steps.some(({conclusion}) => conclusion === 'failure') && messages.some(message => message.includes('was not acquired by Runner')
+  || message.includes('lost communication with the server')
+  || message.includes('exceeded the maximum execution time') && steps.some(({status}) => status !== 'completed'));
 
 export function lostOnly(jobs) {
   const failed = jobs.filter(({conclusion}) => !['success', 'skipped'].includes(conclusion));
