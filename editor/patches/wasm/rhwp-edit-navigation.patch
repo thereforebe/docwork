@@ -142,10 +142,10 @@ index bb225505..c2563829 100644
      pub fn set_hidden_comment_native(&mut self, section_idx: usize, para_idx: usize, control_idx: usize, text: &str) -> Result<String, crate::error::HwpError> {
          use crate::model::control::Control;
 diff --git a/src/document_core/queries/search_query.rs b/src/document_core/queries/search_query.rs
-index b1a39ae3..88a6611f 100644
+index b1a39ae3..61de846c 100644
 --- a/src/document_core/queries/search_query.rs
 +++ b/src/document_core/queries/search_query.rs
-@@ -837,6 +837,122 @@ impl DocumentCore {
+@@ -837,6 +837,131 @@ impl DocumentCore {
          )))
      }
  
@@ -201,7 +201,7 @@ index b1a39ae3..88a6611f 100644
 +        use crate::model::paragraph::{ColumnBreakType, OrphanFieldEnd};
 +        let (sec, start, offset) = self.page_start_native(first)?;
 +        let to_end = last + 1 >= self.page_count() as usize;
-+        let (end_sec, end, end_offset) = if to_end {
++        let (end_sec, end, mut end_offset) = if to_end {
 +            let last_sec = self.document.sections.len() - 1;
 +            (last_sec, self.document.sections[last_sec].paragraphs.len(), 0)
 +        } else {
@@ -209,6 +209,11 @@ index b1a39ae3..88a6611f 100644
 +        };
 +        if end_sec != sec {
 +            return Err(HwpError::RenderError("구역을 넘는 쪽은 지울 수 없습니다".into()));
++        }
++        if start < end && end_offset > 0 {
++            // 다음 쪽이 문단 중간에서 시작하면 그 문단의 앞부분부터 지운다. 한 번에 지우면 남은 글이 앞 문단에 붙어 그 모양을 따른다.
++            self.delete_range_logical_native(sec, end, 0, end, end_offset)?;
++            end_offset = 0;
 +        }
 +        if end_offset == 0 {
 +            // 표만 매단 문단은 처음이 곧 끝이라, 다음 쪽 첫 문단까지 지우면 그 표도 지워진다. 빈 문단을 끼워 거기까지 지운다.
@@ -260,7 +265,11 @@ index b1a39ae3..88a6611f 100644
 +        if !own_break {
 +            (meta.column_type, meta.raw_break_type) = (left.column_type, left.raw_break_type);
 +        }
++        // 저장된 줄에는 앞 문단의 들여쓰기가 적혀 있다. 고쳐 두지 않으면 다시 조판해도 제 들여쓰기가 나오지 않는다.
++        let indent = |id: u16| self.document.doc_info.para_shapes.get(usize::from(id)).map_or(0, |shape| shape.indent);
++        let (was, now) = (indent(left.para_shape_id), indent(meta.para_shape_id));
 +        left.apply_meta(meta);
++        crate::renderer::composer::restamp_indentation(&mut left.line_segs, was, now);
 +        self.merge_paragraph_native(sec, start + 1)?;
 +        Ok((sec, start, 0))
 +    }
@@ -268,8 +277,25 @@ index b1a39ae3..88a6611f 100644
      /// 위치에 해당하는 글로벌 쪽 번호를 반환
      pub fn get_page_of_position_native(
          &self,
+@@ -849,6 +974,16 @@ impl DocumentCore {
+     }
+ }
+ 
++/// 쪽 명령의 JSON 답. 거절한 까닭은 화면에 그대로 뜨므로 "렌더링 오류:"를 붙이지 않는다.
++pub(crate) fn page_answer(result: Result<(usize, usize, usize), HwpError>) -> String {
++    match result {
++        Ok((sec, para, offset)) => serde_json::json!({ "ok": true, "sec": sec, "para": para, "offset": offset }),
++        Err(HwpError::RenderError(why)) => serde_json::json!({ "ok": false, "error": why }),
++        Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }),
++    }
++    .to_string()
++}
++
+ /// 셀 히트의 JSON 조각.
+ ///
+ /// 깊이 1은 종전 `cellContext` 를 **바이트까지 그대로** 낸다 — 기존 소비자(studio
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 1a0fd4b7..ea989bb9 100644
+index 1a0fd4b7..81b234b5 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
 @@ -3615,6 +3615,11 @@ impl HwpDocument {
@@ -284,24 +310,18 @@ index 1a0fd4b7..ea989bb9 100644
      #[wasm_bindgen(js_name = setHiddenComment)]
      pub fn set_hidden_comment(&mut self, sec: u32, para: u32, control_idx: u32, text: &str) -> Result<String, JsValue> {
          self.set_hidden_comment_native(sec as usize, para as usize, control_idx as usize, text).map_err(|e| e.into())
-@@ -8222,6 +8227,22 @@ impl HwpDocument {
+@@ -8222,6 +8227,16 @@ impl HwpDocument {
              .map_err(|e| e.into())
      }
  
 +    #[wasm_bindgen(js_name = getPageStart)]
 +    pub fn get_page_start(&self, global_page: u32) -> String {
-+        match self.page_start_native(global_page as usize) {
-+            Ok((sec, para, offset)) => serde_json::json!({ "ok": true, "sec": sec, "para": para, "offset": offset }).to_string(),
-+            Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
-+        }
++        crate::document_core::queries::search_query::page_answer(self.page_start_native(global_page as usize))
 +    }
 +
 +    #[wasm_bindgen(js_name = deletePages)]
 +    pub fn delete_pages(&mut self, first: u32, last: u32) -> String {
-+        match self.delete_pages_native(first as usize, last as usize) {
-+            Ok((sec, para, offset)) => serde_json::json!({ "ok": true, "sec": sec, "para": para, "offset": offset }).to_string(),
-+            Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }).to_string(),
-+        }
++        crate::document_core::queries::search_query::page_answer(self.delete_pages_native(first as usize, last as usize))
 +    }
 +
      /// 위치에 해당하는 글로벌 쪽 번호 반환
@@ -309,15 +329,16 @@ index 1a0fd4b7..ea989bb9 100644
      pub fn get_page_of_position(&self, section_idx: u32, para_idx: u32) -> Result<String, JsValue> {
 diff --git a/tests/cases/docwork_page_start.rs b/tests/cases/docwork_page_start.rs
 new file mode 100644
-index 00000000..b56aeadc
+index 00000000..408ced97
 --- /dev/null
 +++ b/tests/cases/docwork_page_start.rs
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,373 @@
 +//! [docwork] 쪽 지우기·복사·이동이 쓰는 쪽의 시작 자리는, 거기서부터 지워도 앞쪽 내용이 남는 자리여야 한다(#110).
 +#![cfg(not(target_arch = "wasm32"))]
 +
 +use rhwp::model::control::Control;
 +use rhwp::model::paragraph::Paragraph;
++use rhwp::document_core::hyperlink::HyperlinkTarget;
 +use rhwp::DocumentCore;
 +
 +fn blank(text: &str) -> DocumentCore {
@@ -473,6 +494,78 @@ index 00000000..b56aeadc
 +    // 첫 쪽이 비어도 끌려 올라오지 않는다.
 +    core.delete_range_native(0, 0, 0, last - 1, 0, None).unwrap();
 +    assert_eq!(core.page_count(), 2);
++}
++
++/// 다음 쪽이 문단 중간에서 시작해도 남은 글은 제 문단 모양을 지키고, 지운 쪽의 앞 문단에 붙지 않는다.
++#[test]
++fn the_rest_of_a_paragraph_that_crosses_pages_keeps_its_shape() {
++    let long: String = (0..900).map(|i| format!("{i:04} ")).collect();
++    let align = |core: &DocumentCore, para: usize| core.document().doc_info.para_shapes[core.document().sections[0].paragraphs[para].para_shape_id as usize].alignment;
++    for (first, second) in [("앞", "제목"), (long.as_str(), "")] {
++        let mut core = if second.is_empty() { blank(first) } else { pages(&[first, second]) };
++        let start = core.document().sections[0].paragraphs.len() - 1;
++        core.apply_para_format_native(0, start, r#"{"alignment":"center"}"#).unwrap();
++        let end = core.document().sections[0].paragraphs[start].text.chars().count();
++        core.split_paragraph_native(0, start, end, None).unwrap();
++        core.insert_text_native(0, start + 1, 0, &long).unwrap();
++        core.apply_para_format_native(0, start + 1, r#"{"alignment":"right"}"#).unwrap();
++        core.insert_text_native(0, start + 1, long.len(), "\t끝").unwrap();
++        // 탭의 너비 정보는 저장한 문서에만 있다.
++        let mut core = DocumentCore::from_bytes(&core.export_hwp_native().unwrap()).unwrap();
++        let shapes = (align(&core, start), align(&core, start + 1));
++        assert_ne!(shapes.0, shapes.1);
++        let ((_, from, cut), (_, to, rest)) = (core.page_start_native(1).unwrap(), core.page_start_native(2).unwrap());
++        assert!(from == start && to == start + 1 && rest > 0 && (cut > 0) == second.is_empty(), "{from}:{cut} {to}:{rest}");
++        // 쪽 경계에 걸친 링크, 뒤쪽의 탭과 찾아보기 표시도 남은 글에 남는다.
++        core.insert_index_mark_native(0, to, rest + 20, "말", "").unwrap();
++        core.insert_hyperlink_native(&HyperlinkTarget::body(0, to), rest - 5, rest + 5, "https://example.com").unwrap();
++        let tab = core.document().sections[0].paragraphs[to].tab_extended.clone();
++        assert_eq!(tab.len(), 1);
++        core.delete_pages_native(1, 1).unwrap();
++        assert_eq!(body(&core), format!("{}|{}\t끝", &first[..if cut > 0 { cut } else { first.len() }], &long[rest..]));
++        let left = &core.document().sections[0].paragraphs[1];
++        assert_eq!((left.field_ranges.len(), left.field_ranges[0].end_char_idx, &left.tab_extended), (1, 5, &tab));
++        assert!(left.controls.iter().any(|c| matches!(c, Control::IndexMark(_))));
++        assert_eq!(align(&core, 1), shapes.1);
++        assert!(cut == 0 || align(&core, 0) == shapes.0);
++    }
++}
++
++/// 한/글이 저장한 줄에는 들여쓰기가 적혀 있다. 지운 쪽에 들여쓰기가 없어도 다음 쪽 첫 줄은 제 들여쓰기를 지킨다.
++#[test]
++fn the_page_after_a_deleted_page_keeps_its_first_line_indent() {
++    let x = |core: &DocumentCore, para: usize| {
++        let rect: serde_json::Value = serde_json::from_str(&core.get_cursor_rect_native(0, para, 0).unwrap()).unwrap();
++        rect["x"].as_f64().unwrap()
++    };
++    for (name, page) in [("issue10032/stale_body_width_lines.hwp", 1), ("issue10389/suseong-handbook-p1-6.hwp", 0)] {
++        let mut core = open(name);
++        let next = core.page_start_native(page + 1).unwrap().1;
++        let before = x(&core, next);
++        let (_, para, _) = core.delete_pages_native(page, page).unwrap();
++        assert!((x(&core, para) - before).abs() < 1.0, "{name} {before} {}", x(&core, para));
++    }
++}
++
++/// 여러 쪽을 고르면 모두 지운다. 다음 쪽이 표로 시작해도 그 표는 남는다.
++#[test]
++fn several_pages_are_deleted_at_once() {
++    for table in [false, true] {
++        let mut core = pages(&["하나", "둘", "셋", if table { "" } else { "넷" }]);
++        if table { anchor(&mut core, 3, "떠 있는 표"); }
++        core.delete_pages_native(1, 2).unwrap();
++        assert_eq!((core.page_count(), body(&core).as_str()), (2, if table { "하나|[표]" } else { "하나|넷" }));
++    }
++}
++
++/// 거절한 까닭은 화면에 그대로 뜬다. 고장처럼 보이는 머리글을 붙이지 않는다.
++#[test]
++fn a_refusal_is_told_without_an_error_prefix() {
++    let bytes = std::fs::read(format!("{}/samples/issue8471/pushed_none.hwpx", env!("CARGO_MANIFEST_DIR"))).unwrap();
++    let mut doc = rhwp::wasm_api::HwpDocument::from_bytes(&bytes).unwrap();
++    for answer in [doc.get_page_start(2), doc.delete_pages(2, 2)] {
++        assert!(answer.contains(r#""error":"표나 글이"#), "{answer}");
++    }
 +}
 +
 +/// 지울 쪽의 첫 문단에 표와 필드가 섞여 있거나 HWP3에서 온 머리말이 매달려 있어도 글과 개체만 지운다.

@@ -23,7 +23,7 @@ index eba2995f..696ec003 100644
          </div>
        </div>
 diff --git a/rhwp-studio/src/command/commands/edit.ts b/rhwp-studio/src/command/commands/edit.ts
-index 27592120..f2e8e25d 100644
+index 27592120..bf027133 100644
 --- a/rhwp-studio/src/command/commands/edit.ts
 +++ b/rhwp-studio/src/command/commands/edit.ts
 @@ -1,7 +1,12 @@
@@ -39,7 +39,7 @@ index 27592120..f2e8e25d 100644
  import { HistoryDialog } from '@/ui/history-dialog';
  import { CompareDialog } from '@/ui/compare-dialog';
  import { CompareSessionStore } from '@/compare/session';
-@@ -210,8 +215,42 @@ export const editCommands: CommandDef[] = [
+@@ -210,8 +215,43 @@ export const editCommands: CommandDef[] = [
        historyDialogInstance.show();
      },
    },
@@ -60,7 +60,8 @@ index 27592120..f2e8e25d 100644
 +        const ih = services.getInputHandler() as any;
 +        if (!ih) return;
 +        new CharConvertDialog(t(key), modes, (mode, chosen) => {
-+          if (!ih.convertSelectedChars(make(mode, chosen))) showToast({ message: '바꿀 글자가 없습니다' });
++          const done = ih.convertSelectedChars(make(mode, chosen));
++          if (done !== true) showToast({ message: done || '바꿀 글자가 없습니다' });
 +        }, targets, WIDTH_TARGETS_OFF).show();
 +      },
 +    })),
@@ -121,7 +122,7 @@ index a8e92021..88f7353c 100644
 +  },
  ];
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 7e34bbd9..04303caa 100644
+index 5d2ae3b8..07914665 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
 @@ -3465,6 +3465,11 @@ export class WasmBridge {
@@ -247,7 +248,7 @@ index 00000000..26d49422
 +  }).join('');
 +}
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index da75ac33..25b51049 100644
+index 44b99ac1..34db2e1c 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
 @@ -15,6 +15,7 @@ import { bindTouchSelection } from './touch-selection';
@@ -266,7 +267,7 @@ index da75ac33..25b51049 100644
     * [docwork] 한글 2022 문자열을 표로: 블록이 걸친 본문 문단을 줄, 구분자로 나눈 조각을 칸으로 하는 표로 바꾼다.
     * ponytail: 글자처럼 취급한 개체가 든 문단은 거절한다(텍스트·논리 오프셋이 달라짐).
     */
-@@ -2881,10 +2883,150 @@ export class InputHandler {
+@@ -2881,10 +2883,149 @@ export class InputHandler {
    }
  
    /**
@@ -362,15 +363,14 @@ index da75ac33..25b51049 100644
 +
 +  /**
 +   * [docwork] 한글 2022 글자 바꾸기: 선택 영역 글자를 convert 결과로 제자리에서 바꾼다(글자 모양 유지).
-+   * 본문 또는 한 셀·글상자 안의 선택만. 선택이 없으면 false.
++   * 본문 또는 한 셀·글상자 안의 선택만. 바꿀 것이 없으면 false, 못 바꾸면 까닭이다.
 +   */
-+  convertSelectedChars(convert: (text: string) => string): boolean {
++  convertSelectedChars(convert: (text: string) => string): boolean | string {
 +    const sel = this.cursor.getSelectionOrdered();
 +    if (!sel || this.cursor.isInHeaderFooter() || this.cursor.isInFootnote()) return false;
 +    const { start, end } = sel;
 +    const inCell = start.parentParaIndex !== undefined;
-+    if (inCell !== (end.parentParaIndex !== undefined)) return false;
-+    if (inCell && !isSameSelectionCellContainer(start, end)) return false;
++    if (inCell !== (end.parentParaIndex !== undefined) || inCell && !isSameSelectionCellContainer(start, end)) return '한 칸이나 글상자 안의 글만 블록으로 지정하세요';
 +    const pathAt = (cpi: number) => {
 +      const path = start.cellPath?.length ? start.cellPath.map((e) => ({ ...e }))
 +        : [{ controlIndex: start.controlIndex!, cellIndex: start.cellIndex!, cellParaIndex: cpi }];
@@ -828,10 +828,10 @@ index 00000000..75a60cca
 +});
 diff --git a/rhwp-studio/tests/support/command-range.runner.mjs b/rhwp-studio/tests/support/command-range.runner.mjs
 new file mode 100644
-index 00000000..39afd1c5
+index 00000000..77820e53
 --- /dev/null
 +++ b/rhwp-studio/tests/support/command-range.runner.mjs
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,120 @@
 +import { registerHooks } from 'node:module';
 +import { fileURLToPath, pathToFileURL } from 'node:url';
 +import { dirname, resolve } from 'node:path';
@@ -912,7 +912,7 @@ index 00000000..39afd1c5
 +{ // 중첩 표: 바깥 칸은 같고 안쪽 칸이 다른 블록은 바꾸지 않는다
 +  const cells = { [JSON.stringify([at(0, 1, 3), at(0, 2, 3)])]: 'ab', [JSON.stringify([at(0, 1, 3), at(0, 2, 0)])]: 'cd' };
 +  const { host, changes } = hostOf({ cells, selection: { start: cell([at(0, 1, 3), at(0, 2, 0)], 0), end: cell([at(0, 1, 3), at(0, 4, 0)], 1) } });
-+  assert.equal(host.convertSelectedChars(upper), false);
++  assert.match(host.convertSelectedChars(upper), /한 칸/);
 +  assert.equal(host.replaceSelectedText(() => []), 'multi');
 +  assert.deepEqual(changes, []);
 +}
@@ -920,6 +920,11 @@ index 00000000..39afd1c5
 +  const cells = { [JSON.stringify([at(0, 1, 3), at(0, 2, 0)])]: 'ab' };
 +  const { host } = hostOf({ cells, selection: { start: cell([at(0, 1, 3), at(0, 2, 0)], 0), end: cell([at(0, 1, 3), at(0, 2, 1)], 1) } });
 +  assert.equal(host.replaceSelectedText(() => []), 'multi');
++}
++{ // 점자·로마자 바꾸기: 두 구역의 같은 번호 문단에 걸친 블록은 한 문단이 아니다
++  const { host, changes } = hostOf({ sections: [['x', 'ab'], ['y', 'cd']], selection: { start: body(0, 1, 0), end: body(1, 1, 1) } });
++  assert.equal(host.replaceSelectedText(() => [{ from: 0, to: 1, out: 'z' }]), 'multi');
++  assert.deepEqual(changes, []);
 +}
 +{ // 안쪽 표를 고르고 표를 문자열로: 바깥 표를 지우지 않는다
 +  const { host, changes } = hostOf({ tableRef: { sec: 0, ppi: 0, ci: 0, cellPath: [at(0, 1, 3), at(0, 0, 0)] } });
