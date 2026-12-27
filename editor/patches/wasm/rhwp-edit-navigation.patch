@@ -309,10 +309,10 @@ index 1a0fd4b7..ea989bb9 100644
      pub fn get_page_of_position(&self, section_idx: u32, para_idx: u32) -> Result<String, JsValue> {
 diff --git a/tests/cases/docwork_page_start.rs b/tests/cases/docwork_page_start.rs
 new file mode 100644
-index 00000000..f69a40a6
+index 00000000..b56aeadc
 --- /dev/null
 +++ b/tests/cases/docwork_page_start.rs
-@@ -0,0 +1,278 @@
+@@ -0,0 +1,300 @@
 +//! [docwork] 쪽 지우기·복사·이동이 쓰는 쪽의 시작 자리는, 거기서부터 지워도 앞쪽 내용이 남는 자리여야 한다(#110).
 +#![cfg(not(target_arch = "wasm32"))]
 +
@@ -526,6 +526,28 @@ index 00000000..f69a40a6
 +            assert_eq!(marks(core), (expected, expected), "{first}~{last}쪽");
 +        }
 +    }
++}
++
++/// 다음 쪽이 빈 줄로 시작하면 그 줄이 앞쪽에서 시작한 필드의 끝을 받고, 문단 길이도 그만큼 는다.
++#[test]
++fn an_empty_first_line_takes_the_field_end_with_its_length() {
++    let mut core = open("hwpx/field-multipara-clickhere.hwpx");
++    let end = core.document().sections[0].paragraphs.iter().position(|p| !p.orphan_field_ends.is_empty()).unwrap();
++    core.insert_page_break_native(0, end, 0).unwrap();
++    let start = core.page_start_native(1).unwrap().1;
++    for para in [start + 1, start + 2] {
++        core.insert_paragraph_native(0, para).unwrap();
++    }
++    core.insert_page_break_native(0, start + 1, 0).unwrap();
++    let start = core.page_start_native(2).unwrap().1;
++    assert!(core.document().sections[0].paragraphs[start].text.is_empty());
++    core.delete_pages_native(1, 1).unwrap();
++    let saved = DocumentCore::from_bytes(&core.export_hwp_native().unwrap()).unwrap();
++    let line = |core: &DocumentCore| {
++        let p = &core.document().sections[0].paragraphs[core.page_start_native(1).unwrap().1];
++        (p.text.clone(), p.orphan_field_ends.len(), p.char_count)
++    };
++    assert_eq!((line(&core), line(&saved)), ((String::new(), 1, 9), (String::new(), 1, 9)));
 +}
 +
 +/// 다음 쪽이 빈 줄로 시작해도 그 줄은 지운 쪽의 글자 크기를 물려받지 않는다.

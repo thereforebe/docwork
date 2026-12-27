@@ -304,7 +304,7 @@ index 6f27c903..2bdec9db 100644
 +  return [left >= 1 ? left - 1 : -1, right <= count ? right - 1 : -1];
 +}
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index c4d0101c..c5164ce0 100644
+index 1164cc5e..0200af12 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
 @@ -5190,6 +5190,15 @@ export class WasmBridge {
@@ -344,7 +344,7 @@ index adf13399..02e04cb6 100644
  export const isHanja = (c: string) => load().reading.has(c);
  
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index c6584cef..eb30c355 100644
+index 6ba038d8..d71be7b7 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
 @@ -2127,6 +2127,7 @@ export class InputHandler {
@@ -355,7 +355,7 @@ index c6584cef..eb30c355 100644
        { type: 'separator' },
        { type: 'command', commandId: 'insert:picture-delete', label: t('menu.context.objectDelete') },
      );
-@@ -3086,30 +3087,108 @@ export class InputHandler {
+@@ -3086,30 +3087,111 @@ export class InputHandler {
    }
  
    /**
@@ -373,11 +373,14 @@ index c6584cef..eb30c355 100644
 -      if (!e.ok) return e.error ?? '쪽을 지울 수 없습니다';
 -      end = { sectionIndex: e.sec, paragraphIndex: e.para, charOffset: e.offset };
 +    const start: DocumentPosition = { sectionIndex: s.sec, paragraphIndex: s.para, charOffset: s.offset };
-+    const endOf = (para: number): DocumentPosition => ({ sectionIndex: s.sec, paragraphIndex: para, charOffset: this.wasm.getParagraphLength(s.sec, para, true) });
-+    if (last + 1 >= this.wasm.pageCount) return { start, end: endOf(this.wasm.getParagraphCount(s.sec) - 1) };
++    const endOf = (sec: number, para: number): DocumentPosition => ({ sectionIndex: sec, paragraphIndex: para, charOffset: this.wasm.getParagraphLength(sec, para, true) });
++    if (last + 1 >= this.wasm.pageCount) {
++      const sec = this.wasm.getSectionCount() - 1;
++      return { start, end: endOf(sec, this.wasm.getParagraphCount(sec) - 1) };
++    }
 +    const e = this.wasm.getPageStart(last + 1);
 +    if (!e.ok) return e.error ?? '쪽을 지울 수 없습니다';
-+    if (e.offset === 0 && e.sec === s.sec && e.para > s.para) return { start, end: endOf(e.para - 1) };
++    if (e.offset === 0 && e.sec === s.sec && e.para > s.para) return { start, end: endOf(e.sec, e.para - 1) };
 +    return { start, end: { sectionIndex: e.sec, paragraphIndex: e.para, charOffset: e.offset } };
 +  }
 +
@@ -1254,10 +1257,10 @@ index 00000000..a3388d83
 +  assert.equal(paperName(100, 150), '100×150mm');
 +});
 diff --git a/rhwp-studio/tests/support/command-range.runner.mjs b/rhwp-studio/tests/support/command-range.runner.mjs
-index 39afd1c5..ae58d689 100644
+index 39afd1c5..5b60c9d6 100644
 --- a/rhwp-studio/tests/support/command-range.runner.mjs
 +++ b/rhwp-studio/tests/support/command-range.runner.mjs
-@@ -14,7 +14,7 @@ registerHooks({ resolve(specifier, context, next) {
+@@ -14,9 +14,10 @@ registerHooks({ resolve(specifier, context, next) {
  const { InputHandler } = await import(pathToFileURL(resolve(src, 'engine/input-handler.ts')));
  
  /** 구역마다 문단 글을 담은 가짜 엔진. 고친 것은 changes에 남긴다. */
@@ -1265,8 +1268,11 @@ index 39afd1c5..ae58d689 100644
 +function hostOf({ sections = [], cells = {}, objects = [], pages = [], selection = null, tableRef = null, position = {} }) {
    const changes = [];
    const wasm = {
++    getSectionCount: () => sections.length,
      getParagraphCount: (sec) => sections[sec].length,
-@@ -34,6 +34,12 @@ function hostOf({ sections = [], cells = {}, objects = [], selection = null, tab
+     getTextRange: (sec, para, from, count) => [...sections[sec][para]].slice(from, from + count).join(''),
+     getLogicalLength: (sec, para) => [...sections[sec][para]].length,
+@@ -34,6 +35,12 @@ function hostOf({ sections = [], cells = {}, objects = [], selection = null, tab
      createTable: () => ({ ok: false }),
      reorderParagraphs: (...a) => { changes.push(['reorder', ...a]); return '{"ok":true}'; },
      insertTextLogical: () => {},
@@ -1279,7 +1285,7 @@ index 39afd1c5..ae58d689 100644
    };
    const host = Object.create(InputHandler.prototype);
    Object.assign(host, {
-@@ -104,12 +110,34 @@ const upper = (text) => text.toUpperCase();
+@@ -104,12 +111,41 @@ const upper = (text) => text.toUpperCase();
    assert.deepEqual(plain.changes[0], ['deleteTable', 0, 2, 1]);
  }
  { // 떠 있는 그림은 글 길이에 나타나지 않는다. 고른 문단에 있으면 문자열을 표로가 지우지 않는다
@@ -1304,6 +1310,13 @@ index 39afd1c5..ae58d689 100644
 +  assert.deepEqual(erase(pages, 1), [['deletePages', 1, 1]]);
 +  assert.deepEqual(erase(pages, 0, 2), [['deletePages', 0, 2]]);
 +  assert.equal(erase([pages[0], { ok: false, error: '걸쳐 있음' }], 0), '걸쳐 있음');
++}
++{ // 쪽 지우기: 끝 쪽까지 골라도 구역을 넘으면 문서를 건드리기 전에 까닭을 알린다
++  const { host, changes } = hostOf({ sections: [['가', '나'], ['다']], pages: [{ para: 0, offset: 0 }, { sec: 1, para: 0, offset: 0 }],
++    selection: { start: body(0, 0, 0), end: body(1, 0, 0) } });
++  host.wasm.getCursorRect = (sec) => ({ pageIndex: sec });
++  assert.match(host.deletePages(), /구역을 넘는 쪽/);
++  assert.deepEqual(changes, []);
 +}
 +{ // 쪽 복사하기: 다음 쪽 첫 문단 앞에서 멈춘다. 끝 쪽은 마지막 빈 문단까지 담는다
 +  const copy = (page) => {
