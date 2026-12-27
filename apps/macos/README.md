@@ -44,7 +44,7 @@ npm run dist:mac --prefix apps/macos
 
 ## 점검
 
-`node editor/cli.mjs app-checks`가 자동 점검을 모두 돌린다. 뒤에 `--log`를 붙이면(`app-checks edit --log`, `npm run verify:local -- app-checks --log`) 점검마다 화면에 시킨 일, IPC, 콘솔 메시지를 시각과 함께 `output/app-checks/<시각>/<점검>.log`에 남긴다. 멈춘 점검은 ✔ 없이 ▶만 있는 줄에서 기다린 것이다. 점검 하나만 직접 돌릴 때는 `DOCWORK_CHECK_LOG=<있는 폴더>`를 준다. CI는 늘 켜고, 실패하면 결과물 `app-checks-<묶음>`으로 올린다. 사람이 인자를 주고 돌리는 점검은 `editor/app-checks.mjs`의 `MANUAL_CHECKS`에 까닭과 함께 있고, 사용법은 각 스크립트 머리말에 있다. 시험이 보지 않는 것은 [TESTS.md](../../TESTS.md)에 있다.
+`node editor/cli.mjs app-checks`가 자동 점검을 모두 돌린다. 뒤에 `--log`를 붙이면(`app-checks edit --log`) 점검마다 화면에 시킨 일, IPC, 콘솔 메시지를 시각과 함께 `output/app-checks/<시각>/<점검>.log`에 남긴다. 멈춘 점검은 ✔ 없이 ▶만 있는 줄에서 기다린 것이다. `npm run verify:local`은 늘 켜고 `output/verify-local/<시각>/`에 검사마다 돌린 시험의 이름을 남긴다. 걸린 시간은 Node는 시험마다, Python은 느린 20개를 적는다. Node 시험이 멈추면 마지막 ✔ 다음 시험이 기다린 것이다. 점검 하나만 직접 돌릴 때는 `DOCWORK_CHECK_LOG=<있는 폴더>`를 준다. CI는 늘 켜고, 실패하면 결과물 `app-checks-<묶음>`으로 올린다. 사람이 인자를 주고 돌리는 점검은 `editor/app-checks.mjs`의 `MANUAL_CHECKS`에 까닭과 함께 있고, 사용법은 각 스크립트 머리말에 있다. 시험이 보지 않는 것은 [TESTS.md](../../TESTS.md)에 있다.
 
 패키징한 앱은 `HWP_MAC_SMOKE=<폴더> dist/mac/HwpEditor.app/Contents/MacOS/HwpEditor <문서>`로 연다. 쪽 수·저장 크기·콘솔 기록(`smoke.json`), 화면, 다시 저장한 문서를 폴더에 남기고 끝난다.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import {existsSync,mkdirSync,renameSync,readFileSync,rmSync} from 'node:fs';
+import {existsSync,mkdirSync,openSync,renameSync,readFileSync,rmSync,writeSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
@@ -10,8 +10,9 @@ import {prepareNative,checkNativeDirectory,pruneBackups} from './native.mjs';
 import {dockerfileSha256,writeBuildRecipe,checkBuildRecipe} from './build-recipe.mjs';
 
 const root=fileURLToPath(new URL('..',import.meta.url));
+let sink='inherit'; // verify-local --log면 지금 검사의 로그 파일
 function run(command,args,options={}){
-  const r=spawnSync(command,args,{cwd:root,stdio:'inherit',...options});
+  const r=spawnSync(command,args,{cwd:root,stdio:['inherit',sink,sink],...options});
   if(r.error)throw r.error;
   // 어느 단계가 실패했는지 보이게 명령과 앞 인자 셋을 저장소 기준 경로로 적는다.
   if(r.status!==0)throw new Error(`${[command,...args].slice(0,4).map(a=>a.replace(root,'')).join(' ')} 실행 실패 (${r.status})`);
@@ -29,7 +30,7 @@ const python=process.env.DOCWORK_PYTHON||=[root,checkout].map(dir=>join(dir,'.ve
 const dockerBuild=(target,...args)=>run('docker',['build','--target',target,...args,'.']);
 // 시험만 돌리는 단계는 이미지를 내보내지 않는다. 내보내면 돌 때마다 이름 없는 4~9GB 이미지가 남는다. 결과는 빌드 캐시에 남는다.
 const dockerCheck=target=>dockerBuild(target,'--output','type=cacheonly');
-const dot={env:{...process.env,NODE_OPTIONS:[process.env.NODE_OPTIONS,'--test-reporter=dot'].filter(Boolean).join(' ')}};
+const dot={env:{...process.env,NODE_OPTIONS:[process.env.NODE_OPTIONS,`--test-reporter=${process.argv.includes('--log')?'spec':'dot'}`].filter(Boolean).join(' ')}};
 const GATES={
   docs:()=>run(python,['tools/audit_git_documents.py']),
   python:()=>{run(python,['-m','pytest','-q'],{env:{...process.env,PYTHONPATH:join(root,'src')+':'+root}});run('sh',['mcp/test.sh'],{env:{...process.env,PYTHON:python}});},
@@ -55,8 +56,9 @@ try{
   // --fast는 빠른 WASM을 만들고 앱에 넣는 두 명령에만 쓴다. 검사 명령에 붙이면 빠른 빌드 거부 검사를 건너뛰었다.
   if(fast&&!['build','prepare'].includes(command))throw new Error('--fast는 build·prepare에만 쓴다. 검사는 release 자원으로 한다(npm run editor:native 뒤 npm run prepare:native)');
   if(log){
-    if(!['app-checks','verify-local'].includes(command))throw new Error('--log는 앱 화면 점검의 상세 로그다. app-checks나 verify-local app-checks에 쓴다');
-    const folder=process.env.DOCWORK_CHECK_LOG=join(root,'output/app-checks',new Date().toLocaleString('sv').replace(/\D/g,''));
+    if(!['app-checks','verify-local'].includes(command))throw new Error('--log는 app-checks와 verify-local에만 쓴다');
+    process.env.PYTEST_ADDOPTS=[process.env.PYTEST_ADDOPTS,'-vv --durations=20'].filter(Boolean).join(' ');
+    const folder=process.env.DOCWORK_CHECK_LOG=join(root,'output',command,new Date().toLocaleString('sv').replace(/\D/g,''));
     mkdirSync(folder,{recursive:true});console.log('점검 상세 로그: '+folder);
   }
   if(command==='build'){
@@ -97,7 +99,12 @@ try{
     const chosen=names.includes('all')?Object.keys(GATES):names.length?names:LIGHT;
     for(const name of chosen){
       console.log(`\n▶ ${name}`);
-      try{await GATES[name]();}catch(error){console.error(error.message);failed.push(name);}
+      const file=log&&join(process.env.DOCWORK_CHECK_LOG,name+'.log');
+      if(file)sink=openSync(file,'a');
+      try{await GATES[name]();}catch(error){
+        if(file){console.error(readFileSync(file,'utf8').trimEnd().split('\n').slice(-40).join('\n'));writeSync(sink,`\n${error.message}\n`);}
+        console.error(error.message);failed.push(name);
+      }
     }
     const left=Object.keys(GATES).filter(name=>!chosen.includes(name));
     console.log([`\n통과: ${chosen.filter(name=>!failed.includes(name)).join(', ')||'없음'}`,failed.length&&`실패: ${failed.join(', ')}`,left.length&&`돌리지 않음: ${left.join(', ')}`,

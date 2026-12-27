@@ -132,4 +132,13 @@ test('verify-local은 실패한 검사와 돌리지 않은 검사를 적는다',
   // 인자 없이 부르면 가벼운 검사만 돈다: 전체를 push마다 되풀이해 42분씩 들었다(2026-12-26)
   const light = spawnSync(process.execPath, [join(temp, 'editor/cli.mjs'), 'verify-local'], { cwd: temp, encoding: 'utf8', env: { ...process.env, PATH: '' } });
   assert.match(light.stdout, /실패: docs, python, node\n돌리지 않음: .*native.*rust-tests/);
+  // --log는 시험마다 이름과 결과를 검사별 파일에 남기고, 실패하면 끝부분을 화면에도 보인다
+  mkdirSync(join(temp, 'bin'));
+  writeFileSync(join(temp, 'bin/python'), '#!/bin/sh\necho "$PYTEST_ADDOPTS $*"\necho 까닭 >&2\nexit 1\n', { mode: 0o755 });
+  writeFileSync(join(temp, 'bin/npm'), '#!/bin/sh\necho "$NODE_OPTIONS"\nexit 1\n', { mode: 0o755 });
+  const logged = spawnSync(process.execPath, [join(temp, 'editor/cli.mjs'), 'verify-local', '--log', 'python', 'node'], { cwd: temp, encoding: 'utf8', env: { ...process.env, PATH: join(temp, 'bin') + delimiter + process.env.PATH, DOCWORK_PYTHON: join(temp, 'bin/python') } });
+  assert.match(logged.stderr, /까닭/);
+  const folder = join(temp, 'output/verify-local', readdirSync(join(temp, 'output/verify-local'))[0]);
+  assert.match(readFileSync(join(folder, 'python.log'), 'utf8'), /-vv --durations=20 -m pytest -q\n까닭[^]*실행 실패 \(1\)/);
+  assert.match(readFileSync(join(folder, 'node.log'), 'utf8'), /--test-reporter=spec/);
 });
