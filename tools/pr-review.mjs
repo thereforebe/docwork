@@ -2,9 +2,12 @@
 // PR을 묻지 않고 병합해도 되는지 CI와 남은 리뷰 지적을 함께 본다. 남은 것이 있으면 1로 끝난다. Codex가 검토하지 못한 커밋이면 그것도 적는다.
 // 리뷰는 병합한 뒤에도 오므로 최근 병합된 PR에 답 없이 남은 지적도 함께 알린다. 이 PR의 결과는 바꾸지 않는다.
 //   node tools/pr-review.mjs <PR 번호>
+//   node tools/pr-review.mjs --text <PR 글 파일>   검토자가 읽은 글의 표식
 // GitHub ruleset은 줄에 단 지적(대화)만 막는다. Codex는 줄을 찾지 못한 지적을 리뷰 본문에 적으므로 그것도 센다.
 // 본문 지적은 대화가 없으니, 그 제목을 적은 댓글로 답한다.
 import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -55,13 +58,18 @@ export function codexNote({head, comments}) {
 // 같은 커밋의 리뷰가 나뉘어 온다. 최근 커밋 56개 중 넷이 그랬고 간격은 4~51분이었다(#133·#88·#103·#102).
 const SETTLE = 60;
 
+/** 검토자가 읽은 PR 글의 표식. 결과를 적는 '독립 검토(' 줄은 뺀다. */
+export const textMark = body => createHash('sha256').update(body.split(/\r?\n/).filter(line => !line.includes('독립 검토(')).join('\n').trim()).digest('hex').slice(0, 6);
+
 /** 받아야 하는 검토 가운데 아직 없는 것. Duet은 PR 33개 중 32개를 몇 분에서 몇 시간 안에 검토했고, 넷은 그 전에 병합해 지적이 뒤늦게 왔다(#100·#101·#132·#135). */
 export function missingReviews({head, reviews, body}, now = Date.now()) {
   const last = reviews.findLast(isDuet), oid = last?.commit?.oid, rest = Math.ceil(SETTLE - (now - Date.parse(last?.submittedAt)) / 60000);
+  const review = body.split('\n').find(line => line.includes(`독립 검토(${head.slice(0, 7)})`));
   return [
     oid !== head && `Claude Duet: 최신 커밋 ${head.slice(0, 7)} 검토 전(${oid ? '마지막 리뷰: ' + oid.slice(0, 7) : '이 PR의 리뷰 없음'}). 올 때까지 기다리고, 오지 않으면 사용자에게 묻는다`,
     oid === head && rest > 0 && `Claude Duet: 리뷰가 나뉘어 올 수 있음. ${rest}분 뒤에 다시 돌린다`,
-    !body.includes(`독립 검토(${head.slice(0, 7)})`) && `독립 검토: 최신 커밋의 결과가 PR 본문에 없음. 읽기 전용 서브에이전트의 검토를 받고 Verification에 '독립 검토(${head.slice(0, 7)}): 결과'로 적는다`,
+    !review ? `독립 검토: 최신 커밋의 결과가 PR 본문에 없음. 읽기 전용 서브에이전트에게 커밋과 PR 글을 보이고 Verification에 '독립 검토(${head.slice(0, 7)}): 글 <표식>. 결과'로 적는다`
+      : !review.includes(`글 ${textMark(body)}`) && '독립 검토: 검토를 받은 뒤 PR 글이 바뀌었거나 글 표식이 없음. 바뀐 문장의 근거를 검토받고 검토자가 `node tools/pr-review.mjs --text <글 파일>`로 읽은 표식을 적는다',
   ].filter(Boolean);
 }
 
@@ -94,6 +102,7 @@ function read(pr) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.argv[2] === '--text') { console.log(textMark(readFileSync(process.argv[3], 'utf8'))); process.exit(); }
   const gh = (...args) => {
     const result = spawnSync('gh', args, {encoding: 'utf8', maxBuffer: 1 << 28});
     if (result.status !== 0) { console.error(result.stderr || String(result.error)); process.exit(2); }
