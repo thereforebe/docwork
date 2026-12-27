@@ -1,0 +1,21 @@
+name: Rerun lost jobs
+# GitHub 실행기를 배정받지 못했거나 실행기가 답하지 않아 실패한 CI 작업을 한 번 다시 돌린다. macOS 실행기에서 되풀이된다(ci.yml macos 작업의 주석).
+# 이 워크플로는 쓰기 권한이 있고 포크 PR의 실행 뒤에도 돈다. checkout은 기본 브랜치만 받으므로 PR의 코드나 산출물을 여기서 받지 않는다.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+permissions:
+  contents: read
+  checks: read
+  actions: write
+jobs:
+  rerun:
+    if: github.event.workflow_run.run_attempt == 1 && contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - run: node tools/rerun-lost-jobs.mjs ${{ github.event.workflow_run.id }}
+        env:
+          GH_TOKEN: ${{ github.token }}
