@@ -304,10 +304,10 @@ index 6f27c903..2bdec9db 100644
 +  return [left >= 1 ? left - 1 : -1, right <= count ? right - 1 : -1];
 +}
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 70844e6b..d88180c0 100644
+index 1164cc5e..0200af12 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -5221,6 +5221,15 @@ export class WasmBridge {
+@@ -5190,6 +5190,15 @@ export class WasmBridge {
      return JSON.parse((this.doc as any).searchAllText(query, caseSensitive, includeCells));
    }
  
@@ -344,7 +344,7 @@ index adf13399..02e04cb6 100644
  export const isHanja = (c: string) => load().reading.has(c);
  
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index 01aad835..ed96c8d5 100644
+index 6ba038d8..d71be7b7 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
 @@ -2127,6 +2127,7 @@ export class InputHandler {
@@ -355,29 +355,33 @@ index 01aad835..ed96c8d5 100644
        { type: 'separator' },
        { type: 'command', commandId: 'insert:picture-delete', label: t('menu.context.objectDelete') },
      );
-@@ -3074,8 +3075,12 @@ export class InputHandler {
+@@ -3086,30 +3087,111 @@ export class InputHandler {
    }
  
    /**
-+   * [docwork] `first`~`last` 쪽 본문 범위(쪽 지우기·쪽 복사하기). 끝 쪽이면 문서 끝까지이고,
-+   * `takePrevBreak` 면 앞 문단 끝에서 시작해 마지막 쪽을 지운 뒤 빈 쪽이 남지 않게 한다. 실패하면 안내 문구.
++   * [docwork] `first`~`last` 쪽 본문 범위(쪽 지우기·쪽 복사하기). 끝 쪽이면 문서 끝까지다. 실패하면 안내 문구.
     */
-+  pageRange(first: number, last: number, takePrevBreak = false): { start: DocumentPosition; end: DocumentPosition } | string {
-     const at = (page: number) => this.wasm.getPageStart(page);
-+
-     const s = at(first);
+-    const at = (page: number) => this.wasm.getPageStart(page);
+-    const s = at(first);
++  pageRange(first: number, last: number): { start: DocumentPosition; end: DocumentPosition } | string {
++    const s = this.wasm.getPageStart(first);
      if (!s.ok) return s.error ?? '쪽을 지울 수 없습니다';
-     let start: DocumentPosition = { sectionIndex: s.sec, paragraphIndex: s.para, charOffset: s.offset };
-@@ -3087,10 +3092,26 @@ export class InputHandler {
-     } else {
-       const lastPara = this.wasm.getParagraphCount(s.sec) - 1;
-       end = { sectionIndex: s.sec, paragraphIndex: lastPara, charOffset: this.wasm.getParagraphLength(s.sec, lastPara) };
-+      if (takePrevBreak && start.charOffset === 0 && start.paragraphIndex > 0) {
-         const prev = start.paragraphIndex - 1;
-         start = { sectionIndex: s.sec, paragraphIndex: prev, charOffset: this.wasm.getParagraphLength(s.sec, prev) };
-       }
-     }
-+    return { start, end };
+-    let start: DocumentPosition = { sectionIndex: s.sec, paragraphIndex: s.para, charOffset: s.offset };
+-    let end: DocumentPosition;
+-    if (last + 1 < this.wasm.pageCount) {
+-      const e = at(last + 1);
+-      if (!e.ok) return e.error ?? '쪽을 지울 수 없습니다';
+-      end = { sectionIndex: e.sec, paragraphIndex: e.para, charOffset: e.offset };
++    const start: DocumentPosition = { sectionIndex: s.sec, paragraphIndex: s.para, charOffset: s.offset };
++    const endOf = (sec: number, para: number): DocumentPosition => ({ sectionIndex: sec, paragraphIndex: para, charOffset: this.wasm.getParagraphLength(sec, para, true) });
++    if (last + 1 >= this.wasm.pageCount) {
++      const sec = this.wasm.getSectionCount() - 1;
++      return { start, end: endOf(sec, this.wasm.getParagraphCount(sec) - 1) };
++    }
++    const e = this.wasm.getPageStart(last + 1);
++    if (!e.ok) return e.error ?? '쪽을 지울 수 없습니다';
++    if (e.offset === 0 && e.sec === s.sec && e.para > s.para) return { start, end: endOf(e.sec, e.para - 1) };
++    return { start, end: { sectionIndex: e.sec, paragraphIndex: e.para, charOffset: e.offset } };
 +  }
 +
 +  deletePages(): string | null {
@@ -389,16 +393,27 @@ index 01aad835..ed96c8d5 100644
 +        : [{ controlIndex: p.controlIndex!, cellIndex: p.cellIndex!, cellParaIndex: p.cellParaIndex! }]), p.charOffset).pageIndex
 +      : this.wasm.getCursorRect(p.sectionIndex, p.paragraphIndex, p.charOffset).pageIndex;
 +    const here = this.cursor.getPosition();
-+    const range = this.pageRange(pageOf(sel?.start ?? here), pageOf(sel?.end ?? here), true);
++    const first = pageOf(sel?.start ?? here), last = pageOf(sel?.end ?? here);
++    const range = this.pageRange(first, last);
 +    if (typeof range === 'string') return range;
-+    const { start, end } = range;
-     if (start.sectionIndex !== end.sectionIndex) return '구역을 넘는 쪽은 지울 수 없습니다';
-     if (start.paragraphIndex === end.paragraphIndex && start.charOffset === end.charOffset) return '지울 내용이 없습니다';
-     this.cursor.clearSelection();
-@@ -3101,6 +3122,72 @@ export class InputHandler {
-     return null;
-   }
- 
++    if (range.start.sectionIndex !== range.end.sectionIndex) return '구역을 넘는 쪽은 지울 수 없습니다';
++    this.cursor.clearSelection();
++    try {
++      this.executeOperation({
++        kind: 'snapshot',
++        operationType: 'deletePages',
++        operation: (wasm) => {
++          const r = wasm.deletePages(first, last);
++          if (!r.ok) throw new Error(r.error);
++          return { sectionIndex: r.sec, paragraphIndex: r.para, charOffset: r.offset };
++        },
++      });
++    } catch (err) {
++      return `쪽을 지우지 못했습니다: ${err instanceof Error ? err.message : String(err)}`;
++    }
++    return null;
++  }
++
 +  static copiedPage: Uint8Array | null = null;
 +
 +  copyPage(): string | null {
@@ -410,13 +425,8 @@ index 01aad835..ed96c8d5 100644
 +    if (page === undefined) return '커서가 있는 쪽을 알 수 없습니다';
 +    const range = this.pageRange(page, page);
 +    if (typeof range === 'string') return range;
-+    const { start } = range;
-+    let { end } = range;
++    const { start, end } = range;
 +    if (start.sectionIndex !== end.sectionIndex) return '구역을 넘는 쪽은 복사할 수 없습니다';
-+    if (end.charOffset === 0 && end.paragraphIndex > start.paragraphIndex) {
-+      const prev = end.paragraphIndex - 1;
-+      end = { ...end, paragraphIndex: prev, charOffset: this.wasm.getParagraphLength(end.sectionIndex, prev) };
-+    }
 +    InputHandler.copiedPage = this.wasm.exportSelectionHwpx(start.sectionIndex, start.paragraphIndex, start.charOffset, end.paragraphIndex, end.charOffset);
 +    return null;
 +  }
@@ -432,12 +442,23 @@ index 01aad835..ed96c8d5 100644
 +      const e = this.wasm.getPageStart(page + 1);
 +      if (!e.ok) return e.error ?? '이 쪽 뒤에는 붙일 수 없습니다';
 +      at = { sectionIndex: e.sec, paragraphIndex: e.para, charOffset: e.offset };
-+    } else {
+     } else {
+-      const lastPara = this.wasm.getParagraphCount(s.sec) - 1;
+-      end = { sectionIndex: s.sec, paragraphIndex: lastPara, charOffset: this.wasm.getParagraphLength(s.sec, lastPara) };
+-        const prev = start.paragraphIndex - 1;
+-        start = { sectionIndex: s.sec, paragraphIndex: prev, charOffset: this.wasm.getParagraphLength(s.sec, prev) };
+-      }
 +      const sec = this.wasm.getDocumentInfo().sectionCount - 1;
 +      const para = this.wasm.getParagraphCount(sec) - 1;
 +      at = { sectionIndex: sec, paragraphIndex: para, charOffset: this.wasm.getParagraphLength(sec, para) };
-+    }
-+    this.cursor.clearSelection();
+     }
+-    if (start.sectionIndex !== end.sectionIndex) return '구역을 넘는 쪽은 지울 수 없습니다';
+-    if (start.paragraphIndex === end.paragraphIndex && start.charOffset === end.charOffset) return '지울 내용이 없습니다';
+     this.cursor.clearSelection();
+-    this.cursor.moveTo(start);
+-    this.cursor.setAnchor();
+-    this.cursor.moveTo(end);
+-    this.deleteSelection();
 +    try {
 +      this.executeOperation({
 +        kind: 'snapshot',
@@ -462,12 +483,9 @@ index 01aad835..ed96c8d5 100644
 +    } catch (err) {
 +      return `쪽을 붙이지 못했습니다: ${err instanceof Error ? err.message : String(err)}`;
 +    }
-+    return null;
-+  }
-+
-   /** [docwork] 한자로 바꾸기(F9)의 대상: 블록 없이 캐럿 바로 앞 글자(본문 또는 셀·글상자). */
-   private charBeforeCaretTarget() {
-     if (this.cursor.hasSelection() || this.cursor.isInHeaderFooter() || this.cursor.isInFootnote()) return null;
+     return null;
+   }
+ 
 diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
 index 0c972e10..5fb44c78 100644
 --- a/rhwp-studio/src/i18n/locales/en.ts
@@ -1238,3 +1256,76 @@ index 00000000..a3388d83
 +  assert.equal(paperName(297, 210), 'A4 가로');
 +  assert.equal(paperName(100, 150), '100×150mm');
 +});
+diff --git a/rhwp-studio/tests/support/command-range.runner.mjs b/rhwp-studio/tests/support/command-range.runner.mjs
+index 39afd1c5..5b60c9d6 100644
+--- a/rhwp-studio/tests/support/command-range.runner.mjs
++++ b/rhwp-studio/tests/support/command-range.runner.mjs
+@@ -14,9 +14,10 @@ registerHooks({ resolve(specifier, context, next) {
+ const { InputHandler } = await import(pathToFileURL(resolve(src, 'engine/input-handler.ts')));
+ 
+ /** 구역마다 문단 글을 담은 가짜 엔진. 고친 것은 changes에 남긴다. */
+-function hostOf({ sections = [], cells = {}, objects = [], selection = null, tableRef = null, position = {} }) {
++function hostOf({ sections = [], cells = {}, objects = [], pages = [], selection = null, tableRef = null, position = {} }) {
+   const changes = [];
+   const wasm = {
++    getSectionCount: () => sections.length,
+     getParagraphCount: (sec) => sections[sec].length,
+     getTextRange: (sec, para, from, count) => [...sections[sec][para]].slice(from, from + count).join(''),
+     getLogicalLength: (sec, para) => [...sections[sec][para]].length,
+@@ -34,6 +35,12 @@ function hostOf({ sections = [], cells = {}, objects = [], selection = null, tab
+     createTable: () => ({ ok: false }),
+     reorderParagraphs: (...a) => { changes.push(['reorder', ...a]); return '{"ok":true}'; },
+     insertTextLogical: () => {},
++    // 쪽 복사하기: 문단 길이는 개체까지 센 캐럿 칸으로 물어야 한다.
++    pageCount: pages.length, getPageStart: (page) => ({ ok: true, sec: 0, ...pages[page] }),
++    getParagraphLength: (sec, para, atCaret) => { assert.equal(atCaret, true); return [...sections[sec][para]].length; },
++    getCursorRect: (sec, para) => ({ pageIndex: pages.findLastIndex((p) => p.ok !== false && p.para <= para) }),
++    deletePages: (...a) => { changes.push(['deletePages', ...a]); return { ok: true, sec: 0, para: 0, offset: 0 }; },
++    exportSelectionHwpx: (...a) => { changes.push(['copy', ...a]); return new Uint8Array(); },
+   };
+   const host = Object.create(InputHandler.prototype);
+   Object.assign(host, {
+@@ -104,12 +111,41 @@ const upper = (text) => text.toUpperCase();
+   assert.deepEqual(plain.changes[0], ['deleteTable', 0, 2, 1]);
+ }
+ { // 떠 있는 그림은 글 길이에 나타나지 않는다. 고른 문단에 있으면 문자열을 표로가 지우지 않는다
+-  const convert = (para) => {
+-    const { host, changes } = hostOf({ sections: [['x', 'a', 'b', 'y']], objects: [{ section: 0, para, path: [] }],
++  const convert = (para, path = []) => {
++    const { host, changes } = hostOf({ sections: [['x', 'a', 'b', 'y']], objects: [{ section: 0, para, path }],
+       selection: { start: body(0, 1, 0), end: body(0, 2, 1) } });
+     return [host.textToTable('tab', '', false), changes.length];
+   };
+   for (const para of [1, 2]) assert.deepEqual(convert(para), ['개체가 있는 문단은 표로 바꿀 수 없습니다', 0]);
+   for (const para of [0, 3]) assert.deepEqual(convert(para), [true, 1]);
++  assert.deepEqual(convert(1, [{ ...at(0, 0, 0), area: 'header' }]), [true, 1], '머리말 안의 그림');
++}
++{ // 쪽 지우기: 고른 쪽 번호를 엔진에 넘기고, 못 지우면 문서를 건드리기 전에 까닭을 알린다
++  const erase = (pages, from, to = from) => {
++    const { host, changes } = hostOf({ sections: [['가', '나', '다']], pages, position: body(0, from, 0),
++      selection: from === to ? null : { start: body(0, from, 0), end: body(0, to, 0) } });
++    return host.deletePages() ?? changes;
++  };
++  const pages = [0, 1, 2].map((para) => ({ para, offset: 0 }));
++  assert.deepEqual(erase(pages, 1), [['deletePages', 1, 1]]);
++  assert.deepEqual(erase(pages, 0, 2), [['deletePages', 0, 2]]);
++  assert.equal(erase([pages[0], { ok: false, error: '걸쳐 있음' }], 0), '걸쳐 있음');
++}
++{ // 쪽 지우기: 끝 쪽까지 골라도 구역을 넘으면 문서를 건드리기 전에 까닭을 알린다
++  const { host, changes } = hostOf({ sections: [['가', '나'], ['다']], pages: [{ para: 0, offset: 0 }, { sec: 1, para: 0, offset: 0 }],
++    selection: { start: body(0, 0, 0), end: body(1, 0, 0) } });
++  host.wasm.getCursorRect = (sec) => ({ pageIndex: sec });
++  assert.match(host.deletePages(), /구역을 넘는 쪽/);
++  assert.deepEqual(changes, []);
++}
++{ // 쪽 복사하기: 다음 쪽 첫 문단 앞에서 멈춘다. 끝 쪽은 마지막 빈 문단까지 담는다
++  const copy = (page) => {
++    const { host, changes } = hostOf({ sections: [['가', '나다', '라', '']], pages: [{ para: 0, offset: 0 }, { para: 2, offset: 0 }] });
++    Object.assign(host.cursor, { hasSelection: () => false, isInPictureObjectSelection: () => false, isInTableObjectSelection: () => false, getRect: () => ({ pageIndex: page }) });
++    assert.equal(host.copyPage(), null);
++    return changes;
++  };
++  assert.deepEqual(copy(0), [['copy', 0, 0, 0, 1, 2]]);
++  assert.deepEqual(copy(1), [['copy', 0, 2, 0, 3, 0]]);
+ }
+ console.log('COMMAND_RANGE_OK');

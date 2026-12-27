@@ -23,7 +23,7 @@ index eba2995f..696ec003 100644
          </div>
        </div>
 diff --git a/rhwp-studio/src/command/commands/edit.ts b/rhwp-studio/src/command/commands/edit.ts
-index 27592120..f2e8e25d 100644
+index 27592120..bf027133 100644
 --- a/rhwp-studio/src/command/commands/edit.ts
 +++ b/rhwp-studio/src/command/commands/edit.ts
 @@ -1,7 +1,12 @@
@@ -39,7 +39,7 @@ index 27592120..f2e8e25d 100644
  import { HistoryDialog } from '@/ui/history-dialog';
  import { CompareDialog } from '@/ui/compare-dialog';
  import { CompareSessionStore } from '@/compare/session';
-@@ -210,8 +215,42 @@ export const editCommands: CommandDef[] = [
+@@ -210,8 +215,43 @@ export const editCommands: CommandDef[] = [
        historyDialogInstance.show();
      },
    },
@@ -60,7 +60,8 @@ index 27592120..f2e8e25d 100644
 +        const ih = services.getInputHandler() as any;
 +        if (!ih) return;
 +        new CharConvertDialog(t(key), modes, (mode, chosen) => {
-+          if (!ih.convertSelectedChars(make(mode, chosen))) showToast({ message: '바꿀 글자가 없습니다' });
++          const done = ih.convertSelectedChars(make(mode, chosen));
++          if (done !== true) showToast({ message: done || '바꿀 글자가 없습니다' });
 +        }, targets, WIDTH_TARGETS_OFF).show();
 +      },
 +    })),
@@ -121,10 +122,10 @@ index a8e92021..88f7353c 100644
 +  },
  ];
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 07bb866d..86dbb06c 100644
+index 5d2ae3b8..07914665 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -3459,6 +3459,11 @@ export class WasmBridge {
+@@ -3465,6 +3465,11 @@ export class WasmBridge {
    }
  
    /** [docwork] 본문 문단을 위·아래 이웃과 바꾼다(한글 2022 Alt+Shift+↑/↓). */
@@ -136,7 +137,7 @@ index 07bb866d..86dbb06c 100644
    /** [docwork] 한글 2022 표 뒤집기. kind: 0 줄 기준, 1 칸 기준, 2 줄/칸, 3 반시계 90도, 4 180도, 5 시계 90도. */
    flipTable(sec: number, para: number, ci: number, kind: number, swapPadding: boolean): { ok: boolean } {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
-@@ -3466,12 +3471,28 @@ export class WasmBridge {
+@@ -3472,12 +3477,28 @@ export class WasmBridge {
    }
  
    /** [docwork] 차례 만들기(asField: 필드로 넣기, 아니면 문자열로 넣기, 글자 위치). 모을 항목이 없으면 throw. end = 넣은 차례 뒤 커서. */
@@ -247,7 +248,7 @@ index 00000000..26d49422
 +  }).join('');
 +}
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index 94f082a4..82a5b9e3 100644
+index 44b99ac1..34db2e1c 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
 @@ -15,6 +15,7 @@ import { bindTouchSelection } from './touch-selection';
@@ -266,7 +267,7 @@ index 94f082a4..82a5b9e3 100644
     * [docwork] 한글 2022 문자열을 표로: 블록이 걸친 본문 문단을 줄, 구분자로 나눈 조각을 칸으로 하는 표로 바꾼다.
     * ponytail: 글자처럼 취급한 개체가 든 문단은 거절한다(텍스트·논리 오프셋이 달라짐).
     */
-@@ -2871,10 +2873,148 @@ export class InputHandler {
+@@ -2881,10 +2883,149 @@ export class InputHandler {
    }
  
    /**
@@ -339,6 +340,7 @@ index 94f082a4..82a5b9e3 100644
        && !this.cursor.isInHeaderFooter() && !this.cursor.isInFootnote()) return this.sortCellParagraphs(sel, keys, opt);
 +    if (!sel || sel.start.parentParaIndex !== undefined || sel.end.parentParaIndex !== undefined
 +      || this.cursor.isInHeaderFooter() || this.cursor.isInFootnote()) return '본문 문단이나 표 셀을 블록으로 지정하세요';
++    if (sel.start.sectionIndex !== sel.end.sectionIndex) return '한 구역 안의 문단만 정렬할 수 있습니다';
 +    const sec = sel.start.sectionIndex, first = sel.start.paragraphIndex;
 +    const last = sel.end.charOffset === 0 && sel.end.paragraphIndex > first ? sel.end.paragraphIndex - 1 : sel.end.paragraphIndex;
 +    if (last <= first) return '두 문단 이상을 블록으로 지정하세요';
@@ -361,38 +363,38 @@ index 94f082a4..82a5b9e3 100644
 +
 +  /**
 +   * [docwork] 한글 2022 글자 바꾸기: 선택 영역 글자를 convert 결과로 제자리에서 바꾼다(글자 모양 유지).
-+   * 본문 또는 한 셀·글상자 안의 선택만. 선택이 없으면 false.
++   * 본문 또는 한 셀·글상자 안의 선택만. 바꿀 것이 없으면 false, 못 바꾸면 까닭이다.
 +   */
-+  convertSelectedChars(convert: (text: string) => string): boolean {
++  convertSelectedChars(convert: (text: string) => string): boolean | string {
 +    const sel = this.cursor.getSelectionOrdered();
 +    if (!sel || this.cursor.isInHeaderFooter() || this.cursor.isInFootnote()) return false;
 +    const { start, end } = sel;
 +    const inCell = start.parentParaIndex !== undefined;
-+    if (inCell !== (end.parentParaIndex !== undefined)) return false;
-+    if (inCell && (start.parentParaIndex !== end.parentParaIndex || start.controlIndex !== end.controlIndex
-+      || start.cellIndex !== end.cellIndex)) return false;
-+    const sec = start.sectionIndex;
++    if (inCell !== (end.parentParaIndex !== undefined) || inCell && !isSameSelectionCellContainer(start, end)) return '한 칸이나 글상자 안의 글만 블록으로 지정하세요';
 +    const pathAt = (cpi: number) => {
 +      const path = start.cellPath?.length ? start.cellPath.map((e) => ({ ...e }))
 +        : [{ controlIndex: start.controlIndex!, cellIndex: start.cellIndex!, cellParaIndex: cpi }];
 +      path[path.length - 1].cellParaIndex = cpi;
 +      return JSON.stringify(path);
 +    };
-+    const first = inCell ? start.cellParaIndex! : start.paragraphIndex;
-+    const last = inCell ? end.cellParaIndex! : end.paragraphIndex;
-+    const segments: { para: number; from: number; text: string }[] = [];
-+    for (let p = first; p <= last; p++) {
-+      const from = p === first ? start.charOffset : 0;
-+      let text: string;
-+      if (inCell) {
-+        const to = p === last ? end.charOffset : this.wasm.getCellParagraphLengthByPath(sec, start.parentParaIndex!, pathAt(p));
-+        text = to > from ? this.wasm.getTextInCellByPath(sec, start.parentParaIndex!, pathAt(p), from, to - from) : '';
-+      } else {
-+        const t0 = this.wasm.logicalToTextOffset(sec, p, from);
-+        const t1 = p === last ? this.wasm.logicalToTextOffset(sec, p, end.charOffset) : Number.MAX_SAFE_INTEGER;
-+        text = t1 > t0 ? this.wasm.getTextRange(sec, p, t0, Math.min(t1 - t0, 0x7fffffff)) : '';
++    const segments: { sec: number; para: number; from: number; text: string }[] = [];
++    for (let sec = start.sectionIndex; sec <= end.sectionIndex; sec++) {
++      const head = sec === start.sectionIndex, tail = sec === end.sectionIndex;
++      const first = inCell ? cellParaIndexOf(start) : head ? start.paragraphIndex : 0;
++      const last = inCell ? cellParaIndexOf(end) : tail ? end.paragraphIndex : this.wasm.getParagraphCount(sec) - 1;
++      for (let p = first; p <= last; p++) {
++        const from = head && p === first ? start.charOffset : 0;
++        let text: string;
++        if (inCell) {
++          const to = p === last ? end.charOffset : this.wasm.getCellParagraphLengthByPath(sec, start.parentParaIndex!, pathAt(p));
++          text = to > from ? this.wasm.getTextInCellByPath(sec, start.parentParaIndex!, pathAt(p), from, to - from) : '';
++        } else {
++          const t0 = this.wasm.logicalToTextOffset(sec, p, from);
++          const t1 = tail && p === last ? this.wasm.logicalToTextOffset(sec, p, end.charOffset) : Number.MAX_SAFE_INTEGER;
++          text = t1 > t0 ? this.wasm.getTextRange(sec, p, t0, Math.min(t1 - t0, 0x7fffffff)) : '';
++        }
++        segments.push({ sec, para: p, from, text });
 +      }
-+      segments.push({ para: p, from, text });
 +    }
 +    const joined = segments.map((g) => g.text).join('\n');
 +    const converted = convert(joined).split('\n');
@@ -403,8 +405,8 @@ index 94f082a4..82a5b9e3 100644
 +      operation: (wasm) => {
 +        segments.forEach((g, i) => {
 +          if (converted[i] === g.text) return;
-+          if (inCell) wasm.overwriteChars(sec, start.parentParaIndex!, pathAt(g.para), g.from, converted[i]);
-+          else wasm.overwriteChars(sec, g.para, '', g.from, converted[i]);
++          if (inCell) wasm.overwriteChars(g.sec, start.parentParaIndex!, pathAt(g.para), g.from, converted[i]);
++          else wasm.overwriteChars(g.sec, g.para, '', g.from, converted[i]);
 +        });
 +        return this.cursor.getPosition();
 +      },
@@ -766,6 +768,24 @@ index 00000000..04aa70b5
 +  assert.match(dialog, /filter\(\(id\) => !off\.includes\(id\)\)/);
 +  assert.match(edit, /WIDTH_TARGETS_OFF/);
 +});
+diff --git a/rhwp-studio/tests/command-range.test.ts b/rhwp-studio/tests/command-range.test.ts
+new file mode 100644
+index 00000000..206816e6
+--- /dev/null
++++ b/rhwp-studio/tests/command-range.test.ts
+@@ -0,0 +1,12 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { spawnSync } from 'node:child_process';
++import { fileURLToPath } from 'node:url';
++
++test('[docwork] 표·글자 바꾸기·정렬 명령은 고른 곳만 바꾸고, 못 하면 건드리지 않고 알린다', () => {
++  const result = spawnSync(process.execPath, ['--experimental-transform-types', '--no-warnings',
++    fileURLToPath(new URL('./support/command-range.runner.mjs', import.meta.url))], { encoding: 'utf8' });
++  assert.ifError(result.error);
++  assert.equal(result.status, 0, result.stdout + result.stderr);
++  assert.match(result.stdout, /COMMAND_RANGE_OK/);
++});
 diff --git a/rhwp-studio/tests/sort-plan.test.ts b/rhwp-studio/tests/sort-plan.test.ts
 new file mode 100644
 index 00000000..75a60cca
@@ -806,3 +826,129 @@ index 00000000..75a60cca
 +  assert.deepEqual(sorted(['b', 'B', ' a'], [key({ format: 'code' })]), [' a', 'B', 'b']);
 +  assert.deepEqual(sorted(['b', ' a'], [key()]), [' a', 'b']);
 +});
+diff --git a/rhwp-studio/tests/support/command-range.runner.mjs b/rhwp-studio/tests/support/command-range.runner.mjs
+new file mode 100644
+index 00000000..77820e53
+--- /dev/null
++++ b/rhwp-studio/tests/support/command-range.runner.mjs
+@@ -0,0 +1,120 @@
++import { registerHooks } from 'node:module';
++import { fileURLToPath, pathToFileURL } from 'node:url';
++import { dirname, resolve } from 'node:path';
++import assert from 'node:assert/strict';
++const src = resolve(dirname(fileURLToPath(import.meta.url)), '../../src');
++const wasmStub = 'data:text/javascript,export default async function init() {} export class HwpDocument {} export function version() { return "0"; }';
++registerHooks({ resolve(specifier, context, next) {
++  if (specifier.endsWith('.json')) return next(specifier, context);
++  if (specifier === '@wasm/rhwp.js') return { url: wasmStub, shortCircuit: true };
++  if (specifier.startsWith('@/')) return { url: pathToFileURL(resolve(src, specifier.slice(2) + '.ts')).href, shortCircuit: true };
++  if (specifier.startsWith('.') && !/\.[cm]?[jt]s$/.test(specifier)) return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
++  return next(specifier, context);
++} });
++const { InputHandler } = await import(pathToFileURL(resolve(src, 'engine/input-handler.ts')));
++
++/** 구역마다 문단 글을 담은 가짜 엔진. 고친 것은 changes에 남긴다. */
++function hostOf({ sections = [], cells = {}, objects = [], selection = null, tableRef = null, position = {} }) {
++  const changes = [];
++  const wasm = {
++    getParagraphCount: (sec) => sections[sec].length,
++    getTextRange: (sec, para, from, count) => [...sections[sec][para]].slice(from, from + count).join(''),
++    getLogicalLength: (sec, para) => [...sections[sec][para]].length,
++    logicalToTextOffset: (sec, para, offset) => offset,
++    getCellParagraphLengthByPath: (sec, ppi, path) => [...(cells[path] ?? '')].length,
++    getTextInCellByPath: (sec, ppi, path, from, count) => [...(cells[path] ?? '')].slice(from, from + count).join(''),
++    getControlCodes: (kinds) => { assert.ok(kinds.includes('그림') && kinds.includes('수식')); return objects; },
++    getTableDimensions: () => ({ rowCount: 1, colCount: 1, cellCount: 1 }),
++    getCellInfo: () => ({ row: 0, col: 0 }),
++    getCellParagraphCount: () => 1, getCellParagraphLength: () => 2, getTextInCell: () => '칸글',
++    getControlTextPositions: () => [0], textToLogicalOffset: () => 0,
++    overwriteChars: (...a) => changes.push(['overwrite', ...a]),
++    deleteTableControl: (...a) => changes.push(['deleteTable', ...a]),
++    deleteRange: (...a) => changes.push(['deleteRange', ...a]),
++    createTable: () => ({ ok: false }),
++    reorderParagraphs: (...a) => { changes.push(['reorder', ...a]); return '{"ok":true}'; },
++    insertTextLogical: () => {},
++  };
++  const host = Object.create(InputHandler.prototype);
++  Object.assign(host, {
++    wasm,
++    cursor: {
++      getSelectionOrdered: () => selection, isInHeaderFooter: () => false, isInFootnote: () => false,
++      getSelectedTableRef: () => tableRef, getPosition: () => position, isInCellSelectionMode: () => false,
++      clearSelection: () => {}, getSelectedCellRange: () => null,
++    },
++    exitTableObjectSelection: () => {},
++    getSelectedCellBlock: () => null,
++    executeOperation: (op) => { op.operation(wasm); },
++  });
++  return { host, changes };
++}
++const body = (sectionIndex, paragraphIndex, charOffset) => ({ sectionIndex, paragraphIndex, charOffset });
++const cell = (path, charOffset) => ({ sectionIndex: 0, paragraphIndex: 0, charOffset, parentParaIndex: 0,
++  ...path[0], cellPath: path });
++const at = (controlIndex, cellIndex, cellParaIndex) => ({ controlIndex, cellIndex, cellParaIndex });
++const upper = (text) => text.toUpperCase();
++
++{ // 구역이 둘 이상인 블록: 글자 바꾸기는 고른 곳을 모두 바꾸고 고르지 않은 곳은 두는가
++  const { host, changes } = hostOf({ sections: [['ab', 'cd'], ['ef', 'gh', 'ij']],
++    selection: { start: body(0, 1, 1), end: body(1, 1, 1) } });
++  assert.equal(host.convertSelectedChars(upper), true);
++  assert.deepEqual(changes, [['overwrite', 0, 1, '', 1, 'D'], ['overwrite', 1, 0, '', 0, 'EF'], ['overwrite', 1, 1, '', 0, 'G']]);
++}
++{ // 구역이 둘 이상인 블록: 정렬과 문자열을 표로는 문서를 건드리지 않고 까닭을 알린다
++  const { host, changes } = hostOf({ sections: [['b', 'a', 'x'], ['c', 'd', 'e']],
++    selection: { start: body(0, 0, 0), end: body(1, 1, 1) } });
++  assert.match(host.sortSelection([{}], {}), /구역/);
++  assert.match(host.textToTable('tab', '', false), /구역/);
++  assert.deepEqual(changes, []);
++}
++{ // 중첩 표: 안쪽 칸의 고른 문단을 바꾼다. 바깥 칸의 문단 번호는 3이다
++  const inner = (p) => [at(0, 1, 3), at(0, 2, p)];
++  const { host, changes } = hostOf({ cells: { [JSON.stringify(inner(0))]: 'ab', [JSON.stringify(inner(1))]: 'cd' },
++    selection: { start: cell(inner(0), 1), end: cell(inner(1), 1) } });
++  assert.equal(host.convertSelectedChars(upper), true);
++  assert.deepEqual(changes, [['overwrite', 0, 0, JSON.stringify(inner(0)), 1, 'B'], ['overwrite', 0, 0, JSON.stringify(inner(1)), 0, 'C']]);
++}
++{ // 중첩 표: 바깥 칸은 같고 안쪽 칸이 다른 블록은 바꾸지 않는다
++  const cells = { [JSON.stringify([at(0, 1, 3), at(0, 2, 3)])]: 'ab', [JSON.stringify([at(0, 1, 3), at(0, 2, 0)])]: 'cd' };
++  const { host, changes } = hostOf({ cells, selection: { start: cell([at(0, 1, 3), at(0, 2, 0)], 0), end: cell([at(0, 1, 3), at(0, 4, 0)], 1) } });
++  assert.match(host.convertSelectedChars(upper), /한 칸/);
++  assert.equal(host.replaceSelectedText(() => []), 'multi');
++  assert.deepEqual(changes, []);
++}
++{ // 중첩 표: 안쪽 두 문단에 걸친 블록은 한 문단으로 보지 않는다
++  const cells = { [JSON.stringify([at(0, 1, 3), at(0, 2, 0)])]: 'ab' };
++  const { host } = hostOf({ cells, selection: { start: cell([at(0, 1, 3), at(0, 2, 0)], 0), end: cell([at(0, 1, 3), at(0, 2, 1)], 1) } });
++  assert.equal(host.replaceSelectedText(() => []), 'multi');
++}
++{ // 점자·로마자 바꾸기: 두 구역의 같은 번호 문단에 걸친 블록은 한 문단이 아니다
++  const { host, changes } = hostOf({ sections: [['x', 'ab'], ['y', 'cd']], selection: { start: body(0, 1, 0), end: body(1, 1, 1) } });
++  assert.equal(host.replaceSelectedText(() => [{ from: 0, to: 1, out: 'z' }]), 'multi');
++  assert.deepEqual(changes, []);
++}
++{ // 안쪽 표를 고르고 표를 문자열로: 바깥 표를 지우지 않는다
++  const { host, changes } = hostOf({ tableRef: { sec: 0, ppi: 0, ci: 0, cellPath: [at(0, 1, 3), at(0, 0, 0)] } });
++  assert.match(host.tableToText('\t'), /표 안의 표/);
++  assert.deepEqual(changes, []);
++}
++{ // 칸에 그림이 있으면 지우지 않고 알린다. 다른 표나 문단의 그림은 상관없다
++  const tableRef = { sec: 0, ppi: 2, ci: 1 };
++  const inTable = (section, para, controlIndex) => ({ section, para, path: [at(controlIndex, 0, 0)] });
++  const table = { section: 0, para: 2, path: [] };
++  const picture = hostOf({ tableRef, objects: [table, inTable(0, 2, 1)] });
++  assert.match(picture.host.tableToText('\t'), /개체/);
++  assert.deepEqual(picture.changes, []);
++  const plain = hostOf({ tableRef, objects: [table, inTable(0, 2, 0), inTable(0, 1, 1), inTable(1, 2, 1)] });
++  assert.equal(plain.host.tableToText('\t'), true);
++  assert.deepEqual(plain.changes[0], ['deleteTable', 0, 2, 1]);
++}
++{ // 떠 있는 그림은 글 길이에 나타나지 않는다. 고른 문단에 있으면 문자열을 표로가 지우지 않는다
++  const convert = (para) => {
++    const { host, changes } = hostOf({ sections: [['x', 'a', 'b', 'y']], objects: [{ section: 0, para, path: [] }],
++      selection: { start: body(0, 1, 0), end: body(0, 2, 1) } });
++    return [host.textToTable('tab', '', false), changes.length];
++  };
++  for (const para of [1, 2]) assert.deepEqual(convert(para), ['개체가 있는 문단은 표로 바꿀 수 없습니다', 0]);
++  for (const para of [0, 3]) assert.deepEqual(convert(para), [true, 1]);
++}
++console.log('COMMAND_RANGE_OK');
