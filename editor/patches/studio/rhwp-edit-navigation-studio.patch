@@ -20,7 +20,7 @@ index d34a4e8c..52449ea1 100644
            <div class="md-sep"></div>
            <div class="md-item disabled" data-cmd="page:multicolumn-break"><span class="md-icon"></span><span class="md-label" data-i18n="command.page.multicolumnBreak.label">다단 설정 나누기</span><span class="md-shortcut">Ctrl+Alt+Enter</span></div>
 diff --git a/rhwp-studio/src/command/commands/edit.ts b/rhwp-studio/src/command/commands/edit.ts
-index 12f595b0..35b2dbde 100644
+index 0e8c0e2d..151fff7f 100644
 --- a/rhwp-studio/src/command/commands/edit.ts
 +++ b/rhwp-studio/src/command/commands/edit.ts
 @@ -171,6 +171,7 @@ export const editCommands: CommandDef[] = [
@@ -44,7 +44,7 @@ index d83f6122..cdf45c63 100644
      execute(services) {
        const ih = services.getInputHandler();
 diff --git a/rhwp-studio/src/command/commands/page.ts b/rhwp-studio/src/command/commands/page.ts
-index 90a2553e..c81a9ed5 100644
+index 0d68e8fb..1dcef720 100644
 --- a/rhwp-studio/src/command/commands/page.ts
 +++ b/rhwp-studio/src/command/commands/page.ts
 @@ -1,4 +1,6 @@
@@ -54,7 +54,7 @@ index 90a2553e..c81a9ed5 100644
  import type { DocumentPosition } from '@/core/types';
  import { PageSetupDialog } from '@/ui/page-setup-dialog';
  import { PageBorderDialog } from '@/ui/page-border-dialog';
-@@ -550,27 +552,22 @@ export const pageCommands: CommandDef[] = [
+@@ -557,27 +559,22 @@ export const pageCommands: CommandDef[] = [
    },
    {
      id: 'page:hide',
@@ -108,11 +108,23 @@ index 1473a274..1021e8e3 100644
    'A+S+arrowup': action('move-paragraph-up'), 'A+S+arrowdown': action('move-paragraph-down'),
    'C+S+r': cmd('format:align-right'), 'C+S+c': cmd('format:align-center'), 'C+S+t': cmd('format:align-distribute'),
    'C+S+w': cmd('format:line-spacing-increase'), 'C+S+q': cmd('format:line-spacing-decrease'),
+diff --git a/rhwp-studio/src/core/mutation-method-registry.ts b/rhwp-studio/src/core/mutation-method-registry.ts
+index 03843f60..b5ef184e 100755
+--- a/rhwp-studio/src/core/mutation-method-registry.ts
++++ b/rhwp-studio/src/core/mutation-method-registry.ts
+@@ -23,6 +23,7 @@ export const MUTATING_METHODS: readonly string[] = [
+   'setPageDef', 'setPageMargin', 'setSectionDef', 'setSectionDefAll', 'setPageBorderFill', 'setColumnDef',
+   // 본문 텍스트/문단
+   'insertText', 'insertTextLogical', 'replaceBodyTextLocal', 'deleteText', 'deleteRange', 'splitParagraph', 'mergeParagraph',
++  'deletePages', // [docwork] 쪽 지우기
+   'insertPageBreak', 'insertColumnBreak', 'insertNewNumber', 'setNumberingRestart',
+   'insertColumnBreakByPath', 'insertNewNumberByPath', // #9747 표 셀(중첩 포함) 문단
+   // 셀 텍스트/문단
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 3633e181..b28994bb 100644
+index 6a3a117d..78d63f76 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -3432,6 +3432,11 @@ export class WasmBridge {
+@@ -3584,6 +3584,11 @@ export class WasmBridge {
      return (this.doc as any).refreshCrossRefs();
    }
  
@@ -124,7 +136,7 @@ index 3633e181..b28994bb 100644
    /** [docwork] 숨은 설명 내용 바꾸기(줄마다 문단). */
    setHiddenComment(sec: number, para: number, controlIdx: number, text: string): { ok: boolean } {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
-@@ -4952,6 +4957,11 @@ export class WasmBridge {
+@@ -5149,6 +5154,17 @@ export class WasmBridge {
      return JSON.parse((this.doc as any).getPositionOfPage(globalPage));
    }
  
@@ -133,14 +145,20 @@ index 3633e181..b28994bb 100644
 +    return JSON.parse((this.doc as any).getPageStart(page));
 +  }
 +
++  /** `first`~`last` 쪽의 본문을 지운다. 커서를 둘 자리를 준다. */
++  deletePages(first: number, last: number): { ok: boolean; sec: number; para: number; offset: number; error?: string } {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return JSON.parse((this.doc as any).deletePages(first, last));
++  }
++
    getPageOfPosition(sectionIdx: number, paraIdx: number): import('./types').PageOfPositionResult {
      if (!this.doc || typeof (this.doc as any).getPageOfPosition !== 'function') return { ok: false };
      return JSON.parse((this.doc as any).getPageOfPosition(sectionIdx, paraIdx));
 diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
-index 0895d399..ed2e3266 100755
+index c3a54b1d..5f95c83e 100755
 --- a/rhwp-studio/src/engine/input-handler-keyboard.ts
 +++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
-@@ -2852,7 +2852,12 @@ function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
+@@ -2934,7 +2934,12 @@ function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
        if (direction < 0) c.moveToDocumentStart(); else c.moveToDocumentEnd();
        this.updateCaret(); snapViewToDocumentEdge.call(this, direction);
      } else if (action.startsWith('page-')) {
@@ -155,10 +173,10 @@ index 0895d399..ed2e3266 100755
        const rect = this.container.getBoundingClientRect();
        const caret = this.container.querySelector('.caret')?.getBoundingClientRect();
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index 512fac7c..e82b3304 100644
+index 13017301..ddaa790d 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
-@@ -2965,6 +2965,9 @@ export class InputHandler {
+@@ -3028,6 +3028,9 @@ export class InputHandler {
      return true;
    }
  
@@ -168,7 +186,7 @@ index 512fac7c..e82b3304 100644
     * 블록이 없거나 바꿀 구간이 없으면 false, 여러 문단이면 'multi', 글자처럼 취급한 개체가 섞이면 'object'.
     * fontsOf가 있으면 바꾼 구간의 언어별 글꼴 7개를 fontsOf(블록 첫 글자의 글꼴)로 바꾼다(같은 실행 취소 한 번).
     */
-@@ -3019,6 +3022,33 @@ export class InputHandler {
+@@ -3082,6 +3085,33 @@ export class InputHandler {
    }
  
    /**
@@ -203,7 +221,7 @@ index 512fac7c..e82b3304 100644
    private charBeforeCaretTarget() {
      if (this.cursor.hasSelection() || this.cursor.isInHeaderFooter() || this.cursor.isInFootnote()) return null;
 diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
-index 96f38a8b..b2c2f4b3 100644
+index 401f9907..eeb4b08e 100644
 --- a/rhwp-studio/src/i18n/locales/en.ts
 +++ b/rhwp-studio/src/i18n/locales/en.ts
 @@ -338,6 +338,7 @@ const catalog = {
@@ -215,7 +233,7 @@ index 96f38a8b..b2c2f4b3 100644
    "command.page.hideHeaderfooter.registryLabel": "Hide Header/Footer on This Page",
    "command.page.insertFieldFilename.registryLabel": "Insert File Name",
 diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
-index 2ee47969..09e7e124 100644
+index 19a8502b..ac073cf8 100644
 --- a/rhwp-studio/src/i18n/locales/ko.ts
 +++ b/rhwp-studio/src/i18n/locales/ko.ts
 @@ -338,6 +338,7 @@ const catalog = {

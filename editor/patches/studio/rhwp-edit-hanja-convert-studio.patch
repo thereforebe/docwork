@@ -76,7 +76,7 @@ index 696ec003..3250ef9b 100644
            <div class="md-item" data-cmd="insert:autotext-list"><span class="md-icon"></span><span class="md-label">상용구 목록</span><span class="md-shortcut">Ctrl+F3</span></div>
            <div class="md-sep"></div>
 diff --git a/rhwp-studio/src/command/commands/edit.ts b/rhwp-studio/src/command/commands/edit.ts
-index b4734cef..35dc1178 100644
+index f2e8e25d..9a199ca3 100644
 --- a/rhwp-studio/src/command/commands/edit.ts
 +++ b/rhwp-studio/src/command/commands/edit.ts
 @@ -6,6 +6,10 @@ import { GotoDialog } from '@/ui/goto-dialog';
@@ -427,10 +427,10 @@ index 00000000..adf13399
 +  return { char: hanja, after: '' };
 +}
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index b346417f..3014441b 100644
+index 25b51049..95fa8d58 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
-@@ -2964,6 +2964,98 @@ export class InputHandler {
+@@ -3027,6 +3027,98 @@ export class InputHandler {
      return true;
    }
  
@@ -443,8 +443,8 @@ index b346417f..3014441b 100644
 +    const { start, end } = sel;
 +    const inCell = start.parentParaIndex !== undefined;
 +    if (inCell !== (end.parentParaIndex !== undefined)) return 'multi';
-+    if (inCell ? (start.parentParaIndex !== end.parentParaIndex || start.controlIndex !== end.controlIndex
-+      || start.cellIndex !== end.cellIndex || start.cellParaIndex !== end.cellParaIndex) : start.paragraphIndex !== end.paragraphIndex) return 'multi';
++    if (inCell ? !isSameSelectionCellContainer(start, end) || cellParaIndexOf(start) !== cellParaIndexOf(end)
++      : start.sectionIndex !== end.sectionIndex || start.paragraphIndex !== end.paragraphIndex) return 'multi';
 +    const sec = start.sectionIndex, count = end.charOffset - start.charOffset;
 +    const para = inCell ? start.parentParaIndex! : start.paragraphIndex;
 +    const pathJson = inCell ? JSON.stringify(start.cellPath?.length ? start.cellPath
@@ -632,7 +632,7 @@ index 00000000..9a2e0b07
 +  return out + cs.slice(at).join('');
 +}
 diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
-index ae33601f..c394034f 100644
+index cf391941..3fb6887a 100644
 --- a/rhwp-studio/src/i18n/locales/en.ts
 +++ b/rhwp-studio/src/i18n/locales/en.ts
 @@ -47,6 +47,9 @@ const catalog = {
@@ -654,7 +654,7 @@ index ae33601f..c394034f 100644
    "command.insert.endnoteShape.tooltip": "Footnote/Endnote Styles",
    "command.insert.equation.label": "Equation",
 diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
-index 8086a30e..bbce3b78 100644
+index 00638aa1..ed591d49 100644
 --- a/rhwp-studio/src/i18n/locales/ko.ts
 +++ b/rhwp-studio/src/i18n/locales/ko.ts
 @@ -47,6 +47,9 @@ const catalog = {
