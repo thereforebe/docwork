@@ -99,8 +99,12 @@ test('같은 파일에 연속 저장을 겹쳐 불러도 마지막 저장이 항
   const target = path.join(dir, 'a.hwpx');
   fs.writeFileSync(target, 'init');
   const fsp = require('node:fs/promises');
-  const origRename = fsp.rename;
-  let calls = 0;
+  const origRename = fsp.rename, origRealpath = fsp.realpath;
+  let calls = 0, asked = 0;
+  fsp.realpath = async (...args) => {
+    if (++asked === 1) await new Promise((r) => setTimeout(r, 40)); // 앞 저장의 실제 경로를 더 늦게 알게 한다
+    return origRealpath(...args);
+  };
   fsp.rename = async (...args) => {
     const n = ++calls;
     if (n === 1) await new Promise((r) => setTimeout(r, 80)); // 앞 저장이 더 늦게 끝나도록 지연
@@ -110,6 +114,6 @@ test('같은 파일에 연속 저장을 겹쳐 불러도 마지막 저장이 항
     const p1 = writeOpenedFile(target, new Uint8Array(Buffer.from('first-older')));
     const p2 = writeOpenedFile(target, new Uint8Array(Buffer.from('second-newer')));
     assert.deepStrictEqual(await Promise.all([p1, p2]), [true, true]);
-  } finally { fsp.rename = origRename; }
+  } finally { fsp.rename = origRename; fsp.realpath = origRealpath; }
   assert.strictEqual(fs.readFileSync(target, 'utf8'), 'second-newer');
 });

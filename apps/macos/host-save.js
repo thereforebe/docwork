@@ -78,7 +78,8 @@ function serializeByPath(key, work) {
 // 링크로 열었으면 링크가 가리키는 실제 파일을 바꾸고, 원본의 권한(예: 나만 읽기 600)을 그대로 둔다.
 async function writeOpenedFile(target, bytes) {
   if (!target || !(bytes instanceof Uint8Array) || bytes.length === 0) return false;
-  const real = await fs.realpath(target);
+  // 실제 경로도 차례로 묻는다. 답이 온 순서로 줄을 서면 앞 저장이 뒤 저장을 덮는다.
+  const real = await serializeByPath(`path:${path.resolve(target)}`, () => fs.realpath(target));
   return serializeByPath(real, async () => {
     const { mode } = await fs.stat(real);
     // 임시 이름에 원래 이름을 넣지 않는다: 한도(APFS 255자)에 가까운 이름은 덧붙인 만큼 한도를 넘어 저장이 실패했다.
