@@ -806,10 +806,10 @@ index 00000000..51909bdc
 +}
 diff --git a/rhwp-studio/src/ui/print-preview-view.ts b/rhwp-studio/src/ui/print-preview-view.ts
 new file mode 100644
-index 00000000..11315fbf
+index 00000000..4ac05e2c
 --- /dev/null
 +++ b/rhwp-studio/src/ui/print-preview-view.ts
-@@ -0,0 +1,233 @@
+@@ -0,0 +1,235 @@
 +import type { CommandServices } from '@/command/types';
 +import { appendSvgPage, createPrintPage, facingPair, paperName, pxToPrintMm, type PrintPage } from '@/command/print-pages';
 +
@@ -866,10 +866,10 @@ index 00000000..11315fbf
 +
 +  private capture(): void {
 +    const wasm = this.services.wasm;
-+    this.pages = wasm.withPortableMetrics(() => Array.from({ length: wasm.pageCount }, (_, i) => {
++    this.pages = wasm.withPrintJobContext(() => wasm.withPortableMetrics(() => Array.from({ length: wasm.pageCount }, (_, i) => {
 +      const info = wasm.getPageInfo(i);
 +      return { ...createPrintPage(wasm.renderPageSvgWithProfile(i, 'print'), info, i), width: info.width, height: info.height };
-+    }));
++    })));
 +  }
 +
 +  private step(): number {
@@ -916,7 +916,9 @@ index 00000000..11315fbf
 +          this.go(mod && e.key === 'PageDown' ? this.pages.length - 1 : this.current + this.step()); return true;
 +        case 'PageUp': case 'ArrowUp': case 'ArrowLeft':
 +          this.go(mod && e.key === 'PageUp' ? 0 : this.current - this.step()); return true;
-+        case 'Enter': if (mod) { this.editCurrent(); return true; } return false;
++        case 'Enter':
++          if (mod) { this.editCurrent(); return true; }
++          return !(e.target instanceof HTMLElement && this.root?.contains(e.target) && !!e.target.closest('button, input, select'));
 +        default: break;
 +      }
 +      if (e.code === 'NumpadAdd') { this.setZoom((PrintPreviewView.mode === 'zoom' ? PrintPreviewView.zoom : this.fitZoom()) + 5); return true; }
@@ -1297,12 +1299,14 @@ index 00000000..0754181a
 +});
 diff --git a/rhwp-studio/tests/print-preview-view.test.ts b/rhwp-studio/tests/print-preview-view.test.ts
 new file mode 100644
-index 00000000..a3388d83
+index 00000000..a0ad2955
 --- /dev/null
 +++ b/rhwp-studio/tests/print-preview-view.test.ts
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,57 @@
 +import test from 'node:test';
 +import assert from 'node:assert/strict';
++import { fileURLToPath } from 'node:url';
++import { createServer } from 'vite';
 +import { facingPair, paperName } from '../src/command/print-pages.ts';
 +
 +test('[docwork] 맞쪽은 오른쪽이 늘 홀수 쪽이다', () => {
@@ -1316,6 +1320,45 @@ index 00000000..a3388d83
 +  assert.equal(paperName(210, 297), 'A4');
 +  assert.equal(paperName(297, 210), 'A4 가로');
 +  assert.equal(paperName(100, 150), '100×150mm');
++});
++
++test('[docwork] 미리 보기는 인쇄 문맥에서 쪽을 그리고, Enter를 편집기로 흘리지 않는다 (#127)', async () => {
++  const vite = await createServer({
++    root: fileURLToPath(new URL('..', import.meta.url)), appType: 'custom', logLevel: 'silent', server: { middlewareMode: true },
++  });
++  const g = globalThis as any;
++  const saved = { document: g.document, HTMLElement: g.HTMLElement };
++  try {
++    const { PrintPreviewView } = await vite.ssrLoadModule('/src/ui/print-preview-view.ts');
++    let inPrintJob = false;
++    const drawn: boolean[] = [];
++    const wasm = {
++      pageCount: 1,
++      withPrintJobContext(run: () => unknown) { inPrintJob = true; try { return run(); } finally { inPrintJob = false; } },
++      withPortableMetrics: (run: () => unknown) => run(),
++      getPageInfo: () => ({ width: 794, height: 1123 }),
++      renderPageSvgWithProfile: () => { drawn.push(inPrintJob); return '<svg xmlns="http://www.w3.org/2000/svg"/>'; },
++    };
++    const view = new PrintPreviewView({ wasm }, { print() {}, pageSetup() {} });
++    view.capture();
++    assert.deepEqual(drawn, [true]);
++
++    class Element { closest() { return this; } } // 편집기 입력칸도 미리 보기 단추도 폼 요소다
++    g.HTMLElement = Element;
++    g.document = { querySelector: () => null };
++    const button = new Element();
++    view.root = { contains: (el: unknown) => el === button };
++    const blocked = (target: unknown) => {
++      let hit = false;
++      view.onKey({ key: 'Enter', target, preventDefault() { hit = true; }, stopPropagation() {} });
++      return hit;
++    };
++    assert.equal(blocked(new Element()), true, '편집기 입력칸의 Enter');
++    assert.equal(blocked(button), false, '미리 보기 단추의 Enter');
++  } finally {
++    Object.assign(g, saved);
++    await vite.close();
++  }
 +});
 diff --git a/rhwp-studio/tests/support/command-range.runner.mjs b/rhwp-studio/tests/support/command-range.runner.mjs
 index 77820e53..c4dfb803 100644

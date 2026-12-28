@@ -162,7 +162,7 @@ index 00000000..d6b10de0
 +  return pageBodyViolation(def) ? null : def;
 +}
 diff --git a/rhwp-studio/src/core/user-settings.ts b/rhwp-studio/src/core/user-settings.ts
-index f68db209..318e4679 100644
+index f68db209..409879d2 100644
 --- a/rhwp-studio/src/core/user-settings.ts
 +++ b/rhwp-studio/src/core/user-settings.ts
 @@ -1,3 +1,5 @@
@@ -195,10 +195,25 @@ index f68db209..318e4679 100644
          font: {
            ...defaults.font,
            ...(parsed.font ?? {}),
-@@ -351,6 +356,19 @@ class UserSettingsService {
-     localStorage.setItem(STORAGE_KEY, JSON.stringify(this.data));
+@@ -347,8 +352,29 @@ class UserSettingsService {
+     }
    }
  
+-  save(): void {
+-    localStorage.setItem(STORAGE_KEY, JSON.stringify(this.data));
++  /** 창마다 읽어 둔 사본이 다르므로, 저장된 최신 설정에 이번에 바꾼 값만 써서 다른 창이 저장한 값을 남긴다. */
++  private update(change: (data: AppSettings) => void): void {
++    change(this.data);
++    const latest = this.load();
++    change(latest);
++    localStorage.setItem(STORAGE_KEY, JSON.stringify(latest));
++  }
++
++  /** 다른 창이 저장한 값을 읽어 온다. 보기와 테마는 이 창의 화면에 이미 적용된 상태라 그대로 둔다. */
++  reload(): void {
++    this.data = { ...this.load(), view: this.data.view, theme: this.data.theme };
++  }
++
 +  getNewDocumentPage(): PageDef | null {
 +    return this.data.newDocumentPage ? { ...this.data.newDocumentPage } : null;
 +  }
@@ -207,14 +222,245 @@ index f68db209..318e4679 100644
 +    const next = normalizeNewDocumentPage(value);
 +    if (value !== null && !next) throw new Error('새 문서 기본 편집 용지가 올바르지 않습니다.');
 +    const previous = this.data.newDocumentPage;
-+    this.data.newDocumentPage = next;
-+    try { this.save(); }
++    try { this.update((data) => { data.newDocumentPage = next; }); }
 +    catch (error) { this.data.newDocumentPage = previous; throw error; }
-+  }
-+
+   }
+ 
    /** 전체 설정 반환 */
-   getAll(): AppSettings {
-     return this.data;
+@@ -363,8 +389,7 @@ class UserSettingsService {
+ 
+   /** 글꼴 설정 업데이트 */
+   updateFontSettings(partial: Partial<FontSettings>): void {
+-    Object.assign(this.data.font, partial);
+-    this.save();
++    this.update((data) => { Object.assign(data.font, partial); });
+   }
+ 
+   /** 테마 설정 반환 */
+@@ -374,22 +399,21 @@ class UserSettingsService {
+ 
+   /** 테마 모드 설정 */
+   setThemeMode(mode: ThemeMode): void {
+-    this.data.theme.mode = normalizeThemeMode(mode);
+-    this.save();
++    this.update((data) => { data.theme.mode = normalizeThemeMode(mode); });
+   }
+ 
+   /** 스킨 설정 — 직접 선택이므로 첫 실행 안내 플래그도 함께 확정한다 */
+   setThemeSkin(skin: ThemeSkin): void {
+-    this.data.theme.skin = normalizeThemeSkin(skin);
+-    this.data.theme.skinChosen = true;
+-    this.save();
++    this.update((data) => {
++      data.theme.skin = normalizeThemeSkin(skin);
++      data.theme.skinChosen = true;
++    });
+   }
+ 
+   /** 스킨 선택을 확정 처리한다 (첫 실행 안내를 닫기만 한 경우 포함) */
+   markSkinChosen(): void {
+     if (this.data.theme.skinChosen) return;
+-    this.data.theme.skinChosen = true;
+-    this.save();
++    this.update((data) => { data.theme.skinChosen = true; });
+   }
+ 
+   /** 대화상자 UI 설정 반환 */
+@@ -404,8 +428,7 @@ class UserSettingsService {
+ 
+   /** 개체 속성 기본 탭 비율 유지 설정 */
+   setPicturePropsKeepRatio(value: boolean): void {
+-    this.data.dialog.picturePropsKeepRatio = value;
+-    this.save();
++    this.update((data) => { data.dialog.picturePropsKeepRatio = value; });
+   }
+ 
+   /** PDF 저장 전 브라우저 인쇄 대상 안내 표시 설정 반환 */
+@@ -415,13 +438,11 @@ class UserSettingsService {
+ 
+   /** PDF 저장 전 브라우저 인쇄 대상 안내 표시 설정 */
+   setShowPdfPrintGuidance(value: boolean): void {
+-    this.data.dialog.showPdfPrintGuidance = value;
+-    this.save();
++    this.update((data) => { data.dialog.showPdfPrintGuidance = value; });
+   }
+ 
+   setViewportLayout(enabled: boolean): void {
+-    this.data.import.viewportLayout = enabled;
+-    this.save();
++    this.update((data) => { data.import.viewportLayout = enabled; });
+   }
+ 
+   /** PDF를 열 때 본문 문단 배치 반환 */
+@@ -431,8 +452,7 @@ class UserSettingsService {
+ 
+   /** PDF를 열 때 본문 문단 배치 설정. 다음에 여는 PDF부터 적용된다. */
+   setPdfImportLayout(value: PdfImportLayout): void {
+-    this.data.import.pdfLayout = normalizePdfImportLayout(value);
+-    this.save();
++    this.update((data) => { data.import.pdfLayout = normalizePdfImportLayout(value); });
+   }
+ 
+   /** 보기 표시 설정 반환 */
+@@ -441,38 +461,32 @@ class UserSettingsService {
+   }
+ 
+   setShowMemoGuides(value: boolean): void {
+-    this.data.view.showMemoGuides = value;
+-    this.save();
++    this.update((data) => { data.view.showMemoGuides = value; });
+   }
+ 
+   /** 문단부호 표시 설정 */
+   setShowParagraphMarks(value: boolean): void {
+-    this.data.view.showParagraphMarks = value;
+-    this.save();
++    this.update((data) => { data.view.showParagraphMarks = value; });
+   }
+ 
+   /** 조판부호 표시 설정 */
+   setShowControlCodes(value: boolean): void {
+-    this.data.view.showControlCodes = value;
+-    this.save();
++    this.update((data) => { data.view.showControlCodes = value; });
+   }
+ 
+   /** 짤림보기(잘림 보기) 켜짐 설정. true = 오버플로 내용 표시(잘림 미적용). */
+   setClipView(value: boolean): void {
+-    this.data.view.clipView = value;
+-    this.save();
++    this.update((data) => { data.view.clipView = value; });
+   }
+ 
+   /** 기본 도구 상자 표시 설정 */
+   setToolbarBasic(value: boolean): void {
+-    this.data.view.toolbarBasic = value;
+-    this.save();
++    this.update((data) => { data.view.toolbarBasic = value; });
+   }
+ 
+   /** 서식 도구 상자 표시 설정 */
+   setToolbarFormat(value: boolean): void {
+-    this.data.view.toolbarFormat = value;
+-    this.save();
++    this.update((data) => { data.view.toolbarFormat = value; });
+   }
+ 
+   /** 페이지 화면 배치 설정 */
+@@ -484,8 +498,7 @@ class UserSettingsService {
+   setZoomFitMode(value: ZoomFitMode): void {
+     const next = normalizeZoomFitMode(value);
+     if (this.data.view.zoomFitMode === next) return;
+-    this.data.view.zoomFitMode = next;
+-    this.save();
++    this.update((data) => { data.view.zoomFitMode = next; });
+   }
+ 
+   /** 페이지를 세로/가로 어느 방향으로 이어 볼지 저장한다. */
+@@ -500,10 +513,11 @@ class UserSettingsService {
+     zoomFitMode: ZoomFitMode = this.data.view.zoomFitMode,
+   ): void {
+     const pageView = resolvePageViewSettings(arrangement, movement);
+-    this.data.view.pageArrangement = pageView.arrangement;
+-    this.data.view.pageMovement = pageView.movement;
+-    this.data.view.zoomFitMode = normalizeZoomFitMode(zoomFitMode);
+-    this.save();
++    this.update((data) => {
++      data.view.pageArrangement = pageView.arrangement;
++      data.view.pageMovement = pageView.movement;
++      data.view.zoomFitMode = normalizeZoomFitMode(zoomFitMode);
++    });
+   }
+ 
+   /** 복구용 자동저장 설정 반환 */
+@@ -513,31 +527,32 @@ class UserSettingsService {
+ 
+   /** 복구용 자동저장 설정 */
+   updateAutosaveSettings(partial: Partial<AutosaveSettings>): void {
+-    this.data.autosave = {
+-      ...this.data.autosave,
+-      ...partial,
+-      recoveryEnabled: normalizeBoolean(
+-        partial.recoveryEnabled,
+-        this.data.autosave.recoveryEnabled,
+-      ),
+-      recoveryIntervalMinutes: normalizeNumber(
+-        partial.recoveryIntervalMinutes,
+-        this.data.autosave.recoveryIntervalMinutes,
+-        1,
+-        120,
+-      ),
+-      idleSaveEnabled: normalizeBoolean(
+-        partial.idleSaveEnabled,
+-        this.data.autosave.idleSaveEnabled,
+-      ),
+-      idleDelaySeconds: normalizeNumber(
+-        partial.idleDelaySeconds,
+-        this.data.autosave.idleDelaySeconds,
+-        5,
+-        600,
+-      ),
+-    };
+-    this.save();
++    this.update((data) => {
++      data.autosave = {
++        ...data.autosave,
++        ...partial,
++        recoveryEnabled: normalizeBoolean(
++          partial.recoveryEnabled,
++          data.autosave.recoveryEnabled,
++        ),
++        recoveryIntervalMinutes: normalizeNumber(
++          partial.recoveryIntervalMinutes,
++          data.autosave.recoveryIntervalMinutes,
++          1,
++          120,
++        ),
++        idleSaveEnabled: normalizeBoolean(
++          partial.idleSaveEnabled,
++          data.autosave.idleSaveEnabled,
++        ),
++        idleDelaySeconds: normalizeNumber(
++          partial.idleDelaySeconds,
++          data.autosave.idleDelaySeconds,
++          5,
++          600,
++        ),
++      };
++    });
+   }
+ 
+   /** 모든 대표 글꼴 세트 반환 (내장 + 사용자) */
+@@ -554,24 +569,23 @@ class UserSettingsService {
+   addFontSet(fs: FontSet): boolean {
+     const allNames = this.getAllFontSets().map(s => s.name);
+     if (allNames.includes(fs.name)) return false; // 중복 이름 불가
+-    this.data.font.fontSets.push(fs);
+-    this.save();
++    this.update(({ font }) => { font.fontSets = [...font.fontSets.filter(s => s.name !== fs.name), fs]; });
+     return true;
+   }
+ 
+   /** 대표 글꼴 세트 수정 (사용자 정의만) */
+   updateFontSet(index: number, fs: FontSet): boolean {
+     if (index < 0 || index >= this.data.font.fontSets.length) return false;
+-    this.data.font.fontSets[index] = fs;
+-    this.save();
++    const { name } = this.data.font.fontSets[index];
++    this.update(({ font }) => { font.fontSets = font.fontSets.map(s => (s.name === name ? fs : s)); });
+     return true;
+   }
+ 
+   /** 대표 글꼴 세트 삭제 (사용자 정의만) */
+   removeFontSet(index: number): boolean {
+     if (index < 0 || index >= this.data.font.fontSets.length) return false;
+-    this.data.font.fontSets.splice(index, 1);
+-    this.save();
++    const { name } = this.data.font.fontSets[index];
++    this.update(({ font }) => { font.fontSets = font.fontSets.filter(s => s.name !== name); });
+     return true;
+   }
+ 
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
 index cbfa501c..9365f1bf 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
@@ -624,6 +870,18 @@ index fdf85a9d..09ddc155 100644
      if (!shortcutLabel) continue;
  
      let shortcut = el.querySelector('.md-shortcut') as HTMLElement | null;
+diff --git a/rhwp-studio/src/ui/options-dialog.ts b/rhwp-studio/src/ui/options-dialog.ts
+index 4321845d..6d7abdcf 100644
+--- a/rhwp-studio/src/ui/options-dialog.ts
++++ b/rhwp-studio/src/ui/options-dialog.ts
+@@ -37,6 +37,7 @@ export class OptionsDialog extends ModalDialog {
+   }
+ 
+   protected createBody(): HTMLElement {
++    userSettings.reload(); // [설정]은 모든 칸을 쓰므로, 낡은 값으로 채우면 다른 창이 바꾼 값을 되돌린다
+     const body = document.createElement('div');
+     body.className = 'opt-body';
+ 
 diff --git a/rhwp-studio/src/ui/page-setup-dialog.ts b/rhwp-studio/src/ui/page-setup-dialog.ts
 index cd600169..3a581fe9 100644
 --- a/rhwp-studio/src/ui/page-setup-dialog.ts
@@ -876,3 +1134,65 @@ index 77c94999..46cea46e 100644
    const history = new CommandHistory();
    assert.throws(() => history.execute(new ApplyCharFormatCommand(pos(0, 0), pos(0, 6), yellow), bridge(fake)), /최신 WASM/);
    assert.equal(mutations, 0);
+diff --git a/rhwp-studio/tests/user-settings.test.ts b/rhwp-studio/tests/user-settings.test.ts
+index 5e580336..f71013b2 100644
+--- a/rhwp-studio/tests/user-settings.test.ts
++++ b/rhwp-studio/tests/user-settings.test.ts
+@@ -529,3 +529,57 @@ test('skinChosen 도입 이전에 스킨을 고른 사용자는 첫 실행 안
+     (globalThis as { localStorage?: Storage }).localStorage = originalStorage;
+   }
+ });
++
++test('다른 창이 저장한 설정은 이 창이 다른 항목을 저장해도 덮어쓰지 않는다 (#127)', () => {
++  const originalStorage = (globalThis as { localStorage?: Storage }).localStorage;
++  const store = new Map<string, string>();
++  (globalThis as { localStorage?: Storage }).localStorage = {
++    get length() { return store.size; },
++    clear() { store.clear(); },
++    getItem(k: string) { return store.get(k) ?? null; },
++    key(i: number) { return Array.from(store.keys())[i] ?? null; },
++    removeItem(k: string) { store.delete(k); },
++    setItem(k: string, v: string) { store.set(k, v); },
++  } as Storage;
++  try {
++    userSettings.setThemeMode('light');
++    // 다른 창이 localStorage에 테마와 글꼴 세트를 저장했다고 가정한다.
++    const external = JSON.parse(store.get('rhwp-settings') ?? '{}');
++    external.theme = { ...(external.theme ?? {}), mode: 'dark', skin: 'flat', skinChosen: true };
++    external.font = { ...(external.font ?? {}), fontSets: [{ name: '창B글꼴', korean: '바탕', english: 'Batang', chinese: '바탕', japanese: '바탕', other: '바탕', symbol: '바탕', user: '바탕' }] };
++    store.set('rhwp-settings', JSON.stringify(external));
++
++    // 이 창이 새 문서 용지 설정만 바꾼다.
++    userSettings.setNewDocumentPage({
++      width: 59528, height: 84188,
++      marginLeft: 8504, marginRight: 8504, marginTop: 5668, marginBottom: 4252,
++      marginHeader: 4252, marginFooter: 4252, marginGutter: 0, landscape: false, binding: 0,
++    });
++    const after = JSON.parse(store.get('rhwp-settings') ?? '{}');
++    assert.equal(after.theme.mode, 'dark', '다른 창이 바꾼 테마가 유지되어야 함');
++    assert.equal(after.theme.skin, 'flat');
++    assert.equal(after.font.fontSets.length, 1);
++    assert.equal(after.font.fontSets[0].name, '창B글꼴');
++    assert.equal(after.newDocumentPage.width, 59528);
++
++    // 글꼴 세트는 목록이라 이 창이 추가·삭제해도 다른 창의 세트가 남아야 한다.
++    const names = () => JSON.parse(store.get('rhwp-settings') ?? '{}').font.fontSets.map((s: { name: string }) => s.name);
++    const mine = { name: '창A글꼴', korean: '돋움', english: 'Dotum', chinese: '돋움', japanese: '돋움', other: '돋움', symbol: '돋움', user: '돋움' };
++    assert.equal(userSettings.addFontSet(mine), true);
++    assert.deepEqual(names(), ['창B글꼴', '창A글꼴']);
++    assert.equal(userSettings.updateFontSet(0, { ...mine, name: '창A글꼴2' }), true);
++    assert.deepEqual(names(), ['창B글꼴', '창A글꼴2']);
++    assert.equal(userSettings.removeFontSet(0), true);
++    assert.deepEqual(names(), ['창B글꼴']);
++
++    // 환경 설정 창은 열 때 저장본을 다시 읽는다. 보기·테마는 이 창의 화면 상태라 그대로다.
++    after.autosave.recoveryIntervalMinutes = 33;
++    store.set('rhwp-settings', JSON.stringify(after));
++    userSettings.reload();
++    assert.equal(userSettings.getAutosaveSettings().recoveryIntervalMinutes, 33);
++    assert.equal(userSettings.getThemeSettings().mode, 'light');
++  } finally {
++    userSettings.setNewDocumentPage(null);
++    (globalThis as { localStorage?: Storage }).localStorage = originalStorage;
++  }
++});

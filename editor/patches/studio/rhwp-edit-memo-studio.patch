@@ -40,7 +40,7 @@ index 905a7aa2..98c23498 100644
          </div>
        </div>
 diff --git a/rhwp-studio/src/command/commands/edit.ts b/rhwp-studio/src/command/commands/edit.ts
-index 151fff7f..07fa128d 100644
+index 2528fcbe..e13f57a2 100644
 --- a/rhwp-studio/src/command/commands/edit.ts
 +++ b/rhwp-studio/src/command/commands/edit.ts
 @@ -29,15 +29,18 @@ let compareDialogInstance: CompareDialog | null = null;
@@ -315,7 +315,7 @@ index 311be835..3389276f 100644
    execute: services => memoCommand.execute(services, { compose: 'insert' }),
  };
 diff --git a/rhwp-studio/src/command/commands/tool.ts b/rhwp-studio/src/command/commands/tool.ts
-index 5bd45af9..c3d102e4 100644
+index bceb3ebe..7a933131 100644
 --- a/rhwp-studio/src/command/commands/tool.ts
 +++ b/rhwp-studio/src/command/commands/tool.ts
 @@ -6,6 +6,8 @@ import { IndexMarkDialog } from '../../ui/index-mark-dialog';
@@ -327,7 +327,7 @@ index 5bd45af9..c3d102e4 100644
  
  import { t } from '../../i18n/index.ts';
  /** [docwork] 본문 커서 자리(블록 없음)만. 아니면 안내하고 null. */
-@@ -145,6 +147,26 @@ export const toolCommands: CommandDef[] = [
+@@ -143,6 +145,26 @@ export const toolCommands: CommandDef[] = [
        dlg.show();
      },
    },
@@ -440,7 +440,7 @@ index 26c3fb67..0c9e3553 100644
 +  return i < 0 ? 0 : a[i] - b[i];
 +}
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index ce31ebb4..70844e6b 100644
+index 0a5ac73d..ab168e93 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
 @@ -19,7 +19,7 @@ import { requireCharShapeRunsDocument, parseCharShapeRuns, validateCharShapeRuns
@@ -471,7 +471,7 @@ index ce31ebb4..70844e6b 100644
  export class WasmBridge {
    private doc: HwpDocument | null = null;
    private canvasMetrics = new CanvasMetricSession();
-@@ -4910,6 +4922,11 @@ export class WasmBridge {
+@@ -4879,6 +4891,11 @@ export class WasmBridge {
      return JSON.parse(this.doc.getMemoList());
    }
  
@@ -483,7 +483,7 @@ index ce31ebb4..70844e6b 100644
    getMemos(): MemoInfo[] {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
      return JSON.parse(this.doc.getMemoList());
-@@ -4957,7 +4974,8 @@ export class WasmBridge {
+@@ -4926,7 +4943,8 @@ export class WasmBridge {
  
    insertMemoReply(parentId: number, author: string, text: string): void {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
@@ -493,7 +493,7 @@ index ce31ebb4..70844e6b 100644
    }
  
    getMemoDisplayPage(memo: MemoInfo): number | null {
-@@ -4968,9 +4986,10 @@ export class WasmBridge {
+@@ -4937,9 +4955,10 @@ export class WasmBridge {
    insertMemo(target: HyperlinkTarget, start: number, end: number, author: string, text: string): void {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
      const payload = JSON.stringify({ author, text });
@@ -507,7 +507,7 @@ index ce31ebb4..70844e6b 100644
      // 범용 경로 API는 묶음 안 글상자처럼 메모 목록에서 관리할 수 없는 개체도 편집할 수 있다.
      // 목록에서 같은 위치를 확인할 수 없으면 snapshot의 실패 경로로 삽입을 되돌린다.
      const inserted = this.getMemos().find(memo => memo.id === id);
-@@ -4982,12 +5001,14 @@ export class WasmBridge {
+@@ -4951,12 +4970,14 @@ export class WasmBridge {
  
    updateMemo(id: number, text: string): void {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
@@ -702,10 +702,10 @@ index 469f7000..b621fadf 100644
      if (
        e.button === 0 &&
 diff --git a/rhwp-studio/src/engine/input-handler-text.ts b/rhwp-studio/src/engine/input-handler-text.ts
-index e0e0bead..1a2b3507 100644
+index 52bd7ec5..2e2dfb3c 100644
 --- a/rhwp-studio/src/engine/input-handler-text.ts
 +++ b/rhwp-studio/src/engine/input-handler-text.ts
-@@ -892,7 +892,10 @@ export function onInput(this: any, e?: InputEvent, committed?: string): void {
+@@ -893,7 +893,10 @@ export function onInput(this: any, e?: InputEvent, committed?: string): void {
        afterPageIndex,
      }, requiresFullRefresh);
      // 공백 뒤에는 한글 조합이 이어지지 않는다. 묶음을 끝내 글자마다 다시 쓰는 범위를 한 단어로 묶는다.
@@ -717,7 +717,7 @@ index e0e0bead..1a2b3507 100644
      this.textarea.focus();
      return;
    }
-@@ -984,6 +987,7 @@ export function onInput(this: any, e?: InputEvent, committed?: string): void {
+@@ -985,6 +988,7 @@ export function onInput(this: any, e?: InputEvent, committed?: string): void {
      kind: 'command',
      command: new InsertTextCommand(insertPos, text, undefined, this.getPendingCharShape?.(), replaced),
    });
@@ -726,7 +726,7 @@ index e0e0bead..1a2b3507 100644
      this.refreshClickHereAfterFirstInput?.();
    }
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index fbb0967c..01aad835 100644
+index f37ee830..7c71c8ad 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
 @@ -22,7 +22,7 @@ import { resolveGlyphStartRect, isCompositionBoxRepresentable } from './line-sta
@@ -746,7 +746,7 @@ index fbb0967c..01aad835 100644
  import * as _picture from './input-handler-picture';
  import { computeHangingIndentFormat } from './hanging-indent';
  import { isPageLocalTextEditCommand, type PageLocalTextEditOptions } from './input-edit-invalidation';
-@@ -3582,6 +3583,20 @@ export class InputHandler {
+@@ -3593,6 +3594,20 @@ export class InputHandler {
      if (!sel) return;
      if (!this.canDeleteSelectionInFormMode()) return;
  
@@ -767,7 +767,7 @@ index fbb0967c..01aad835 100644
      // [Task #3416] F3 블록이면 확장 단계도 함께 기록한다 — 한컴은 undo 뒤 단계까지 되돌린다.
      const cmd = new DeleteSelectionCommand(sel.start, sel.end, this.cursor.blockSelectionPhase());
      this.cursor.clearSelection();
-@@ -3602,6 +3617,33 @@ export class InputHandler {
+@@ -3613,6 +3628,33 @@ export class InputHandler {
      }
    }
  
@@ -801,7 +801,7 @@ index fbb0967c..01aad835 100644
    /** Undo 처리 */
    private handleUndo(): void {
      this.finishIOSInput();
-@@ -4158,6 +4200,30 @@ export class InputHandler {
+@@ -4169,6 +4211,30 @@ export class InputHandler {
    }
  
    /** 위치에서 텍스트를 읽는다 (본문/셀 자동 분기) */
@@ -832,7 +832,7 @@ index fbb0967c..01aad835 100644
    private getTextAt(pos: DocumentPosition, count: number): string {
      return _text.getTextAt.call(this, pos, count);
    }
-@@ -4912,6 +4978,17 @@ export class InputHandler {
+@@ -4923,6 +4989,17 @@ export class InputHandler {
      const { start, end } = sel;
      const zoom = this.viewportManager.getZoom();
  
@@ -867,7 +867,7 @@ index 00000000..2d657278
 +}
 diff --git a/rhwp-studio/src/engine/quick-correct.ts b/rhwp-studio/src/engine/quick-correct.ts
 new file mode 100644
-index 00000000..fd1e86f4
+index 00000000..b6b6e5d1
 --- /dev/null
 +++ b/rhwp-studio/src/engine/quick-correct.ts
 @@ -0,0 +1,66 @@
@@ -884,7 +884,7 @@ index 00000000..fd1e86f4
 +  윗어른: '웃어른', 윗층: '위층', 웃층: '위층', 윗쪽: '위쪽', 아뭏든: '아무튼',
 +  아무턴: '아무튼', 어쨋든: '어쨌든', 어쨋건: '어쨌건', 괜시리: '괜스레', 무릎쓰고: '무릅쓰고', 닥달: '닦달',
 +  닥달하다: '닦달하다', 통채로: '통째로', 하마트면: '하마터면', 숫닭: '수탉', 암닭: '암탉',
-+  빈털털이: '빈털터리', 할려고: '하려고', 갈려고: '가려고', 핼쓱하다: '핼쑥하다', 얼만큼: '얼마큼', 째째하다: '쩨쩨하다',
++  빈털털이: '빈털터리', 할려고: '하려고', 핼쓱하다: '핼쑥하다', 얼만큼: '얼마큼', 째째하다: '쩨쩨하다',
 +  우뢰: '우레', 풍지박산: '풍비박산', 산수갑산: '삼수갑산', 홀홀단신: '혈혈단신', 야밤도주: '야반도주',
 +  절대절명: '절체절명', 동거동락: '동고동락', 일사분란: '일사불란', 성대묘사: '성대모사', 포복졸도: '포복절도',
 +  양수겹장: '양수겸장', 환골탈퇴: '환골탈태', 어줍잖은: '어쭙잖은', 뇌졸증: '뇌졸중',
@@ -1925,10 +1925,10 @@ index 00000000..33eb0479
 +});
 diff --git a/rhwp-studio/tests/quick-correct.test.ts b/rhwp-studio/tests/quick-correct.test.ts
 new file mode 100644
-index 00000000..85ed03e5
+index 00000000..1c973783
 --- /dev/null
 +++ b/rhwp-studio/tests/quick-correct.test.ts
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,24 @@
 +import test from 'node:test';
 +import assert from 'node:assert/strict';
 +import { DEFAULT_QUICK_CORRECTIONS, parseQuickCorrections, quickCorrection } from '../src/engine/quick-correct.ts';
@@ -1938,6 +1938,7 @@ index 00000000..85ed03e5
 +  assert.deepEqual(quickCorrection('그건 됬다.'), { start: 3, length: 2, replacement: '됐다' });
 +  assert.equal(quickCorrection('휴게실'), null);
 +  assert.equal(quickCorrection('휴계실 '), null);
++  assert.equal(quickCorrection('칼을 갈려고'), null);
 +  assert.equal(quickCorrection(''), null);
 +});
 +
