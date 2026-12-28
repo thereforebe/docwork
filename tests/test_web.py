@@ -643,6 +643,37 @@ def test_unreadable_document_and_deleted_folder_restore(storage, client):
         assert not (storage.root / "gone").exists()
 
 
+def test_password_original_is_not_overwritten_with_a_copy_without_it(storage, client):
+    # #122: 편집기는 암호를 기억하지 않아 고친 문서를 암호 없이 내보낸다. 받아 주면 원본의 암호가 말없이 풀린다.
+    headers = login(client)
+    locked_hwp = (Path(__file__).parents[1] / "hwp-convert/verification/encrypted-header-fixture.hwp").read_bytes()
+    for name, locked, report in (("lock.hwp", locked_hwp, {**REPORT, "outputFormat": "hwp"}),
+                                 ("lock.hwpx", encrypted_hwpx(), REPORT)):
+        (storage.root / name).write_bytes(locked)
+        refresh(str(storage.root), str(storage.data_dir), name)
+        id, etag = document_id(name), '"' + sha256(locked).hexdigest() + '"'
+        response = client.put(f"/api/documents/{id}/content", content=hwpx("암호 없는 사본"),
+                              headers={**headers, "If-Match": etag, "X-Export-Report": json.dumps(report)})
+        assert response.status_code == 409 and "암호" in response.json()["detail"], response.text
+        assert (storage.root / name).read_bytes() == locked and storage.versions(id) == []
+    flag = locked_hwp.index(b"HWP Document File") + 36
+    (storage.root / "plain.hwp").write_bytes(locked_hwp[:flag] + b"\x01" + locked_hwp[flag + 1:])  # 압축만, 암호 없음
+    refresh(str(storage.root), str(storage.data_dir), "plain")
+    response = client.put(f"/api/documents/{document_id('plain.hwp')}/content", content=hwpx("고침"),
+                          headers={**headers, "If-Match": '"' + sha256((storage.root / "plain.hwp").read_bytes()).hexdigest() + '"',
+                                   "X-Export-Report": json.dumps({**REPORT, "outputFormat": "hwp"})})
+    assert response.status_code == 200, response.text
+    # 사용자가 고른 이전 버전으로 되돌리기는 그대로 된다(지금 파일은 이전 버전으로 남는다).
+    first = storage.save("plain.hwpx", hwpx("처음"), report=REPORT)
+    storage.save("plain.hwpx", hwpx("둘째"), first["hash"], REPORT)
+    (storage.root / "plain.hwpx").write_bytes(locked)  # 한/글에서 암호를 걸어 SMB로 덮음
+    version = storage.versions(first["id"])[0]["id"]
+    restored = client.post(f"/api/documents/{first['id']}/versions/{version}/restore",
+                           headers={**headers, "If-Match": '"' + sha256(locked).hexdigest() + '"'})
+    assert restored.status_code == 200, restored.text
+    assert (storage.root / "plain.hwpx").read_bytes() == hwpx("처음")
+
+
 def test_slow_document_restores_into_the_idle_queue(storage, client, monkeypatch):
     headers = login(client)
     storage.save("slow.hwpx", hwpx("느린 본문"), report=REPORT)
