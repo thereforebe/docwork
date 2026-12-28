@@ -398,7 +398,7 @@ def test_start_not_drawn_counted_and_synthesized():
 
 def test_stale_reflow_json_is_ignored_when_engine_summary_records_error(tmp_path):
     import json
-    from hancom_lineseg import process as process_doc
+    from tools.hancom_lineseg import process as process_doc
 
     eng = tmp_path / "eng"
     eng.mkdir()
