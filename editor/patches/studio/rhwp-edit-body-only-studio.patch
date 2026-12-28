@@ -1,13 +1,13 @@
 diff --git a/rhwp-studio/src/command/commands/insert.ts b/rhwp-studio/src/command/commands/insert.ts
-index 1d7e7e3a..9110ab2a 100644
+index 1d7e7e3a..6306226f 100644
 --- a/rhwp-studio/src/command/commands/insert.ts
 +++ b/rhwp-studio/src/command/commands/insert.ts
 @@ -140,6 +140,8 @@ function insertNote(
  ): void {
    const ih = services.getInputHandler();
    if (!ih) return;
-+  // 머리말·꼬리말·각주를 고치는 중에도 캐럿 자리는 본문을 가리킨다(#127).
-+  if ((ih as any).cursor?.isInHeaderFooter?.() || (ih as any).cursor?.isInFootnote?.()) { showToast({ message: '본문에서만 각주·미주를 넣을 수 있습니다' }); return; }
++  // 머리말·꼬리말·각주를 고치는 중에도 캐럿 자리는 본문을 가리킨다. 표 칸 안 각주는 고칠 모드가 없다(#127).
++  if (ih.getCursorPosition().parentParaIndex !== undefined || (ih as any).cursor?.isInHeaderFooter?.() || (ih as any).cursor?.isInFootnote?.()) { showToast({ message: '본문에서만 각주·미주를 넣을 수 있습니다' }); return; }
    const pos = ih.getPosition();
    let result: { ok: boolean; paraIdx: number; controlIdx: number } | undefined;
    ih.executeOperation({
@@ -29,7 +29,7 @@ index 1d7e7e3a..9110ab2a 100644
        if (pos.parentParaIndex !== undefined) return;
        const page = services.wasm.getPageDef(pos.sectionIndex);
 diff --git a/rhwp-studio/src/command/commands/page.ts b/rhwp-studio/src/command/commands/page.ts
-index 99039af7..080fad65 100644
+index 99039af7..0b39bd8c 100644
 --- a/rhwp-studio/src/command/commands/page.ts
 +++ b/rhwp-studio/src/command/commands/page.ts
 @@ -654,6 +654,8 @@ export const pageCommands: CommandDef[] = [
@@ -54,12 +54,40 @@ index 99039af7..080fad65 100644
      execute(services) {
        const ih = services.getInputHandler();
        if (!ih) return;
-+      // 머리말·꼬리말·각주를 고치는 중에도 캐럿 자리는 본문을 가리킨다(#127).
-+      if ((ih as any).cursor?.isInHeaderFooter?.() || (ih as any).cursor?.isInFootnote?.()) { showToast({ message: '본문에서만 쪽을 나눌 수 있습니다' }); return; }
++      // 머리말·꼬리말·각주를 고치는 중에도 캐럿 자리는 본문을 가리킨다. 표 칸 문단을 나누는 엔진 함수는 없다(#127).
++      if (ih.getCursorPosition().parentParaIndex !== undefined || (ih as any).cursor?.isInHeaderFooter?.() || (ih as any).cursor?.isInFootnote?.()) { showToast({ message: '본문에서만 쪽을 나눌 수 있습니다' }); return; }
        const pos = ih.getPosition();
        try {
          ih.executeOperation({
-@@ -790,6 +796,8 @@ export const pageCommands: CommandDef[] = [
+@@ -739,15 +745,24 @@ export const pageCommands: CommandDef[] = [
+     execute(services) {
+       const ih = services.getInputHandler();
+       if (!ih) return;
+-      const pos = ih.getPosition();
+-      const cur = JSON.parse((services.wasm as any).doc.getPageHide(pos.sectionIndex, pos.paragraphIndex));
++      // 머리말·꼬리말·각주를 고치는 중에도 캐럿 자리는 본문을 가리킨다(#127).
++      if ((ih as any).cursor?.isInHeaderFooter?.() || (ih as any).cursor?.isInFootnote?.()) { showToast({ message: '본문에서만 쪽 감추기를 할 수 있습니다' }); return; }
++      const pos = ih.getCursorPosition();
++      const doc = (services.wasm as any).doc;
++      // 칸 안의 paragraphIndex 는 칸 문단 번호다. 칸 안에서는 그 쪽의 감추기를 캐럿의 칸 문단에 둔다(#127).
++      const cellPath = pos.parentParaIndex !== undefined ? JSON.stringify(cellPathForEdit(pos)) : '';
++      const page = (ih as any).cursor?.getRect?.()?.pageIndex ?? 0;
++      const cur = cellPath ? JSON.parse(doc.getPageHidesOnPage(page)).hides.at(-1) ?? {} : JSON.parse(doc.getPageHide(pos.sectionIndex, pos.paragraphIndex));
+       const flags: PageHideFlags = [cur.hideHeader, cur.hideFooter, cur.hideMasterPage, cur.hideBorder, cur.hideFill, cur.hidePageNum].map(Boolean) as PageHideFlags;
+       new PageHideDialog(flags, (f) => {
+         ih.executeOperation({
+           kind: 'snapshot',
+           operationType: 'pageHide',
+           operation: (wasm) => {
+-            (wasm as any).doc.setPageHide(pos.sectionIndex, pos.paragraphIndex, ...f);
++            if (cellPath) {
++              const at = JSON.parse((wasm as any).doc.cellOffsetInfoByPath(pos.sectionIndex, pos.parentParaIndex, cellPath, pos.charOffset)).textOffset;
++              (wasm as any).doc.setPageHideOnPage(page, pos.parentParaIndex, cellPath, at, ...f);
++            } else (wasm as any).doc.setPageHide(pos.sectionIndex, pos.paragraphIndex, ...f);
+             return pos;
+           },
+           meta: { actionId: 'page:hide', domain: 'page', refresh: 'full', dirtyScope: 'document' },
+@@ -790,6 +805,8 @@ export const pageCommands: CommandDef[] = [
      execute(services) {
        const ih = services.getInputHandler();
        if (!ih) return;
@@ -108,7 +136,7 @@ index 78937a47..8726e76b 100644
      const result = spawnSync(process.execPath, ['--experimental-transform-types', '--no-warnings',
        fileURLToPath(new URL('./support/find-wasm.runner.mjs', import.meta.url)), mode], { encoding: 'utf8', timeout: 30000 });
 diff --git a/rhwp-studio/tests/support/find-wasm.runner.mjs b/rhwp-studio/tests/support/find-wasm.runner.mjs
-index 82257a58..de7861ed 100644
+index 82257a58..81c5bff1 100644
 --- a/rhwp-studio/tests/support/find-wasm.runner.mjs
 +++ b/rhwp-studio/tests/support/find-wasm.runner.mjs
 @@ -8,6 +8,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -119,7 +147,7 @@ index 82257a58..de7861ed 100644
    if (specifier === '@wasm/rhwp.js') return { url: pathToFileURL(join(repo, 'pkg/rhwp.js')).href, shortCircuit: true };
    if (specifier.startsWith('@/')) return { url: pathToFileURL(join(src, specifier.slice(2) + '.ts')).href, shortCircuit: true };
    if (/^\.\.?\//.test(specifier) && !/\.([cm]?[tj]s|json)$/.test(specifier)) return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
-@@ -348,6 +349,39 @@ if (mode === 'walk') {
+@@ -348,6 +349,44 @@ if (mode === 'walk') {
    g.ih.deferredPaginationPending = true;
    g.ih.executeOperation({ kind: 'snapshot', operationType: 'addBookmark', operation: () => null });
    assert.deepEqual(events, ['document-changed'], '무변경 명령 뒤 화면');
@@ -128,12 +156,17 @@ index 82257a58..de7861ed 100644
 +  const { pageCommands } = await load('command/commands/page.ts');
 +  const { insertCommands } = await load('command/commands/insert.ts');
 +  const { insertAutotext } = await load('ui/autotext-dialog.ts');
++  const { ModalDialog } = await load('ui/dialog.ts');
 +  const toasts = [];
 +  const node = () => ({ style: {}, setAttribute() {}, addEventListener() {}, remove() {}, appendChild(c) { if (c.textContent) toasts.push(c.textContent); } });
 +  globalThis.document = { getElementById: () => null, createElement: node, body: node() };
 +  globalThis.requestAnimationFrame = () => 0;
++  // 알림을 닫는 8초 타이머가 시험을 붙잡지 않게 한다.
++  const st = setTimeout; globalThis.setTimeout = (...a) => st(...a).unref();
++  // 감추기 대화상자는 화면 없이 '쪽 번호 위치'만 켜고 확인한 것으로 한다.
++  ModalDialog.prototype.show = function () { this.onSet([false, false, false, false, false, true]); };
 +  const { insertTextAtCursor } = await load('engine/input-handler-keyboard.ts');
-+  const ids = ['page:break', 'page:section-break', 'page:multicolumn-break', 'page:column-break', 'insert:footnote', 'insert:endnote', 'insert:equation', 'insert:para-band'];
++  const ids = ['page:break', 'page:section-break', 'page:multicolumn-break', 'page:column-break', 'insert:footnote', 'insert:endnote', 'insert:equation', 'insert:para-band', 'page:hide'];
 +  const commands = [...pageCommands, ...insertCommands].filter((c) => ids.includes(c.id));
 +  assert.equal(commands.length, ids.length);
 +  for (const where of ['body', 'header', 'footnote']) {

@@ -186,7 +186,8 @@
     "studio/rhwp-test-vite-cache-studio.patch",
     "studio/rhwp-host-recovery-studio.patch",
     "studio/rhwp-edit-body-only-studio.patch",
-    "studio/rhwp-regress-127-studio.patch"
+    "studio/rhwp-regress-127-studio.patch",
+    "studio/rhwp-edit-note-offset-studio.patch"
   ],
   "studioTests": [
     "tests/*.test.ts",
