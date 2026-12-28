@@ -799,7 +799,7 @@ index 00000000..24e4b980
 +}
 diff --git a/rhwp-studio/src/ui/page-number-dialog.ts b/rhwp-studio/src/ui/page-number-dialog.ts
 new file mode 100644
-index 00000000..32cec7a9
+index 00000000..a9d294a8
 --- /dev/null
 +++ b/rhwp-studio/src/ui/page-number-dialog.ts
 @@ -0,0 +1,42 @@
@@ -811,7 +811,7 @@ index 00000000..32cec7a9
 +];
 +export const PAGE_NUMBER_FORMATS: [number, string][] = [
 +  [0, '1, 2, 3'], [1, '①, ②, ③'], [2, 'I, II, III'], [3, 'i, ii, iii'], [4, 'A, B, C'], [5, 'a, b, c'],
-+  [6, '가, 나, 다'], [7, '일, 이, 삼'], [8, '一, 二, 三'],
++  [8, '가, 나, 다'], [12, '일, 이, 삼'], [13, '一, 二, 三'],
 +];
 +
 +export class PageNumberDialog extends ModalDialog {
