@@ -726,7 +726,7 @@ index 52bd7ec5..2e2dfb3c 100644
      this.refreshClickHereAfterFirstInput?.();
    }
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index f37ee830..f7ebbba5 100644
+index f37ee830..1ddf50b1 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
 @@ -22,7 +22,7 @@ import { resolveGlyphStartRect, isCompositionBoxRepresentable } from './line-sta
@@ -746,7 +746,17 @@ index f37ee830..f7ebbba5 100644
  import * as _picture from './input-handler-picture';
  import { computeHangingIndentFormat } from './hanging-indent';
  import { isPageLocalTextEditCommand, type PageLocalTextEditOptions } from './input-edit-invalidation';
-@@ -3593,6 +3594,20 @@ export class InputHandler {
+@@ -2263,8 +2264,7 @@ export class InputHandler {
+       this.stagePendingCharShape(props);
+       return;
+     }
+-    const cmd = new ApplyCharFormatCommand(sel.start, sel.end, props);
+-    this.executeOperation({ kind: 'command', command: cmd });
++    this.applyCharPropsToRange(sel.start, sel.end, props);
+   }
+ 
+   private applyCharFormatInHeaderFooterSelection(props: Partial<CharProperties>): boolean {
+@@ -3593,6 +3593,20 @@ export class InputHandler {
      if (!sel) return;
      if (!this.canDeleteSelectionInFormMode()) return;
  
@@ -767,7 +777,7 @@ index f37ee830..f7ebbba5 100644
      // [Task #3416] F3 블록이면 확장 단계도 함께 기록한다 — 한컴은 undo 뒤 단계까지 되돌린다.
      const cmd = new DeleteSelectionCommand(sel.start, sel.end, this.cursor.blockSelectionPhase());
      this.cursor.clearSelection();
-@@ -3613,6 +3628,33 @@ export class InputHandler {
+@@ -3613,6 +3627,33 @@ export class InputHandler {
      }
    }
  
@@ -801,7 +811,7 @@ index f37ee830..f7ebbba5 100644
    /** Undo 처리 */
    private handleUndo(): void {
      this.finishIOSInput();
-@@ -4169,6 +4211,35 @@ export class InputHandler {
+@@ -4169,6 +4210,35 @@ export class InputHandler {
    }
  
    /** 위치에서 텍스트를 읽는다 (본문/셀 자동 분기) */
@@ -837,7 +847,7 @@ index f37ee830..f7ebbba5 100644
    private getTextAt(pos: DocumentPosition, count: number): string {
      return _text.getTextAt.call(this, pos, count);
    }
-@@ -4923,6 +4994,17 @@ export class InputHandler {
+@@ -4923,6 +4993,17 @@ export class InputHandler {
      const { start, end } = sel;
      const zoom = this.viewportManager.getZoom();
  
@@ -855,6 +865,26 @@ index f37ee830..f7ebbba5 100644
      try {
        let rects;
        const startInCell = start.parentParaIndex !== undefined;
+@@ -7217,6 +7298,19 @@ export class InputHandler {
+     end: DocumentPosition,
+     props: Partial<CharProperties>,
+   ): void {
++    const columns = this.columnBlockRanges();
++    if (columns) {
++      if (!columns.length) return;
++      // 칸 블록(F4)은 두 모서리 사이 글 전체가 아니라 문단마다 칸 안 글자만 바꾼다. 실행 취소 한 번.
++      this.executeOperation({ kind: 'snapshot', operationType: 'applyCharFormatColumnBlock', operation: (wasm) => {
++        for (const r of columns) {
++          const at = (charOffset: number): DocumentPosition => ({ sectionIndex: r.sec, paragraphIndex: r.para, charOffset });
++          new ApplyCharFormatCommand(at(r.from), at(r.to), props).execute(wasm);
++        }
++        return this.cursor.getPosition();
++      } });
++      return;
++    }
+     const cmd = new ApplyCharFormatCommand(start, end, props);
+     this.executeOperation({ kind: 'command', command: cmd });
+   }
 diff --git a/rhwp-studio/src/engine/memo-word.ts b/rhwp-studio/src/engine/memo-word.ts
 new file mode 100644
 index 00000000..2d657278

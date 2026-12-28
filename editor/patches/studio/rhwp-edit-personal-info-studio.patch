@@ -375,7 +375,7 @@ index adf13399..c61fb62e 100644
 +  };
 +}
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index 1986d5b8..6d08acf6 100644
+index 1ddf50b1..3b1a6ac0 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
 @@ -2127,6 +2127,7 @@ export class InputHandler {
@@ -386,7 +386,7 @@ index 1986d5b8..6d08acf6 100644
        { type: 'separator' },
        { type: 'command', commandId: 'insert:picture-delete', label: t('menu.context.objectDelete') },
      );
-@@ -3085,30 +3086,111 @@ export class InputHandler {
+@@ -3084,30 +3085,111 @@ export class InputHandler {
    }
  
    /**
@@ -1213,12 +1213,12 @@ index 00000000..3464f03f
 +  assert.doesNotMatch(source, /innerHTML\s*=\s*`[^`]*\$\{/);
 +});
 diff --git a/rhwp-studio/tests/mutation-routing-guard.test.ts b/rhwp-studio/tests/mutation-routing-guard.test.ts
-index caf58457..2b680821 100644
+index 7e6973eb..1ddc0fcd 100644
 --- a/rhwp-studio/tests/mutation-routing-guard.test.ts
 +++ b/rhwp-studio/tests/mutation-routing-guard.test.ts
 @@ -250,13 +250,14 @@ const BASELINE: Readonly<Record<string, number>> = {
    'src/command/commands/tool.ts': 6, // [docwork] +1: 변경 내용 모두 적용·취소(resolveAllTrackChanges) / 제목 차례 표시·차례 만들기·차례 새로 고침·색인 표시·색인 만들기(toggleTitleMark·insertToc·refreshToc·insertIndexMark·insertIndex) — executeOperation snapshot 내부
-   'src/command/commands/table.ts': 45, // 원본 +2 [#9146]: 중첩 표 나누기·붙이기 splitTableByPath·mergeTableWithNextByPath 분기 (기존 executeOperation snapshot 안, 평면 호출과 배타) / +1 [#8262]: 칸 안 표 만들기 createTableInCellByPath — executeOperation snapshot 안 / [docwork] +1: 표마당(setCellProperties 일괄)은 executeOperation snapshot 안 / +1: 표 뒤집기(flipTable)는 executeOperation snapshot 안 / -1: 이관 진행 반영 // +1: 블록계산 이관 시 evaluateTableFormula dry-run(write=false, 검증) 추가 / +2: 표 나누기·붙이기(splitTable·mergeTableWithNext) — 둘 다 executeOperation snapshot 으로 라우팅 (undo 기록됨) / 원본 +2 [#9146]: 중첩 표 구조·병합·분할·삭제 ByPath 분기 추가(중복 평면 6곳 헬퍼 통합 상쇄, 모두 기존 executeOperation snapshot 내부에서 평면과 배타 실행)
+   'src/command/commands/table.ts': 46, // 원본 +2 [#9146]: 중첩 표 나누기·붙이기 splitTableByPath·mergeTableWithNextByPath 분기 (기존 executeOperation snapshot 안, 평면 호출과 배타) / +1 [#8262]: 칸 안 표 만들기 createTableInCellByPath — executeOperation snapshot 안 / [docwork] +2: 표마당(setCellProperties 일괄, 칸 안 표는 setCellPropertiesByPath)은 executeOperation snapshot 안 / +1: 표 뒤집기(flipTable)는 executeOperation snapshot 안 / -1: 이관 진행 반영 // +1: 블록계산 이관 시 evaluateTableFormula dry-run(write=false, 검증) 추가 / +2: 표 나누기·붙이기(splitTable·mergeTableWithNext) — 둘 다 executeOperation snapshot 으로 라우팅 (undo 기록됨) / 원본 +2 [#9146]: 중첩 표 구조·병합·분할·삭제 ByPath 분기 추가(중복 평면 6곳 헬퍼 통합 상쇄, 모두 기존 executeOperation snapshot 내부에서 평면과 배타 실행)
    'src/ui/bookmark-dialog.ts': 3,
 -  'src/ui/cell-border-bg-dialog.ts': 5,
 +  'src/ui/cell-border-bg-dialog.ts': 4, // 원본 v0.9.2 setCellPropertiesByPath·setCellZonePropertiesByPath 2 + docwork 2
