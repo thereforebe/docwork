@@ -1,0 +1,161 @@
+diff --git a/rhwp-studio/src/command/commands/insert.ts b/rhwp-studio/src/command/commands/insert.ts
+index 1d7e7e3a..9110ab2a 100644
+--- a/rhwp-studio/src/command/commands/insert.ts
++++ b/rhwp-studio/src/command/commands/insert.ts
+@@ -140,6 +140,8 @@ function insertNote(
+ ): void {
+   const ih = services.getInputHandler();
+   if (!ih) return;
++  // 머리말·꼬리말·각주를 고치는 중에도 캐럿 자리는 본문을 가리킨다(#127).
++  if ((ih as any).cursor?.isInHeaderFooter?.() || (ih as any).cursor?.isInFootnote?.()) { showToast({ message: '본문에서만 각주·미주를 넣을 수 있습니다' }); return; }
+   const pos = ih.getPosition();
+   let result: { ok: boolean; paraIdx: number; controlIdx: number } | undefined;
+   ih.executeOperation({
+@@ -244,6 +246,7 @@ export const insertCommands: CommandDef[] = [
+     execute(services) {
+       const ih = services.getInputHandler();
+       if (!ih) return;
++      if ((ih as any).cursor?.isInHeaderFooter?.() || (ih as any).cursor?.isInFootnote?.()) { showToast({ message: '본문에서만 수식을 넣을 수 있습니다' }); return; }
+       const pos = ih.getPosition();
+       // 본문 전용 — 표 셀 내부에서는 실행하지 않음
+       if ((pos as any).cellIndex !== undefined && (pos as any).cellIndex >= 0) return;
+@@ -383,6 +386,8 @@ export const insertCommands: CommandDef[] = [
+     execute(services) {
+       const ih = services.getInputHandler();
+       if (!ih) return;
++      // 머리말·꼬리말·각주를 고치는 중에도 캐럿 자리는 본문을 가리킨다(#127).
++      if ((ih as any).cursor?.isInHeaderFooter?.() || (ih as any).cursor?.isInFootnote?.()) { showToast({ message: '본문에서만 문단 띠를 넣을 수 있습니다' }); return; }
+       const pos = ih.getCursorPosition();
+       if (pos.parentParaIndex !== undefined) return;
+       const page = services.wasm.getPageDef(pos.sectionIndex);
+diff --git a/rhwp-studio/src/command/commands/page.ts b/rhwp-studio/src/command/commands/page.ts
+index 99039af7..080fad65 100644
+--- a/rhwp-studio/src/command/commands/page.ts
++++ b/rhwp-studio/src/command/commands/page.ts
+@@ -654,6 +654,8 @@ export const pageCommands: CommandDef[] = [
+     execute(services) {
+       const ih = services.getInputHandler();
+       if (!ih) return;
++      // 머리말·꼬리말·각주를 고치는 중에도 캐럿 자리는 본문을 가리킨다(#127).
++      if ((ih as any).cursor?.isInHeaderFooter?.() || (ih as any).cursor?.isInFootnote?.()) { showToast({ message: '본문에서만 다단 설정을 나눌 수 있습니다' }); return; }
+       const pos = ih.getCursorPosition();
+       if (pos.parentParaIndex !== undefined) return;
+       try {
+@@ -680,6 +682,8 @@ export const pageCommands: CommandDef[] = [
+     execute(services) {
+       const ih = services.getInputHandler();
+       if (!ih) return;
++      // 머리말·꼬리말·각주를 고치는 중에도 캐럿 자리는 본문을 가리킨다(#127).
++      if ((ih as any).cursor?.isInHeaderFooter?.() || (ih as any).cursor?.isInFootnote?.()) { showToast({ message: '본문에서만 구역을 나눌 수 있습니다' }); return; }
+       const pos = ih.getCursorPosition();
+       if (pos.parentParaIndex !== undefined) return;
+       // 엔진도 거절하지만, 그 오류는 까닭을 감춘 일반 안내가 되고 편집이 잠길 수 있다.
+@@ -707,6 +711,8 @@ export const pageCommands: CommandDef[] = [
+     execute(services) {
+       const ih = services.getInputHandler();
+       if (!ih) return;
++      // 머리말·꼬리말·각주를 고치는 중에도 캐럿 자리는 본문을 가리킨다(#127).
++      if ((ih as any).cursor?.isInHeaderFooter?.() || (ih as any).cursor?.isInFootnote?.()) { showToast({ message: '본문에서만 쪽을 나눌 수 있습니다' }); return; }
+       const pos = ih.getPosition();
+       try {
+         ih.executeOperation({
+@@ -790,6 +796,8 @@ export const pageCommands: CommandDef[] = [
+     execute(services) {
+       const ih = services.getInputHandler();
+       if (!ih) return;
++      // 머리말·꼬리말·각주를 고치는 중에도 캐럿 자리는 본문을 가리킨다(#127).
++      if ((ih as any).cursor?.isInHeaderFooter?.() || (ih as any).cursor?.isInFootnote?.()) { showToast({ message: '본문에서만 단을 나눌 수 있습니다' }); return; }
+       const pos = ih.getCursorPosition();
+       // [#9747] 셀 안의 paragraphIndex 는 셀 문단 번호라 본문 API 에 넘기면 엉뚱한 본문 문단이
+       // 나뉜다. 표 셀(중첩 포함)은 한/글처럼 그 셀 문단을 나누는 경로 API 를 쓴다.
+diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
+index f2fea29a..a6fd0733 100755
+--- a/rhwp-studio/src/engine/input-handler-keyboard.ts
++++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
+@@ -2818,6 +2818,8 @@ function handleHancomKey(this: any, e: KeyboardEvent): boolean {
+ 
+ export function insertTextAtCursor(this: any, text: string): void {
+   if (this.cursor.isInHeaderFooter()) this.replaceHeaderFooterSelection(text, { operationType: 'hancomText', allowCollapsed: true });
++  // 각주를 고치는 중에도 캐럿 자리는 본문을 가리켜, 붙여넣기 경로로 보내면 본문에 들어간다(#127).
++  else if (this.cursor.isInFootnote()) showToast({ message: '본문에서만 이 글자를 넣을 수 있습니다' });
+   else pastePlainText.call(this, text, this.cursor.hasSelection());
+ }
+ 
+diff --git a/rhwp-studio/src/ui/autotext-dialog.ts b/rhwp-studio/src/ui/autotext-dialog.ts
+index 1f6af31c..373896b8 100644
+--- a/rhwp-studio/src/ui/autotext-dialog.ts
++++ b/rhwp-studio/src/ui/autotext-dialog.ts
+@@ -25,6 +25,8 @@ function trySaveAutotext(entries: readonly AutotextEntry[]): boolean {
+ export function insertAutotext(services: CommandServices, entry: AutotextEntry, abbrLength = 0): void {
+   const ih = services.getInputHandler();
+   if (!ih) return;
++  // 머리말·꼬리말·각주를 고치는 중에도 캐럿 자리는 본문을 가리킨다(#127).
++  if ((ih as any).cursor?.isInHeaderFooter?.() || (ih as any).cursor?.isInFootnote?.()) { toast('본문에서만 상용구를 넣을 수 있습니다'); return; }
+   // [docwork] iPad 자판 조합과 입력 묶음을 먼저 끝낸다(조합 확정이 캐럿을 옮길 수 있어 위치를 읽기 전에).
+   // 남기면 다음 글자가 치환 전 준말에 붙어 다시 써지거나(세 → 치환 → ㅂ = 셉) 조합 글자와 합쳐진다(▴셉).
+   ih.endIosInputSession(true);
+diff --git a/rhwp-studio/tests/find-wasm.test.ts b/rhwp-studio/tests/find-wasm.test.ts
+index 78937a47..8726e76b 100644
+--- a/rhwp-studio/tests/find-wasm.test.ts
++++ b/rhwp-studio/tests/find-wasm.test.ts
+@@ -2,7 +2,7 @@ import test from 'node:test';
+ import assert from 'node:assert/strict';
+ import { spawnSync } from 'node:child_process';
+ import { fileURLToPath } from 'node:url';
+-for (const mode of ['walk', 'jump', 'click', 'replace', 'cell', 'caret', 'stale', 'pages']) {
++for (const mode of ['walk', 'jump', 'click', 'replace', 'cell', 'caret', 'subedit', 'stale', 'pages']) {
+   test(`TEST-STUDIO-FIND: 실제 WASM에서 찾기·바꾸기 (${mode})`, () => {
+     const result = spawnSync(process.execPath, ['--experimental-transform-types', '--no-warnings',
+       fileURLToPath(new URL('./support/find-wasm.runner.mjs', import.meta.url)), mode], { encoding: 'utf8', timeout: 30000 });
+diff --git a/rhwp-studio/tests/support/find-wasm.runner.mjs b/rhwp-studio/tests/support/find-wasm.runner.mjs
+index 82257a58..de7861ed 100644
+--- a/rhwp-studio/tests/support/find-wasm.runner.mjs
++++ b/rhwp-studio/tests/support/find-wasm.runner.mjs
+@@ -8,6 +8,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
+ const src = join(root, 'src');
+ const repo = join(root, '..');
+ registerHooks({ resolve(specifier, context, next) {
++  if (/\.css(\?.*)?$/.test(specifier)) return { url: 'data:text/javascript,export default ""', shortCircuit: true };
+   if (specifier === '@wasm/rhwp.js') return { url: pathToFileURL(join(repo, 'pkg/rhwp.js')).href, shortCircuit: true };
+   if (specifier.startsWith('@/')) return { url: pathToFileURL(join(src, specifier.slice(2) + '.ts')).href, shortCircuit: true };
+   if (/^\.\.?\//.test(specifier) && !/\.([cm]?[tj]s|json)$/.test(specifier)) return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
+@@ -348,6 +349,39 @@ if (mode === 'walk') {
+   g.ih.deferredPaginationPending = true;
+   g.ih.executeOperation({ kind: 'snapshot', operationType: 'addBookmark', operation: () => null });
+   assert.deepEqual(events, ['document-changed'], '무변경 명령 뒤 화면');
++} else if (mode === 'subedit') {
++  // 머리말·꼬리말·각주를 고치는 중에는 본문을 바꾸는 명령이 본문에 들어가지 않는다(#127).
++  const { pageCommands } = await load('command/commands/page.ts');
++  const { insertCommands } = await load('command/commands/insert.ts');
++  const { insertAutotext } = await load('ui/autotext-dialog.ts');
++  const toasts = [];
++  const node = () => ({ style: {}, setAttribute() {}, addEventListener() {}, remove() {}, appendChild(c) { if (c.textContent) toasts.push(c.textContent); } });
++  globalThis.document = { getElementById: () => null, createElement: node, body: node() };
++  globalThis.requestAnimationFrame = () => 0;
++  const { insertTextAtCursor } = await load('engine/input-handler-keyboard.ts');
++  const ids = ['page:break', 'page:section-break', 'page:multicolumn-break', 'page:column-break', 'insert:footnote', 'insert:endnote', 'insert:equation', 'insert:para-band'];
++  const commands = [...pageCommands, ...insertCommands].filter((c) => ids.includes(c.id));
++  assert.equal(commands.length, ids.length);
++  for (const where of ['body', 'header', 'footnote']) {
++    for (const run of [...commands.map((c) => [c.id, (s) => c.execute(s)]), ['autotext', (s) => insertAutotext(s, { abbr: '끝', kind: 'text', text: '끝말' })],
++      // 한/글 단축키의 날짜·빈칸 넣기. 머리말은 머리말에 넣으므로 본문과 각주만 본다.
++      ...(where === 'header' ? [] : [['hancom-text', (s) => insertTextAtCursor.call(Object.assign(Object.create(InputHandler.prototype), s.getInputHandler(), { cursor: { ...s.getInputHandler().cursor, hasSelection: () => false } }), '날짜')]])]) {
++      const { wasm } = open(['<CHAR>본문이다</CHAR>']);
++      wasm.createHeaderFooter(0, true, 0);
++      const pos = { sectionIndex: 0, paragraphIndex: 0, charOffset: 2 };
++      // 글자로 세지 않는 개체(문단 띠)도 보려고 저장한 문서 전체를 비교한다.
++      const body = () => Buffer.from(wasm.doc.exportHwpx()).toString('base64');
++      const ih = { wasm, getPosition: () => pos, getCursorPosition: () => pos, endIosInputSession() {}, focus() {}, executeOperation: ({ operation, command }) => (operation ? operation(wasm) : command.execute(wasm)),
++        cursor: { isInHeaderFooter: () => where === 'header', isInFootnote: () => where === 'footnote', getPosition: () => pos } };
++      const before = body(), shown = toasts.length;
++      const services = { wasm, getInputHandler: () => ih, eventBus: { emit() {} } };
++      // 수식 넣기 뒤에 여는 편집 창은 DOM이 없어 멈춘다. 그 전에 본문은 이미 바뀌었으므로 판정은 아래 단언이 한다.
++      try { run[1](services); } catch {}
++      if (where === 'body') { assert.notEqual(body(), before, `본문에서 ${run[0]}가 본문을 바꾸지 못했다`); continue; }
++      assert.equal(body(), before, `${where}에서 ${run[0]}가 본문을 바꿨다`);
++      assert.ok(toasts.slice(shown).some((m) => m.startsWith('본문에서만')), `${where}에서 ${run[0]}가 알리지 않았다`);
++    }
++  }
+ } else {
+   // 칸 안에서 글자처럼 취급한 표 뒤의 낱말을 바꿔도 앞 글자와 표는 그대로다.
+   const inner = table(true, [['<CHAR>안쪽</CHAR>']]);
