@@ -1,5 +1,5 @@
 diff --git a/src/document_core/commands/foreign_paste.rs b/src/document_core/commands/foreign_paste.rs
-index 054884e0..bd6bd5c3 100755
+index 054884e0..58aa89b8 100755
 --- a/src/document_core/commands/foreign_paste.rs
 +++ b/src/document_core/commands/foreign_paste.rs
 @@ -53,79 +53,11 @@ impl crate::document_core::DocumentCore {
@@ -83,7 +83,20 @@ index 054884e0..bd6bd5c3 100755
          // ③ 삽입 — 이하 절차는 `paste_internal_native` 와 같다.
          self.document.sections[section_idx].raw_stream = None;
  
-@@ -269,6 +201,123 @@ impl crate::document_core::DocumentCore {
+@@ -163,7 +95,11 @@ impl crate::document_core::DocumentCore {
+ 
+         let foreign_count = foreign_paras.len();
+ 
+-        if foreign_count == 1 && foreign_paras[0].controls.is_empty() {
++        if foreign_count == 1
++            && foreign_paras[0].controls.is_empty()
++            && foreign_paras[0].markpen_marks.is_empty()
++            && foreign_paras[0].range_tags.is_empty()
++        {
+             // 단일 문단 텍스트 — 커서 문단 안에 글자만 흘려 넣는다(문단모양은 대상 것이 이긴다).
+             let text = foreign_paras[0].text.clone();
+             let char_shapes = foreign_paras[0].char_shapes.clone();
+@@ -269,6 +205,125 @@ impl crate::document_core::DocumentCore {
              last_para_idx, merge_point
          )))
      }
@@ -130,14 +143,16 @@ index 054884e0..bd6bd5c3 100755
 +                pool: &mut pool,
 +                next_field_id: next_free_field_id(&self.document),
 +                moved_fields: std::collections::HashMap::new(),
++                next_track_mark_id: next_free_track_mark_id(&self.document),
++                moved_track_marks: std::collections::HashMap::new(),
 +            };
 +            ctx.paragraphs(&mut foreign_paras);
 +        }
 +        for para in &mut foreign_paras {
 +            strip_section_scoped_controls(para);
 +        }
-+        // 숨긴 변경이 있던 문서의 표시는 변경 기록 없이 옮겨지면 짝 없는 번호가 된다.
-+        if foreign.doc_info.hidden_changes != Default::default() {
++        // 숨긴 변경이 있거나 변경 기록 헤더가 없는 문서의 표시는 짝 없는 번호가 되므로 뗀다.
++        if foreign.doc_info.hidden_changes != Default::default() || id_map.track_changes.is_empty() {
 +            use crate::model::identity::walk::{walk, Node};
 +            let _ = walk(&mut foreign_paras, |node| {
 +                if let Node::Paragraph(para) = node {
@@ -207,26 +222,199 @@ index 054884e0..bd6bd5c3 100755
  }
  
  // ───────────────────────────── 서식표 대응 ─────────────────────────────
-@@ -683,6 +732,8 @@ struct RemapCtx<'a> {
+@@ -340,9 +395,13 @@ struct ForeignIdMap {
+     numberings: Vec<u16>,
+     bullets: Vec<u16>,
+     styles: Vec<u8>,
++    track_changes: HashMap<u32, u32>,
+ }
+ 
+ impl ForeignIdMap {
++    fn track_change(&self, old: u32) -> u32 {
++        self.track_changes.get(&old).copied().unwrap_or(old)
++    }
+     /// 대응이 없으면 원래 값을 돌려준다 — 참조가 표 밖을 가리키던 문서를 그대로 통과시켜
+     /// 붙여넣기 자체가 실패하지 않게 한다(렌더는 이미 범위 밖 id 를 폴백 처리한다).
+     fn font(&self, slot: usize, old: u16) -> u16 {
+@@ -671,9 +730,140 @@ fn merge_foreign_doc_info(
+             .clone_from(&foreign.doc_info.memo_properties_xml);
+     }
+ 
++    // ⑩ 변경 추적 기록 — 숨긴 변경이 없는 외부 HWPX의 trackChanges·trackChangeAuthors 를 병합하고
++    // id·authorID·charshapeID 를 현재 문서 번호로 다시 매긴다(#110).
++    if foreign.doc_info.hidden_changes == Default::default() {
++        if let Some(foreign_tc_xml) = foreign.doc_info.track_changes_xml.as_deref() {
++            map.track_changes = merge_track_changes_xml(
++                &mut current.doc_info.track_changes_xml,
++                foreign_tc_xml,
++                &map,
++            );
++        }
++    }
++
+     map
+ }
+ 
++fn extract_xml_elements<'a>(xml: &'a str, tag: &str) -> Vec<&'a str> {
++    let prefix = format!("<{tag} ");
++    let mut out = Vec::new();
++    let mut rest = xml;
++    while let Some(start) = rest.find(&prefix) {
++        let tail = &rest[start..];
++        let Some(end) = tail.find('>') else { break };
++        out.push(&tail[..=end]);
++        rest = &tail[end + 1..];
++    }
++    out
++}
++
++fn xml_u32_attr(elem: &str, name: &str) -> Option<u32> {
++    let needle = format!(" {name}=\"");
++    let at = elem.find(&needle)? + needle.len();
++    elem[at..].split('"').next()?.parse().ok()
++}
++
++fn replace_xml_u32_attr(elem: &str, name: &str, new_val: u32) -> String {
++    let needle = format!(" {name}=\"");
++    let Some(start) = elem.find(&needle) else {
++        return elem.to_string();
++    };
++    let val_start = start + needle.len();
++    let Some(rel_end) = elem[val_start..].find('"') else {
++        return elem.to_string();
++    };
++    format!("{}{new_val}{}", &elem[..val_start], &elem[val_start + rel_end..])
++}
++
++fn merge_track_changes_xml(
++    current_xml: &mut Option<String>,
++    foreign_xml: &str,
++    id_map: &ForeignIdMap,
++) -> HashMap<u32, u32> {
++    let foreign_tcs = extract_xml_elements(foreign_xml, "hh:trackChange");
++    if foreign_tcs.is_empty() {
++        return HashMap::new();
++    }
++    let cur = current_xml.as_deref().unwrap_or("");
++    let mut tcs: Vec<String> = extract_xml_elements(cur, "hh:trackChange")
++        .into_iter()
++        .map(str::to_string)
++        .collect();
++    let mut authors: Vec<String> = extract_xml_elements(cur, "hh:trackChangeAuthor")
++        .into_iter()
++        .map(str::to_string)
++        .collect();
++    let mut next_tc_id = tcs
++        .iter()
++        .filter_map(|e| xml_u32_attr(e, "id"))
++        .max()
++        .unwrap_or(0)
++        + 1;
++    let mut next_author_id = authors
++        .iter()
++        .filter_map(|e| xml_u32_attr(e, "id"))
++        .max()
++        .unwrap_or(0)
++        + 1;
++
++    let mut author_map = HashMap::new();
++    for elem in extract_xml_elements(foreign_xml, "hh:trackChangeAuthor") {
++        let new_id = next_author_id;
++        next_author_id += 1;
++        if let Some(old_id) = xml_u32_attr(elem, "id") {
++            author_map.insert(old_id, new_id);
++        }
++        authors.push(replace_xml_u32_attr(elem, "id", new_id));
++    }
++
++    let mut tc_map = HashMap::new();
++    for elem in foreign_tcs {
++        let new_id = next_tc_id;
++        next_tc_id += 1;
++        if let Some(old_id) = xml_u32_attr(elem, "id") {
++            tc_map.insert(old_id, new_id);
++        }
++        let mut updated = replace_xml_u32_attr(elem, "id", new_id);
++        if let Some(old_author) = xml_u32_attr(&updated, "authorID") {
++            if let Some(&new_author) = author_map.get(&old_author) {
++                updated = replace_xml_u32_attr(&updated, "authorID", new_author);
++            }
++        }
++        if let Some(old_cs) = xml_u32_attr(&updated, "charshapeID") {
++            updated = replace_xml_u32_attr(&updated, "charshapeID", id_map.char_shape(old_cs));
++        }
++        tcs.push(updated);
++    }
++
++    let mut merged = format!(
++        "<hh:trackChanges itemCnt=\"{}\">{}</hh:trackChanges>",
++        tcs.len(),
++        tcs.concat()
++    );
++    if !authors.is_empty() {
++        merged.push_str(&format!(
++            "<hh:trackChangeAuthors itemCnt=\"{}\">{}</hh:trackChangeAuthors>",
++            authors.len(),
++            authors.concat()
++        ));
++    }
++    *current_xml = Some(merged);
++    tc_map
++}
++
++fn next_free_track_mark_id(document: &Document) -> u32 {
++    let mut max_id = 0u32;
++    crate::model::identity::walk::every_paragraph(document, |para| {
++        for m in &para.markpen_marks {
++            if let Some(t) = &m.track {
++                max_id = max_id.max(t.id);
++            }
++        }
++    });
++    max_id.saturating_add(1)
++}
++
+ // ───────────────────────────── 참조 재작성 ─────────────────────────────
+ 
+ /// 문단 트리 전체를 훑으며 id 를 대응표로 바꾸는 순회 상태.
+@@ -683,6 +873,10 @@ struct RemapCtx<'a> {
      pool: &'a mut BinPool,
      /// 누름틀 필드 id 는 문서 안에서 유일해야 한다 — 현재 문서 최대값 다음부터 채번한다.
      next_field_id: u32,
 +    /// 옛 필드 번호 → 새 번호. 여러 문단에 걸친 필드의 끝 표지는 시작의 번호를 가리킨다.
 +    moved_fields: std::collections::HashMap<u32, u32>,
++    next_track_mark_id: u32,
++    moved_track_marks: std::collections::HashMap<u32, u32>,
  }
  
  impl RemapCtx<'_> {
-@@ -693,6 +744,9 @@ impl RemapCtx<'_> {
+@@ -693,6 +887,25 @@ impl RemapCtx<'_> {
              for char_shape in &mut para.char_shapes {
                  char_shape.char_shape_id = self.map.char_shape(char_shape.char_shape_id);
              }
 +            for end in &mut para.orphan_field_ends {
 +                end.begin_id_ref = self.moved_fields.get(&end.begin_id_ref).copied().unwrap_or(end.begin_id_ref);
 +            }
++            for mark in &mut para.markpen_marks {
++                if let Some(t) = &mut mark.track {
++                    t.tc_id = self.map.track_change(t.tc_id);
++                    t.id = *self.moved_track_marks.entry(t.id).or_insert_with(|| {
++                        let id = self.next_track_mark_id;
++                        self.next_track_mark_id = self.next_track_mark_id.saturating_add(1);
++                        id
++                    });
++                }
++            }
++            for tag in &mut para.range_tags {
++                if tag.tag >> 24 == crate::model::paragraph::CHAR_TC_RANGE_KIND {
++                    let new_tc = self.map.track_change(tag.tag & 0x00FF_FFFF);
++                    tag.tag = crate::model::paragraph::char_tc_range_tag(new_tc);
++                }
++            }
              for ctrl in &mut para.controls {
                  self.control(ctrl);
              }
-@@ -727,6 +781,7 @@ impl RemapCtx<'_> {
+@@ -727,6 +940,7 @@ impl RemapCtx<'_> {
              Control::Endnote(endnote) => self.paragraphs(&mut endnote.paragraphs),
              Control::HiddenComment(comment) => self.paragraphs(&mut comment.paragraphs),
              Control::Field(field) => {
@@ -234,11 +422,46 @@ index 054884e0..bd6bd5c3 100755
                  field.field_id = self.next_field_id;
                  self.next_field_id = self.next_field_id.saturating_add(1).max(1);
                  if let Some(residue) = &mut field.guide_residue {
+diff --git a/src/document_core/commands/track_changes.rs b/src/document_core/commands/track_changes.rs
+index 57de5c04..ccebadf6 100644
+--- a/src/document_core/commands/track_changes.rs
++++ b/src/document_core/commands/track_changes.rs
+@@ -567,4 +567,30 @@ mod tests {
+         assert!(p0.char_shapes.iter().all(|c| c.char_shape_id == 0), "{:?}", p0.char_shapes);
+         assert!(p0.range_tags.iter().all(|t| t.tag >> 24 != CHAR_TC_RANGE_KIND));
+     }
++
++    #[test]
++    fn inserting_a_document_with_track_changes_preserves_records_and_styles() {
++        let source = c1_core();
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.paste_foreign_document_native(0, 0, 0, source.document.clone()).unwrap();
++        assert!(core.document.doc_info.track_changes_xml.is_some(), "변경 기록 헤더가 따라와야 함");
++        assert!(core.render_page_svg_native(0).unwrap().contains("#ff0000"), "지운 글자 등이 변경 표시로 그려져야 함");
++        let saved = core.export_hwpx_native().unwrap();
++        let mut reopened = DocumentCore::from_bytes(&saved).unwrap();
++        assert!(reopened.has_track_changes_native());
++        reopened.resolve_all_track_changes_native(false).unwrap();
++        assert_eq!(texts(&reopened), ["가나다 ABC 123", "가나다 ABC 123"]);
++        assert!(!reopened.has_track_changes_native());
++
++        // 이미 변경 기록이 있는 문서에 또 끼워 넣어도 id가 겹치지 않고 병합되어야 함.
++        let mut both = c1_core();
++        both.paste_foreign_document_native(0, 0, 0, source.document.clone()).unwrap();
++        let xml = both.document.doc_info.track_changes_xml.as_deref().unwrap_or("");
++        assert!(xml.contains(r#"<hh:trackChanges itemCnt="6">"#), "{xml}");
++        assert!(xml.contains(r#"<hh:trackChangeAuthors itemCnt="2">"#), "{xml}");
++        let mut reopened_both = DocumentCore::from_bytes(&both.export_hwpx_native().unwrap()).unwrap();
++        reopened_both.resolve_all_track_changes_native(false).unwrap();
++        assert!(!reopened_both.has_track_changes_native());
++    }
+ }
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 65afe2cc..98a67d3e 100644
+index 7a80300b..fec8e9b6 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -12172,6 +12172,31 @@ impl HwpDocument {
+@@ -12155,6 +12155,31 @@ impl HwpDocument {
          Ok(result)
      }
  

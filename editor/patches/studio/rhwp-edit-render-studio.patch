@@ -60,7 +60,7 @@ index 11eaaf0c..50f844d2 100644
        await new Promise<void>(resolve => { this.notifyInitialSelection = resolve; });
      }
 diff --git a/rhwp-studio/src/view/canvaskit-renderer.ts b/rhwp-studio/src/view/canvaskit-renderer.ts
-index 8d190633..4df890f3 100644
+index 8d190633..6a247514 100644
 --- a/rhwp-studio/src/view/canvaskit-renderer.ts
 +++ b/rhwp-studio/src/view/canvaskit-renderer.ts
 @@ -48,6 +48,7 @@ import type {
@@ -198,7 +198,7 @@ index 8d190633..4df890f3 100644
          return;
        case 'charOverlap':
          this.renderCharOverlap(canvas, op);
-@@ -2575,6 +2609,78 @@ export class CanvasKitLayerRenderer {
+@@ -2575,6 +2609,79 @@ export class CanvasKitLayerRenderer {
      } catch { return false; }
    }
  
@@ -242,6 +242,7 @@ index 8d190633..4df890f3 100644
 +        this.unsupportedOps.add('rawSvg:unsupportedDirectReplay');
 +        return;
 +      } else {
++        this.replaySawPendingImage = true;
 +        if (pending) {
 +          this.awaitAsyncLoad(pending.decoded);
 +        } else {
@@ -277,7 +278,7 @@ index 8d190633..4df890f3 100644
    private renderGlyphRun(canvas: SkCanvas, op: LayerGlyphRunOp): void {
      const font = this.glyphRunFonts.font(op, this.currentFontResources);
      if (!font) {
-@@ -3639,6 +3745,17 @@ export class CanvasKitLayerRenderer {
+@@ -3639,6 +3746,17 @@ export class CanvasKitLayerRenderer {
              candidateFontFamilies.push(this.defaultFontFamily ?? 'CanvasKit default');
              candidateGlyphIds.push(defaultFont.getGlyphIDs(glyphReplayText, codePoints.length));
            }
@@ -295,7 +296,7 @@ index 8d190633..4df890f3 100644
            if (codePoints.some((ch, index) => /[\u2800-\u28ff]/.test(ch) && candidateGlyphIds.every(ids => (ids[index] ?? 0) === 0))
              && this.brailleFallbackTypeface !== null) {
              const brailleFont = this.makeFont(this.brailleFallbackTypeface, fontSize);
-@@ -4284,6 +4401,7 @@ export class CanvasKitLayerRenderer {
+@@ -4284,6 +4402,7 @@ export class CanvasKitLayerRenderer {
                ...this.findPreparedFamilyFallbacks(style.fontFamily, style),
                { typeface: this.defaultTypeface, fontManager: this.defaultFontManager,
                  fontFamily: this.defaultFontFamily },
@@ -303,7 +304,7 @@ index 8d190633..4df890f3 100644
                { typeface: this.brailleFallbackTypeface, fontManager: null, fontFamily: null },
                { typeface: this.symbolFallbackTypeface, fontManager: null, fontFamily: null },
              ];
-@@ -4931,6 +5049,9 @@ export class CanvasKitLayerRenderer {
+@@ -4931,6 +5050,9 @@ export class CanvasKitLayerRenderer {
  
    private makeFont(typeface: Typeface | null, size: number): Font {
      const font = new this.canvasKit.Font(typeface, size);
@@ -313,7 +314,7 @@ index 8d190633..4df890f3 100644
      let faceId = typeface ? this.typefaceIds.get(typeface) : 0;
      if (faceId === undefined && typeface) {
        faceId = this.nextTypefaceId++;
-@@ -5354,7 +5475,7 @@ export class CanvasKitLayerRenderer {
+@@ -5354,7 +5476,7 @@ export class CanvasKitLayerRenderer {
            layout.kind.text,
            x,
            y + layout.baseline,
@@ -322,7 +323,7 @@ index 8d190633..4df890f3 100644
            color,
            styled ? false : (italic ?? layout.kind.type === 'text'),
            styled ? false : bold,
-@@ -5389,7 +5510,7 @@ export class CanvasKitLayerRenderer {
+@@ -5389,7 +5511,7 @@ export class CanvasKitLayerRenderer {
            layout.kind.name,
            x,
            y + layout.baseline,
@@ -453,6 +454,104 @@ index 5882b9b3..e4df369a 100644
        recalcLayout() {}, viewportManager: { getZoom: () => 1, setScrollLeft() {} },
        virtualScroll: { getCenteredScrollLeft: () => 0, getTotalHeight: () => 800 }, container: {},
        layoutViewportSize: { width: 1000, height: 800 }, currentVisiblePages: [0], canvasPool: pool,
+diff --git a/rhwp-studio/tests/canvaskit-raw-svg-pending.test.ts b/rhwp-studio/tests/canvaskit-raw-svg-pending.test.ts
+new file mode 100644
+index 00000000..1679f211
+--- /dev/null
++++ b/rhwp-studio/tests/canvaskit-raw-svg-pending.test.ts
+@@ -0,0 +1,92 @@
++import assert from 'node:assert/strict';
++import { createRequire } from 'node:module';
++import { dirname, join } from 'node:path';
++import test, { after, before } from 'node:test';
++import { fileURLToPath } from 'node:url';
++import CanvasKitInit from 'canvaskit-wasm';
++import { createServer, type ViteDevServer } from 'vite';
++
++let vite: ViteDevServer;
++let kit: any;
++let CanvasKitLayerRenderer: any;
++
++before(async () => {
++  vite = await createServer({
++    root: fileURLToPath(new URL('..', import.meta.url)),
++    appType: 'custom',
++    logLevel: 'silent',
++    server: { middlewareMode: true },
++  });
++  ({ CanvasKitLayerRenderer } = await vite.ssrLoadModule('/src/view/canvaskit-renderer.ts'));
++  const directory = dirname(createRequire(import.meta.url).resolve('canvaskit-wasm'));
++  kit = await CanvasKitInit({ locateFile: (name: string) => join(directory, name) });
++});
++
++after(async () => { await vite?.close(); });
++
++test('static picture cache skips caching while rawSvg is still decoding (#110)', async (t) => {
++  const prevImage = (globalThis as any).Image;
++  const instances: Array<{ src: string; complete: boolean; naturalWidth: number; naturalHeight: number; resolveDecode: () => void }> = [];
++  (globalThis as any).Image = class FakeImage {
++    src = '';
++    complete = false;
++    naturalWidth = 0;
++    naturalHeight = 0;
++    resolveDecode = () => {};
++    private promise: Promise<void>;
++    constructor() {
++      this.promise = new Promise<void>((resolve) => { this.resolveDecode = resolve; });
++      instances.push(this);
++    }
++    decode() { return this.promise; }
++  };
++  const fakePng = Uint8Array.from(Buffer.from(
++    'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAFElEQVR4AQEJAPb/ALjHZwCHKJKlEgEDzUwrqc8AAAAASUVORK5CYII=',
++    'base64',
++  ));
++  const origMakeImage = kit.MakeImageFromCanvasImageSource;
++  kit.MakeImageFromCanvasImageSource = () => kit.MakeImageFromEncoded(fakePng);
++
++  const view = new CanvasKitLayerRenderer(kit, 'default', 'software', null, null);
++  const surface = kit.MakeSurface(100, 100);
++  t.after(() => {
++    view.dispose();
++    surface?.delete();
++    kit.MakeImageFromCanvasImageSource = origMakeImage;
++    (globalThis as any).Image = prevImage;
++  });
++
++  const rawSvgOp = {
++    type: 'rawSvg',
++    svg: '<rect width="40" height="20" fill="#123456"/>',
++    bbox: { x: 0, y: 0, width: 40, height: 20 },
++  };
++  const groupNode = {
++    kind: 'group',
++    cacheHint: 'staticSubtree',
++    bounds: { x: 0, y: 0, width: 40, height: 20 },
++    children: [{ kind: 'leaf', ops: [rawSvgOp] }],
++  };
++
++  view.currentPictureContext = 'doc1:page0';
++  view.currentTreeFingerprint = 'fp1';
++  view.currentPageExtent = { x: 0, y: 0, width: 100, height: 100 };
++  view.currentScale = 1;
++  view.replaySawPendingImage = false;
++  view.renderNodeContents(surface.getCanvas(), groupNode, 'screen', 'flow', null);
++
++  assert.equal(instances.length, 1);
++  assert.equal(view.replaySawPendingImage, true, 'pending rawSvg must mark replaySawPendingImage');
++  assert.equal(view.staticPictures.size, 0, 'blank frame before rawSvg decode must not be cached');
++
++  instances[0].complete = true;
++  instances[0].naturalWidth = 40;
++  instances[0].naturalHeight = 20;
++  instances[0].resolveDecode();
++  await Promise.resolve();
++
++  view.replaySawPendingImage = false;
++  view.renderNodeContents(surface.getCanvas(), groupNode, 'screen', 'flow', null);
++  assert.equal(view.replaySawPendingImage, false);
++  assert.equal(view.staticPictures.size, 1, 'decoded rawSvg frame should now be cached');
++});
 diff --git a/rhwp-studio/tests/print-bitmap-profile-routing.test.ts b/rhwp-studio/tests/print-bitmap-profile-routing.test.ts
 index 90ee0b59..e4732adc 100644
 --- a/rhwp-studio/tests/print-bitmap-profile-routing.test.ts

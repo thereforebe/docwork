@@ -21,7 +21,7 @@ index fdeb1027..f9d24904 100644
  
          // CharShapeRef 경계에서 스타일이 바뀌는 지점을 찾아 span 분할
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index 2f170d6c..2144e2cd 100644
+index 7e5986fa..59a741b7 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
 @@ -141,6 +141,31 @@ impl DocumentCore {
@@ -56,7 +56,7 @@ index 2f170d6c..2144e2cd 100644
      /// [docwork] 논리 오프셋 `[from, to)` 안의 글자처럼 취급 개체를 컨트롤 순서로 돌려준다(선택 영역 삭제용).
      /// 반환: `[{"controlIndex":N,"kind":"..","charOffset":N}, ...]`.
      pub fn get_inline_objects_in_range_native(
-@@ -1031,6 +1056,166 @@ mod tests {
+@@ -1034,6 +1059,196 @@ mod tests {
          assert_eq!((text.as_str(), n), ("aYZXb", before - 1));
      }
  
@@ -220,23 +220,252 @@ index 2f170d6c..2144e2cd 100644
 +        assert_eq!(paste("<p style=\"white-space:pre-wrap\">a  b\tc</p>"), vec!["a  b\tc"]);
 +    }
 +
++    #[test]
++    fn html_paste_preserves_pre_newlines_and_indentation() {
++        let paste = |html: &str| {
++            let mut core = DocumentCore::new_empty();
++            core.create_blank_document_native().unwrap();
++            core.paste_html_native(0, 0, 0, html).unwrap();
++            core.document.sections[0].paragraphs.iter().map(|p| p.text.clone()).collect::<Vec<_>>()
++        };
++        assert_eq!(
++            paste("<pre>  fn main() {\n    println!();\n  }</pre>"),
++            vec!["  fn main() {\n    println!();\n  }"]
++        );
++        assert_eq!(
++            paste("<pre>\n  a\n  b</pre><p>다음</p>"),
++            vec!["  a\n  b", "다음"]
++        );
++        assert_eq!(
++            paste("<pre><code>  let x = 1;\n\tlet y = 2;</code></pre>"),
++            vec!["  let x = 1;\n\tlet y = 2;"]
++        );
++        assert_eq!(
++            paste("<div style=\"white-space:pre\"><span>  a</span>\n  <span>b</span></div>"),
++            vec!["  a\n  b"]
++        );
++        assert_eq!(
++            paste("<div style=\"white-space:pre\"><div><span>  a</span></div><div><span>    b</span></div></div>"),
++            vec!["  a", "    b"]
++        );
++    }
++
      /// [docwork] 선택 영역 [from, to) 안의 글자처럼 취급 개체만 고른다.
      #[test]
      fn inline_objects_in_range_selects_only_objects_inside() {
 diff --git a/src/document_core/commands/html_import.rs b/src/document_core/commands/html_import.rs
-index 3470cd8a..4ddf411e 100644
+index 3470cd8a..162f79ff 100644
 --- a/src/document_core/commands/html_import.rs
 +++ b/src/document_core/commands/html_import.rs
-@@ -835,7 +835,8 @@ impl DocumentCore {
+@@ -11,6 +11,23 @@ use crate::model::control::Control;
+ use crate::model::event::DocumentEvent;
+ use crate::model::paragraph::Paragraph;
+ 
++fn is_html_tag(tag_lower: &str, name: &str) -> bool {
++    tag_lower
++        .strip_prefix('<')
++        .and_then(|s| s.strip_prefix(name))
++        .is_some_and(|rest| {
++            rest.is_empty()
++                || matches!(rest.as_bytes()[0], b'>' | b' ' | b'\t' | b'\n' | b'\r' | b'/')
++        })
++}
++
++fn ws_preserves(style: &str, default: bool) -> bool {
++    match parse_css_value(&style.to_lowercase(), "white-space") {
++        Some(ws) => ws.starts_with("pre") || ws.starts_with("break-spaces"),
++        None => default,
++    }
++}
++
+ /// parse_inline_content 가 서식으로 읽는 span·b·strong·i·em·u 태그면
+ /// (태그 이름, 닫는 태그인지)를 돌려준다.
+ fn inline_format_tag(tag_lower: &str) -> Option<(&str, bool)> {
+@@ -732,6 +749,16 @@ impl DocumentCore {
+         html: &str,
+         depth: u32,
+         container_width: u32,
++    ) -> Vec<Paragraph> {
++        self.parse_html_to_paragraphs_inner(html, depth, container_width, false)
++    }
++
++    fn parse_html_to_paragraphs_inner(
++        &mut self,
++        html: &str,
++        depth: u32,
++        container_width: u32,
++        inherit_preserve_ws: bool,
+     ) -> Vec<Paragraph> {
+         if depth >= Self::HTML_PASTE_MAX_RECURSION_DEPTH
+             || Self::html_markup_len(html) > Self::HTML_PASTE_MAX_BYTES
+@@ -790,7 +817,7 @@ impl DocumentCore {
+                 let tag_lower = tag_str.to_lowercase();
+ 
+                 if tag_lower.starts_with("<table") {
+-                    self.flush_inline_run(&mut paragraphs, &mut pending_text);
++                    self.flush_inline_run_ws(&mut paragraphs, &mut pending_text, inherit_preserve_ws);
+ 
+                     // 표 전체 추출
+                     let table_end = find_closing_tag_chars(&chars, pos, "table");
+@@ -799,13 +826,47 @@ impl DocumentCore {
+                     pos = table_end;
+                     continue;
+                 } else if tag_lower.starts_with("<img") {
+-                    self.flush_inline_run(&mut paragraphs, &mut pending_text);
++                    self.flush_inline_run_ws(&mut paragraphs, &mut pending_text, inherit_preserve_ws);
+ 
+                     self.parse_img_html(&mut paragraphs, &tag_str);
+                     pos = tag_end + 1;
+                     continue;
+-                } else if tag_lower.starts_with("<p") {
+-                    self.flush_inline_run(&mut paragraphs, &mut pending_text);
++                } else if is_html_tag(&tag_lower, "pre") {
++                    self.flush_inline_run_ws(&mut paragraphs, &mut pending_text, inherit_preserve_ws);
++
++                    let pre_content_start = tag_end + 1;
++                    let pre_end = find_closing_tag_chars(&chars, pos, "pre");
++                    let pre_raw: String = chars[pre_content_start..pre_end.min(len)].iter().collect();
++                    let pre_inner = if let Some(idx) = pre_raw.to_lowercase().rfind("</pre>") {
++                        &pre_raw[..idx]
++                    } else {
++                        &pre_raw
++                    };
++                    let pre_norm = pre_inner.replace("\r\n", "\n").replace('\r', "\n");
++                    let pre_inner = pre_norm.strip_prefix('\n').unwrap_or(&pre_norm);
++                    let para_style = parse_inline_style(&tag_str);
++                    let preserve_ws = ws_preserves(&para_style, true);
++
++                    let lower = pre_inner.to_lowercase();
++                    if lower.contains("<table") || lower.contains("<div") || lower.contains("<p>") || lower.contains("<p ") {
++                        let sub_paras = self.parse_html_to_paragraphs_inner(
++                            pre_inner,
++                            depth + 1,
++                            container_width,
++                            preserve_ws,
++                        );
++                        paragraphs.extend(sub_paras);
++                    } else {
++                        let mut para = Paragraph::default();
++                        para.para_shape_id = self.css_to_para_shape_id(&para_style);
++                        self.parse_inline_content_ws(&mut para, pre_inner, &para_style, preserve_ws);
++                        paragraphs.push(para);
++                    }
++
++                    pos = pre_end;
++                    continue;
++                } else if is_html_tag(&tag_lower, "p") {
++                    self.flush_inline_run_ws(&mut paragraphs, &mut pending_text, inherit_preserve_ws);
+ 
+                     // <p> 블록 추출
+                     let p_content_start = tag_end + 1;
+@@ -820,10 +881,11 @@ impl DocumentCore {
+ 
+                     // <p> 내부에 <table>이 있으면 재귀적으로 처리
+                     if p_inner.to_lowercase().contains("<table") {
+-                        let sub_paras = self.parse_html_to_paragraphs_at_depth(
++                        let sub_paras = self.parse_html_to_paragraphs_inner(
+                             p_inner,
+                             depth + 1,
+                             container_width,
++                            inherit_preserve_ws,
+                         );
+                         paragraphs.extend(sub_paras);
+                         pos = p_end;
+@@ -835,13 +897,14 @@ impl DocumentCore {
  
                      let mut para = Paragraph::default();
                      para.para_shape_id = para_shape_id;
 -                    self.parse_inline_content(&mut para, p_inner, &para_style);
-+                    let ws = parse_css_value(&para_style.to_lowercase(), "white-space").unwrap_or_default();
-+                    self.parse_inline_content_ws(&mut para, p_inner, &para_style, ws.starts_with("pre") || ws.starts_with("break-spaces"));
++                    let preserve_ws = ws_preserves(&para_style, inherit_preserve_ws);
++                    self.parse_inline_content_ws(&mut para, p_inner, &para_style, preserve_ws);
                      paragraphs.push(para);
  
                      pos = p_end;
+                     continue;
+-                } else if tag_lower.starts_with("<div") {
+-                    self.flush_inline_run(&mut paragraphs, &mut pending_text);
++                } else if is_html_tag(&tag_lower, "div") {
++                    self.flush_inline_run_ws(&mut paragraphs, &mut pending_text, inherit_preserve_ws);
+                     // div 내부의 콘텐츠를 재귀적으로 처리
+                     let div_content_start = tag_end + 1;
+                     let div_end = find_closing_tag_chars(&chars, pos, "div");
+@@ -853,10 +916,12 @@ impl DocumentCore {
+                         &div_inner
+                     };
+ 
+-                    let sub_paras = self.parse_html_to_paragraphs_at_depth(
++                    let div_style = parse_inline_style(&tag_str);
++                    let sub_paras = self.parse_html_to_paragraphs_inner(
+                         div_inner,
+                         depth + 1,
+                         container_width,
++                        ws_preserves(&div_style, inherit_preserve_ws),
+                     );
+                     paragraphs.extend(sub_paras);
+                     pos = div_end;
+@@ -865,7 +930,7 @@ impl DocumentCore {
+                     // [Gmail 등 웹메일 서명 붙여넣기가 raw 태그로 나오던 결함] 목록 태그
+                     // 자체는 컨테이너일 뿐이라 <div>처럼 내부를 재귀 처리한다 — <li> 각각이
+                     // 실제 항목 문단이 된다.
+-                    self.flush_inline_run(&mut paragraphs, &mut pending_text);
++                    self.flush_inline_run_ws(&mut paragraphs, &mut pending_text, inherit_preserve_ws);
+                     let list_tag_name = if tag_lower.starts_with("<ul") {
+                         "ul"
+                     } else {
+@@ -890,7 +955,7 @@ impl DocumentCore {
+                     // <li> 내부 전체(중첩 span/strong 등 포함)를 한 문단으로 묶어
+                     // parse_inline_content 로 서식까지 보존해 파싱하고, 글머리 기호를
+                     // 앞에 붙인다. 표 없는 최상위 <p> 처리와 동일한 패턴.
+-                    self.flush_inline_run(&mut paragraphs, &mut pending_text);
++                    self.flush_inline_run_ws(&mut paragraphs, &mut pending_text, inherit_preserve_ws);
+                     let li_content_start = tag_end + 1;
+                     let li_end = find_closing_tag_chars(&chars, pos, "li");
+                     let li_inner: String =
+@@ -925,7 +990,7 @@ impl DocumentCore {
+                     let blank = pending_text.is_empty() || pending_text.contains('<');
+                     let reopen = open_format_tags(&pending_text);
+                     let before = paragraphs.len();
+-                    self.flush_inline_run(&mut paragraphs, &mut pending_text);
++                    self.flush_inline_run_ws(&mut paragraphs, &mut pending_text, inherit_preserve_ws);
+                     if blank && paragraphs.len() == before {
+                         paragraphs.push(Paragraph::default());
+                     }
+@@ -962,7 +1027,7 @@ impl DocumentCore {
+         }
+ 
+         // 남은 텍스트 처리
+-        self.flush_inline_run(&mut paragraphs, &mut pending_text);
++        self.flush_inline_run_ws(&mut paragraphs, &mut pending_text, inherit_preserve_ws);
+ 
+         // 빈 결과 시 최소 처리 — flush_text_to_paragraphs 재사용으로 줄바꿈 분리와
+         // 긴 줄 강제 절단(FLUSH_LINE_CHAR_CAP)을 여기도 동일하게 적용한다.
+@@ -990,15 +1055,23 @@ impl DocumentCore {
+     /// 블록 밖 인라인 구간을 문단으로 만들고 비운다.
+     /// 서식 태그가 있으면 `<p>` 안처럼 한 문단으로 읽어 서식을 살린다.
+     /// 글뿐이면 종전처럼 줄마다 문단을 나눈다.
+-    fn flush_inline_run(&mut self, paragraphs: &mut Vec<Paragraph>, run: &mut String) {
++    fn flush_inline_run_ws(&mut self, paragraphs: &mut Vec<Paragraph>, run: &mut String, preserve_ws: bool) {
+         let run = std::mem::take(run);
+         // 글 속 '<' 는 엔티티로 남으므로 '<' 가 있으면 서식 태그가 든 구간이다.
+-        if !run.contains('<') {
++        if !run.contains('<') && !preserve_ws {
+             self.flush_text_to_paragraphs(paragraphs, &run);
+             return;
+         }
+         let mut para = Paragraph::default();
+-        self.parse_inline_content(&mut para, run.trim(), "");
++        if preserve_ws {
++            let norm = run.replace("\r\n", "\n").replace('\r', "\n");
++            if norm.trim().is_empty() {
++                return;
++            }
++            self.parse_inline_content_ws(&mut para, &norm, "", true);
++        } else {
++            self.parse_inline_content(&mut para, run.trim(), "");
++        }
+         if !para.text.trim().is_empty() || !para.controls.is_empty() {
+             // HTML 태그 분기도 plain paste와 같은 문자 수 제한을 지킨다.
+             // 모델 분할은 UTF-16 서식 원점과 그림 소유를 함께 옮긴다.
 diff --git a/src/document_core/commands/html_import/inline_content.rs b/src/document_core/commands/html_import/inline_content.rs
 index 40af9694..6af0e842 100644
 --- a/src/document_core/commands/html_import/inline_content.rs
