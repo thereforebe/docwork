@@ -1,4 +1,5 @@
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
 import json
@@ -8,6 +9,9 @@ import shutil
 import stat
 import time
 import unicodedata
+import zipfile
+
+import olefile
 
 from ..parsers.base import EncryptedDocumentError, ParsedDocument, ParseError
 from ..parsers.hwp import parse_hwp
@@ -127,6 +131,20 @@ class Storage:
         if not head[:64].strip(b"\x00"):
             raise StorageError("손상된 파일(내용이 0으로 채워짐, 원본 복구 필요)")
         raise StorageError(f"지원하지 않는 형식(파일 서명 {head[:4].hex(' ')})")
+
+    @staticmethod
+    def password_protected(data: bytes) -> bool:
+        """An HWP with an open password or an HWPX with encrypted parts (password or 배포용), from the header alone."""
+        try:
+            if data.startswith(b"\xd0\xcf\x11\xe0"):
+                with olefile.OleFileIO(data) as ole:
+                    return bool(ole.openstream("FileHeader").read(40)[36] & 0x02)
+            if data.startswith(b"PK\x03\x04"):
+                with zipfile.ZipFile(BytesIO(data)) as archive, archive.open("META-INF/manifest.xml") as manifest:
+                    return b"encryption-data" in manifest.read(1024 * 1024)
+        except Exception:  # no readable header: overwritten as before
+            pass
+        return False
 
     @staticmethod
     def validate(path: Path):
@@ -358,6 +376,9 @@ class Storage:
                     old, current = self.read_path(relative)
                     if current != expected:
                         raise StorageError("원본이 변경되었습니다. 다시 열거나 다른 이름으로 저장하세요", 412)
+                    # The editor exports without the password and validate() refuses encrypted bytes, so this would unlock it.
+                    if not restoring and self.password_protected(old):
+                        raise StorageError("암호가 걸리거나 배포용인 원본은 보호 없는 사본으로 덮어쓰지 않습니다. 원본은 한/글에서 고치세요", 409)
                     info = path.stat()
                     if os.name != "nt" and info.st_uid != os.geteuid():
                         raise StorageError("원본 소유자와 실행 UID가 달라 저장을 차단했습니다", 403)
