@@ -22,13 +22,17 @@ final class PrintPDFMaker: NSObject, WKNavigationDelegate {
     static let zoom: CGFloat = 0.75
 
     private let webView: WKWebView
+    private let baseURL: URL
+    private var initialLoadPending = true
     private var completion: ((Result<Data, Error>) -> Void)?
 
     /// host: 웹뷰가 그려지도록 잠시 붙여 둘 보이지 않는 자리. baseURL: 글꼴·그림 상대 경로를 풀 로컬 서버 주소.
     init(html: String, baseURL: URL, host: UIView, completion: @escaping (Result<Data, Error>) -> Void) {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        config.defaultWebpagePreferences.allowsContentJavaScript = false
         webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 1200, height: 1600), configuration: config)
+        self.baseURL = baseURL
         webView.pageZoom = Self.zoom
         webView.alpha = 0
         webView.isUserInteractionEnabled = false
@@ -50,10 +54,18 @@ final class PrintPDFMaker: NSObject, WKNavigationDelegate {
         finish(.failure(error))
     }
 
-    /// 인쇄 화면 HTML 밖으로 나가는 탐색(링크 등)은 막는다.
+    /// 인쇄 화면 HTML의 첫 로드만 허용하고, 그 뒤 스크립트·meta refresh·링크 이동은 모두 막는다.
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        decisionHandler(navigationAction.navigationType == .other ? .allow : .cancel)
+        let allowed = WebPathRules.allowsPrintNavigation(
+            initialPending: initialLoadPending,
+            isMainFrame: navigationAction.targetFrame?.isMainFrame == true,
+            isOther: navigationAction.navigationType == .other,
+            url: navigationAction.request.url,
+            baseURL: baseURL
+        )
+        if allowed { initialLoadPending = false }
+        decisionHandler(allowed ? .allow : .cancel)
     }
 
     private func render() async throws -> Data {

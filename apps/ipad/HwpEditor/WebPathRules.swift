@@ -90,4 +90,9 @@ enum WebPathRules {
         guard parts.count == 3, parts[2].hasPrefix("HTTP/1.") else { return nil }
         return (String(parts[0]), String(parts[1]))
     }
+
+    /// 인쇄용 숨은 웹뷰는 loadHTMLString의 첫 본문 로드 한 번만 허용한다. 그 뒤 스크립트·meta refresh·링크 이동은 막는다.
+    static func allowsPrintNavigation(initialPending: Bool, isMainFrame: Bool, isOther: Bool, url: URL?, baseURL: URL) -> Bool {
+        initialPending && isMainFrame && isOther && (url == baseURL || url?.absoluteString == "about:blank")
+    }
 }
