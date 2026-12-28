@@ -1,0 +1,97 @@
+diff --git a/rhwp-studio/tests/find-wasm.test.ts b/rhwp-studio/tests/find-wasm.test.ts
+index 8726e76b..548b8981 100644
+--- a/rhwp-studio/tests/find-wasm.test.ts
++++ b/rhwp-studio/tests/find-wasm.test.ts
+@@ -2,7 +2,7 @@ import test from 'node:test';
+ import assert from 'node:assert/strict';
+ import { spawnSync } from 'node:child_process';
+ import { fileURLToPath } from 'node:url';
+-for (const mode of ['walk', 'jump', 'click', 'replace', 'cell', 'caret', 'subedit', 'stale', 'pages']) {
++for (const mode of ['walk', 'jump', 'click', 'replace', 'cell', 'caret', 'subedit', 'stale', 'pages', 'nested', 'column']) {
+   test(`TEST-STUDIO-FIND: 실제 WASM에서 찾기·바꾸기 (${mode})`, () => {
+     const result = spawnSync(process.execPath, ['--experimental-transform-types', '--no-warnings',
+       fileURLToPath(new URL('./support/find-wasm.runner.mjs', import.meta.url)), mode], { encoding: 'utf8', timeout: 30000 });
+diff --git a/rhwp-studio/tests/support/find-wasm.runner.mjs b/rhwp-studio/tests/support/find-wasm.runner.mjs
+index de7861ed..c7a8d5a6 100644
+--- a/rhwp-studio/tests/support/find-wasm.runner.mjs
++++ b/rhwp-studio/tests/support/find-wasm.runner.mjs
+@@ -10,7 +10,7 @@ const repo = join(root, '..');
+ registerHooks({ resolve(specifier, context, next) {
+   if (/\.css(\?.*)?$/.test(specifier)) return { url: 'data:text/javascript,export default ""', shortCircuit: true };
+   if (specifier === '@wasm/rhwp.js') return { url: pathToFileURL(join(repo, 'pkg/rhwp.js')).href, shortCircuit: true };
+-  if (specifier.startsWith('@/')) return { url: pathToFileURL(join(src, specifier.slice(2) + '.ts')).href, shortCircuit: true };
++  if (specifier.startsWith('@/')) return { url: pathToFileURL(join(src, specifier.slice(2).replace(/(\.ts)?$/, '.ts'))).href, shortCircuit: true };
+   if (/^\.\.?\//.test(specifier) && !/\.([cm]?[tj]s|json)$/.test(specifier)) return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
+   return next(specifier, context);
+ } });
+@@ -382,6 +382,70 @@ if (mode === 'walk') {
+       assert.ok(toasts.slice(shown).some((m) => m.startsWith('본문에서만')), `${where}에서 ${run[0]}가 알리지 않았다`);
+     }
+   }
++} else if (mode === 'nested') {
++  // 표 칸 안의 표(#127): 글자 바꾸기·표마당이 고른 곳만 바꾼다.
++  const twoParas = `<CHAR>가나다</CHAR></TEXT></P><P><TEXT><CHAR>라마</CHAR>`;
++  const doc = () => open([table(true, [[`<CHAR>바깥</CHAR>${table(true, [[twoParas], ['<CHAR>옆칸</CHAR>'], ['<CHAR>끝칸</CHAR>']])}`, '<CHAR>오른쪽</CHAR>']])]);
++  const at = (e, text, charOffset) => {
++    const hit = e.wasm.searchAllText(text, true, true)[0];
++    return { sectionIndex: 0, paragraphIndex: hit.para, parentParaIndex: hit.para, ...hit.cellPath[0], cellPath: hit.cellPath, charOffset };
++  };
++  const handler = (e, cursor) => Object.assign(Object.create(InputHandler.prototype), { wasm: e.wasm,
++    cursor: { isInHeaderFooter: () => false, isInFootnote: () => false, clearSelection() {}, isColumnBlock: () => false, getCellTableContext: () => null, ...cursor },
++    executeOperation: ({ kind, command, operation }) => kind === 'command' ? command.execute(e.wasm) : operation(e.wasm) });
++  // 두 문단에 걸친 블록은 로마자·점자로 바꾸지 않는다. 시작 글자 자리가 끝보다 커도 엔진이 멈추지 않는다.
++  for (const [from, to] of [[2, 1], [0, 2]]) {
++    const e = doc();
++    const sel = { start: at(e, '가나다', from), end: at(e, '라마', to) };
++    const ih = handler(e, { getSelectionOrdered: () => sel });
++    assert.equal(ih.replaceSelectedText((text) => [{ from: 0, to: [...text].length, out: 'X'.repeat([...text].length) }]), 'multi', `${from}→${to}`);
++    assert.equal(e.wasm.searchAllText('가나다', true, true).length + e.wasm.searchAllText('라마', true, true).length, 2);
++  }
++  // 표마당은 커서가 놓인 안쪽 표(3줄 1칸, 둘째 줄이 제목 줄)의 모양과 제목 줄을 따른다. 바깥 표(1줄 2칸)는 그대로다.
++  const e = doc();
++  const inner = at(e, '옆칸', 0);
++  const pathJson = JSON.stringify(inner.cellPath);
++  e.wasm.setCellPropertiesByPath(0, inner.parentParaIndex, inner.cellPath, 1, { isHeader: true });
++  const outerProps = () => [0, 1].map((i) => JSON.stringify(e.wasm.getCellProperties(0, inner.parentParaIndex, inner.controlIndex, i)));
++  const innerProps = () => [0, 1, 2].map((i) => e.wasm.getCellPropertiesByPath(0, inner.parentParaIndex, pathJson, i));
++  const outerBefore = outerProps();
++  const innerBefore = innerProps();
++  const ih = Object.assign(handler(e, {}), { getCursorPosition: () => inner, isInTableObjectSelection: () => false });
++  const { tableCommands } = await load('command/commands/table.ts');
++  const { TableStyleDialog } = await load('ui/table-style-dialog.ts');
++  const { TABLE_STYLES, DEFAULT_TABLE_STYLE_OPTIONS } = await load('engine/table-styles.ts');
++  TableStyleDialog.prototype.show = function () { this.onApply(TABLE_STYLES[3], { ...DEFAULT_TABLE_STYLE_OPTIONS, lastRow: true }); };
++  tableCommands.find((c) => c.id === 'table:style-gallery').execute({ wasm: e.wasm, getInputHandler: () => ih });
++  assert.deepEqual(outerProps(), outerBefore, '바깥 표는 그대로');
++  const innerAfter = innerProps();
++  assert.deepEqual(innerAfter[0], innerBefore[0], '첫째 칸은 고르지 않은 대상');
++  assert.equal(innerAfter[1].fillColor, TABLE_STYLES[3].header, '제목 줄');
++  assert.notDeepEqual(innerAfter[2], innerBefore[2], '마지막 줄');
++} else if (mode === 'column') {
++  // 칸 블록(F4)에 준 글자 모양은 두 모서리 사이 칸에만 들고, 한 번에 되돌린다(#127).
++  const e = open(['<CHAR>가나다라 마바사아</CHAR>', '<CHAR>자차카타 파하가나</CHAR>']);
++  const pos = (paragraphIndex, charOffset) => ({ sectionIndex: 0, paragraphIndex, charOffset });
++  let sel = { start: pos(0, 0), end: pos(1, 4) };
++  const ih = Object.assign(Object.create(InputHandler.prototype), {
++    wasm: e.wasm, history: new CommandHistory(), eventBus: { emit() {} }, caretLayoutReveal: { requestFor() {} },
++    deferredPaginationPending: false, deferredPaginationFlushTimer: null, deferredPaginationRunner: { cancel() {}, hasPendingWork: () => false },
++    isOperationAllowedInEditMode: () => true, clearTableResizeRuntimeCache() {}, updateCaret() {},
++    cursor: { ...e.cursor, getPosition: () => sel.end, getRect: () => null, resetPreferredX() {}, invalidateFocusedCellCursorGeometry() {},
++      isInHeaderFooter: () => false, isInFootnote: () => false, getCellTableContext: () => null, getResolvedCellSelection: () => null,
++      isColumnBlock: () => true, getSelectionOrdered: () => sel },
++  });
++  const shape = (prop) => [[0, 1], [0, 6], [1, 1], [1, 6]].map(([p, o]) => e.wasm.getCharPropertiesAt(0, p, o)[prop]);
++  ih.applyCharFormat({ bold: true });
++  assert.deepEqual(shape('bold'), [true, false, true, false], '도구 상자: 칸 안 글자만 진하게');
++  ih.history.undo(e.wasm);
++  assert.deepEqual([shape('bold'), ih.history.canUndo()], [[false, false, false, false], false], '한 번 되돌리면 처음대로');
++  // 두 모서리가 같은 세로 자리면 고른 칸이 없다. 바꾸지도 되돌리기에 남기지도 않는다.
++  sel = { start: pos(0, 2), end: pos(1, 2) };
++  ih.applyCharFormat({ bold: true });
++  assert.deepEqual([shape('bold'), ih.history.canUndo()], [[false, false, false, false], false], '빈 칸 블록');
++  sel = { start: pos(0, 0), end: pos(1, 4) };
++  ih.applyCharPropsToRange(sel.start, sel.end, { italic: true });
++  assert.deepEqual(shape('italic'), [true, false, true, false], '글자 모양 대화상자: 칸 안 글자만');
+ } else {
+   // 칸 안에서 글자처럼 취급한 표 뒤의 낱말을 바꿔도 앞 글자와 표는 그대로다.
+   const inner = table(true, [['<CHAR>안쪽</CHAR>']]);
