@@ -60,7 +60,7 @@ index 11eaaf0c..50f844d2 100644
        await new Promise<void>(resolve => { this.notifyInitialSelection = resolve; });
      }
 diff --git a/rhwp-studio/src/view/canvaskit-renderer.ts b/rhwp-studio/src/view/canvaskit-renderer.ts
-index 8d190633..6a247514 100644
+index 8d190633..95660b32 100644
 --- a/rhwp-studio/src/view/canvaskit-renderer.ts
 +++ b/rhwp-studio/src/view/canvaskit-renderer.ts
 @@ -48,6 +48,7 @@ import type {
@@ -87,7 +87,7 @@ index 8d190633..6a247514 100644
    oldHangulFontUrl?: string;
    requirePreparedFontFamilies?: boolean;
  }
-@@ -483,6 +486,10 @@ export class CanvasKitLayerRenderer {
+@@ -483,8 +486,13 @@ export class CanvasKitLayerRenderer {
    private currentBitmapPaperGrid: Float64Array | null = null;
    private recordingStaticPicture = false;
    private imageResourceRevision = 0;
@@ -97,8 +97,11 @@ index 8d190633..6a247514 100644
 +  private currentScale = 1;
    private readonly imageDecodeFailures = new Map<string, CanvasKitImageFailureReason>();
    private replaySawPendingImage = false;
++  private replaySawPendingRawSvg = false;
    private replayingPreparedPage = false;
-@@ -576,6 +583,7 @@ export class CanvasKitLayerRenderer {
+   private readonly pendingImageLoads = new Map<string, { promise: Promise<void>; pixels: number; cancel(): void }>();
+   private readonly currentImageFailures = new Map<string, CanvasKitImageFailureDiagnostic>();
+@@ -576,6 +584,7 @@ export class CanvasKitLayerRenderer {
      private readonly mathFallbackFamily: string | null = null,
      private readonly additionalMathFallbackTypeface: Typeface | null = null,
      private readonly additionalMathFallbackFamily: string | null = null,
@@ -106,7 +109,7 @@ index 8d190633..6a247514 100644
      private readonly brailleFallbackTypeface: Typeface | null = null,
    ) {
      this.glyphRunFonts = new CanvasKitGlyphRunFontCache(canvasKit);
-@@ -702,7 +710,19 @@ export class CanvasKitLayerRenderer {
+@@ -702,7 +711,19 @@ export class CanvasKitLayerRenderer {
        } catch (error) {
          console.warn('[CanvasKitLayerRenderer] 추가 수학 기호 face 준비 실패:', error);
        }
@@ -126,7 +129,7 @@ index 8d190633..6a247514 100644
      }
      // [docwork] 점자로 바꾸기(8점 유니코드 U+2800~)의 점 모양: 번들 글꼴 어디에도 점자 영역이 없어 docwork가 만든 점 글꼴을 쓴다.
      let brailleFallbackTypeface: Typeface | null = null;
-@@ -769,6 +789,7 @@ export class CanvasKitLayerRenderer {
+@@ -769,6 +790,7 @@ export class CanvasKitLayerRenderer {
        mathFallbackFamily,
        additionalMathFallbackTypeface,
        additionalMathFallbackFamily,
@@ -134,7 +137,15 @@ index 8d190633..6a247514 100644
        brailleFallbackTypeface,
      );
      for (const source of paragraphFontSources) renderer.paragraphFonts.remember(source.face, source.bytes);
-@@ -1168,6 +1189,7 @@ export class CanvasKitLayerRenderer {
+@@ -1087,6 +1109,7 @@ export class CanvasKitLayerRenderer {
+     this.syncDocumentGeneration(documentGeneration);
+     this.replayingPreparedPage = resourcesPrepared;
+     this.replaySawPendingImage = false;
++    this.replaySawPendingRawSvg = false;
+     this.svgRasterScale = scale;
+     this.unsupportedOps.clear();
+     this.currentImageFailures.clear();
+@@ -1168,6 +1191,7 @@ export class CanvasKitLayerRenderer {
          ? new Float64Array([tree.pageWidth, tree.pageHeight,
            pageMatrix[0], pageMatrix[3], pageMatrix[1], pageMatrix[4], pageMatrix[2], pageMatrix[5]])
          : null;
@@ -142,7 +153,7 @@ index 8d190633..6a247514 100644
        for (const replayPlane of CANVASKIT_REPLAY_PLANES) {
          this.renderNode(canvas, tree.root, tree.profile ?? 'screen', replayPlane, null);
        }
-@@ -1244,6 +1266,8 @@ export class CanvasKitLayerRenderer {
+@@ -1244,6 +1268,8 @@ export class CanvasKitLayerRenderer {
        const images = [...this.imageCache];
        const imagePixels = this.imageCachePixels;
        this.imageCache.clear();
@@ -151,7 +162,7 @@ index 8d190633..6a247514 100644
        const keep = {
          local: new Map(this.localTypefaces), localFailures: new Set(this.localTypefaceLoadFailures),
          bundled: new Map(this.bundledTypefaces), aliases: new Map(this.bundledTypefaceAliases),
-@@ -1262,6 +1286,8 @@ export class CanvasKitLayerRenderer {
+@@ -1262,6 +1288,8 @@ export class CanvasKitLayerRenderer {
          this.imageCache.set(key.replace(/^\[\d+,(?:"document:\d+\|)?/, (head) => head.replace(/\d+/g, String(this.documentGeneration))), entry);
        }
        this.imageCachePixels = imagePixels;
@@ -160,7 +171,7 @@ index 8d190633..6a247514 100644
        return;
      }
      this.documentGeneration += 1;
-@@ -1285,6 +1311,10 @@ export class CanvasKitLayerRenderer {
+@@ -1285,6 +1313,10 @@ export class CanvasKitLayerRenderer {
      this.preparedBitmapImages.clear(true);
      this.imageCachePixels = 0;
      this.imageDecodeFailures.clear();
@@ -171,7 +182,7 @@ index 8d190633..6a247514 100644
      this.svgGlyphPathCache.clear();
      this.svgGlyphParseFailures.clear();
      this.currentResources = undefined;
-@@ -1552,6 +1582,9 @@ export class CanvasKitLayerRenderer {
+@@ -1552,6 +1584,9 @@ export class CanvasKitLayerRenderer {
        ?? (primary?.typeface !== this.defaultTypeface
          ? observe(this.defaultTypeface, this.defaultFontFamily ?? 'CanvasKit default', 'default')
          : null)
@@ -181,7 +192,7 @@ index 8d190633..6a247514 100644
        ?? observe(this.brailleFallbackTypeface, 'CanvasKit braille fallback', 'symbol')
        ?? (primary?.typeface !== this.symbolFallbackTypeface && this.defaultTypeface !== this.symbolFallbackTypeface
          ? observe(this.symbolFallbackTypeface, 'CanvasKit symbol fallback', 'symbol')
-@@ -1628,6 +1661,7 @@ export class CanvasKitLayerRenderer {
+@@ -1628,6 +1663,7 @@ export class CanvasKitLayerRenderer {
      this.symbolFallbackTypeface?.delete();
      this.mathFallbackTypeface?.delete();
      this.additionalMathFallbackTypeface?.delete();
@@ -189,7 +200,16 @@ index 8d190633..6a247514 100644
      this.brailleFallbackTypeface?.delete();
      this.defaultFontManager?.delete();
      this.oldHangulTypeface?.typeface?.delete?.();
-@@ -2290,7 +2324,7 @@ export class CanvasKitLayerRenderer {
+@@ -2083,7 +2119,7 @@ export class CanvasKitLayerRenderer {
+             const bytes = Math.ceil(picture.approximateBytesUsed() + this.imageCachePixels * 4
+               + this.mipmapImages.bytes + this.preparedBitmapImages.bytes
+               + this.glyphRunFonts.diagnostics().bytes + JSON.stringify(metadata).length * 2);
+-            if (!this.replaySawPendingImage && this.localTypefacePending.size === 0
++            if (!this.replaySawPendingImage && !this.replaySawPendingRawSvg && this.localTypefacePending.size === 0
+               && this.staticPictures.set(key, { picture, treeFingerprint: this.currentTreeFingerprint,
+                 diagnostics: metadata, inverseMatrix }, bytes)) {
+               picture = null;
+@@ -2290,7 +2326,7 @@ export class CanvasKitLayerRenderer {
          });
          return;
        case 'rawSvg':
@@ -198,7 +218,7 @@ index 8d190633..6a247514 100644
          return;
        case 'charOverlap':
          this.renderCharOverlap(canvas, op);
-@@ -2575,6 +2609,79 @@ export class CanvasKitLayerRenderer {
+@@ -2575,6 +2611,79 @@ export class CanvasKitLayerRenderer {
      } catch { return false; }
    }
  
@@ -242,7 +262,7 @@ index 8d190633..6a247514 100644
 +        this.unsupportedOps.add('rawSvg:unsupportedDirectReplay');
 +        return;
 +      } else {
-+        this.replaySawPendingImage = true;
++        this.replaySawPendingRawSvg = true;
 +        if (pending) {
 +          this.awaitAsyncLoad(pending.decoded);
 +        } else {
@@ -278,7 +298,7 @@ index 8d190633..6a247514 100644
    private renderGlyphRun(canvas: SkCanvas, op: LayerGlyphRunOp): void {
      const font = this.glyphRunFonts.font(op, this.currentFontResources);
      if (!font) {
-@@ -3639,6 +3746,17 @@ export class CanvasKitLayerRenderer {
+@@ -3639,6 +3748,17 @@ export class CanvasKitLayerRenderer {
              candidateFontFamilies.push(this.defaultFontFamily ?? 'CanvasKit default');
              candidateGlyphIds.push(defaultFont.getGlyphIDs(glyphReplayText, codePoints.length));
            }
@@ -296,7 +316,7 @@ index 8d190633..6a247514 100644
            if (codePoints.some((ch, index) => /[\u2800-\u28ff]/.test(ch) && candidateGlyphIds.every(ids => (ids[index] ?? 0) === 0))
              && this.brailleFallbackTypeface !== null) {
              const brailleFont = this.makeFont(this.brailleFallbackTypeface, fontSize);
-@@ -4284,6 +4402,7 @@ export class CanvasKitLayerRenderer {
+@@ -4284,6 +4404,7 @@ export class CanvasKitLayerRenderer {
                ...this.findPreparedFamilyFallbacks(style.fontFamily, style),
                { typeface: this.defaultTypeface, fontManager: this.defaultFontManager,
                  fontFamily: this.defaultFontFamily },
@@ -304,7 +324,7 @@ index 8d190633..6a247514 100644
                { typeface: this.brailleFallbackTypeface, fontManager: null, fontFamily: null },
                { typeface: this.symbolFallbackTypeface, fontManager: null, fontFamily: null },
              ];
-@@ -4931,6 +5050,9 @@ export class CanvasKitLayerRenderer {
+@@ -4931,6 +5052,9 @@ export class CanvasKitLayerRenderer {
  
    private makeFont(typeface: Typeface | null, size: number): Font {
      const font = new this.canvasKit.Font(typeface, size);
@@ -314,7 +334,7 @@ index 8d190633..6a247514 100644
      let faceId = typeface ? this.typefaceIds.get(typeface) : 0;
      if (faceId === undefined && typeface) {
        faceId = this.nextTypefaceId++;
-@@ -5354,7 +5476,7 @@ export class CanvasKitLayerRenderer {
+@@ -5354,7 +5478,7 @@ export class CanvasKitLayerRenderer {
            layout.kind.text,
            x,
            y + layout.baseline,
@@ -323,7 +343,7 @@ index 8d190633..6a247514 100644
            color,
            styled ? false : (italic ?? layout.kind.type === 'text'),
            styled ? false : bold,
-@@ -5389,7 +5511,7 @@ export class CanvasKitLayerRenderer {
+@@ -5389,7 +5513,7 @@ export class CanvasKitLayerRenderer {
            layout.kind.name,
            x,
            y + layout.baseline,
@@ -456,10 +476,10 @@ index 5882b9b3..e4df369a 100644
        layoutViewportSize: { width: 1000, height: 800 }, currentVisiblePages: [0], canvasPool: pool,
 diff --git a/rhwp-studio/tests/canvaskit-raw-svg-pending.test.ts b/rhwp-studio/tests/canvaskit-raw-svg-pending.test.ts
 new file mode 100644
-index 00000000..1679f211
+index 00000000..04e26a1c
 --- /dev/null
 +++ b/rhwp-studio/tests/canvaskit-raw-svg-pending.test.ts
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,94 @@
 +import assert from 'node:assert/strict';
 +import { createRequire } from 'node:module';
 +import { dirname, join } from 'node:path';
@@ -535,10 +555,12 @@ index 00000000..1679f211
 +  view.currentPageExtent = { x: 0, y: 0, width: 100, height: 100 };
 +  view.currentScale = 1;
 +  view.replaySawPendingImage = false;
++  view.replaySawPendingRawSvg = false;
 +  view.renderNodeContents(surface.getCanvas(), groupNode, 'screen', 'flow', null);
 +
 +  assert.equal(instances.length, 1);
-+  assert.equal(view.replaySawPendingImage, true, 'pending rawSvg must mark replaySawPendingImage');
++  assert.equal(view.replaySawPendingRawSvg, true, 'pending rawSvg must mark replaySawPendingRawSvg');
++  assert.equal(view.replaySawPendingImage, false, 'pending rawSvg must not trigger imageReplayFailure fallback');
 +  assert.equal(view.staticPictures.size, 0, 'blank frame before rawSvg decode must not be cached');
 +
 +  instances[0].complete = true;
@@ -547,9 +569,9 @@ index 00000000..1679f211
 +  instances[0].resolveDecode();
 +  await Promise.resolve();
 +
-+  view.replaySawPendingImage = false;
++  view.replaySawPendingRawSvg = false;
 +  view.renderNodeContents(surface.getCanvas(), groupNode, 'screen', 'flow', null);
-+  assert.equal(view.replaySawPendingImage, false);
++  assert.equal(view.replaySawPendingRawSvg, false);
 +  assert.equal(view.staticPictures.size, 1, 'decoded rawSvg frame should now be cached');
 +});
 diff --git a/rhwp-studio/tests/print-bitmap-profile-routing.test.ts b/rhwp-studio/tests/print-bitmap-profile-routing.test.ts

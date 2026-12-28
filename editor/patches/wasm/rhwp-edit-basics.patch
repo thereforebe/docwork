@@ -21,7 +21,7 @@ index fdeb1027..f9d24904 100644
  
          // CharShapeRef 경계에서 스타일이 바뀌는 지점을 찾아 span 분할
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index 7e5986fa..59a741b7 100644
+index 7e5986fa..9471030e 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
 @@ -141,6 +141,31 @@ impl DocumentCore {
@@ -56,7 +56,7 @@ index 7e5986fa..59a741b7 100644
      /// [docwork] 논리 오프셋 `[from, to)` 안의 글자처럼 취급 개체를 컨트롤 순서로 돌려준다(선택 영역 삭제용).
      /// 반환: `[{"controlIndex":N,"kind":"..","charOffset":N}, ...]`.
      pub fn get_inline_objects_in_range_native(
-@@ -1034,6 +1059,196 @@ mod tests {
+@@ -1034,6 +1059,197 @@ mod tests {
          assert_eq!((text.as_str(), n), ("aYZXb", before - 1));
      }
  
@@ -248,13 +248,14 @@ index 7e5986fa..59a741b7 100644
 +            paste("<div style=\"white-space:pre\"><div><span>  a</span></div><div><span>    b</span></div></div>"),
 +            vec!["  a", "    b"]
 +        );
++        assert_eq!(paste("<pre>  ẞ\n  İ</PRE>"), vec!["  ẞ\n  İ"]);
 +    }
 +
      /// [docwork] 선택 영역 [from, to) 안의 글자처럼 취급 개체만 고른다.
      #[test]
      fn inline_objects_in_range_selects_only_objects_inside() {
 diff --git a/src/document_core/commands/html_import.rs b/src/document_core/commands/html_import.rs
-index 3470cd8a..162f79ff 100644
+index 3470cd8a..0ed74348 100644
 --- a/src/document_core/commands/html_import.rs
 +++ b/src/document_core/commands/html_import.rs
 @@ -11,6 +11,23 @@ use crate::model::control::Control;
@@ -307,7 +308,7 @@ index 3470cd8a..162f79ff 100644
  
                      // 표 전체 추출
                      let table_end = find_closing_tag_chars(&chars, pos, "table");
-@@ -799,13 +826,47 @@ impl DocumentCore {
+@@ -799,13 +826,51 @@ impl DocumentCore {
                      pos = table_end;
                      continue;
                  } else if tag_lower.starts_with("<img") {
@@ -325,7 +326,11 @@ index 3470cd8a..162f79ff 100644
 +                    let pre_content_start = tag_end + 1;
 +                    let pre_end = find_closing_tag_chars(&chars, pos, "pre");
 +                    let pre_raw: String = chars[pre_content_start..pre_end.min(len)].iter().collect();
-+                    let pre_inner = if let Some(idx) = pre_raw.to_lowercase().rfind("</pre>") {
++                    let pre_inner = if let Some(idx) = pre_raw
++                        .as_bytes()
++                        .windows(b"</pre>".len())
++                        .rposition(|w| w.eq_ignore_ascii_case(b"</pre>"))
++                    {
 +                        &pre_raw[..idx]
 +                    } else {
 +                        &pre_raw
@@ -358,7 +363,7 @@ index 3470cd8a..162f79ff 100644
  
                      // <p> 블록 추출
                      let p_content_start = tag_end + 1;
-@@ -820,10 +881,11 @@ impl DocumentCore {
+@@ -820,10 +885,11 @@ impl DocumentCore {
  
                      // <p> 내부에 <table>이 있으면 재귀적으로 처리
                      if p_inner.to_lowercase().contains("<table") {
@@ -371,7 +376,7 @@ index 3470cd8a..162f79ff 100644
                          );
                          paragraphs.extend(sub_paras);
                          pos = p_end;
-@@ -835,13 +897,14 @@ impl DocumentCore {
+@@ -835,13 +901,14 @@ impl DocumentCore {
  
                      let mut para = Paragraph::default();
                      para.para_shape_id = para_shape_id;
@@ -389,7 +394,7 @@ index 3470cd8a..162f79ff 100644
                      // div 내부의 콘텐츠를 재귀적으로 처리
                      let div_content_start = tag_end + 1;
                      let div_end = find_closing_tag_chars(&chars, pos, "div");
-@@ -853,10 +916,12 @@ impl DocumentCore {
+@@ -853,10 +920,12 @@ impl DocumentCore {
                          &div_inner
                      };
  
@@ -403,7 +408,7 @@ index 3470cd8a..162f79ff 100644
                      );
                      paragraphs.extend(sub_paras);
                      pos = div_end;
-@@ -865,7 +930,7 @@ impl DocumentCore {
+@@ -865,7 +934,7 @@ impl DocumentCore {
                      // [Gmail 등 웹메일 서명 붙여넣기가 raw 태그로 나오던 결함] 목록 태그
                      // 자체는 컨테이너일 뿐이라 <div>처럼 내부를 재귀 처리한다 — <li> 각각이
                      // 실제 항목 문단이 된다.
@@ -412,7 +417,7 @@ index 3470cd8a..162f79ff 100644
                      let list_tag_name = if tag_lower.starts_with("<ul") {
                          "ul"
                      } else {
-@@ -890,7 +955,7 @@ impl DocumentCore {
+@@ -890,7 +959,7 @@ impl DocumentCore {
                      // <li> 내부 전체(중첩 span/strong 등 포함)를 한 문단으로 묶어
                      // parse_inline_content 로 서식까지 보존해 파싱하고, 글머리 기호를
                      // 앞에 붙인다. 표 없는 최상위 <p> 처리와 동일한 패턴.
@@ -421,7 +426,7 @@ index 3470cd8a..162f79ff 100644
                      let li_content_start = tag_end + 1;
                      let li_end = find_closing_tag_chars(&chars, pos, "li");
                      let li_inner: String =
-@@ -925,7 +990,7 @@ impl DocumentCore {
+@@ -925,7 +994,7 @@ impl DocumentCore {
                      let blank = pending_text.is_empty() || pending_text.contains('<');
                      let reopen = open_format_tags(&pending_text);
                      let before = paragraphs.len();
@@ -430,7 +435,7 @@ index 3470cd8a..162f79ff 100644
                      if blank && paragraphs.len() == before {
                          paragraphs.push(Paragraph::default());
                      }
-@@ -962,7 +1027,7 @@ impl DocumentCore {
+@@ -962,7 +1031,7 @@ impl DocumentCore {
          }
  
          // 남은 텍스트 처리
@@ -439,7 +444,7 @@ index 3470cd8a..162f79ff 100644
  
          // 빈 결과 시 최소 처리 — flush_text_to_paragraphs 재사용으로 줄바꿈 분리와
          // 긴 줄 강제 절단(FLUSH_LINE_CHAR_CAP)을 여기도 동일하게 적용한다.
-@@ -990,15 +1055,23 @@ impl DocumentCore {
+@@ -990,15 +1059,23 @@ impl DocumentCore {
      /// 블록 밖 인라인 구간을 문단으로 만들고 비운다.
      /// 서식 태그가 있으면 `<p>` 안처럼 한 문단으로 읽어 서식을 살린다.
      /// 글뿐이면 종전처럼 줄마다 문단을 나눈다.

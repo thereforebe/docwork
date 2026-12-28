@@ -1,5 +1,22 @@
+diff --git a/src/document_core/commands/clipboard.rs b/src/document_core/commands/clipboard.rs
+index d6687fcd..e8102482 100644
+--- a/src/document_core/commands/clipboard.rs
++++ b/src/document_core/commands/clipboard.rs
+@@ -1366,7 +1366,11 @@ impl DocumentCore {
+         };
+ 
+         let clip_count = clip_paras.len();
+-        if clip_count == 1 && clip_paras[0].controls.is_empty() {
++        if clip_count == 1
++            && clip_paras[0].controls.is_empty()
++            && clip_paras[0].markpen_marks.is_empty()
++            && clip_paras[0].range_tags.is_empty()
++        {
+             let clip_text = clip_paras[0].text.clone();
+             let new_chars = clip_text.chars().count();
+             let old_len = cell_paras[cell_para_idx].text.chars().count();
 diff --git a/src/document_core/commands/foreign_paste.rs b/src/document_core/commands/foreign_paste.rs
-index 054884e0..58aa89b8 100755
+index 054884e0..34a88740 100755
 --- a/src/document_core/commands/foreign_paste.rs
 +++ b/src/document_core/commands/foreign_paste.rs
 @@ -53,79 +53,11 @@ impl crate::document_core::DocumentCore {
@@ -236,7 +253,7 @@ index 054884e0..58aa89b8 100755
      /// 대응이 없으면 원래 값을 돌려준다 — 참조가 표 밖을 가리키던 문서를 그대로 통과시켜
      /// 붙여넣기 자체가 실패하지 않게 한다(렌더는 이미 범위 밖 id 를 폴백 처리한다).
      fn font(&self, slot: usize, old: u16) -> u16 {
-@@ -671,9 +730,140 @@ fn merge_foreign_doc_info(
+@@ -671,9 +730,150 @@ fn merge_foreign_doc_info(
              .clone_from(&foreign.doc_info.memo_properties_xml);
      }
  
@@ -257,13 +274,23 @@ index 054884e0..58aa89b8 100755
  
 +fn extract_xml_elements<'a>(xml: &'a str, tag: &str) -> Vec<&'a str> {
 +    let prefix = format!("<{tag} ");
++    let close = format!("</{tag}>");
 +    let mut out = Vec::new();
 +    let mut rest = xml;
 +    while let Some(start) = rest.find(&prefix) {
 +        let tail = &rest[start..];
 +        let Some(end) = tail.find('>') else { break };
-+        out.push(&tail[..=end]);
-+        rest = &tail[end + 1..];
++        if end > 0 && tail.as_bytes()[end - 1] == b'/' {
++            out.push(&tail[..=end]);
++            rest = &tail[end + 1..];
++        } else if let Some(close_at) = tail[end + 1..].find(&close) {
++            let elem_end = end + 1 + close_at + close.len();
++            out.push(&tail[..elem_end]);
++            rest = &tail[elem_end..];
++        } else {
++            out.push(&tail[..=end]);
++            rest = &tail[end + 1..];
++        }
 +    }
 +    out
 +}
@@ -377,7 +404,7 @@ index 054884e0..58aa89b8 100755
  // ───────────────────────────── 참조 재작성 ─────────────────────────────
  
  /// 문단 트리 전체를 훑으며 id 를 대응표로 바꾸는 순회 상태.
-@@ -683,6 +873,10 @@ struct RemapCtx<'a> {
+@@ -683,6 +883,10 @@ struct RemapCtx<'a> {
      pool: &'a mut BinPool,
      /// 누름틀 필드 id 는 문서 안에서 유일해야 한다 — 현재 문서 최대값 다음부터 채번한다.
      next_field_id: u32,
@@ -388,7 +415,7 @@ index 054884e0..58aa89b8 100755
  }
  
  impl RemapCtx<'_> {
-@@ -693,6 +887,25 @@ impl RemapCtx<'_> {
+@@ -693,6 +897,25 @@ impl RemapCtx<'_> {
              for char_shape in &mut para.char_shapes {
                  char_shape.char_shape_id = self.map.char_shape(char_shape.char_shape_id);
              }
@@ -414,7 +441,7 @@ index 054884e0..58aa89b8 100755
              for ctrl in &mut para.controls {
                  self.control(ctrl);
              }
-@@ -727,6 +940,7 @@ impl RemapCtx<'_> {
+@@ -727,6 +950,7 @@ impl RemapCtx<'_> {
              Control::Endnote(endnote) => self.paragraphs(&mut endnote.paragraphs),
              Control::HiddenComment(comment) => self.paragraphs(&mut comment.paragraphs),
              Control::Field(field) => {
