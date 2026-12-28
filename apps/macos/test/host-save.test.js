@@ -93,3 +93,23 @@ test('저장 실패 까닭에 영문 오류나 임시 파일 경로를 보이지
   assert.strictEqual(text('EXDEV'), '알 수 없는 오류입니다(EXDEV).');
   assert.strictEqual(saveErrorText(new Error('까닭')), '까닭');
 });
+
+test('같은 파일에 연속 저장을 겹쳐 불러도 마지막 저장이 항상 남는다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opened-file-race-'));
+  const target = path.join(dir, 'a.hwpx');
+  fs.writeFileSync(target, 'init');
+  const fsp = require('node:fs/promises');
+  const origRename = fsp.rename;
+  let calls = 0;
+  fsp.rename = async (...args) => {
+    const n = ++calls;
+    if (n === 1) await new Promise((r) => setTimeout(r, 80)); // 앞 저장이 더 늦게 끝나도록 지연
+    return origRename(...args);
+  };
+  try {
+    const p1 = writeOpenedFile(target, new Uint8Array(Buffer.from('first-older')));
+    const p2 = writeOpenedFile(target, new Uint8Array(Buffer.from('second-newer')));
+    assert.deepStrictEqual(await Promise.all([p1, p2]), [true, true]);
+  } finally { fsp.rename = origRename; }
+  assert.strictEqual(fs.readFileSync(target, 'utf8'), 'second-newer');
+});

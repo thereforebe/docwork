@@ -394,3 +394,24 @@ def test_start_not_drawn_counted_and_synthesized():
         (0, 1, 1, 0)
     fails, diag, _, m2 = k1_check([p], real, rule=False)
     assert fails == [] and diag["synth"] == 1 and not diag["readback"] and m2[("body", "a_startnodraw")] == 0
+
+
+def test_stale_reflow_json_is_ignored_when_engine_summary_records_error(tmp_path):
+    import json
+    from hancom_lineseg import process as process_doc
+
+    eng = tmp_path / "eng"
+    eng.mkdir()
+    doc = tmp_path / "a.hwp"
+    doc.write_bytes(b"")
+    p = para(0, [(0, 0)], 4)
+    p["segs"] = [list(s) for s in p["truth"]]
+    segs = {"open": [p], "reflow": []}
+    (eng / "d1.segs.json").write_text(json.dumps(segs), encoding="utf-8")
+    stale = engine([(0, 0, 0, BASE)])
+    (eng / "d1.open.json").write_text(json.dumps(stale), encoding="utf-8")
+    (eng / "d1.reflow.json").write_text(json.dumps(stale), encoding="utf-8")
+    res = process_doc(("d1", doc, eng, None, False, {("d1", "reflow"): "panic"}))
+    assert res["unmeasured"][("reflow", "docs", "engine-error")] == 1
+    assert sum(v for (m, _, _), v in res["metrics"].items() if m == "reflow") == 0
+    assert sum(v for (m, _, _), v in res["metrics"].items() if m == "open") > 0

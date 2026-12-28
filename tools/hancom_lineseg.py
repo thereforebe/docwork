@@ -939,7 +939,8 @@ def fake_engine(paras, engine, measured, first_line_rule=True):
 # ---------- 문서 처리와 집계 ----------
 
 def process(item):
-    doc_id, doc_path, engine_dir, pdf_path, k1 = item
+    doc_id, doc_path, engine_dir, pdf_path, k1, *rest = item
+    engine_errors = rest[0] if rest else {}
     row = {"id": doc_id, "version": "", "filemodel": "", "error": ""}
     result = {"row": row, "metrics": Counter(), "unmeasured": Counter(), "first": [], "loadfix": Counter(), "pdf": [],
               "chain_pdf": [], "chain_drop": Counter(), "k1": Counter(), "k1_unmeasured": Counter(), "k1_diag": Counter()}
@@ -964,6 +965,9 @@ def process(item):
     for q in segs.get("reflow") or []:
         reflow_inline.setdefault(path_key(q), logical_inline(q))
     for mode in MODES:
+        if engine_errors.get((doc_id, mode)):
+            result["unmeasured"][(mode, "docs", "engine-error")] += 1
+            continue
         path = engine_dir / f"{doc_id}.{mode}.json"
         if not path.exists():
             result["unmeasured"][(mode, "docs", "engine-missing")] += 1
@@ -1095,7 +1099,9 @@ def main():
         for doc_id, pdf_id in select(args.pairs, args.grade):
             if doc_id not in pdf_for and errors.get(pdf_id) == "" and (args.pdf / f"{pdf_id}.json").exists():
                 pdf_for[doc_id] = args.pdf / f"{pdf_id}.json"
-    work = [(doc_id, args.pairs / manifest[doc_id], args.engine, pdf_for.get(doc_id), args.k1)
+    summary_path = args.engine / "summary.tsv"
+    engine_errors = {(r["id"], r["mode"]): r["error"] for r in read_tsv(summary_path) if r.get("error")} if summary_path.exists() else {}
+    work = [(doc_id, args.pairs / manifest[doc_id], args.engine, pdf_for.get(doc_id), args.k1, engine_errors)
             for doc_id in ids if (allowed is None or doc_id in allowed) and doc_id in manifest]
     with Pool(args.jobs) as pool:
         results = pool.map(process, work, chunksize=1)

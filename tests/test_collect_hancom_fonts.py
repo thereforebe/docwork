@@ -71,3 +71,29 @@ def test_folder_order_and_names(tmp_path):
                           "HFT-HMKBA.ttf", "HFT-HMETR.ttf", "HFT-HMETRI.ttf"}, sorted(faces)
     assert "한컴바탕" in faces["HBATANG.TTF"] and "한컴바탕" not in faces["HANBatang.ttf"], faces  # 실제 글꼴이 이름을 가짐
     assert "새바탕" in faces["HANBatangB.ttf"] and "한컴돋움" in faces["HANDotum.ttf"], faces  # HDOTUM 없으면 함초롬 유지
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="실제 C:\\에 쓰게 된다")
+@pytest.mark.skipif(not shutil.which("node"), reason="node가 없다")
+def test_missing_dir_keeps_previous_bundle_and_hft_hmksm_and_zero_weight(tmp_path):
+    app = tmp_path / "apps" / "macos" / "scripts"
+    app.mkdir(parents=True)
+    for name in ("collect-hancom-fonts.mjs", "font-meta.mjs"):
+        shutil.copy(SCRIPTS / name, app / name)
+    out = tmp_path / "local" / "hancom-fonts"
+    out.mkdir(parents=True)
+    (out / "keep.txt").write_text("existing", encoding="utf-8")
+    env = {**os.environ, "HOME": str(tmp_path / "home")}
+    bad = subprocess.run(["node", str(app / "collect-hancom-fonts.mjs"), str(tmp_path / "no-such-dir")],
+                         cwd=tmp_path, env=env, capture_output=True)
+    assert bad.returncode != 0
+    assert (out / "keep.txt").read_text(encoding="utf-8") == "existing"
+
+    hft = tmp_path / "hft"
+    font(hft / "HFT-HMKSM.ttf", "휴먼명조", weight=0)
+    subprocess.run(["node", str(app / "collect-hancom-fonts.mjs"), "--hft", str(hft)],
+                   cwd=tmp_path, env=env, check=True, capture_output=True)
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    by_file = {f["file"]: f for f in manifest["faces"]}
+    assert "HFT-HMKSM.ttf" in by_file
+    assert by_file["HFT-HMKSM.ttf"]["weight"] == 400

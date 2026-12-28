@@ -242,7 +242,17 @@ function Invoke-FileCommit {
         if (-not $Overwrite -and [IO.File]::Exists($Target)) { return $false }
         try {
             if ($Overwrite -and [IO.File]::Exists($Target)) {
-                [IO.File]::Replace($Temporary, $Target, [System.Management.Automation.Language.NullString]::Value)
+                $backup = "$Target.convert-hwp-bak-" + [guid]::NewGuid().ToString('N')
+                try {
+                    [IO.File]::Replace($Temporary, $Target, $backup)
+                    try { [IO.File]::Delete($backup) } catch { }
+                }
+                catch {
+                    if (-not [IO.File]::Exists($Target) -and [IO.File]::Exists($backup)) {
+                        try { [IO.File]::Move($backup, $Target) } catch { }
+                    }
+                    throw
+                }
             }
             else { [IO.File]::Move($Temporary, $Target) }
             return $true

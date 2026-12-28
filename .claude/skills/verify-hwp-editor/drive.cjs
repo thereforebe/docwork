@@ -81,8 +81,10 @@ app.whenReady().then(async () => {
         const base = { key, code: key.length === 1 ? 'Key' + key.toUpperCase() : key, windowsVirtualKeyCode: KEYS[key] ?? key.toUpperCase().charCodeAt(0), modifiers: parts.reduce((m, k) => m | MODS[k], 0) };
         await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base });
         await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
-      } else if (kind === 'cmd') await win.webContents.executeJavaScript(`window.__hwpStudio.commands.execute(${JSON.stringify(value)}, undefined, { allowDialog: true })`);
-      else if (kind === 'click') {
+      } else if (kind === 'cmd') {
+        const res = await win.webContents.executeJavaScript(`window.__hwpStudio.commands.execute(${JSON.stringify(value)}, undefined, { allowDialog: true })`);
+        if (res && res.ok === false) throw new Error('명령 실패: ' + value + (res.error ? ' (' + res.error + ')' : ''));
+      } else if (kind === 'click') {
         const found = await studio.executeJavaScript(`(() => { const e = document.querySelector(${JSON.stringify(value)}); e?.click(); return !!e; })()`);
         if (!found) throw new Error('누를 요소 없음: ' + value);
         await studio.executeJavaScript(`document.querySelector('textarea')?.focus(), true`);

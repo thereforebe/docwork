@@ -8,7 +8,7 @@ const fsSync = require('node:fs');
 const path = require('node:path');
 const { listen, isOriginUrl } = require('./server');
 const { guardNavigation, reloadOnCrash } = require('./window-guard');
-const { runCommandInWindow, attachDownloadSave, writeOpenedFile, exportPdf, saveErrorText } = require('./host-save');
+const { runCommandInWindow, attachDownloadSave, writeOpenedFile, exportPdf, saveErrorText, serializeByPath } = require('./host-save');
 const { droppedDocument, saveOpenDocuments, loadOpenDocuments } = require('./open-state');
 const { DOC_EXTENSIONS, DOC_EXT, readJson, writeJson, cleanSettings, cleanRecent, addRecent, fileIdFor, recentByName, windowForOpen } = require('./app-state');
 
@@ -302,28 +302,31 @@ const showSaveFailed = (win, name, reason) => dialog.showMessageBox(win, {
 ipcMain.handle('save-file', async (e, id, bytes) => {
   const win = appWindowOf(e);
   const target = win?.__files.get(id);
-  // 연 뒤 다른 앱·기기에서 고친 파일이면 묻는다. 다른 곳에 저장하면 false를 돌려 Studio가 저장 위치를 묻게 한다(다운로드 저장).
-  const seen = win?.__mtimes.get(target), now = target && await mtime(target);
-  if (seen && now && seen !== now) {
-    const { response } = await dialog.showMessageBox(win, {
-      type: 'warning',
-      buttons: ['덮어쓰기', '다른 곳에 저장…'],
-      defaultId: 1,
-      cancelId: 1,
-      message: '다른 곳에서 바뀐 파일입니다.',
-      detail: `${path.basename(target)}을(를) 연 뒤 다른 앱이나 기기에서 고쳤습니다. 덮어쓰면 그 변경이 사라집니다. 다른 곳에 저장하면 둘 다 남습니다.`,
+  const run = async () => {
+    // 연 뒤 다른 앱·기기에서 고친 파일이면 묻는다. 다른 곳에 저장하면 false를 돌려 Studio가 저장 위치를 묻게 한다(다운로드 저장).
+    const seen = win?.__mtimes.get(target), now = target && await mtime(target);
+    if (seen && now && seen !== now) {
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'warning',
+        buttons: ['덮어쓰기', '다른 곳에 저장…'],
+        defaultId: 1,
+        cancelId: 1,
+        message: '다른 곳에서 바뀐 파일입니다.',
+        detail: `${path.basename(target)}을(를) 연 뒤 다른 앱이나 기기에서 고쳤습니다. 덮어쓰면 그 변경이 사라집니다. 다른 곳에 저장하면 둘 다 남습니다.`,
+      });
+      if (response !== 0) { win.__newFile = null; return false; }
+    }
+    const saved = await writeOpenedFile(target, bytes).catch(async (err) => {
+      console.error('저장 실패:', err);
+      await showSaveFailed(win, path.basename(target), saveErrorText(err));
+      return false;
     });
-    if (response !== 0) { win.__newFile = null; return false; }
-  }
-  const saved = await writeOpenedFile(target, bytes).catch(async (err) => {
-    console.error('저장 실패:', err);
-    await showSaveFailed(win, path.basename(target), saveErrorText(err));
-    return false;
-  });
-  if (saved) win.__mtimes.set(target, await mtime(target));
-  if (!saved && target && target === win.__newFile) await fs.rm(target, { force: true }); // 저장 대화상자가 만든 빈 파일
-  if (win) win.__newFile = null;
-  return saved;
+    if (saved) win.__mtimes.set(target, await mtime(target));
+    if (!saved && target && target === win.__newFile) await fs.rm(target, { force: true }); // 저장 대화상자가 만든 빈 파일
+    if (win) win.__newFile = null;
+    return saved;
+  };
+  return target ? serializeByPath(`save:${path.resolve(target)}`, run) : run();
 });
 
 // 저장할 파일 고르기(Studio의 다른 이름으로 저장·새 문서 저장). 경로는 이 대화상자만 정하고 화면에는 번호와 이름만 준다.
