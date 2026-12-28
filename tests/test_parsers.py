@@ -404,3 +404,30 @@ def test_office_entry_is_capped_like_an_hwpx_section(tmp_path: Path, monkeypatch
     monkeypatch.setattr(hwpx, "MAX_SECTION_BYTES", len(body.encode()) - 1)
     with pytest.raises(hwpx.ArchiveLimitError):
         parse_document(path)
+
+
+def test_pdf_replaces_lone_surrogates_and_text_reads_utf16(tmp_path: Path, monkeypatch):
+    import docanalyzer.parsers.pdf as pdf_mod
+
+    class FakePage:
+        def extract_text(self):
+            return "정상\ud800뒤"
+
+    class FakeReader:
+        is_encrypted = False
+        pages = [FakePage()]
+
+        def __init__(self, _path):
+            pass
+
+    monkeypatch.setattr(pdf_mod, "PdfReader", FakeReader)
+    pdf_path = tmp_path / "surrogate.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4")
+    parsed = parse_document(pdf_path)
+    assert parsed.text.encode("utf-8") and parsed.text.startswith("정상") and parsed.text.endswith("뒤")
+
+    for name, enc in (("le.txt", "utf-16-le"), ("be.txt", "utf-16-be")):
+        bom = b"\xff\xfe" if enc == "utf-16-le" else b"\xfe\xff"
+        p = tmp_path / name
+        p.write_bytes(bom + "한글 UTF16 메모".encode(enc))
+        assert parse_document(p).text == "한글 UTF16 메모"

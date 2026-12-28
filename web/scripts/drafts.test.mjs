@@ -413,3 +413,23 @@ test('content the editor cannot be asked about, HML named .hwp, is saved as befo
   files.set(DOC, [HML, '원본']); await user.open(); await user.type(); await user.click('save');
   assert.deepEqual(files.get(DOC), [HML, '원본', '글1']);
 });
+
+test('opening a document unlocks panes and clears the loading overlay while loadFile runs', async () => {
+  const user = await visit(), {files, page: {element}} = user.world;
+  files.set(DOC, [LOCK, '원본']);
+  let during = null, after = null;
+  await user.open();
+  const tab = user.tab(), origLoad = tab.editor.loadFile.bind(tab.editor), origProt = tab.editor.getSaveProtectionState.bind(tab.editor);
+  tab.editor.loadFile = async (...args) => {
+    during = {inert: element('panes').inert, loading: tab.pane.dataset.loading};
+    return origLoad(...args);
+  };
+  tab.editor.getSaveProtectionState = async (...args) => {
+    after = {inert: element('panes').inert, loading: tab.pane.dataset.loading};
+    return origProt(...args);
+  };
+  await user.click('reopen');
+  assert.deepEqual(during, {inert: false, loading: undefined});
+  assert.deepEqual(after, {inert: true, loading: '편집기 준비 중…'});
+  assert.equal(element('panes').inert, false);
+});

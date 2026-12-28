@@ -361,7 +361,8 @@ class Storage:
                     info = path.stat()
                     if os.name != "nt" and info.st_uid != os.geteuid():
                         raise StorageError("원본 소유자와 실행 UID가 달라 저장을 차단했습니다", 403)
-                    self._backup(relative, old, current)
+                    if digest != current:
+                        self._backup(relative, old, current)
                     mark("backup")
                     self._copy_permissions(path, staged, info.st_mode)
                     os.utime(staged, None)
@@ -422,6 +423,9 @@ class Storage:
             if os.name != "nt" and path.stat().st_uid != os.geteuid():
                 raise StorageError("원본 소유자와 실행 UID가 달라 삭제를 차단했습니다", 403)
             version = self._backup(relative, old, current)
+            self.resolve(relative)
+            if self.read_path(relative)[1] != expected:
+                raise StorageError("원본이 삭제 도중 변경되었습니다", 412)
             path.unlink()
             self._sync_directory(path.parent)
             self.index.drop_text(db, id)

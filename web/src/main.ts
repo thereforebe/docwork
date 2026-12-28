@@ -225,7 +225,11 @@ async function load(tab: Tab) {
     frame.src = tab.pdfUrl;
   } else {
     const editor = await ensureEditor(tab);
-    await editor.loadFile(bytes, doc.name, {skipUnsavedGuard:true, suppressDialogs:true});
+    const panes = element('panes'), wasInert = panes.inert, loadingText = tab.pane.dataset.loading;
+    panes.inert = false;
+    delete tab.pane.dataset.loading;
+    try {await editor.loadFile(bytes, doc.name, {skipUnsavedGuard:true, suppressDialogs:true});}
+    finally {panes.inert = wasInert; if (loadingText !== undefined) tab.pane.dataset.loading = loadingText;}
     // Kept on the tab: a draft restored later replaces what the editor knows, not what is on the NAS.
     tab.locked = await hasPassword(editor).catch(() => null);
   }

@@ -1514,3 +1514,110 @@ def test_search_only_formats_are_indexed_listed_but_not_saved(storage, client):
     assert sorted(d["name"] for d in client.get("/api/folders").json()["documents"]) == ["메모.md", "인력.docx"]
     for path in ("/api/uploads?path=새.docx", "/api/documents?path=새.md"):
         assert client.post(path, headers=headers, content=b"x").status_code == 400, path
+
+
+def test_delete_refuses_when_file_changes_after_backup(storage, monkeypatch):
+    first = hwpx("초본")
+    path = storage.root / "race.hwpx"
+    path.write_bytes(first)
+    digest = storage.read_path("race.hwpx")[1]
+    doc_id = storage.index.register("race.hwpx")["id"]
+    orig_backup = storage._backup
+    updated = hwpx("외부수정본")
+
+    def race_backup(relative, data, current):
+        ver = orig_backup(relative, data, current)
+        path.write_bytes(updated)
+        return ver
+
+    monkeypatch.setattr(storage, "_backup", race_backup)
+    with pytest.raises(StorageError) as err:
+        storage.delete(doc_id, digest)
+    assert err.value.status == 412
+    assert path.read_bytes() == updated
+
+
+def test_identical_save_does_not_add_backup_or_prune_history(storage):
+    v1, v2 = hwpx("버전1"), hwpx("버전2")
+    path = storage.root / "same.hwpx"
+    path.write_bytes(v1)
+    h1 = storage.read_path("same.hwpx")[1]
+    doc_id = storage.index.register("same.hwpx")["id"]
+    h2 = storage.save("same.hwpx", v2, h1, report=REPORT)["hash"]
+    before = storage.versions(doc_id)
+    assert len(before) == 1 and before[0]["hash"] == h1
+    for _ in range(22):
+        assert storage.save("same.hwpx", v2, h2, report=REPORT)["hash"] == h2
+    after = storage.versions(doc_id)
+    assert len(after) == 1 and after[0]["hash"] == h1
+
+
+def test_whole_word_search_matches_symbol_bounded_terms(storage):
+    storage.index.upsert("doc.hwpx", "h1", 10, "계약 (주)한컴 C++ 제1조(목적) 100% [별표1] 끝")
+    storage.index.upsert("noise.hwpx", "h2", 10, "AC++ 2100% 국제1조(목적)")
+    storage.index.upsert("(주)보고서 100%.hwpx", "h3", 10, "본문")
+    for term in ("(주)", "C++", "제1조(목적)", "100%", "[별표1]"):
+        hits = [r["path"] for r in storage.index.search(term, word=True)["results"]]
+        assert hits == ["doc.hwpx"], (term, hits)
+    for term in ("(주)", "100%"):
+        hits = [r["path"] for r in storage.index.search(term, word=True, content=False)["results"]]
+        assert hits == ["(주)보고서 100%.hwpx"], (term, hits)
+
+
+def test_refresh_survives_unsearchable_directory_without_dropping_its_rows(storage):
+    if os.name == "nt" or os.geteuid() == 0:
+        pytest.skip("POSIX non-root chmod test")
+    (storage.root / "ok.txt").write_text("정상 문서", encoding="utf-8")
+    locked = storage.root / "locked"
+    locked.mkdir()
+    (locked / "secret.txt").write_text("보호 문서", encoding="utf-8")
+    sub = locked / "sub"
+    sub.mkdir()
+    (sub / "nested.txt").write_text("하위 보호 문서", encoding="utf-8")
+    refresh(str(storage.root), str(storage.data_dir), "init")
+    locked.chmod(0o444)  # listable (r), not searchable (no x): os.walk lists secret.txt and sub
+    try:
+        (storage.root / "after.txt").write_text("이후 문서", encoding="utf-8")
+        refresh(str(storage.root), str(storage.data_dir), "after")
+        job = storage.index.job("after")
+        assert job["state"] == "completed"
+        assert storage.index.get(document_id("after.txt"))["status"] == "ready"
+        assert storage.index.get(document_id("locked/secret.txt")) is not None
+        assert storage.index.get(document_id("locked/sub/nested.txt")) is not None
+        assert "locked" in job.get("unreadable", [])
+    finally:
+        locked.chmod(0o755)
+
+
+def test_refresh_updates_mtime_when_content_is_unchanged(storage, monkeypatch):
+    doc = storage.root / "touch.txt"
+    doc.write_text("동일 내용", encoding="utf-8")
+    os.utime(doc, (1_700_000_000, 1_700_000_000))
+    refresh(str(storage.root), str(storage.data_dir), "first")
+    os.utime(doc, (1_710_000_000, 1_710_000_000))
+    refresh(str(storage.root), str(storage.data_dir), "second")
+    row = storage.index.get(document_id("touch.txt"))
+    assert row["mtime"] == pytest.approx(1_710_000_000, abs=1)
+    assert len(storage.index.search("동일", mtime_from=1_705_000_000)["results"]) == 1
+    calls = []
+    orig_hash = Storage.hash_path
+
+    def spy_hash(self, relative, *args, **kwargs):
+        calls.append(relative)
+        return orig_hash(self, relative, *args, **kwargs)
+
+    monkeypatch.setattr(Storage, "hash_path", spy_hash)
+    refresh(str(storage.root), str(storage.data_dir), "third")
+    assert calls == []
+
+
+def test_text_slice_reads_past_nul_in_new_and_legacy_rows(storage):
+    storage.index.upsert("new.txt", "h1", 10, "앞\0뒤끝")
+    new_slice = storage.index.text_slice(document_id("new.txt"), 0, 100)
+    assert (new_slice["text"], new_slice["total"]) == ("앞뒤끝", 3)
+    legacy_id = document_id("legacy.txt")
+    with storage.index.connection() as db:
+        db.execute("INSERT INTO documents(id,path,name,status,text) VALUES(?,?,?,?,?)",
+                   (legacy_id, "legacy.txt", "legacy.txt", "ready", "옛\0뒷글"))
+    legacy_slice = storage.index.text_slice(legacy_id, 1, 2)
+    assert (legacy_slice["text"], legacy_slice["total"]) == ("뒷글", 3)

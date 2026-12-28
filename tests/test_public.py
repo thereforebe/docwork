@@ -310,3 +310,24 @@ def test_daily_bill_check_runs_only_when_due(tmp_path):
         index.set_state("bills.check", {"at": 1, "failed": 1})
         assert tick() is not None  # a failed check is tried again an hour later
         assert client.get("/api/bills/watch/status").json()["trigger"] == "auto"
+
+
+def test_public_cache_separates_sample_and_keyed_responses(tmp_path):
+    def fetch(url):
+        if "nzmimeepazxkubdpn" in url:
+            count = 10 if "KEY=real-key" in url else 5
+            rows = [{"BILL_ID": f"B{i}", "BILL_NO": str(i), "AGE": "22", "BILL_NAME": f"법안{i}"} for i in range(count)]
+            return json.dumps({"nzmimeepazxkubdpn": [{"head": [{"list_total_count": 10}, {"RESULT": {"CODE": "INFO-000"}}]}, {"row": rows}]}).encode()
+        if "ExpenditureBudgetInit5" in url:
+            count = 10 if "Key=real-key" in url else 5
+            rows = [{"SACTV_NM": f"사업{i}", "Y_YY_MEDI_KCUR_AMT": 100, "Y_YY_DFN_MEDI_KCUR_AMT": 100} for i in range(count)]
+            return json.dumps({"ExpenditureBudgetInit5": [{"head": [{"list_total_count": 10}, {"RESULT": {"CODE": "INFO-000"}}]}, {"row": rows}]}).encode()
+        raise AssertionError(url)
+
+    index = Index(tmp_path)
+    no_key = Public(index, fetch)
+    assert len(no_key.bills("법안")["bills"]) == 5 and no_key.bills("법안")["limited"] is True
+    assert len(no_key.budget("2026", "과기부")["rows"]) == 5 and no_key.budget("2026", "과기부")["limited"] is True
+    with_key = Public(index, fetch, assembly_key="real-key", fiscal_key="real-key")
+    assert len(with_key.bills("법안")["bills"]) == 10 and with_key.bills("법안")["limited"] is False
+    assert len(with_key.budget("2026", "과기부")["rows"]) == 10 and with_key.budget("2026", "과기부")["limited"] is False

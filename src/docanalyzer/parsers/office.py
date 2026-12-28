@@ -146,6 +146,8 @@ def parse_text(path: Path) -> ParsedDocument:
         data = stream.read(MAX_TEXT_BYTES + 1)
     if len(data) > MAX_TEXT_BYTES:
         raise ParseError(f"text file larger than {MAX_TEXT_BYTES // 1024 // 1024} MiB")
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return ParsedDocument(path=path, text=data.decode("utf-16", errors="replace"))
     for encoding in ("utf-8-sig", "cp949"):  # Korean Windows notes are often CP949
         try:
             return ParsedDocument(path=path, text=data.decode(encoding))
