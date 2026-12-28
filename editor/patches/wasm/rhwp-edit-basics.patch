@@ -21,7 +21,7 @@ index fdeb1027..f9d24904 100644
  
          // CharShapeRef 경계에서 스타일이 바뀌는 지점을 찾아 span 분할
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index 7e5986fa..9471030e 100644
+index 7e5986fa..c1108683 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
 @@ -141,6 +141,31 @@ impl DocumentCore {
@@ -56,7 +56,7 @@ index 7e5986fa..9471030e 100644
      /// [docwork] 논리 오프셋 `[from, to)` 안의 글자처럼 취급 개체를 컨트롤 순서로 돌려준다(선택 영역 삭제용).
      /// 반환: `[{"controlIndex":N,"kind":"..","charOffset":N}, ...]`.
      pub fn get_inline_objects_in_range_native(
-@@ -1034,6 +1059,197 @@ mod tests {
+@@ -1034,6 +1059,221 @@ mod tests {
          assert_eq!((text.as_str(), n), ("aYZXb", before - 1));
      }
  
@@ -121,6 +121,30 @@ index 7e5986fa..9471030e 100644
 +        assert_eq!(hwpx.get_page_number_pos_native(0), "{\"format\":2,\"position\":6}");
 +        assert!(core.render_page_svg_native(0).unwrap().contains('I'));
 +        assert!(core.set_page_number_pos_native(0, 0, 0, 0, 11).is_err());
++    }
++
++    /// 한/글 저장본(tests/fixtures/number_shapes/note-formats.hwp·hwpx)의 쪽 번호 모양 코드와 이름.
++    #[test]
++    fn page_number_pos_keeps_hangul_and_hanja_formats() {
++        use std::io::Read;
++        for (format, name, glyph) in [(8, "HANGUL_SYLLABLE", "가"), (12, "HANGUL_PHONETIC", "일"), (13, "IDEOGRAPH", "一")] {
++            let mut core = DocumentCore::new_empty();
++            core.create_blank_document_native().unwrap();
++            core.set_page_number_pos_native(0, 0, 0, format, 5).unwrap();
++            let bytes = core.export_hwpx_native().unwrap();
++            let mut xml = String::new();
++            zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap()
++                .by_name("Contents/section0.xml").unwrap().read_to_string(&mut xml).unwrap();
++            assert!(xml.contains(&format!("formatType=\"{name}\"")), "{name}");
++            for saved in [bytes, core.export_hwp_native().unwrap()] {
++                let saved = DocumentCore::from_bytes(&saved).unwrap();
++                assert_eq!(saved.get_page_number_pos_native(0), format!("{{\"format\":{format},\"position\":5}}"));
++                assert!(saved.render_page_svg_native(0).unwrap().contains(glyph), "{glyph}");
++            }
++        }
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        assert!(core.set_page_number_pos_native(0, 0, 0, 17, 5).is_err());
 +    }
 +
 +    #[test]
@@ -563,7 +587,7 @@ index 40af9694..6af0e842 100644
          // [#3494] char_count 는 문단 종결자를 포함한다 (model/paragraph.rs:1042).
          para.char_count = para.text.encode_utf16().count() as u32 + 1;
 diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core/commands/object_ops/common.rs
-index 35c7f8b4..d4b6ba21 100644
+index 35c7f8b4..3f14894f 100644
 --- a/src/document_core/commands/object_ops/common.rs
 +++ b/src/document_core/commands/object_ops/common.rs
 @@ -888,3 +888,136 @@ impl crate::document_core::DocumentCore {
@@ -588,7 +612,7 @@ index 35c7f8b4..d4b6ba21 100644
 +            .sections
 +            .get_mut(section_idx)
 +            .ok_or_else(|| HwpError::RenderError("구역 범위 초과".into()))?;
-+        if para_idx >= section.paragraphs.len() || position > 10 || format > 8 {
++        if para_idx >= section.paragraphs.len() || position > 10 || format > 16 {
 +            return Err(HwpError::RenderError("쪽 번호 인자 범위 초과".into()));
 +        }
 +        section.raw_stream = None;

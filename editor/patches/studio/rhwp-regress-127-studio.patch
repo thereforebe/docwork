@@ -1,5 +1,5 @@
 diff --git a/rhwp-studio/tests/find-wasm.test.ts b/rhwp-studio/tests/find-wasm.test.ts
-index 8726e76b..548b8981 100644
+index 8726e76b..4b9c8e50 100644
 --- a/rhwp-studio/tests/find-wasm.test.ts
 +++ b/rhwp-studio/tests/find-wasm.test.ts
 @@ -2,7 +2,7 @@ import test from 'node:test';
@@ -7,12 +7,12 @@ index 8726e76b..548b8981 100644
  import { spawnSync } from 'node:child_process';
  import { fileURLToPath } from 'node:url';
 -for (const mode of ['walk', 'jump', 'click', 'replace', 'cell', 'caret', 'subedit', 'stale', 'pages']) {
-+for (const mode of ['walk', 'jump', 'click', 'replace', 'cell', 'caret', 'subedit', 'stale', 'pages', 'nested', 'column']) {
++for (const mode of ['walk', 'jump', 'click', 'replace', 'cell', 'caret', 'subedit', 'stale', 'pages', 'nested', 'column', 'page-number']) {
    test(`TEST-STUDIO-FIND: 실제 WASM에서 찾기·바꾸기 (${mode})`, () => {
      const result = spawnSync(process.execPath, ['--experimental-transform-types', '--no-warnings',
        fileURLToPath(new URL('./support/find-wasm.runner.mjs', import.meta.url)), mode], { encoding: 'utf8', timeout: 30000 });
 diff --git a/rhwp-studio/tests/support/find-wasm.runner.mjs b/rhwp-studio/tests/support/find-wasm.runner.mjs
-index de7861ed..c7a8d5a6 100644
+index de7861ed..4dda4175 100644
 --- a/rhwp-studio/tests/support/find-wasm.runner.mjs
 +++ b/rhwp-studio/tests/support/find-wasm.runner.mjs
 @@ -10,7 +10,7 @@ const repo = join(root, '..');
@@ -24,7 +24,15 @@ index de7861ed..c7a8d5a6 100644
    if (/^\.\.?\//.test(specifier) && !/\.([cm]?[tj]s|json)$/.test(specifier)) return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
    return next(specifier, context);
  } });
-@@ -382,6 +382,70 @@ if (mode === 'walk') {
+@@ -30,6 +30,7 @@ const { CommandHistory } = await load('engine/history.ts');
+ const { InputHandler } = await load('engine/input-handler.ts');
+ const { EventBus } = await load('core/event-bus.ts');
+ const { searchHitRange } = await load('engine/search-hit.ts');
++const { PAGE_NUMBER_FORMATS } = await load('ui/page-number-dialog.ts');
+ const findAgain = editCommands.find((c) => c.id === 'edit:find-again');
+ 
+ const word = (name) => `<CHAR>연구${name}</CHAR>`;
+@@ -382,6 +383,80 @@ if (mode === 'walk') {
        assert.ok(toasts.slice(shown).some((m) => m.startsWith('본문에서만')), `${where}에서 ${run[0]}가 알리지 않았다`);
      }
    }
@@ -92,6 +100,16 @@ index de7861ed..c7a8d5a6 100644
 +  sel = { start: pos(0, 0), end: pos(1, 4) };
 +  ih.applyCharPropsToRange(sel.start, sel.end, { italic: true });
 +  assert.deepEqual(shape('italic'), [true, false, true, false], '글자 모양 대화상자: 칸 안 글자만');
++} else if (mode === 'page-number') {
++  // 쪽 번호 대화상자의 모양마다 HWPX로 저장했다 다시 연 첫 쪽 번호가 그 모양의 첫 글자다.
++  for (const [format, label] of PAGE_NUMBER_FORMATS) {
++    const e = open(['<CHAR>본문</CHAR>']);
++    e.wasm.setPageNumberPos(0, 0, 0, format, 5);
++    const saved = new WasmBridge();
++    saved.doc = new HwpDocument(e.wasm.exportHwpx());
++    const texts = [...saved.renderPageSvg(0).matchAll(/>([^<]*)<\/text>/g)].map((m) => m[1]).join('').replace(/\s/g, '');
++    assert.equal(texts, `본문-${label.split(', ')[0]}-`, label);
++  }
  } else {
    // 칸 안에서 글자처럼 취급한 표 뒤의 낱말을 바꿔도 앞 글자와 표는 그대로다.
    const inner = table(true, [['<CHAR>안쪽</CHAR>']]);
