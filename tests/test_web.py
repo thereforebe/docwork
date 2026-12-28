@@ -1571,8 +1571,11 @@ def test_refresh_survives_unsearchable_directory_without_dropping_its_rows(stora
     locked = storage.root / "locked"
     locked.mkdir()
     (locked / "secret.txt").write_text("보호 문서", encoding="utf-8")
+    sub = locked / "sub"
+    sub.mkdir()
+    (sub / "nested.txt").write_text("하위 보호 문서", encoding="utf-8")
     refresh(str(storage.root), str(storage.data_dir), "init")
-    locked.chmod(0o444)  # listable (r), not searchable (no x): os.walk lists secret.txt then stat/is_symlink raises PermissionError
+    locked.chmod(0o444)  # listable (r), not searchable (no x): os.walk lists secret.txt and sub
     try:
         (storage.root / "after.txt").write_text("이후 문서", encoding="utf-8")
         refresh(str(storage.root), str(storage.data_dir), "after")
@@ -1580,6 +1583,7 @@ def test_refresh_survives_unsearchable_directory_without_dropping_its_rows(stora
         assert job["state"] == "completed"
         assert storage.index.get(document_id("after.txt"))["status"] == "ready"
         assert storage.index.get(document_id("locked/secret.txt")) is not None
+        assert storage.index.get(document_id("locked/sub/nested.txt")) is not None
         assert "locked" in job.get("unreadable", [])
     finally:
         locked.chmod(0o755)

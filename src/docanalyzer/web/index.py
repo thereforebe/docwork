@@ -670,7 +670,7 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
         reported = time.monotonic()
         for directory, dirs, files in os.walk(storage.root, followlinks=False, onerror=enumeration_errors.append):
             dirs[:] = [name for name in dirs if name not in SKIP_DIRS and not name.startswith(".")
-                       and not (Path(directory) / name).is_symlink()]
+                       and not os.path.islink(Path(directory) / name)]
             for name in sorted(files):
                 if cancel is not None and cancel.is_set():
                     raise Cancelled
@@ -678,7 +678,7 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
                 if path.suffix.lower() not in supported_extensions() or name.startswith("."):
                     continue
                 relative = path.relative_to(storage.root).as_posix()
-                if path.is_symlink():
+                if os.path.islink(path):
                     continue
                 if not storable(relative):
                     unreadable.append(printable(relative))
