@@ -66,30 +66,40 @@ function attachDownloadSave(ses, { isAppContents, onFailed, savePathFor, beforeN
   });
 }
 
+const writeQueues = new Map();
+function serializeByPath(key, work) {
+  const prev = writeQueues.get(key) ?? Promise.resolve();
+  const next = prev.catch(() => {}).then(work);
+  writeQueues.set(key, next);
+  return next.finally(() => { if (writeQueues.get(key) === next) writeQueues.delete(key); });
+}
+
 // 앱이 경로를 아는 파일(열기·저장 대화상자, Finder)에 저장한다. 같은 폴더의 임시 파일에 다 쓴 뒤 바꿔 넣어, 쓰다 실패해도 원본이 반쯤 덮이지 않는다.
 // 링크로 열었으면 링크가 가리키는 실제 파일을 바꾸고, 원본의 권한(예: 나만 읽기 600)을 그대로 둔다.
 async function writeOpenedFile(target, bytes) {
   if (!target || !(bytes instanceof Uint8Array) || bytes.length === 0) return false;
   const real = await fs.realpath(target);
-  const { mode } = await fs.stat(real);
-  // 임시 이름에 원래 이름을 넣지 않는다: 한도(APFS 255자)에 가까운 이름은 덧붙인 만큼 한도를 넘어 저장이 실패했다.
-  // pid·시각만 쓰면 같은 폴더의 두 창이 같은 ms에 저장할 때 임시 이름이 겹쳐 한쪽이 실패했다. 임의 값을 붙인다.
-  const temp = path.join(path.dirname(real), `.hwp-save-${process.pid}-${Date.now()}-${crypto.randomUUID()}.tmp`);
-  try {
-    // 원본을 먼저 복사해 Finder 태그 같은 확장 속성을 임시 파일로 옮긴다. Node의 copyFile은 속성을 옮기지 않아 cp -p를 쓴다. 실패해도 저장은 계속한다.
-    await execFile('/bin/cp', ['-p', real, temp]).then(() => fs.chmod(temp, 0o600)).catch(() => {});
-    const handle = await fs.open(temp, 'w', mode);
+  return serializeByPath(real, async () => {
+    const { mode } = await fs.stat(real);
+    // 임시 이름에 원래 이름을 넣지 않는다: 한도(APFS 255자)에 가까운 이름은 덧붙인 만큼 한도를 넘어 저장이 실패했다.
+    // pid·시각만 쓰면 같은 폴더의 두 창이 같은 ms에 저장할 때 임시 이름이 겹쳐 한쪽이 실패했다. 임의 값을 붙인다.
+    const temp = path.join(path.dirname(real), `.hwp-save-${process.pid}-${Date.now()}-${crypto.randomUUID()}.tmp`);
     try {
-      await handle.writeFile(bytes);
-      await handle.chmod(mode); // open의 mode는 umask에 깎인다
-      await handle.sync(); // 바꿔 넣기 전에 디스크에 내려, 직후 전원이 나가도 빈 파일이 남지 않게 한다
-    } finally { await handle.close(); }
-    await fs.rename(temp, real);
-    return true;
-  } catch (e) {
-    await fs.rm(temp, { force: true }).catch(() => {});
-    throw e;
-  }
+      // 원본을 먼저 복사해 Finder 태그 같은 확장 속성을 임시 파일로 옮긴다. Node의 copyFile은 속성을 옮기지 않아 cp -p를 쓴다. 실패해도 저장은 계속한다.
+      await execFile('/bin/cp', ['-p', real, temp]).then(() => fs.chmod(temp, 0o600)).catch(() => {});
+      const handle = await fs.open(temp, 'w', mode);
+      try {
+        await handle.writeFile(bytes);
+        await handle.chmod(mode); // open의 mode는 umask에 깎인다
+        await handle.sync(); // 바꿔 넣기 전에 디스크에 내려, 직후 전원이 나가도 빈 파일이 남지 않게 한다
+      } finally { await handle.close(); }
+      await fs.rename(temp, real);
+      return true;
+    } catch (e) {
+      await fs.rm(temp, { force: true }).catch(() => {});
+      throw e;
+    }
+  });
 }
 
 // PDF로 내보내기(preload.cjs가 인쇄 화면 iframe의 HTML을 넘김): 보이지 않는 창에 같은 origin의 print.html을 열어 HTML을 다시 그리고
@@ -123,4 +133,4 @@ async function exportPdf({ origin, html, title, parent, savePathFor }) {
   }
 }
 
-module.exports = { runCommandInWindow, attachDownloadSave, writeOpenedFile, exportPdf, saveErrorText };
+module.exports = { runCommandInWindow, attachDownloadSave, writeOpenedFile, exportPdf, saveErrorText, serializeByPath };

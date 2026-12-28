@@ -714,16 +714,19 @@ def process(item):
     open_path = engine_dir / f"{doc_id}.open.json"
     if not pdf_reason and engine_status.get("open", {}).get("error") == "" and open_path.exists():
         open_pages = [engine_lines(page) for page in json.loads(open_path.read_text(encoding="utf-8"))["layout"]]
+    empty_engine = {"pages": 0, "layout": [], "size": [], "baselines": [], "lines": [], "rects": [], "images": []}
     for mode in modes:
         row = base | {"mode": mode, "m5_pages": engine_status.get(mode, {}).get("overflow_pages", "")}
         status = engine_status.get(mode)
         path = engine_dir / f"{doc_id}.{mode}.json"
-        if status is None or not path.exists():
-            results.append((row | {"error": "engine_missing"}, Counter()))
-        elif status["error"]:
-            results.append((row | {"error": "engine_error"}, Counter()))
-        elif mode.startswith("edit") and int(status.get("edit_fail", 0)) > 0:
-            results.append((row | {"error": "engine_edit_error"}, Counter()))
+        engine_err = ("engine_error" if status is not None and status["error"]
+                      else "engine_missing" if status is None or not path.exists()
+                      else "engine_edit_error" if mode.startswith("edit") and int(status.get("edit_fail", 0)) > 0
+                      else "")
+        if engine_err:
+            # 엔진이 죽은 문서를 분모에서 빼면 나쁜 문서가 죽어 점수가 오른다. PDF가 정상이면 빈 엔진 출력으로 분모를 채운다.
+            values = compare(pdf, empty_engine)[0] if not pdf_reason else {}
+            results.append((row | values | {"error": engine_err}, Counter()))
         elif pdf_reason:
             results.append((row | {"error": pdf_reason}, Counter()))
         else:
@@ -772,7 +775,8 @@ def summarize(rows, engine_rows, doc_ids, modes):
         + [("M9_engine_only", "m9_engine_only", "m9_engine_den")])
     out = []
     for mode in modes:
-        ok = [row for row in rows if row["mode"] == mode and not row["error"]]
+        ok = [row for row in rows if row["mode"] == mode
+              and (not row["error"] or (row["error"].startswith("engine_") and row.get("m1_den", "") != ""))]
         for name, num_key, den_key in metrics:
             num, den = sum(row[num_key] for row in ok), sum(row[den_key] for row in ok)
             out.append({"mode": mode, "metric": name, "num": num, "den": den, "ratio": ratio(num, den)})

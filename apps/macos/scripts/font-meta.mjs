@@ -30,7 +30,8 @@ function readFace(b, base) {
   }
   let weight = 400, italic = false;
   if (tables['OS/2']) {
-    weight = b.readUInt16BE(tables['OS/2'].off + 4);
+    const rawWeight = b.readUInt16BE(tables['OS/2'].off + 4);
+    if (rawWeight >= 1 && rawWeight <= 1000) weight = rawWeight;
     italic = (b.readUInt16BE(tables['OS/2'].off + 62) & 1) === 1;
   }
   const first = (id) => (names[id] ? [...names[id]][0] : '');

@@ -435,3 +435,19 @@ def test_glyph_free_same_page_only_and_type3_excluded():
                          [engine_run("바사", 100 / 0.75, 190 / 0.75)]])
     row = compare(pdf, positioned(engine, baselines=[[200 / 0.75, 300 / 0.75], [200 / 0.75]]))[0]
     assert m7g(row) == (2, 2, 2, 4)
+
+
+def test_engine_crash_stays_in_denominator_instead_of_raising_score(tmp_path):
+    pdf_dir, eng_dir = tmp_path / "pdf", tmp_path / "eng"
+    pdf_dir.mkdir(), eng_dir.mkdir()
+    pdf = shaped(pdf_doc([[pdf_run("가나다라", 100, 200)]]))
+    good_eng = positioned(engine_doc([[engine_run("가나다라", 100 / 0.75, 190 / 0.75)]]), baselines=[[200 / 0.75]])
+    for name in ("p1", "p2"):
+        (pdf_dir / f"{name}.json").write_text(json.dumps(pdf), encoding="utf-8")
+    (eng_dir / "d1.open.json").write_text(json.dumps(good_eng), encoding="utf-8")
+    r1 = process(("d1", "p1", eng_dir, pdf_dir, {"open": {"error": "", "overflow_pages": 0}}, "", ("open",)))[0][0]
+    r2 = process(("d2", "p2", eng_dir, pdf_dir, {"open": {"error": "panic", "overflow_pages": 0}}, "", ("open",)))[0][0]
+    assert r2["error"] == "engine_error" and r2["m7_den"] == 4
+    summary = {r["metric"]: (r["num"], r["den"]) for r in summarize([r1, r2], [], {"d1", "d2"}, ("open",))}
+    assert summary["M1_pages"] == (1, 2)
+    assert summary["M7g_0.5pt"] == (4, 8)
