@@ -113,7 +113,8 @@
     "wasm/rhwp-negative-table-margin.patch",
     "wasm/rhwp-edited-tac-table-growth.patch",
     "wasm/rhwp-hancom-saved-flow-before-inline-table.patch",
-    "wasm/rhwp-memo-object-positions.patch"
+    "wasm/rhwp-memo-object-positions.patch",
+    "wasm/rhwp-section-page-defs.patch"
   ],
   "sdkPatches": [
     "sdk/rhwp-docwork-sdk.patch"
