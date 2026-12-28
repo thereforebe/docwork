@@ -78,7 +78,7 @@ test('이진 파일이 든 패치는 전체 해시를 가진다', () => {
 
 test('patch-stack: 펼친 커밋을 고쳐 내보내면 바뀐 패치만 다시 쓰고, 어긋나면 파일을 되돌린다', () => {
   const dir = mkdtempSync(join(tmpdir(), 'patch-stack-test-')), tree = join(dir, 'tree'), patches = join(dir, 'patches');
-  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {cwd: tree, env: isolatedGit, stdio: ['ignore', 'pipe', 'pipe']}).toString().trim();
+  const git = (...args) => execFileSync('git', ['-c', 'core.autocrlf=false', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {cwd: tree, env: isolatedGit, stdio: ['ignore', 'pipe', 'pipe']}).toString().trim();
   try {
     for (const path of [tree, join(patches, 'wasm'), join(patches, 'studio')]) mkdirSync(path, {recursive: true});
     const names = ['wasm/a.patch', 'studio/b-studio.patch'];
@@ -119,11 +119,11 @@ test('patch-stack: 다른 작업 폴더의 패치를 펼친 폴더면 고치지 
   const run = () => spawnSync(process.execPath, [tool, 'export', tree], {encoding: 'utf8', env: isolatedGit});
   try {
     execFileSync('git', ['init', '-q', tree], {env: isolatedGit});
-    assert.match(run().stderr, /적혀 있지 않다.*\.git\/docwork-repo/);
+    assert.match(run().stderr, /적혀 있지 않다.*\.git[\\/]docwork-repo/);
     writeFileSync(join(tree, '.git/docwork-repo'), '/other/docwork');
     const result = run();
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /node \/other\/docwork\/tools\/patch-stack\.mjs export/);
+    assert.match(result.stderr, /node [\\/]other[\\/]docwork[\\/]tools[\\/]patch-stack\.mjs export/);
   } finally { rmSync(tree, {recursive: true}); }
 });
 
