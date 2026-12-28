@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index ea03621d..9de8d3d8 100644
+index 46f2f730..7bdf82d3 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
-@@ -1331,6 +1331,330 @@ mod tests {
+@@ -1332,6 +1332,446 @@ mod tests {
          }
      }
  
@@ -151,6 +151,122 @@ index ea03621d..9de8d3d8 100644
 +        assert!(r.contains("\"endPara\":1") && r.contains("\"endOffset\":0"), "{r}");
 +        let ps = &core.document.sections[0].paragraphs;
 +        assert_eq!((ps[0].text.as_str(), marks(&core, 0), ps[1].text.as_str()), ("끝 제목 뒤\t1", vec![], "끝 제목 뒤"));
++    }
++
++    /// 차례와 색인은 캐럿 자리에서 문단을 나눈다. 앞의 각주는 앞 문단에, 뒤의 각주는 뒤 문단에 남는다.
++    #[test]
++    fn test_listing_splits_at_the_caret_past_footnotes() {
++        let show = |core: &DocumentCore| core.document.sections[0].paragraphs.iter()
++            .map(|p| format!("{}{}", p.text, "*".repeat(p.controls.iter().filter(|c| matches!(c, Control::Footnote(_))).count())))
++            .filter(|p| !p.is_empty()).collect::<Vec<_>>();
++        // 가나다(각주)라마. 캐럿은 각주도 한 칸으로 센다.
++        for (caret, before, after) in [(3, "가나다", "라마*"), (4, "가나다*", "라마"), (5, "가나다라*", "마"), (6, "가나다라마*", "")] {
++            for kind in ["문자열", "필드", "색인"] {
++                let mut core = DocumentCore::new_empty();
++                core.create_blank_document_native().unwrap();
++                core.insert_text_native(0, 0, 0, "제목").unwrap();
++                core.split_paragraph_native(0, 0, 2, None).unwrap();
++                core.insert_text_native(0, 1, 0, "가나다라마").unwrap();
++                core.toggle_title_mark_native(0, 0, 0, false).unwrap();
++                core.insert_footnote_native(0, 1, 3).unwrap();
++                let mut listing = if kind == "색인" {
++                    core.insert_index_mark_native(0, 0, 0, "나무", "").unwrap();
++                    core.insert_index_native(0, 1, caret).unwrap();
++                    vec!["(ㄴ)", "나무\t1"]
++                } else {
++                    core.insert_toc_native(0, 1, caret, 0, true, false, false, kind == "필드").unwrap();
++                    if kind == "필드" { vec!["<제목 차례>", "제목\t1"] } else { vec!["제목\t1"] }
++                };
++                listing.splice(0..0, ["제목", before]);
++                listing.extend(Some(after).filter(|t| !t.is_empty()));
++                assert_eq!(show(&core), listing, "{kind} {caret}");
++                if kind == "필드" {
++                    core.insert_footnote_native(0, 2, 2).unwrap();
++                    core.refresh_toc_native(None).unwrap();
++                    listing[2] = "<제목 차례>*";
++                    assert_eq!(show(&core), listing, "새로 고침 {caret}");
++                }
++            }
++        }
++        // 글자처럼 다룬 개체만 있는 문단의 앞에 넣으면 개체는 뒤 문단에 그대로 있다.
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "제목").unwrap();
++        core.toggle_title_mark_native(0, 0, 0, false).unwrap();
++        core.split_paragraph_native(0, 0, 2, None).unwrap();
++        core.insert_footnote_native(0, 1, 0).unwrap();
++        core.insert_toc_native(0, 1, 0, 0, true, false, false, false).unwrap();
++        assert_eq!(show(&core), ["제목", "제목\t1", "*"]);
++        // 목록이 뒤 문단을 다음 쪽으로 밀어도, 적힌 쪽은 표와 제목이 실제로 있는 쪽이다.
++        type Pick<'a> = &'a dyn Fn(&crate::model::paragraph::Paragraph) -> bool;
++        let page_of = |core: &DocumentCore, keep: Pick| {
++            let pi = core.document.sections[0].paragraphs.iter().rposition(keep).unwrap();
++            core.find_page(core.find_pages_for_paragraph(0, pi).unwrap()[0]).unwrap().0.page_number.to_string()
++        };
++        let table = |p: &crate::model::paragraph::Paragraph| p.controls.iter().any(|c| matches!(c, Control::Table(_)));
++        for (caret, expected) in [(0, "표는 뒤"), (1, "표는 앞")] {
++            let mut core = DocumentCore::new_empty();
++            core.create_blank_document_native().unwrap();
++            for i in 0..45 {
++                core.create_table_ex_native(0, i, 0, 1, 1, true, None, None).unwrap();
++                if i < 44 { core.split_paragraph_native(0, i, 1, None).unwrap(); }
++            }
++            core.insert_toc_native(0, 44, caret, 0, false, true, false, false).unwrap();
++            let line = core.document.sections[0].paragraphs.iter().rfind(|p| p.text.starts_with("표 45")).unwrap().text.clone();
++            assert_eq!(line, format!("표 45\t{}", page_of(&core, &table)), "{expected}");
++        }
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        for i in 0..40 {
++            core.insert_text_native(0, i, 0, &format!("제목{i}")).unwrap();
++            core.toggle_title_mark_native(0, i, 0, false).unwrap();
++            if i < 39 { core.split_paragraph_native(0, i, format!("제목{i}").chars().count(), None).unwrap(); }
++        }
++        core.insert_footnote_native(0, 39, 0).unwrap();
++        core.insert_toc_native(0, 39, 1, 0, true, false, false, false).unwrap();
++        let line = core.document.sections[0].paragraphs.iter().rfind(|p| p.text.starts_with("제목39\t")).unwrap().text.clone();
++        assert_eq!(line, format!("제목39\t{}", page_of(&core, &|p| p.text == "제목39")));
++        // 필드 차례는 차례 모양과 끝 문단까지 넣은 뒤의 쪽을 적는다.
++        for n in 30..41 {
++            let mut core = DocumentCore::new_empty();
++            core.create_blank_document_native().unwrap();
++            for i in 0..n {
++                core.insert_text_native(0, i, 0, "줄").unwrap();
++                core.split_paragraph_native(0, i, 1, None).unwrap();
++            }
++            core.insert_text_native(0, n, 0, "다음제목").unwrap();
++            core.toggle_title_mark_native(0, n, 0, false).unwrap();
++            core.insert_toc_native(0, n - 1, 1, 0, true, false, false, true).unwrap();
++            let line = |core: &DocumentCore| core.document.sections[0].paragraphs.iter().rfind(|p| p.text.starts_with("다음제목\t")).unwrap().text.clone();
++            assert_eq!(line(&core), format!("다음제목\t{}", page_of(&core, &|p| p.text == "다음제목")), "줄 {n}");
++            core.refresh_toc_native(None).unwrap();
++            assert_eq!(line(&core), format!("다음제목\t{}", page_of(&core, &|p| p.text == "다음제목")), "새로 고침 {n}");
++        }
++    }
++
++    /// 표시한 제목의 맨 앞에서 만들어도 표시는 제목에 남고, 앞 문단이 있든 없든 된다.
++    #[test]
++    fn test_toc_before_a_marked_heading_keeps_the_mark() {
++        for (at, hide, field) in [(0, false, false), (1, false, false), (1, false, true), (1, true, false), (1, true, true)] {
++            let mut core = DocumentCore::new_empty();
++            core.create_blank_document_native().unwrap();
++            if at == 1 {
++                core.insert_text_native(0, 0, 0, "앞").unwrap();
++                core.split_paragraph_native(0, 0, 1, None).unwrap();
++            }
++            core.insert_text_native(0, at, 0, "가나").unwrap();
++            core.split_paragraph_native(0, at, 2, None).unwrap();
++            core.insert_text_native(0, at + 1, 0, "다음").unwrap();
++            core.toggle_title_mark_native(0, at, 0, hide).unwrap();
++            core.toggle_title_mark_native(0, at + 1, 0, false).unwrap();
++            core.insert_toc_native(0, at, 0, 0, true, false, false, field).unwrap();
++            for back in [core.export_hwp_native().unwrap(), core.export_hwpx_native().unwrap()] {
++                let back = DocumentCore::from_bytes(&back).unwrap();
++                let marked = back.document.sections[0].paragraphs.iter().filter(|p| !p.title_marks.is_empty())
++                    .map(|p| (p.text.clone(), p.title_marks.iter().map(|m| m.ignore).collect::<Vec<_>>())).collect::<Vec<_>>();
++                assert_eq!(marked, [("가나".to_string(), vec![!hide]), ("다음".to_string(), vec![true])], "{at} {hide} {field}");
++            }
++        }
 +    }
 +
 +    #[test]
@@ -364,7 +480,7 @@ index 00000000..126c9c08
 +        let ft = super::iso_to_filetime("2026-10-24T08:31:07+09:00");
 +        let hancom = (31286086u64 << 32) | 2484586544; // 한글 값은 초 미만까지 담는다
 diff --git a/src/document_core/hyperlink.rs b/src/document_core/hyperlink.rs
-index 5a3eec72..e1fe4098 100644
+index 5a3eec72..7d6d0ea1 100644
 --- a/src/document_core/hyperlink.rs
 +++ b/src/document_core/hyperlink.rs
 @@ -7,7 +7,7 @@ use crate::error::HwpError;
@@ -471,7 +587,7 @@ index 5a3eec72..e1fe4098 100644
          let mut candidate = self.hyperlink_paragraph(target)?.clone();
          let (range_idx, ctrl_idx) = (edit.range_index, edit.control_index);
          let mut original_format = match &candidate.controls[ctrl_idx] {
-@@ -414,6 +444,493 @@ impl DocumentCore {
+@@ -414,6 +444,509 @@ impl DocumentCore {
          Ok(true)
      }
  
@@ -570,6 +686,7 @@ index 5a3eec72..e1fe4098 100644
 +        for (sec, s) in self.document.sections.iter().enumerate() {
 +            for (para, p) in s.paragraphs.iter().enumerate() {
 +                let positions = p.control_text_positions();
++                let carets = p.logical_control_positions();
 +                for (ci, c) in p.controls.iter().enumerate() {
 +                    let (path, cap) = match (kind, c) {
 +                        ("table", Control::Table(t)) => (format!("?#{}", t.common.instance_id), caption(t.caption.as_ref())),
@@ -581,7 +698,7 @@ index 5a3eec72..e1fe4098 100644
 +                        },
 +                        _ => continue,
 +                    };
-+                    out.push(CrossRefTarget { number: out.len() + 1, path, caption: cap, at: (sec, para, positions.get(ci).copied().unwrap_or(0)) });
++                    out.push(CrossRefTarget { number: out.len() + 1, path, caption: cap, at: (sec, para, positions.get(ci).copied().unwrap_or(0)), caret: carets.get(ci).copied().unwrap_or(0) });
 +                }
 +            }
 +        }
@@ -673,8 +790,7 @@ index 5a3eec72..e1fe4098 100644
 +            return self.insert_listing(sec, para, offset, &entries, true);
 +        }
 +        let (entries, heads) = toc_entries(groups, false);
-+        let r: serde_json::Value = serde_json::from_str(&self.insert_listing(sec, para, offset, &entries, false)?).unwrap_or_default();
-+        let first = if offset > 0 { para + 1 } else { para };
++        let (first, added, rest) = self.insert_listing_text(sec, para, offset, &entries)?;
 +        let last = first + entries.len() - 1;
 +        self.style_toc(sec, first, entries.len(), &heads)?;
 +        let last_len = self.document.sections[sec].paragraphs[last].text.chars().count();
@@ -683,6 +799,7 @@ index 5a3eec72..e1fe4098 100644
 +            self.document.sections[sec].paragraphs[last + 1].para_shape_id = ps;
 +        }
 +        self.apply_style_native(sec, last + 1, 0)?;
++        self.write_listing_pages(sec, para, offset, first, added + 1, &entries)?;
 +        let field_id = {
 +            let mut max_id = 0;
 +            for s in &self.document.sections {
@@ -729,7 +846,7 @@ index 5a3eec72..e1fe4098 100644
 +        tail.stored_text_partition_dirty = true;
 +        self.document.sections[sec].raw_stream = None;
 +        self.recompose_section(sec);
-+        let end_para = if r["endPara"].as_u64() == Some(last as u64 + 1) { last + 2 } else { last + 1 };
++        let end_para = if rest { last + 2 } else { last + 1 };
 +        Ok(serde_json::json!({ "ok": true, "count": entries.len(), "endPara": end_para, "endOffset": 0 }).to_string())
 +    }
 +
@@ -763,9 +880,10 @@ index 5a3eec72..e1fe4098 100644
 +            let groups = self.toc_groups(outline_levels, marks, tables, pictures);
 +            let (entries, heads) = toc_entries(groups, true);
 +            if entries.is_empty() { continue; }
-+            let len = self.document.sections[sec].paragraphs[b].text.chars().count();
-+            self.insert_listing(sec, b, len, &entries, false)?;
-+            self.style_toc(sec, b + 1, entries.len(), &heads)?;
++            let len = super::helpers::logical_paragraph_length(&self.document.sections[sec].paragraphs[b]);
++            let (first, added, _) = self.insert_listing_text(sec, b, len, &entries)?;
++            self.style_toc(sec, first, entries.len(), &heads)?;
++            self.write_listing_pages(sec, b, len, first, added, &entries)?;
 +        }
 +        Ok(serde_json::json!({ "ok": true, "count": tocs.len() }).to_string())
 +    }
@@ -787,7 +905,7 @@ index 5a3eec72..e1fe4098 100644
 +                    } else {
 +                        continue;
 +                    };
-+                    if !text.is_empty() { entries.push((text, vec![(si, pi, 0)])); }
++                    if !text.is_empty() { entries.push((text, vec![(si, pi, char_caret(p, 0))])); }
 +                }
 +            }
 +            groups.push(("제목", entries));
@@ -795,7 +913,7 @@ index 5a3eec72..e1fe4098 100644
 +        for (on, kind, label) in [(tables, "table", "표"), (pictures, "picture", "그림")] {
 +            if !on { continue; }
 +            let entries = self.cross_ref_targets(kind).into_iter()
-+                .map(|t| (if t.caption.is_empty() { format!("{label} {}", t.number) } else { t.caption }, vec![t.at]))
++                .map(|t| (if t.caption.is_empty() { format!("{label} {}", t.number) } else { t.caption }, vec![(t.at.0, t.at.1, t.caret)]))
 +                .collect();
 +            groups.push((label, entries));
 +        }
@@ -819,7 +937,21 @@ index 5a3eec72..e1fe4098 100644
 +        Ok(())
 +    }
 +
++    /// `offset`과 목록이 가리키는 자리는 캐럿 자리다(각주나 글자처럼 다룬 개체도 한 칸).
 +    fn insert_listing(&mut self, sec: usize, para: usize, offset: usize, entries: &[(String, Vec<(usize, usize, usize)>)], right_tab: bool) -> Result<String, HwpError> {
++        let (first, added, rest) = self.insert_listing_text(sec, para, offset, entries)?;
++        let cur = first + entries.len() - 1;
++        for pi in (first..=cur).filter(|_| right_tab) {
++            self.apply_para_format_native(sec, pi, r#"{"tabAutoRight":true}"#)?;
++        }
++        self.write_listing_pages(sec, para, offset, first, added, entries)?;
++        let (end_para, end_offset) = if rest { (cur + 1, 0) } else { (cur, self.document.sections[sec].paragraphs[cur].text.chars().count()) };
++        Ok(serde_json::json!({ "ok": true, "count": entries.len(), "endPara": end_para, "endOffset": end_offset }).to_string())
++    }
++
++    /// 쪽 번호 없이 목록만 넣는다. (첫 문단, 늘어난 문단 수, 뒤에 남은 글이 있는가)
++    fn insert_listing_text(&mut self, sec: usize, para: usize, offset: usize, entries: &[(String, Vec<(usize, usize, usize)>)]) -> Result<(usize, usize, bool), HwpError> {
++        use super::helpers::logical_paragraph_length;
 +        let entry_len = |core: &Self, pi: usize| core.document.sections[sec].paragraphs[pi].text.chars().count();
 +        let mut cur = para;
 +        let mut added = 0usize;
@@ -828,14 +960,13 @@ index 5a3eec72..e1fe4098 100644
 +            cur += 1;
 +            added += 1;
 +        }
-+        let rest = entry_len(self, cur) > 0;
++        let rest = logical_paragraph_length(&self.document.sections[sec].paragraphs[cur]) > 0;
 +        if rest {
-+            self.split_paragraph_native(sec, cur, 0, None)?;
++            // 나눈 뒤의 빈 앞 문단은 길이에 표시 몫이 없어 표시를 떼지 못한다. 나누기 전에 뗀다.
 +            let moved: Vec<bool> = self.document.sections[sec].paragraphs[cur].title_marks.iter().map(|m| !m.ignore).collect();
-+            for hide in moved {
-+                self.toggle_title_mark_native(sec, cur, 0, hide)?;
-+                self.toggle_title_mark_native(sec, cur + 1, 0, hide)?;
-+            }
++            for &hide in &moved { self.toggle_title_mark_native(sec, cur, 0, hide)?; }
++            self.split_paragraph_native(sec, cur, 0, None)?;
++            for &hide in &moved { self.toggle_title_mark_native(sec, cur + 1, 0, hide)?; }
 +            added += 1;
 +        }
 +        let first = cur;
@@ -850,9 +981,11 @@ index 5a3eec72..e1fe4098 100644
 +                self.insert_text_native(sec, cur, 0, &format!("{text}{tab}"))?;
 +            }
 +        }
-+        for pi in (first..=cur).filter(|_| right_tab) {
-+            self.apply_para_format_native(sec, pi, r#"{"tabAutoRight":true}"#)?;
-+        }
++        Ok((first, added, rest))
++    }
++
++    /// 목록의 모양을 다 갖춘 뒤에 부른다. 먼저 적으면 목록이 커지며 밀린 제목의 쪽이 틀린다.
++    fn write_listing_pages(&mut self, sec: usize, para: usize, offset: usize, first: usize, added: usize, entries: &[(String, Vec<(usize, usize, usize)>)]) -> Result<(), HwpError> {
 +        for (i, (_, targets)) in entries.iter().enumerate() {
 +            if targets.is_empty() { continue; }
 +            let mut pages: Vec<u32> = targets
@@ -865,11 +998,10 @@ index 5a3eec72..e1fe4098 100644
 +            pages.sort_unstable();
 +            pages.dedup();
 +            let text = if pages.is_empty() { "0".to_string() } else { pages.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", ") };
-+            let at = entry_len(self, first + i);
++            let at = self.document.sections[sec].paragraphs[first + i].text.chars().count();
 +            self.insert_text_native(sec, first + i, at, &text)?;
 +        }
-+        let (end_para, end_offset) = if rest { (cur + 1, 0) } else { (cur, entry_len(self, cur)) };
-+        Ok(serde_json::json!({ "ok": true, "count": entries.len(), "endPara": end_para, "endOffset": end_offset }).to_string())
++        Ok(())
 +    }
 +
 +    pub fn insert_index_mark_native(&mut self, sec: usize, para: usize, offset: usize, first: &str, second: &str) -> Result<String, HwpError> {
@@ -916,7 +1048,7 @@ index 5a3eec72..e1fe4098 100644
 +                let positions = p.control_text_positions();
 +                for (ci, c) in p.controls.iter().enumerate() {
 +                    let Control::IndexMark(m) = c else { continue };
-+                    let at = (si, pi, positions.get(ci).copied().unwrap_or(0));
++                    let at = (si, pi, char_caret(p, positions.get(ci).copied().unwrap_or(0)));
 +                    let node = tree.entry(key(&m.first_key)).or_default();
 +                    if m.second_key.is_empty() { node.0.push(at) } else { node.1.entry(key(&m.second_key)).or_default().push(at) }
 +                }
@@ -965,7 +1097,7 @@ index 5a3eec72..e1fe4098 100644
      /// 링크의 시작/끝 마커만 제거한다. 표시 문자열과 글자 서식은 남긴다.
      pub fn remove_hyperlink_native(
          &mut self,
-@@ -451,7 +968,11 @@ impl DocumentCore {
+@@ -451,7 +984,11 @@ impl DocumentCore {
          let (start_raw, end_raw) = match edit.picture_marker_ends {
              Some(ends) => ends,
              None => {
@@ -978,7 +1110,7 @@ index 5a3eec72..e1fe4098 100644
                  let start = if range.start_char_idx == range.end_char_idx {
                      end.checked_sub(8)
                          .ok_or_else(|| invalid("빈 필드 마커 좌표 오류"))?
-@@ -556,9 +1077,18 @@ impl DocumentCore {
+@@ -556,9 +1093,18 @@ impl DocumentCore {
          &self,
          target: &HyperlinkTarget,
          field_id: u32,
@@ -998,7 +1130,7 @@ index 5a3eec72..e1fe4098 100644
          let range = &p.field_ranges[range_index];
          let (start, end) = (range.start_char_idx, range.end_char_idx);
          self.validate_hyperlink_paragraph(target, start, end)?;
-@@ -622,7 +1152,6 @@ impl DocumentCore {
+@@ -622,7 +1168,6 @@ impl DocumentCore {
              || !p.orphan_field_ends.is_empty()
              || !p.title_marks.is_empty()
              || p.controls.iter().enumerate().any(|(idx, c)| match c {
@@ -1006,7 +1138,7 @@ index 5a3eec72..e1fe4098 100644
                  Control::Field(_) => !p.field_ranges.iter().any(|r| {
                      r.control_idx == idx
                          && r.start_char_idx <= r.end_char_idx
-@@ -633,7 +1162,7 @@ impl DocumentCore {
+@@ -633,7 +1178,7 @@ impl DocumentCore {
                      picture.image_attr.bin_data_id == 0
                          || (start < positions[idx] && positions[idx] < end)
                  }
@@ -1015,7 +1147,7 @@ index 5a3eec72..e1fe4098 100644
              })
              || p.char_offsets.len() != p.text.chars().count()
          {
-@@ -716,14 +1245,32 @@ impl DocumentCore {
+@@ -716,14 +1261,39 @@ impl DocumentCore {
      }
  }
  
@@ -1024,6 +1156,13 @@ index 5a3eec72..e1fe4098 100644
 +    number: usize,
 +    caption: String,
 +    at: (usize, usize, usize),
++    /// 문단 안의 캐럿 자리. 같은 글자 자리의 다른 개체와 앞뒤가 갈린다.
++    caret: usize,
++}
++
++/// `at`번째 글자 바로 앞의 캐럿 자리. 같은 자리의 개체는 글자보다 앞에 있다.
++fn char_caret(p: &Paragraph, at: usize) -> usize {
++    super::helpers::text_to_logical_offset(p, at + 1) - 1
 +}
 +
 +const FILE_NAME_COMMAND: &str = "$F";
@@ -1050,7 +1189,7 @@ index 5a3eec72..e1fe4098 100644
                  Some((idx, r.control_idx))
              }
              _ => None,
-@@ -787,6 +1334,13 @@ fn raw_boundary(p: &Paragraph, offset: usize) -> u32 {
+@@ -787,6 +1357,13 @@ fn raw_boundary(p: &Paragraph, offset: usize) -> u32 {
          .unwrap_or(p.char_count.saturating_sub(1))
  }
  
@@ -1064,7 +1203,7 @@ index 5a3eec72..e1fe4098 100644
  /// 8-unit 마커를 넣거나 빼며 모든 raw UTF-16 참조 축을 함께 옮긴다.
  /// 첫 글자 서식의 0 anchor는 그대로 둔다. 표시 문자 인덱스는 변하지 않는다.
  fn shift_axis(p: &mut Paragraph, boundary: u32, delta: i32) -> Result<(), HwpError> {
-@@ -818,3 +1372,31 @@ fn shift_axis(p: &mut Paragraph, boundary: u32, delta: i32) -> Result<(), HwpErr
+@@ -818,3 +1395,31 @@ fn shift_axis(p: &mut Paragraph, boundary: u32, delta: i32) -> Result<(), HwpErr
          .ok_or_else(|| invalid("문단 길이 범위 초과"))?;
      Ok(())
  }
@@ -1110,7 +1249,7 @@ index ac99b291..6f20906b 100644
      char_offset: usize,
  ) -> usize {
 diff --git a/src/document_core/queries/mod.rs b/src/document_core/queries/mod.rs
-index 248b7ee3..10a19e9d 100644
+index d31ff825..3dec36a7 100644
 --- a/src/document_core/queries/mod.rs
 +++ b/src/document_core/queries/mod.rs
 @@ -1,5 +1,5 @@
@@ -1141,10 +1280,10 @@ index 213b342a..c26681da 100644
 +    ] }
 +}
 diff --git a/src/model/paragraph.rs b/src/model/paragraph.rs
-index d12d66ac..a800fd70 100644
+index c3a9c552..6436a088 100644
 --- a/src/model/paragraph.rs
 +++ b/src/model/paragraph.rs
-@@ -577,7 +577,7 @@ fn keeps_boundary_text_outside(control: Option<&Control>) -> bool {
+@@ -607,7 +607,7 @@ fn keeps_boundary_text_outside(control: Option<&Control>) -> bool {
      matches!(control, Some(Control::Field(field))
      if matches!(
          field.field_type,
@@ -1153,7 +1292,7 @@ index d12d66ac..a800fd70 100644
      ))
  }
  
-@@ -1983,8 +1983,9 @@ impl Paragraph {
+@@ -2060,8 +2060,9 @@ impl Paragraph {
                      }
                  })
                  .sum::<u32>();
@@ -1164,7 +1303,7 @@ index d12d66ac..a800fd70 100644
          } else {
              // 텍스트가 비어있을 때: 기존 컨트롤 뒤에 삽입 (각 컨트롤 = 8 code units).
              // 글을 모두 지운 웹 링크(빈 범위)는 끝 표지(컨트롤이 아님)도 건너뛴다 — 친 글은 범위로는
-@@ -1998,7 +1999,7 @@ impl Paragraph {
+@@ -2075,7 +2076,7 @@ impl Paragraph {
                              Some(Control::Field(field)) if field.field_type == FieldType::Hyperlink)
                  })
                  .count() as u32;
@@ -1173,7 +1312,7 @@ index d12d66ac..a800fd70 100644
          };
          let char_offset = effective_char_offset;
          // 링크 경계에 삽입하는 글자는 링크 밖에 둔다. 시작 경계에서는 링크의
-@@ -2035,7 +2036,7 @@ impl Paragraph {
+@@ -2112,7 +2113,7 @@ impl Paragraph {
              range.start_char_idx < range.end_char_idx
                  && range.end_char_idx == char_offset
                  && matches!(self.controls.get(range.control_idx),
@@ -1182,7 +1321,7 @@ index d12d66ac..a800fd70 100644
          });
  
          // 범위뿐 아니라 FIELD_BEGIN의 raw 슬롯도 새 글자 뒤에 있어야 한다.
-@@ -2131,6 +2132,14 @@ impl Paragraph {
+@@ -2213,6 +2214,14 @@ impl Paragraph {
                  }
              }
          }
@@ -1197,7 +1336,7 @@ index d12d66ac..a800fd70 100644
  
          // 구역·단 정의 등의 원시 슬롯 뒤에서는 첫 글자 위치가 0보다
          // 클 수 있다. 그 위치에 치는 글자도 첫 글자의 모양을 잇는다.
-@@ -2356,6 +2365,13 @@ impl Paragraph {
+@@ -2451,6 +2460,13 @@ impl Paragraph {
                  };
              }
          }
@@ -1211,7 +1350,7 @@ index d12d66ac..a800fd70 100644
  
          // 1. 텍스트 삭제
          self.text.drain(byte_start..byte_end);
-@@ -2657,13 +2673,13 @@ impl Paragraph {
+@@ -2761,13 +2777,13 @@ impl Paragraph {
          let new_title_marks: Vec<TitleMark> = self
              .title_marks
              .iter()
@@ -1228,10 +1367,10 @@ index d12d66ac..a800fd70 100644
              .markpen_marks
              .iter()
 diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
-index db90c150..d380b332 100644
+index 769632f7..549c975a 100644
 --- a/src/parser/hwpx/section.rs
 +++ b/src/parser/hwpx/section.rs
-@@ -5762,6 +5762,9 @@ fn parse_field_begin_attrs(e: &quick_xml::events::BytesStart) -> Field {
+@@ -5874,6 +5874,9 @@ fn parse_field_begin_attrs(e: &quick_xml::events::BytesStart) -> Field {
      if matches!(f.field_type, FieldType::ClickHere) {
          f.extra_properties = 0x09;
      }
@@ -1242,10 +1381,10 @@ index db90c150..d380b332 100644
      if f.command.is_empty() {
          if let Some(name) = field_name.as_ref() {
 diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
-index bd157168..824a07ba 100644
+index 021884a5..8d2db502 100644
 --- a/src/renderer/layout/text_measurement.rs
 +++ b/src/renderer/layout/text_measurement.rs
-@@ -3642,6 +3642,9 @@ pub(crate) fn estimate_text_width_with_storage<S: crate::storage::Storage>(
+@@ -4109,6 +4109,9 @@ pub(crate) fn estimate_text_width_with_storage<S: crate::storage::Storage>(
          .round())
  }
  
@@ -1256,10 +1395,10 @@ index bd157168..824a07ba 100644
  
  #[cfg(test)]
 diff --git a/src/serializer/control.rs b/src/serializer/control.rs
-index a7c65071..28284d5f 100644
+index 8d7b58fe..7ec13573 100644
 --- a/src/serializer/control.rs
 +++ b/src/serializer/control.rs
-@@ -3204,7 +3204,7 @@ fn serialize_shape_fill<W: std::io::Write>(
+@@ -3218,7 +3218,7 @@ fn serialize_shape_fill<W: std::io::Write>(
          if let Some(ref solid) = fill.solid {
              w.write_color_ref(solid.background_color)?;
              w.write_color_ref(solid.pattern_color)?;
@@ -1268,7 +1407,7 @@ index a7c65071..28284d5f 100644
          }
      }
  
-@@ -3271,6 +3271,7 @@ fn serialize_list_header_with_paragraphs(
+@@ -3285,6 +3285,7 @@ fn serialize_list_header_with_paragraphs(
      let mut w = ByteWriter::new();
      w.write_u16(paragraphs.len() as u16).unwrap();
      w.write_u32(0).unwrap(); // list_attr
@@ -1276,7 +1415,7 @@ index a7c65071..28284d5f 100644
  
      records.push(Record {
          tag_id: tags::HWPTAG_LIST_HEADER,
-@@ -3279,7 +3280,7 @@ fn serialize_list_header_with_paragraphs(
+@@ -3293,7 +3294,7 @@ fn serialize_list_header_with_paragraphs(
          data: w.into_bytes(),
      });
  
@@ -1356,10 +1495,10 @@ index 11cda4a3..2566b403 100644
      let dirty_str = bool01(field.is_dirty());
      match &fieldid_str {
 diff --git a/src/serializer/hwpx/section.rs b/src/serializer/hwpx/section.rs
-index 22347f9f..4634bdf0 100644
+index 46a83b1d..3c016f99 100644
 --- a/src/serializer/hwpx/section.rs
 +++ b/src/serializer/hwpx/section.rs
-@@ -1866,7 +1866,8 @@ where
+@@ -1949,7 +1949,8 @@ where
          // id(f.field_id, beginIDRef 로 사용)와 별개 값 — 파싱된 fr.end_field_id 를 그대로
          // 되돌려 써야 한다. 과거엔 write_field_end 로 beginIDRef 만 쓰고 fieldid 는 항상
          // 누락시켰다(고아 fieldEnd 경로만 write_field_end_full 로 보존, 비대칭).
@@ -1369,7 +1508,7 @@ index 22347f9f..4634bdf0 100644
              checked_xml_result(
                  writer_to_string_with_storage(|w| write_field_end(w, f.field_id), storage),
                  storage,
-@@ -1874,7 +1875,7 @@ where
+@@ -1957,7 +1958,7 @@ where
          } else {
              checked_xml_result(
                  writer_to_string_with_storage(
@@ -1379,10 +1518,10 @@ index 22347f9f..4634bdf0 100644
                  ),
                  storage,
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 5875da37..e5b17564 100644
+index e84ea7e3..8b9fdeff 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -2005,6 +2005,7 @@ impl HwpDocument {
+@@ -2139,6 +2139,7 @@ impl HwpDocument {
          if self.core.file_name != name {
              self.core.file_name = name.to_string();
              self.core.invalidate_page_tree_cache();
@@ -1390,7 +1529,7 @@ index 5875da37..e5b17564 100644
          }
      }
  
-@@ -3343,6 +3344,63 @@ impl HwpDocument {
+@@ -3557,6 +3558,63 @@ impl HwpDocument {
          self.hidden_comment_at_native(sec as usize, para as usize, logical_offset as usize).map_err(|e| e.into())
      }
  
@@ -1422,8 +1561,8 @@ index 5875da37..e5b17564 100644
 +
 +    #[wasm_bindgen(js_name = insertToc)]
 +    #[allow(clippy::too_many_arguments)]
-+    pub fn insert_toc(&mut self, sec: u32, para: u32, text_offset: u32, outline_levels: u8, marks: bool, tables: bool, pictures: bool, as_field: bool) -> Result<String, JsValue> {
-+        self.insert_toc_native(sec as usize, para as usize, text_offset as usize, outline_levels, marks, tables, pictures, as_field).map_err(|e| e.into())
++    pub fn insert_toc(&mut self, sec: u32, para: u32, caret: u32, outline_levels: u8, marks: bool, tables: bool, pictures: bool, as_field: bool) -> Result<String, JsValue> {
++        self.insert_toc_native(sec as usize, para as usize, caret as usize, outline_levels, marks, tables, pictures, as_field).map_err(|e| e.into())
 +    }
 +
 +    #[wasm_bindgen(js_name = refreshToc)]
@@ -1442,8 +1581,8 @@ index 5875da37..e5b17564 100644
 +    }
 +
 +    #[wasm_bindgen(js_name = insertIndex)]
-+    pub fn insert_index(&mut self, sec: u32, para: u32, text_offset: u32) -> Result<String, JsValue> {
-+        self.insert_index_native(sec as usize, para as usize, text_offset as usize).map_err(|e| e.into())
++    pub fn insert_index(&mut self, sec: u32, para: u32, caret: u32) -> Result<String, JsValue> {
++        self.insert_index_native(sec as usize, para as usize, caret as usize).map_err(|e| e.into())
 +    }
 +
 +    #[wasm_bindgen(js_name = refreshCrossRefs)]
