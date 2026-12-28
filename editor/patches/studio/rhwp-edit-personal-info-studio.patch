@@ -304,7 +304,7 @@ index 6f27c903..2bdec9db 100644
 +  return [left >= 1 ? left - 1 : -1, right <= count ? right - 1 : -1];
 +}
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 6072e0db..03156664 100644
+index ab168e93..4b03365c 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
 @@ -5190,6 +5190,15 @@ export class WasmBridge {
@@ -324,7 +324,7 @@ index 6072e0db..03156664 100644
      if (!this.doc || typeof (this.doc as any).replaceText !== 'function') return { ok: false };
      return JSON.parse((this.doc as any).replaceText(sec, para, charOffset, length, newText));
 diff --git a/rhwp-studio/src/engine/hanja.ts b/rhwp-studio/src/engine/hanja.ts
-index adf13399..02e04cb6 100644
+index adf13399..c61fb62e 100644
 --- a/rhwp-studio/src/engine/hanja.ts
 +++ b/rhwp-studio/src/engine/hanja.ts
 @@ -13,6 +13,15 @@ function load() {
@@ -343,8 +343,39 @@ index adf13399..02e04cb6 100644
  export const isHangulSyllable = (c: string) => c >= '가' && c <= '힣';
  export const isHanja = (c: string) => load().reading.has(c);
  
+@@ -50,3 +59,30 @@ export function hanjaReplacement(hangul: string, hanja: string, format: HanjaFor
+   if (format === 'hangul-hanja') return { char: hangul, after: `(${hanja})` };
+   return { char: hanja, after: '' };
+ }
++
++export interface HanjaPronounceConfig {
++  position: 'above' | 'below';
++  size: number;
++  color: string;
++  polyphonicMark: boolean;
++}
++
++export const HANJA_PRONOUNCE_DEFAULTS: HanjaPronounceConfig = {
++  position: 'above',
++  size: 50,
++  color: '#3050c0',
++  polyphonicMark: false,
++};
++
++export function normalizeHanjaPronounceConfig(raw: unknown): HanjaPronounceConfig {
++  const obj = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
++  const n = typeof obj.size === 'number' || (typeof obj.size === 'string' && obj.size.trim() !== '') ? Number(obj.size) : NaN;
++  const size = Number.isFinite(n) ? Math.min(100, Math.max(20, Math.round(n))) : HANJA_PRONOUNCE_DEFAULTS.size;
++  const color = typeof obj.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(obj.color) ? obj.color.toLowerCase() : HANJA_PRONOUNCE_DEFAULTS.color;
++  return {
++    position: obj.position === 'below' ? 'below' : 'above',
++    size,
++    color,
++    polyphonicMark: Boolean(obj.polyphonicMark),
++  };
++}
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index 6ba038d8..d71be7b7 100644
+index 7c71c8ad..708945a1 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
 @@ -2127,6 +2127,7 @@ export class InputHandler {
@@ -355,7 +386,7 @@ index 6ba038d8..d71be7b7 100644
        { type: 'separator' },
        { type: 'command', commandId: 'insert:picture-delete', label: t('menu.context.objectDelete') },
      );
-@@ -3086,30 +3087,111 @@ export class InputHandler {
+@@ -3085,30 +3086,111 @@ export class InputHandler {
    }
  
    /**
@@ -512,11 +543,12 @@ index c94e5f47..71692f1b 100644
    "menu.context.equationConvertEdit": "수식으로 변환하여 편집...",
 diff --git a/rhwp-studio/src/ui/hanja-pronounce-dialog.ts b/rhwp-studio/src/ui/hanja-pronounce-dialog.ts
 new file mode 100644
-index 00000000..16bbe6c9
+index 00000000..84d11bf6
 --- /dev/null
 +++ b/rhwp-studio/src/ui/hanja-pronounce-dialog.ts
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,51 @@
 +import { ModalDialog } from './dialog';
++import { normalizeHanjaPronounceConfig } from '@/engine/hanja';
 +import type { HanjaPronounceSettings } from '@/view/hanja-pronounce-overlay';
 +
 +export class HanjaPronounceDialog extends ModalDialog {
@@ -533,28 +565,37 @@ index 00000000..16bbe6c9
 +  protected createBody(): HTMLElement {
 +    this.form = document.createElement('form');
 +    this.form.style.cssText = 'padding:8px 16px;display:grid;grid-template-columns:auto 1fr;gap:8px 10px;align-items:center';
-+    const s = this.initial;
++    const s = normalizeHanjaPronounceConfig(this.initial);
 +    this.form.innerHTML = `
 +      <span>표시 위치</span>
-+      <span><label><input type="radio" name="hanja-position" value="above"${s.position === 'above' ? ' checked' : ''}> 위</label>
-+        <label style="margin-left:12px"><input type="radio" name="hanja-position" value="below"${s.position === 'below' ? ' checked' : ''}> 아래</label></span>
-+      <label for="hanja-size">글자 크기(%)</label><input id="hanja-size" name="hanja-size" type="number" min="20" max="100" step="5" value="${s.size}">
-+      <label for="hanja-color">글자 색</label><input id="hanja-color" name="hanja-color" type="color" value="${s.color}">
-+      <span></span><label><input type="checkbox" name="hanja-polyphonic"${s.polyphonicMark ? ' checked' : ''}> 동자이음 표시(+)</label>`;
++      <span><label><input type="radio" name="hanja-position" value="above"> 위</label>
++        <label style="margin-left:12px"><input type="radio" name="hanja-position" value="below"> 아래</label></span>
++      <label for="hanja-size">글자 크기(%)</label><input id="hanja-size" name="hanja-size" type="number" min="20" max="100" step="5">
++      <label for="hanja-color">글자 색</label><input id="hanja-color" name="hanja-color" type="color">
++      <span></span><label><input type="checkbox" name="hanja-polyphonic"> 동자이음 표시(+)</label>`;
++    const pos = this.form.querySelector<HTMLInputElement>(
++      s.position === 'below' ? 'input[name="hanja-position"][value="below"]' : 'input[name="hanja-position"][value="above"]',
++    );
++    if (pos) pos.checked = true;
++    const sizeInput = this.form.querySelector<HTMLInputElement>('#hanja-size');
++    if (sizeInput) sizeInput.value = String(s.size);
++    const colorInput = this.form.querySelector<HTMLInputElement>('#hanja-color');
++    if (colorInput) colorInput.value = s.color;
++    const poly = this.form.querySelector<HTMLInputElement>('input[name="hanja-polyphonic"]');
++    if (poly) poly.checked = s.polyphonicMark;
 +    this.form.addEventListener('submit', (e) => e.preventDefault());
 +    return this.form;
 +  }
 +
 +  protected onConfirm(): void {
 +    const f = new FormData(this.form);
-+    const size = Math.min(100, Math.max(20, Number(f.get('hanja-size')) || this.initial.size));
-+    this.onSave({
-+      ...this.initial,
-+      position: f.get('hanja-position') === 'below' ? 'below' : 'above',
-+      size,
-+      color: String(f.get('hanja-color') || this.initial.color),
++    const next = normalizeHanjaPronounceConfig({
++      position: f.get('hanja-position'),
++      size: Number(f.get('hanja-size')) || this.initial.size,
++      color: f.get('hanja-color') || this.initial.color,
 +      polyphonicMark: f.get('hanja-polyphonic') === 'on',
 +    });
++    this.onSave({ ...this.initial, ...next });
 +  }
 +}
 diff --git a/rhwp-studio/src/ui/personal-info-dialog.ts b/rhwp-studio/src/ui/personal-info-dialog.ts
@@ -1048,35 +1089,31 @@ index 529cea25..8858cf55 100644
  
 diff --git a/rhwp-studio/src/view/hanja-pronounce-overlay.ts b/rhwp-studio/src/view/hanja-pronounce-overlay.ts
 new file mode 100644
-index 00000000..561e7d01
+index 00000000..0f461f0c
 --- /dev/null
 +++ b/rhwp-studio/src/view/hanja-pronounce-overlay.ts
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,79 @@
 +import type { WasmBridge } from '@/core/wasm-bridge';
 +import type { LayerNode, LayerTextRunOp } from '@/core/types';
 +import { applyGridOverlayBox } from './grid-overlay';
-+import { hangulOf, isHangulSyllable, isHanja, isPolyphonic } from '@/engine/hanja';
++import { HANJA_PRONOUNCE_DEFAULTS, hangulOf, isHangulSyllable, isHanja, isPolyphonic, normalizeHanjaPronounceConfig } from '@/engine/hanja';
++import type { HanjaPronounceConfig } from '@/engine/hanja';
 +
-+export interface HanjaPronounceSettings {
++export interface HanjaPronounceSettings extends HanjaPronounceConfig {
 +  visible: boolean;
-+  position: 'above' | 'below';
-+  size: number;
-+  color: string;
-+  polyphonicMark: boolean;
 +}
 +
 +const KEY = 'rhwp-studio.hanjaPronounce';
-+const DEFAULTS: HanjaPronounceSettings = { visible: false, position: 'above', size: 50, color: '#3050c0', polyphonicMark: false };
 +
 +let visible = false;
 +
 +export function hanjaPronounceSettings(): HanjaPronounceSettings {
-+  try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? '{}'), visible }; } catch { return { ...DEFAULTS, visible }; }
++  try { return { ...normalizeHanjaPronounceConfig(JSON.parse(localStorage.getItem(KEY) ?? '{}')), visible }; } catch { return { ...HANJA_PRONOUNCE_DEFAULTS, visible }; }
 +}
 +
 +export function setHanjaPronounceSettings(next: HanjaPronounceSettings): void {
 +  visible = next.visible;
-+  const { visible: _ignored, ...kept } = next;
++  const kept = normalizeHanjaPronounceConfig(next);
 +  try { localStorage.setItem(KEY, JSON.stringify(kept)); } catch { /* 저장 못 하면 이번 실행만 */ }
 +}
 +
@@ -1137,18 +1174,41 @@ index 00000000..561e7d01
 +}
 diff --git a/rhwp-studio/tests/hanja-pronounce.test.ts b/rhwp-studio/tests/hanja-pronounce.test.ts
 new file mode 100644
-index 00000000..3ffa7637
+index 00000000..3464f03f
 --- /dev/null
 +++ b/rhwp-studio/tests/hanja-pronounce.test.ts
-@@ -0,0 +1,9 @@
+@@ -0,0 +1,32 @@
 +import test from 'node:test';
 +import assert from 'node:assert/strict';
-+import { isPolyphonic } from '../src/engine/hanja.ts';
++import { readFileSync } from 'node:fs';
++import { HANJA_PRONOUNCE_DEFAULTS, isPolyphonic, normalizeHanjaPronounceConfig } from '../src/engine/hanja.ts';
 +
 +test('[docwork] 동자이음 한자(樂·車)는 + 표시 대상, 한 음뿐인 한자(國)는 아니다', () => {
 +  assert.equal(isPolyphonic('樂'), true);
 +  assert.equal(isPolyphonic('車'), true);
 +  assert.equal(isPolyphonic('國'), false);
++});
++
++test('[docwork] 한자 발음 설정은 범위 밖 크기와 잘못된 색·위치를 기본값으로 정규화한다', () => {
++  assert.deepEqual(
++    normalizeHanjaPronounceConfig({ position: 'below', size: 74.6, color: '#Ab12Ef', polyphonicMark: true }),
++    { position: 'below', size: 75, color: '#ab12ef', polyphonicMark: true },
++  );
++  assert.deepEqual(
++    normalizeHanjaPronounceConfig({ position: 'left', size: '50" onfocus="alert(1)', color: '#fff" onload="x', polyphonicMark: 0 }),
++    HANJA_PRONOUNCE_DEFAULTS,
++  );
++  assert.equal(normalizeHanjaPronounceConfig({ size: 5 }).size, 20);
++  assert.equal(normalizeHanjaPronounceConfig({ size: 250 }).size, 100);
++  assert.equal(normalizeHanjaPronounceConfig({ size: '' }).size, HANJA_PRONOUNCE_DEFAULTS.size);
++  assert.equal(normalizeHanjaPronounceConfig({ size: null }).size, HANJA_PRONOUNCE_DEFAULTS.size);
++  assert.equal(normalizeHanjaPronounceConfig({ color: 'red' }).color, HANJA_PRONOUNCE_DEFAULTS.color);
++  assert.equal(normalizeHanjaPronounceConfig(null).color, HANJA_PRONOUNCE_DEFAULTS.color);
++});
++
++test('[docwork] HanjaPronounceDialog는 설정 값을 innerHTML에 보간하지 않는다', () => {
++  const source = readFileSync(new URL('../src/ui/hanja-pronounce-dialog.ts', import.meta.url), 'utf8');
++  assert.doesNotMatch(source, /innerHTML\s*=\s*`[^`]*\$\{/);
 +});
 diff --git a/rhwp-studio/tests/mutation-routing-guard.test.ts b/rhwp-studio/tests/mutation-routing-guard.test.ts
 index caf58457..2b680821 100644
@@ -1258,7 +1318,7 @@ index 00000000..a3388d83
 +  assert.equal(paperName(100, 150), '100×150mm');
 +});
 diff --git a/rhwp-studio/tests/support/command-range.runner.mjs b/rhwp-studio/tests/support/command-range.runner.mjs
-index 39afd1c5..5b60c9d6 100644
+index 77820e53..c4dfb803 100644
 --- a/rhwp-studio/tests/support/command-range.runner.mjs
 +++ b/rhwp-studio/tests/support/command-range.runner.mjs
 @@ -14,9 +14,10 @@ registerHooks({ resolve(specifier, context, next) {
@@ -1286,7 +1346,7 @@ index 39afd1c5..5b60c9d6 100644
    };
    const host = Object.create(InputHandler.prototype);
    Object.assign(host, {
-@@ -104,12 +111,41 @@ const upper = (text) => text.toUpperCase();
+@@ -109,12 +116,41 @@ const upper = (text) => text.toUpperCase();
    assert.deepEqual(plain.changes[0], ['deleteTable', 0, 2, 1]);
  }
  { // 떠 있는 그림은 글 길이에 나타나지 않는다. 고른 문단에 있으면 문자열을 표로가 지우지 않는다
