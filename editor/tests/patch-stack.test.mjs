@@ -146,7 +146,7 @@ test('patch-stack fold: 리뷰 지적을 고치면서 공용 함수를 바꾸면
     const head = git('rev-parse', 'HEAD');
     assert.throws(() => foldStack(tree, 'wasm/a.patch', []), {message: /^  shared: src\/a\.rs, src\/b\.rs$[^]*--shared shared/m});
     assert.equal(git('rev-parse', 'HEAD'), head);
-    foldStack(tree, 'wasm/a.patch', ['shared']);
+    git('add', '.'); foldStack(tree, 'wasm/a.patch', ['shared']); // 멈춘 fold는 스테이징을 푼다
   } finally { rmSync(tree, {recursive: true}); }
 });
 
@@ -207,5 +207,50 @@ test('patch-stack fold: 스테이징한 변경만 그 패치에 합치고 작업
     assert.throws(() => foldStack(tree, 'wasm/a.patch'), /f\.txt/);
     assert.equal(git('rev-parse', 'HEAD'), head);
     assert.throws(() => foldStack(tree, 'wasm/none.patch'), /wasm\/none\.patch/);
+  } finally { rmSync(dir, {recursive: true}); }
+});
+
+test('patch-stack fold: 실패한 합치기는 스테이징을 풀어 다음 fold가 다른 패치에 넣지 못하게 한다', () => {
+  // 2026-12-28: 부딪쳐 멈춘 fold의 스테이징이 남아, 다른 패치 이름으로 부른 다음 fold가 그 파일을 시험 패치에 넣었다(두 번).
+  const dir = mkdtempSync(join(tmpdir(), 'patch-stack-unstage-')), tree = join(dir, 'tree'), f = join(tree, 'f.txt');
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {cwd: tree, env: isolatedGit, stdio: ['ignore', 'pipe', 'pipe']}).toString().trim();
+  const commit = name => { git('add', '.'); git('commit', '-qm', name); };
+  try {
+    mkdirSync(join(tree, 'skip'), {recursive: true}); git('init', '-q');
+    writeFileSync(f, '1\n2\n3\n'); writeFileSync(join(tree, 'skip/s.txt'), 's\n'); commit('base');
+    writeFileSync(f, 'A\n1\n2\n3\n'); commit('wasm/a.patch');
+    writeFileSync(f, 'B\n1\n2\n3\n'); commit('studio/b-studio.patch');
+    git('sparse-checkout', 'set', '--no-cone', '/*', '!/skip/'); // 펼친 트리처럼 받지 않은 파일이 있다
+    writeFileSync(f, 'C\n1\n2\n3\n'); git('add', 'f.txt');
+    assert.throws(() => foldStack(tree, 'wasm/a.patch'), /wasm\/a\.patch에서 부딪친다[^]*스테이징을 풀었다[^]*git add/);
+    assert.equal(git('diff', '--cached', '--name-only'), '');
+    assert.equal(git('diff', '--name-status', 'HEAD'), 'M\tf.txt'); // 받지 않은 skip/s.txt가 지워진 것으로 나오지 않는다
+    assert.equal(git('ls-files', '-t', 'skip'), 'S skip/s.txt');
+    assert.throws(() => foldStack(tree, 'studio/b-studio.patch'), /스테이징한 변경이 없다/);
+  } finally { rmSync(dir, {recursive: true}); }
+});
+
+test('patch-stack export: 펼친 뒤 저장소의 패치가 바뀌었으면 옛 내용으로 되돌려 쓰지 않고 멈춘다', () => {
+  // 2026-12-28: main에 병합된 PR이 고친 패치 셋을, 그 전에 펼친 폴더의 export가 옛 내용으로 되돌렸다.
+  const dir = mkdtempSync(join(tmpdir(), 'patch-stack-stale-')), tree = join(dir, 'tree'), patches = join(dir, 'patches'), file = join(tree, 'f.txt');
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {cwd: tree, env: isolatedGit, stdio: ['ignore', 'pipe', 'pipe']}).toString().trim();
+  const commitAll = (name, ...args) => { git('add', '.'); git('commit', '-qm', name, ...args); };
+  try {
+    for (const path of [tree, join(patches, 'wasm'), join(patches, 'studio')]) mkdirSync(path, {recursive: true});
+    const names = ['wasm/a.patch', 'studio/b-studio.patch'];
+    git('init', '-q'); writeFileSync(file, '1\n2\n3\n4\n5\n6\n7\n8\n9\n'); commitAll('base');
+    const base = git('rev-parse', 'HEAD');
+    writeFileSync(file, 'A\n1\n2\n3\n4\n5\n6\n7\n8\n9\n'); commitAll(names[0]);
+    writeFileSync(file, 'A\n1\n2\n3\n4\n5\n6\n7\n8\nB\n'); commitAll(names[1]);
+    assert.deepEqual(exportStack(tree, base, patches, names), names); // 기록이 없는 폴더는 보지 않고, 내보낸 뒤 기록을 남긴다
+    writeFileSync(file, 'A\n1\n2\n3\n4\n5\n6\n7\n8\nB2\n'); commitAll(names[1], '--amend');
+    assert.deepEqual(exportStack(tree, base, patches, names), [names[1]]); // 이 폴더가 내보낸 변경은 막지 않는다
+    assert.deepEqual(exportStack(tree, base, patches, names), []);
+    const exported = git('rev-parse', 'HEAD');
+    writeFileSync(file, 'A\n1\n2\n3\n4\n5\n6\n7\n8\nB3\n'); commitAll(names[1], '--amend'); // 내보내기 전에 fold 한 것
+    writeFileSync(join(patches, names[0]), 'merged\n'); // 다른 폴더에서 고쳐 병합된 패치
+    assert.throws(() => exportStack(tree, base, patches, names), new RegExp(`wasm/a\\.patch[^]*diff ${exported} HEAD > (/|[A-Za-z]:\\\\)[^]*fixes\\.diff[^]*checkout[^]*apply (/|[A-Za-z]:\\\\)[^]*fold`));
+    assert.match(git('diff', exported, 'HEAD'), /^\+B3$/m); // 알려 준 명령이 옮길 것을 꺼낸다
+    assert.equal(readFileSync(join(patches, names[0]), 'utf8'), 'merged\n');
   } finally { rmSync(dir, {recursive: true}); }
 });
