@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index 00fbd2fc..a6e2746e 100644
+index caa6fccd..c690b314 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
-@@ -4165,6 +4165,8 @@ export class InputHandler {
+@@ -4171,6 +4171,8 @@ export class InputHandler {
                  desc.operation,
                  desc.selectionBefore ?? null,
                );
@@ -11,7 +11,7 @@ index 00fbd2fc..a6e2746e 100644
            const newPos = this.history.execute(cmd, this.wasm);
            const markPastedFieldEndOutside = this.pastedFieldEndOutsidePending;
            // 무변경 경로에서도 pending 플래그는 소비한다 — 남겨 두면 다음 연산으로 샌다.
-@@ -4172,6 +4174,10 @@ export class InputHandler {
+@@ -4178,6 +4180,10 @@ export class InputHandler {
            // [Task #2370] operation 이 무변경(null)을 알리면 기록도 리프레시도 없다.
            // 문서가 그대로이므로 다시 그릴 것이 없고, 커서도 움직이지 않았다.
            if (cmd.isNoOp()) break;
@@ -23,7 +23,7 @@ index 00fbd2fc..a6e2746e 100644
              this.restoreEditContextAfterHistory(cmd, newPos);
              this.restoreSelectionAfterRedo(cmd);
 diff --git a/rhwp-studio/tests/find-wasm.test.ts b/rhwp-studio/tests/find-wasm.test.ts
-index 88382495..dce21493 100644
+index 88382495..78937a47 100644
 --- a/rhwp-studio/tests/find-wasm.test.ts
 +++ b/rhwp-studio/tests/find-wasm.test.ts
 @@ -2,7 +2,7 @@ import test from 'node:test';
@@ -31,24 +31,90 @@ index 88382495..dce21493 100644
  import { spawnSync } from 'node:child_process';
  import { fileURLToPath } from 'node:url';
 -for (const mode of ['walk', 'jump', 'click', 'replace', 'cell', 'stale']) {
-+for (const mode of ['walk', 'jump', 'click', 'replace', 'cell', 'stale', 'pages']) {
++for (const mode of ['walk', 'jump', 'click', 'replace', 'cell', 'caret', 'stale', 'pages']) {
    test(`TEST-STUDIO-FIND: 실제 WASM에서 찾기·바꾸기 (${mode})`, () => {
      const result = spawnSync(process.execPath, ['--experimental-transform-types', '--no-warnings',
        fileURLToPath(new URL('./support/find-wasm.runner.mjs', import.meta.url)), mode], { encoding: 'utf8', timeout: 30000 });
 diff --git a/rhwp-studio/tests/support/find-wasm.runner.mjs b/rhwp-studio/tests/support/find-wasm.runner.mjs
-index 50d69822..e75eb61d 100644
+index 8f57a48f..82257a58 100644
 --- a/rhwp-studio/tests/support/find-wasm.runner.mjs
 +++ b/rhwp-studio/tests/support/find-wasm.runner.mjs
-@@ -22,6 +22,8 @@ const { SpellingDialog } = await load('ui/spelling-dialog.ts');
+@@ -20,8 +20,13 @@ const { WasmBridge } = await load('core/wasm-bridge.ts');
+ const { FindDialog, navigateToSearchHit } = await load('ui/find-dialog.ts');
+ const { SpellingDialog } = await load('ui/spelling-dialog.ts');
  const { editCommands } = await load('command/commands/edit.ts');
- const { replaceSpellIssue } = await load('engine/spelling-doc.ts');
+-const { replaceSpellIssue } = await load('engine/spelling-doc.ts');
++const { documentSpellIssues, replaceSpellIssue, spellIssueAt, spellIssueRects } = await load('engine/spelling-doc.ts');
++const { doGetTextRange } = await load('engine/command.ts');
++const { runAutotext } = await load('ui/autotext-dialog.ts');
++const { autotextFileJson } = await load('core/autotext.ts');
  const { cellPathOf } = await load('plugin/selection-text.ts');
 +const { CommandHistory } = await load('engine/history.ts');
 +const { InputHandler } = await load('engine/input-handler.ts');
  const { EventBus } = await load('core/event-bus.ts');
  const { searchHitRange } = await load('engine/search-hit.ts');
  const findAgain = editCommands.find((c) => c.id === 'edit:find-again');
-@@ -213,6 +215,57 @@ if (mode === 'walk') {
+@@ -128,6 +133,59 @@ if (mode === 'walk') {
+       assert.deepEqual(bold, [...[...text].map(() => true), false], `${by}: '${text}'의 글자 모양`);
+     }
+   }
++} else if (mode === 'caret') {
++  // 글자처럼 취급한 개체도 커서 한 칸이다. 개체 뒤의 낱말을 읽고 고치는 기능은 모두 커서 자리로 센다(#127).
++  const inner = table(true, [['<CHAR>안쪽</CHAR>']]);
++  const inCell = { parentParaIndex: 0, controlIndex: 0, cellIndex: 0, cellParaIndex: 0, cellPath: [{ controlIndex: 0, cellIndex: 0, cellParaIndex: 0 }] };
++  const setup = (body, length, place) => {
++    const e = open(place ? [table(true, [[body]])] : [body]);
++    if (place) inCell.controlIndex = inCell.cellPath[0].controlIndex = e.wasm.searchAllText('뒤', true, true)[0].cellContext.ctrlIdx;
++    const caret = { sectionIndex: 0, paragraphIndex: 0, ...(place && inCell), charOffset: length };
++    const ih = Object.assign(Object.create(InputHandler.prototype), { wasm: e.wasm, executeOperation: ({ operation }) => operation(e.wasm), focus() {},
++      endIosInputSession() {}, canEditHyperlink: () => true, getOrderedSelection: () => null, getCursorPosition: () => caret,
++      cursor: { isInHeaderFooter: () => false, isInFootnote: () => false, getPosition: () => caret } });
++    const text = () => doGetTextRange(e.wasm, { ...caret, charOffset: 0 }, 99);
++    return { ...e, ih, caret, text, services: { wasm: e.wasm, getInputHandler: () => ih, eventBus: { emit() {} } } };
++  };
++  const autotext = autotextFileJson([{ abbr: '께요', kind: 'text', text: '끝' }, { abbr: '긴준말', kind: 'text', text: '긴' }]);
++  globalThis.localStorage = { getItem: (key) => key.startsWith('rhwp-autotext') ? autotext : null };
++  const apart = `<CHAR>앞</CHAR>${inner}<CHAR>뒤 할께요</CHAR>`, inside = `<CHAR>뒤 할께</CHAR>${inner}<CHAR>요</CHAR>`;
++  for (const place of [false, true]) {
++    const q = setup(apart, 7, place);
++    assert.equal(q.ih.applyQuickCorrect(q.caret), true);
++    assert.equal(q.text(), '앞뒤 할게요', `빠른 교정, 칸=${place}`);
++    const a = setup(apart, 7, place);
++    runAutotext(a.services);
++    assert.equal(a.text(), '앞뒤 할끝', `상용구, 칸=${place}`);
++    // 낱말 사이에 개체가 끼었으면 개체를 지우지 않게 그대로 둔다.
++    const i = setup(inside, 6, place);
++    assert.equal(i.ih.applyQuickCorrect(i.caret), false);
++    try { runAutotext(i.services); } catch { /* 알림 창은 화면이 있어야 뜬다 */ }
++    assert.equal(i.text(), '뒤 할께요', `개체가 낀 낱말, 칸=${place}`);
++    assert.equal(i.wasm.searchAllText('안쪽', true, true).length, 1);
++    // 낱말 바로 뒤의 개체는 막지 않는다(각주를 넣은 뒤 빈칸).
++    const t = setup(`<CHAR>앞</CHAR>${inner}<CHAR>뒤 할께요</CHAR>${inner}<CHAR>.</CHAR>`, 9, place);
++    assert.equal(t.ih.applyQuickCorrect(t.caret), true);
++    assert.equal(t.text(), '앞뒤 할게요.', `낱말 뒤의 개체, 칸=${place}`);
++    const s = setup(apart, 7, place);
++    const issues = documentSpellIssues(s.wasm);
++    assert.equal(issues.length, 1);
++    const rects = place ? s.wasm.getSelectionRectsInCell(0, 0, inCell.controlIndex, 0, 0, 4, 0, 7) : s.wasm.getSelectionRects(0, 0, 4, 0, 7);
++    assert.deepEqual(spellIssueRects(s.wasm, issues[0]), rects, `맞춤법 물결선, 칸=${place}`);
++    assert.equal(spellIssueAt(s.wasm, issues, s.caret), issues[0]);
++    assert.equal(spellIssueAt(s.wasm, issues, { ...s.caret, charOffset: 3 }), null);
++  }
++  // 각주도 커서 한 칸이다.
++  const note = (run) => { const n = setup('<CHAR>앞뒤 할께요</CHAR>', 7, false); n.wasm.insertFootnote(0, 0, 1); run(n); return n.text(); };
++  assert.equal(note((n) => n.ih.applyQuickCorrect(n.caret)), '앞뒤 할게요');
++  assert.equal(note((n) => runAutotext(n.services)), '앞뒤 할끝');
++  note((n) => assert.deepEqual(spellIssueRects(n.wasm, documentSpellIssues(n.wasm)[0]), n.wasm.getSelectionRects(0, 0, 4, 0, 7)));
++  // 마지막 쪽 뒤에 쪽을 붙일 때 끝 문단을 나누지 않는다.
++  const p = setup(`<CHAR>가</CHAR>${inner}<CHAR>나다</CHAR>`, 0, false);
++  Object.assign(p.ih.cursor, { getRect: () => ({ pageIndex: 0 }), clearSelection() {} });
++  InputHandler.copiedPage = open(['<CHAR>새 쪽</CHAR>']).wasm.exportSelectionHwpx(0, 0, 0, 0, 3);
++  assert.equal(p.ih.pastePage(), null);
++  assert.deepEqual([0, 1].map((n) => p.wasm.getTextRange(0, n, 0, 99)), ['가나다', '새 쪽']);
+ } else if (mode === 'stale') {
+   // 창을 띄운 채 본문을 고치거나 다른 문서를 열면 찾은 자리가 어긋난다. [바꾸기]는 옛 자리를 덮어쓰지 않고 다시 찾는다.
+   const other = () => open(['<CHAR>가나다라마바사아자차카타파하</CHAR>']).wasm.doc;
+@@ -239,6 +297,57 @@ if (mode === 'walk') {
    assert.equal(p.current, null, '다른 문서를 연 뒤');
    p.step();
    assert.deepEqual([p.current?.index, p.current?.wrong], [0, '할수'], '다른 문서의 첫 말');

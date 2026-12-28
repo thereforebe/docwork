@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 37902c16..9dea8992 100644
+index e5a912f4..668b7b46 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -5437,9 +5437,10 @@ export class WasmBridge {
+@@ -5408,9 +5408,10 @@ export class WasmBridge {
      return JSON.parse((this.doc as any).protectPersonalInfo(kinds, custom, mask, index));
    }
  
@@ -15,6 +15,19 @@ index 37902c16..9dea8992 100644
    }
  
    replaceOne(query: string, newText: string, caseSensitive: boolean): import('./types').ReplaceOneResult {
+diff --git a/rhwp-studio/src/engine/input-handler-mouse.ts b/rhwp-studio/src/engine/input-handler-mouse.ts
+index 8deaa680..41c2e8e3 100644
+--- a/rhwp-studio/src/engine/input-handler-mouse.ts
++++ b/rhwp-studio/src/engine/input-handler-mouse.ts
+@@ -1723,7 +1723,7 @@ export function onContextMenu(this: any, e: MouseEvent): void {
+   let spellIssue: ReturnType<typeof spellIssueAt> = null;
+   try {
+     if (pageIdx >= 0 && pageIdx < this.wasm.pageCount) hit = this.wasm.hitTest(pageIdx, pageX, pageY);
+-    if (hit) spellIssue = spellIssueAt(currentSpellIssues(this.wasm), hit);
++    if (hit) spellIssue = spellIssueAt(this.wasm, currentSpellIssues(this.wasm), hit);
+   } catch { /* hitTest 실패 시 일반 메뉴를 표시한다. */ }
+   setSpellMenuIssue(spellIssue);
+   const inTable = hit?.parentParaIndex !== undefined && !hit.isTextBox;
 diff --git a/rhwp-studio/src/engine/search-hit.ts b/rhwp-studio/src/engine/search-hit.ts
 index 72fe144b..909470b3 100644
 --- a/rhwp-studio/src/engine/search-hit.ts
@@ -40,18 +53,18 @@ index 72fe144b..909470b3 100644
  export function searchFromCaret(
    wasm: Pick<WasmBridge, 'searchText'>,
 diff --git a/rhwp-studio/src/engine/spelling-doc.ts b/rhwp-studio/src/engine/spelling-doc.ts
-index f3df0e4b..38b2d31d 100644
+index f3df0e4b..aa9e7b86 100644
 --- a/rhwp-studio/src/engine/spelling-doc.ts
 +++ b/rhwp-studio/src/engine/spelling-doc.ts
 @@ -1,6 +1,6 @@
  import type { WasmBridge } from '@/core/wasm-bridge';
  import type { SearchResult, SelectionRect } from '@/core/types';
 -import { searchHitRange } from './search-hit.ts';
-+import { replaceSearchHit } from './search-hit.ts';
++import { replaceSearchHit, searchHitRange } from './search-hit.ts';
  import { checkText, spellPunctuationEnabled, spellSkipSet, type SpellIssue } from './spelling.ts';
  
  export interface SpellTarget {
-@@ -33,16 +33,8 @@ export function issueSearchHit(issue: DocSpellIssue): SearchResult {
+@@ -33,27 +33,20 @@ export function issueSearchHit(issue: DocSpellIssue): SearchResult {
  }
  
  export function replaceSpellIssue(wasm: WasmBridge, issue: DocSpellIssue, text: string): boolean {
@@ -70,6 +83,33 @@ index f3df0e4b..38b2d31d 100644
  }
  
  export function spellIssueRects(wasm: WasmBridge, issue: DocSpellIssue): SelectionRect[] {
+   const t = issue.target;
+   try {
+     if (t.cellPath) return [];
++    const { start, end } = searchHitRange(wasm, issueSearchHit(issue));
+     if (t.cellContext) {
+       const c = t.cellContext;
+-      return wasm.getSelectionRectsInCell(t.sec, c.parentPara, c.ctrlIdx, c.cellIdx, c.cellPara, issue.start, c.cellPara, issue.end);
++      return wasm.getSelectionRectsInCell(t.sec, c.parentPara, c.ctrlIdx, c.cellIdx, c.cellPara, start.charOffset, c.cellPara, end.charOffset);
+     }
+-    return wasm.getSelectionRects(t.sec, t.para, issue.start, t.para, issue.end);
++    return wasm.getSelectionRects(t.sec, t.para, start.charOffset, t.para, end.charOffset);
+   } catch { return []; }
+ }
+ 
+@@ -74,6 +67,10 @@ export function samePlace(t: SpellTarget, pos: SpellPosition): boolean {
+   return pos.parentParaIndex === c.parentPara && pos.controlIndex === c.ctrlIdx && pos.cellIndex === c.cellIdx && pos.cellParaIndex === c.cellPara;
+ }
+ 
+-export function spellIssueAt(issues: readonly DocSpellIssue[], pos: SpellPosition): DocSpellIssue | null {
+-  return issues.find((i) => samePlace(i.target, pos) && i.start <= pos.charOffset && pos.charOffset <= i.end) ?? null;
++export function spellIssueAt(wasm: WasmBridge, issues: readonly DocSpellIssue[], pos: SpellPosition): DocSpellIssue | null {
++  return issues.find((i) => {
++    if (!samePlace(i.target, pos)) return false;
++    const { start, end } = searchHitRange(wasm, issueSearchHit(i));
++    return start.charOffset <= pos.charOffset && pos.charOffset <= end.charOffset;
++  }) ?? null;
+ }
 diff --git a/rhwp-studio/src/ui/find-dialog.ts b/rhwp-studio/src/ui/find-dialog.ts
 index b1beb69b..502a7acb 100644
 --- a/rhwp-studio/src/ui/find-dialog.ts
