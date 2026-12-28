@@ -580,7 +580,7 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
             if not deferred and old and old["hash"] == digest and old["status"] in SETTLED:
                 if old["mtime"] != mtime or old["size"] != size:
                     with index.connection() as db:
-                        db.execute("UPDATE documents SET mtime=?, size=? WHERE id=?", (mtime, size, document_id(relative)))
+                        db.execute("UPDATE documents SET mtime=?, size=? WHERE id=? AND hash=?", (mtime, size, document_id(relative), digest))
                 progress["skipped"] += 1
                 return
             text = parse.text(storage.root / relative)
@@ -669,13 +669,8 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
                     row["hash"], row["size"] = "", -1 if row["size"] > LARGE_BYTES else row["size"]
         reported = time.monotonic()
         for directory, dirs, files in os.walk(storage.root, followlinks=False, onerror=enumeration_errors.append):
-            try:
-                dirs[:] = [name for name in dirs if name not in SKIP_DIRS and not name.startswith(".")
-                           and not (Path(directory) / name).is_symlink()]
-            except PermissionError:
-                enumeration_errors.append(PermissionError(errno.EACCES, "Permission denied", directory))
-                dirs.clear()
-                continue
+            dirs[:] = [name for name in dirs if name not in SKIP_DIRS and not name.startswith(".")
+                       and not (Path(directory) / name).is_symlink()]
             for name in sorted(files):
                 if cancel is not None and cancel.is_set():
                     raise Cancelled
@@ -683,14 +678,8 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
                 if path.suffix.lower() not in supported_extensions() or name.startswith("."):
                     continue
                 relative = path.relative_to(storage.root).as_posix()
-                try:
-                    if path.is_symlink():
-                        continue
-                except FileNotFoundError:
+                if path.is_symlink():
                     continue
-                except PermissionError:
-                    enumeration_errors.append(PermissionError(errno.EACCES, "Permission denied", directory))
-                    break
                 if not storable(relative):
                     unreadable.append(printable(relative))
                     continue
