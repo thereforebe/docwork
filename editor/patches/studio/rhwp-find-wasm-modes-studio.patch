@@ -1,0 +1,53 @@
+diff --git a/rhwp-studio/tests/find-wasm.test.ts b/rhwp-studio/tests/find-wasm.test.ts
+index e706ab4b..b166a6b0 100644
+--- a/rhwp-studio/tests/find-wasm.test.ts
++++ b/rhwp-studio/tests/find-wasm.test.ts
+@@ -1,11 +1,19 @@
+ import test from 'node:test';
+ import assert from 'node:assert/strict';
+ import { spawnSync } from 'node:child_process';
++import { existsSync, readdirSync, readFileSync } from 'node:fs';
+ import { fileURLToPath } from 'node:url';
+-for (const mode of ['walk', 'jump', 'click', 'replace', 'cell', 'caret', 'subedit', 'stale', 'pages', 'nested', 'column', 'page-number', 'cellcmd', 'note2']) {
++const runner = fileURLToPath(new URL('./support/find-wasm.runner.mjs', import.meta.url));
++const modeDir = fileURLToPath(new URL('./support/find-wasm-modes/', import.meta.url));
++// 'replace'는 사슬 끝의 else다. 나머지는 사슬의 이름과 find-wasm-modes의 파일에서 읽는다.
++const chain = ['replace', ...[...readFileSync(runner, 'utf8').matchAll(/mode === '([^']+)'/g)].map((m) => m[1])];
++const files = existsSync(modeDir) ? readdirSync(modeDir).filter((f) => f.endsWith('.mjs')).map((f) => f.slice(0, -4)) : [];
++test('TEST-STUDIO-FIND: 시험 파일 이름이 사슬의 이름과 겹치지 않는다', () => {
++  assert.deepEqual(files.filter((f) => chain.includes(f)), [], '파일이 사슬의 시험을 가린다');
++});
++for (const mode of [...chain, ...files]) {
+   test(`TEST-STUDIO-FIND: 실제 WASM에서 찾기·바꾸기 (${mode})`, () => {
+-    const result = spawnSync(process.execPath, ['--experimental-transform-types', '--no-warnings',
+-      fileURLToPath(new URL('./support/find-wasm.runner.mjs', import.meta.url)), mode], { encoding: 'utf8', timeout: 30000 });
++    const result = spawnSync(process.execPath, ['--experimental-transform-types', '--no-warnings', runner, mode], { encoding: 'utf8', timeout: 30000 });
+     assert.equal(result.status, 0, result.stdout + result.stderr);
+   });
+ }
+diff --git a/rhwp-studio/tests/support/find-wasm.runner.mjs b/rhwp-studio/tests/support/find-wasm.runner.mjs
+index a00996ee..ae3451a7 100644
+--- a/rhwp-studio/tests/support/find-wasm.runner.mjs
++++ b/rhwp-studio/tests/support/find-wasm.runner.mjs
+@@ -1,7 +1,7 @@
+ // 찾기·바꾸기를 실제 WASM 문서에서 돌린다. 낱말 '연구' 뒤 두 자리 수가 이름이고, 순서와 커서 규칙은 한/글 2022에서 잰 것이다(2026-12-22).
+ import assert from 'node:assert/strict';
+ import { registerHooks } from 'node:module';
+-import { readFileSync } from 'node:fs';
++import { existsSync, readFileSync } from 'node:fs';
+ import { fileURLToPath, pathToFileURL } from 'node:url';
+ import { dirname, join } from 'node:path';
+ const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
+@@ -79,7 +79,11 @@ function open(paragraphs) {
+ }
+ 
+ const mode = process.argv[2];
+-if (mode === 'walk') {
++// 새 시험은 find-wasm-modes/<이름>.mjs에 둔다(이 사슬과 시험 목록은 그대로). 넘기지 않은 모듈은 load로 부른다.
++const modeFile = join(dirname(fileURLToPath(import.meta.url)), 'find-wasm-modes', `${mode}.mjs`);
++if (existsSync(modeFile)) {
++  await (await import(pathToFileURL(modeFile))).default({ assert, load, open, word, paragraph, table, cells, HwpDocument, WasmBridge, cellPathOf });
++} else if (mode === 'walk') {
+   for (const [inline, body, order] of [
+     [true, `<CHAR>앞 연구02 </CHAR>${table(true, cells)}<CHAR> 뒤 연구07</CHAR>`, '01 02 03 04 05 06 07 08'],
+     [false, `${table(false, cells)}<CHAR>앞 연구02  뒤 연구07</CHAR>`, '01 03 04 05 06 02 07 08'],
