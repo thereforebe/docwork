@@ -49,7 +49,7 @@ index 7e6a590d..5dae7932 100644
          </div>
        </div>
 diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
-index 1c67c7c1..4e673477 100644
+index 1c67c7c1..8619b55f 100644
 --- a/rhwp-studio/src/command/commands/file.ts
 +++ b/rhwp-studio/src/command/commands/file.ts
 @@ -16,6 +16,9 @@ import { showSaveAs } from '@/ui/save-as-dialog';
@@ -158,7 +158,7 @@ index 1c67c7c1..4e673477 100644
  async function fallbackNameForCurrentSave(
    services: CommandServices,
    target: ReturnType<typeof resolveSaveTarget>,
-@@ -883,6 +907,54 @@ export const fileCommands: CommandDef[] = [
+@@ -883,6 +907,62 @@ export const fileCommands: CommandDef[] = [
      },
    },
    {
@@ -178,9 +178,17 @@ index 1c67c7c1..4e673477 100644
 +          paras.push(`<p style="${style}">${esc(toBraille(text, s.code)) || '&nbsp;'}</p>`);
 +        }
 +      }
++      const left = services.wasm.getControlCodes(['수식', '문단 끝']).some((c) => c.kind === '수식' || (c.path.length > 0 && c.offset > 0));
 +      try {
 +        const bytes = services.wasm.documentFromHtml(`<html><body>${paras.join('')}</body></html>`);
-+        services.eventBus.emit('open-document-bytes', { bytes, fileName: '점자 문서.hwpx', fileHandle: null });
++        const requestId = `braille_${Date.now()}`;
++        const off = services.eventBus.on('open-document-bytes:done', (payload) => {
++          const done = payload as { requestId?: string; ok: boolean };
++          if (done.requestId !== requestId) return;
++          off();
++          if (done.ok && left) showToast({ message: '본문 글만 점자로 바꿨습니다. 표·글상자·각주처럼 본문 밖에 있는 글과 수식은 넣지 않았습니다.', durationMs: 8000 });
++        });
++        services.eventBus.emit('open-document-bytes', { bytes, fileName: '점자 문서.hwpx', fileHandle: null, requestId });
 +      } catch (err) {
 +        showToast({ message: `점자 문서를 만들지 못했습니다: ${(err as any)?.message ?? String(err)}` });
 +      }
@@ -213,7 +221,7 @@ index 1c67c7c1..4e673477 100644
    {
      id: 'file:open',
      label: t('command.file.open.label'),
-@@ -958,6 +1030,25 @@ export const fileCommands: CommandDef[] = [
+@@ -958,6 +1038,25 @@ export const fileCommands: CommandDef[] = [
        if (format !== null) await saveAsFormat(services, format);
      },
    },
@@ -239,7 +247,7 @@ index 1c67c7c1..4e673477 100644
    {
      // [#1613] HWP 형식으로 저장 — 출처 무관 HWP 출력.
      id: 'file:save-as-hwp',
-@@ -1002,7 +1093,7 @@ export const fileCommands: CommandDef[] = [
+@@ -1002,7 +1101,7 @@ export const fileCommands: CommandDef[] = [
      label: t('command.file.exportHtml.label'),
      canExecute: (ctx) => ctx.hasDocument,
      execute(services) {
@@ -248,7 +256,7 @@ index 1c67c7c1..4e673477 100644
      },
    },
    {
-@@ -1011,7 +1102,7 @@ export const fileCommands: CommandDef[] = [
+@@ -1011,7 +1110,7 @@ export const fileCommands: CommandDef[] = [
      label: t('command.file.exportDoc.label'),
      canExecute: (ctx) => ctx.hasDocument,
      execute(services) {
@@ -257,7 +265,7 @@ index 1c67c7c1..4e673477 100644
      },
    },
    {
-@@ -1024,6 +1115,7 @@ export const fileCommands: CommandDef[] = [
+@@ -1024,6 +1123,7 @@ export const fileCommands: CommandDef[] = [
        await runPrintPreview(services);
      },
    },
@@ -410,10 +418,10 @@ index 5d383b24..99039af7 100644
          ih.executeOperation({
            kind: 'snapshot',
 diff --git a/rhwp-studio/src/core/mutation-method-registry.ts b/rhwp-studio/src/core/mutation-method-registry.ts
-index 03843f60..da22674c 100755
+index b5ef184e..93e438ff 100755
 --- a/rhwp-studio/src/core/mutation-method-registry.ts
 +++ b/rhwp-studio/src/core/mutation-method-registry.ts
-@@ -73,7 +73,7 @@ export const MUTATING_METHODS: readonly string[] = [
+@@ -74,7 +74,7 @@ export const MUTATING_METHODS: readonly string[] = [
    'applyParaFormat', 'setParaShapeId', 'applyParaFormatInCell', 'setCellParaShapeId',
    'applyParaFormatInCellByPath', 'setCellParaShapeIdByPath',
    // 스타일/번호 정의 (DocInfo 변이 포함)
@@ -423,7 +431,7 @@ index 03843f60..da22674c 100755
    'findOrCreateFontId', 'findOrCreateFontIds', 'findOrCreateFontIdForLang',
    // 머리말/꼬리말
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 5f00d0e4..4c1b1347 100644
+index c07430c6..00be0574 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
 @@ -25,7 +25,9 @@ import { inspectFontSymbols } from './wasm-font-symbol-coverage';
@@ -488,7 +496,7 @@ index 5f00d0e4..4c1b1347 100644
  
    get isNewDocument(): boolean {
      return this._fileName === '새 문서.hwp';
-@@ -3595,6 +3613,40 @@ export class WasmBridge {
+@@ -3574,6 +3592,40 @@ export class WasmBridge {
      return JSON.parse((this.doc as any).setLineNumberSetting(sec, JSON.stringify(change)));
    }
  
@@ -815,4 +823,95 @@ index 814b7a45..3bfc600d 100644
 +  assert.match(commandSource, /id: 'security:password-set'[\s\S]*?saveWithProtection\(services, true\)/);
 +  assert.match(indexSource, /data-cmd="security:password-set"/);
 +  assert.match(indexSource, /data-cmd="security:password-change"/);
++});
+diff --git a/rhwp-studio/tests/support/tool-commands.runner.mjs b/rhwp-studio/tests/support/tool-commands.runner.mjs
+new file mode 100644
+index 00000000..f2a186ea
+--- /dev/null
++++ b/rhwp-studio/tests/support/tool-commands.runner.mjs
+@@ -0,0 +1,67 @@
++import { registerHooks } from 'node:module';
++import { fileURLToPath, pathToFileURL } from 'node:url';
++import { dirname, resolve } from 'node:path';
++import assert from 'node:assert/strict';
++const src = resolve(dirname(fileURLToPath(import.meta.url)), '../../src');
++const wasmStub = 'data:text/javascript,export default async function init() {} export class HwpDocument {} export function version() { return "0"; }';
++const toastStub = 'data:text/javascript,export function showToast(options) { globalThis.toasts.push(options.message); }';
++const tocStub = 'data:text/javascript,export class TocDialog { constructor(confirm) { this.confirm = confirm; } show() { this.confirm({ outlineLevels: 3, marks: true, tables: false, pictures: false, asField: true }); } }';
++registerHooks({ resolve(specifier, context, next) {
++  if (specifier.endsWith('.json')) return next(specifier, context);
++  if (specifier === '@wasm/rhwp.js') return { url: wasmStub, shortCircuit: true };
++  if (/(^@|\.)\/(ui\/)?toast$/.test(specifier)) return { url: toastStub, shortCircuit: true };
++  if (/\/toc-dialog$/.test(specifier)) return { url: tocStub, shortCircuit: true };
++  if (specifier.startsWith('@/')) return { url: pathToFileURL(resolve(src, specifier.slice(2) + '.ts')).href, shortCircuit: true };
++  if (specifier.startsWith('.') && !/\.[cm]?[jt]s$/.test(specifier)) return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
++  return next(specifier, context);
++} });
++const load = (path) => import(pathToFileURL(resolve(src, path)));
++const { toolCommands } = await load('command/commands/tool.ts');
++const { fileCommands } = await load('command/commands/file.ts');
++const { PrintPreviewView } = await load('ui/print-preview-view.ts');
++globalThis.toasts = [];
++globalThis.localStorage ??= { getItem: () => null, setItem: () => {} };
++
++{ // 차례·색인 만들기: 앞에 각주가 있어도 캐럿 자리를 그대로 넘긴다
++  const calls = [];
++  const insert = (...a) => { calls.push(a.slice(0, 3)); return { endPara: 0, endOffset: 0 }; };
++  const wasm = { insertToc: insert, insertIndex: insert, textToLogicalOffset: () => 0, logicalToTextOffset: (sec, para, offset) => offset - 1 };
++  const position = { sectionIndex: 0, paragraphIndex: 1, charOffset: 4 };
++  const ih = { getCursorPosition: () => position, hasSelection: () => false, executeOperation: (op) => op.operation(wasm) };
++  for (const id of ['tool:toc-make', 'tool:index-make']) toolCommands.find((c) => c.id === id).execute({ wasm, getInputHandler: () => ih });
++  assert.deepEqual(calls, [[0, 1, 4], [0, 1, 4]]);
++}
++{ // 점자 문서로 바꾸기: 본문 밖의 글이나 수식이 있으면, 점자 문서가 열린 뒤에 넣지 않은 것을 알린다
++  const convert = (codes, ok = true) => {
++    toasts.length = 0;
++    let done;
++    const wasm = { masterPageEditingSection: () => -1, getSectionCount: () => 1, getParagraphCount: () => 1, getParagraphLength: () => 2, getTextRange: () => '가나',
++      getControlCodes: (kinds) => codes.filter((c) => kinds.includes(c.kind)), documentFromHtml: () => new Uint8Array() };
++    fileCommands.find((c) => c.id === 'file:braille-document').execute({ wasm, getInputHandler: () => null, eventBus: { on: (_name, listener) => { done = listener; return () => {}; }, emit: (name, { requestId }) => {
++      assert.equal(name, 'open-document-bytes');
++      done({ requestId: '다른 열기', ok: true });
++      assert.deepEqual(toasts, []);
++      done({ requestId, ok });
++    } } });
++    return [...toasts];
++  };
++  const body = { kind: '문단 끝', path: [], offset: 2 };
++  const emptyCell = { kind: '문단 끝', path: [{}], offset: 0 };
++  const caption = { kind: '문단 끝', path: [{}], offset: 3 };
++  assert.deepEqual(convert([body, emptyCell]), []);
++  assert.match(convert([body, caption])[0], /넣지 않았습니다/);
++  assert.match(convert([body, { kind: '수식', path: [], offset: 0 }])[0], /넣지 않았습니다/);
++  assert.deepEqual(convert([body, caption], false), []);
++}
++{ // 미리 보기: 위에 대화상자가 떠 있으면 키를 건드리지 않고, 없으면 뒤의 편집기로 새지 않게 막는다
++  const press = (dialog, key) => {
++    globalThis.document = { querySelector: (selector) => (dialog && selector === '.modal-overlay' ? {} : null) };
++    const seen = [];
++    const view = Object.assign(Object.create(PrintPreviewView.prototype), { close: () => seen.push('닫힘') });
++    view.onKey({ key, preventDefault: () => seen.push('막음'), stopPropagation: () => {} });
++    return seen;
++  };
++  assert.deepEqual([press(true, '5'), press(true, 'Escape')], [[], []]);
++  assert.deepEqual([press(false, '5'), press(false, 'Escape')], [['막음'], ['닫힘', '막음']]);
++}
++console.log('TOOL_COMMANDS_OK');
+diff --git a/rhwp-studio/tests/tool-commands.test.ts b/rhwp-studio/tests/tool-commands.test.ts
+new file mode 100644
+index 00000000..af1e632e
+--- /dev/null
++++ b/rhwp-studio/tests/tool-commands.test.ts
+@@ -0,0 +1,12 @@
++import assert from 'node:assert/strict';
++import { spawnSync } from 'node:child_process';
++import { fileURLToPath } from 'node:url';
++import test from 'node:test';
++
++test('[docwork] 차례와 색인은 캐럿 자리에 만들고, 점자로 바꾸지 않은 글을 알리고, 미리 보기는 대화상자의 키를 가로채지 않는다', () => {
++  const result = spawnSync(process.execPath, ['--experimental-transform-types', '--no-warnings',
++    fileURLToPath(new URL('./support/tool-commands.runner.mjs', import.meta.url))], { encoding: 'utf8' });
++  assert.ifError(result.error);
++  assert.equal(result.status, 0, result.stdout + result.stderr);
++  assert.match(result.stdout, /TOOL_COMMANDS_OK/);
 +});

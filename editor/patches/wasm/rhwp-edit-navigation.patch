@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index c24687c9..ecf1398e 100644
+index bcb83bab..e3f01766 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
-@@ -1560,6 +1560,31 @@ mod tests {
+@@ -1676,6 +1676,31 @@ mod tests {
          assert!(empty.insert_index_native(0, 0, 0).is_err());
      }
  
@@ -34,7 +34,7 @@ index c24687c9..ecf1398e 100644
      /// [docwork] 파일 이름 넣기: `%pat` `$F`, 경계 입력은 필드 밖, 이름 바꾸면 다시 계산, HWP·HWPX 왕복.
      #[test]
      fn file_name_field_insert_refresh_roundtrip() {
-@@ -1585,6 +1610,25 @@ mod tests {
+@@ -1701,6 +1726,25 @@ mod tests {
          }
      }
  
@@ -60,7 +60,7 @@ index c24687c9..ecf1398e 100644
      /// [docwork] 상호 참조: 한컴 실물(사용자 샘플)과 같은 `%xrf`·Command·HWPX 인자, 쪽·이름·위/아래, 다시 계산.
      #[test]
      fn cross_ref_insert_roundtrip_refresh() {
-@@ -1655,6 +1699,29 @@ mod tests {
+@@ -1771,6 +1815,29 @@ mod tests {
          }
      }
  
@@ -142,10 +142,10 @@ index bb225505..c2563829 100644
      pub fn set_hidden_comment_native(&mut self, section_idx: usize, para_idx: usize, control_idx: usize, text: &str) -> Result<String, crate::error::HwpError> {
          use crate::model::control::Control;
 diff --git a/src/document_core/queries/search_query.rs b/src/document_core/queries/search_query.rs
-index b1a39ae3..61de846c 100644
+index b1a39ae3..2289cfc7 100644
 --- a/src/document_core/queries/search_query.rs
 +++ b/src/document_core/queries/search_query.rs
-@@ -837,6 +837,131 @@ impl DocumentCore {
+@@ -837,6 +837,136 @@ impl DocumentCore {
          )))
      }
  
@@ -234,7 +234,12 @@ index b1a39ae3..61de846c 100644
 +            for index in (0..left.controls.len()).rev() {
 +                let closed = |id: u32| kept.iter().flat_map(|p| &p.orphan_field_ends).any(|e| e.begin_id_ref == id);
 +                // 뒤에 쪽이 없으면 머리말과 쪽 번호도 지운다. 지운 쪽부터 쓰던 것이라 앞 문단과 합치면 앞쪽이 바뀐다.
-+                if to_end && start > 0 || matches!(&left.controls[index], Control::Field(field) if !closed(field.field_id)) {
++                let drop = to_end && start > 0 || match &left.controls[index] {
++                    Control::PageHide(_) => true, // 지운 쪽만 감추던 것이다
++                    Control::Field(field) => !closed(field.field_id),
++                    _ => false,
++                };
++                if drop {
 +                    left.remove_control(index);
 +                }
 +            }
@@ -277,7 +282,7 @@ index b1a39ae3..61de846c 100644
      /// 위치에 해당하는 글로벌 쪽 번호를 반환
      pub fn get_page_of_position_native(
          &self,
-@@ -849,6 +974,16 @@ impl DocumentCore {
+@@ -849,6 +979,16 @@ impl DocumentCore {
      }
  }
  
@@ -295,7 +300,7 @@ index b1a39ae3..61de846c 100644
  ///
  /// 깊이 1은 종전 `cellContext` 를 **바이트까지 그대로** 낸다 — 기존 소비자(studio
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 1a0fd4b7..81b234b5 100644
+index 8b9fdeff..e04973c8 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
 @@ -3615,6 +3615,11 @@ impl HwpDocument {
@@ -329,10 +334,10 @@ index 1a0fd4b7..81b234b5 100644
      pub fn get_page_of_position(&self, section_idx: u32, para_idx: u32) -> Result<String, JsValue> {
 diff --git a/tests/cases/docwork_page_start.rs b/tests/cases/docwork_page_start.rs
 new file mode 100644
-index 00000000..408ced97
+index 00000000..6216bfe6
 --- /dev/null
 +++ b/tests/cases/docwork_page_start.rs
-@@ -0,0 +1,373 @@
+@@ -0,0 +1,384 @@
 +//! [docwork] 쪽 지우기·복사·이동이 쓰는 쪽의 시작 자리는, 거기서부터 지워도 앞쪽 내용이 남는 자리여야 한다(#110).
 +#![cfg(not(target_arch = "wasm32"))]
 +
@@ -590,6 +595,17 @@ index 00000000..408ced97
 +    assert_eq!((core.page_count(), body(&core).as_str(), headers(&core)), (2, "앞쪽|끝쪽|", 1));
 +    assert_eq!(core.delete_pages_native(1, 1).unwrap(), (0, 0, 2));
 +    assert_eq!((core.page_count(), body(&core).as_str(), headers(&core)), (1, "앞쪽", 0));
++}
++
++/// 표지만 감추던 [감추기]는 표지와 함께 없어진다. 다음 쪽에 붙으면 그 쪽의 쪽 번호가 사라진다.
++#[test]
++fn page_hiding_of_a_deleted_cover_does_not_move_to_the_next_page() {
++    let mut core = pages(&["표지", "본문"]);
++    core.set_page_hide_native(0, 0, true, true, true, true, true, true).unwrap();
++    let hides = |core: &DocumentCore| core.document().sections[0].paragraphs.iter().flat_map(|p| &p.controls).filter(|c| matches!(c, Control::PageHide(_))).count();
++    assert_eq!(hides(&core), 1);
++    core.delete_pages_native(0, 0).unwrap();
++    assert_eq!((body(&core).as_str(), hides(&core)), ("본문", 0));
 +}
 +
 +/// 여러 문단에 걸친 누름틀은 시작과 끝이 함께 지워지거나 함께 남는다.

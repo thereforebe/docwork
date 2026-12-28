@@ -274,7 +274,7 @@ index 221b33ae..03843f60 100755
    // 그림/도형/수식 개체
    'insertPicture', 'insertPictureInCell', 'relocateFloatingPicture',
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index c97feaf5..5d2ae3b8 100644
+index c97feaf5..aad49aab 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
 @@ -2377,6 +2377,12 @@ export class WasmBridge {
@@ -282,7 +282,7 @@ index c97feaf5..5d2ae3b8 100644
    }
  
 +  /** `kinds`(한/글 조판 부호 이름)의 자리를 표 칸·글상자 안까지 문서 차례로 준다. */
-+  getControlCodes(kinds: string[]): { section: number; para: number; path: { controlIndex: number; area?: string }[] }[] {
++  getControlCodes(kinds: string[]): { kind: string; section: number; para: number; offset: number; path: { controlIndex: number; area?: string }[] }[] {
 +    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
 +    return JSON.parse((this.doc as any).getControlCodes(JSON.stringify(kinds)));
 +  }
