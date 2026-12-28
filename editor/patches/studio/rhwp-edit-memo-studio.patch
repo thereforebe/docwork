@@ -726,7 +726,7 @@ index 52bd7ec5..2e2dfb3c 100644
      this.refreshClickHereAfterFirstInput?.();
    }
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index f37ee830..7c71c8ad 100644
+index f37ee830..f7ebbba5 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
 @@ -22,7 +22,7 @@ import { resolveGlyphStartRect, isCompositionBoxRepresentable } from './line-sta
@@ -801,7 +801,7 @@ index f37ee830..7c71c8ad 100644
    /** Undo 처리 */
    private handleUndo(): void {
      this.finishIOSInput();
-@@ -4169,6 +4211,30 @@ export class InputHandler {
+@@ -4169,6 +4211,35 @@ export class InputHandler {
    }
  
    /** 위치에서 텍스트를 읽는다 (본문/셀 자동 분기) */
@@ -812,9 +812,14 @@ index f37ee830..7c71c8ad 100644
 +  applyQuickCorrect(wordEnd: DocumentPosition): boolean {
 +    if (!quickCorrectEnabled() || this.isFormMode?.() || this.cursor.isInHeaderFooter() || this.cursor.isInFootnote()) return false;
 +    const from = Math.max(0, wordEnd.charOffset - 24);
-+    const fix = quickCorrection(this.getTextAt({ ...wordEnd, charOffset: from }, wordEnd.charOffset - from), userQuickCorrections());
++    const before = [...this.getTextAt({ ...wordEnd, charOffset: from }, wordEnd.charOffset - from)];
++    const fix = quickCorrection(before.join(''), userQuickCorrections());
 +    if (!fix) return false;
-+    const at: DocumentPosition = { ...wordEnd, charOffset: from + fix.start };
++    // 개체·각주는 글에서 빠지므로 낱말부터 커서까지의 글이 다 들어올 때까지 앞으로 넓힌다. 낱말 사이에 개체가 끼었으면 고치지 않는다.
++    const tail = before.slice(fix.start).join('');
++    const at: DocumentPosition = { ...wordEnd, charOffset: wordEnd.charOffset - before.length + fix.start };
++    while (this.getTextAt(at, wordEnd.charOffset - at.charOffset).length < tail.length) at.charOffset--;
++    if (this.getTextAt(at, fix.length) !== before.slice(fix.start, fix.start + fix.length).join('')) return false;
 +    const caret = this.cursor.getPosition();
 +    const delta = [...fix.replacement].length - fix.length;
 +    this.executeOperation({
@@ -832,7 +837,7 @@ index f37ee830..7c71c8ad 100644
    private getTextAt(pos: DocumentPosition, count: number): string {
      return _text.getTextAt.call(this, pos, count);
    }
-@@ -4923,6 +4989,17 @@ export class InputHandler {
+@@ -4923,6 +4994,17 @@ export class InputHandler {
      const { start, end } = sel;
      const zoom = this.viewportManager.getZoom();
  

@@ -375,7 +375,7 @@ index adf13399..c61fb62e 100644
 +  };
 +}
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index 7c71c8ad..708945a1 100644
+index 1986d5b8..6d08acf6 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
 @@ -2127,6 +2127,7 @@ export class InputHandler {
@@ -481,7 +481,7 @@ index 7c71c8ad..708945a1 100644
 -      }
 +      const sec = this.wasm.getDocumentInfo().sectionCount - 1;
 +      const para = this.wasm.getParagraphCount(sec) - 1;
-+      at = { sectionIndex: sec, paragraphIndex: para, charOffset: this.wasm.getParagraphLength(sec, para) };
++      at = { sectionIndex: sec, paragraphIndex: para, charOffset: this.wasm.getParagraphLength(sec, para, true) };
      }
 -    if (start.sectionIndex !== end.sectionIndex) return '구역을 넘는 쪽은 지울 수 없습니다';
 -    if (start.paragraphIndex === end.paragraphIndex && start.charOffset === end.charOffset) return '지울 내용이 없습니다';
