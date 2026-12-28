@@ -5,8 +5,9 @@
 //   node tools/patch-stack.mjs fold <폴더> <패치>   스테이징한 변경을 그 패치의 커밋에 합친다. 작업 트리의 파일은 건드리지 않는다
 //   node tools/patch-stack.mjs export <폴더>        내용이 바뀐 패치 파일만 다시 쓰고, 다시 적용한 트리가 폴더와 같은지 본다
 import {existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
-import {join, resolve} from 'node:path';
+import {dirname, join, resolve} from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
 import {isolatedGit} from '../editor/git-env.mjs';
@@ -22,6 +23,11 @@ function git(cwd, args, {env, input} = {}) {
 const text = (...args) => git(...args).toString().trim();
 // 펼친 폴더의 주인. git config는 worktree끼리 함께 쓰므로 폴더마다 있는 git 폴더에 적는다.
 const ownerFile = tree => join(text(tree, ['rev-parse', '--absolute-git-dir']), 'docwork-repo');
+// 펼치거나 내보낼 때 저장소의 패치 파일 해시. 그 뒤 바뀐 패치(병합된 PR 등)를 이 폴더가 옛 내용으로 되돌려 쓰지 않게 한다.
+const recordFile = tree => join(text(tree, ['rev-parse', '--absolute-git-dir']), 'docwork-patches.json');
+const hashes = (patches, names) => Object.fromEntries(names.map(name => [name, existsSync(join(patches, name)) ? createHash('sha256').update(readFileSync(join(patches, name))).digest('hex') : null]));
+// head는 그때의 커밋: 막힌 폴더에서 고친 것을 git diff로 꺼내 새 폴더로 옮길 때 쓴다.
+const recordPatches = (tree, patches, names) => writeFileSync(recordFile(tree), JSON.stringify({head: text(tree, ['rev-parse', 'HEAD']), patches: hashes(patches, names)}, null, 1));
 
 /** base 위에 패치를 순서대로 커밋하고 마지막 커밋을 돌려준다. 작업 트리는 건드리지 않는다. */
 export function commitStack(tree, base, patches, names) {
@@ -77,8 +83,19 @@ main에도 있는 결함이면 되돌리고 PR의 Scope에 남겨 따로 고친�
 그래도 바꿔야 하면 위 파일이 부르는 자리를 모두 확인하고 사용자 승인을 받아 --shared ${found.map(([name]) => name).join(',')}를 붙인다.`);
 }
 
-/** 스테이징한 변경을 제목이 name인 커밋에 합친다. 작업 트리의 파일은 건드리지 않는다. allowed를 주면 거기 없는 공용 함수의 변경을 막는다. */
+/** 스테이징한 변경을 제목이 name인 커밋에 합친다. 작업 트리의 파일은 건드리지 않는다. allowed를 주면 거기 없는 공용 함수의 변경을 막는다.
+ *  실패하면 스테이징을 푼다: 남겨 두면 다른 패치 이름으로 부른 다음 fold가 그 파일을 엉뚱한 패치에 넣는다(2026-12-28 두 번). */
 export function foldStack(tree, name, allowed) {
+  try { foldStaged(tree, name, allowed); } catch (error) {
+    if (text(tree, ['write-tree']) !== text(tree, ['rev-parse', 'HEAD^{tree}'])) {
+      git(tree, ['reset', '-q']); // read-tree HEAD와 달리 받지 않은 파일의 skip-worktree 표시를 지키고, 작업 트리는 건드리지 않는다
+      error.message += '\n스테이징을 풀었다(작업 트리는 그대로다): 맞는 패치에 넣을 파일만 다시 git add 한 뒤 fold 한다';
+    }
+    throw error;
+  }
+}
+
+function foldStaged(tree, name, allowed) {
   const history = text(tree, ['log', '--format=%H %s']).split('\n').map(line => ({commit: line.slice(0, 40), subject: line.slice(41)}));
   const at = history.findIndex(({subject}) => subject === name);
   if (at < 0) throw new Error(`제목이 ${name}인 커밋이 없다`);
@@ -105,6 +122,12 @@ const content = patch => patch.toString('latin1').split('\n').filter(line => !/^
 /** 폴더의 커밋을 패치 파일로 내보내고 바뀐 이름을 돌려준다. 다시 적용한 트리가 다르면 파일을 되돌리고 던진다. */
 export function exportStack(tree, base, patches, names) {
   if (text(tree, ['status', '--porcelain'])) throw new Error('커밋하지 않은 변경이나 새 파일이 있다: 고친 패치의 커밋에 합친 뒤 내보낸다');
+  const record = existsSync(recordFile(tree)) ? JSON.parse(readFileSync(recordFile(tree), 'utf8')) : null, now = hashes(patches, names);
+  // 2026-12-28: main이 고친 패치 셋을 옛 폴더의 export가 옛 내용으로 되돌렸다. 새 폴더로 펼쳐 다시 fold 하게 한다.
+  const stale = record ? names.filter(name => (record.patches[name] ?? null) !== now[name]) : [];
+  if (stale.length) throw new Error(`이 폴더를 펼치거나 내보낸 뒤 저장소의 패치가 바뀌었다(${stale.join(', ')}): 내보내면 그 변경을 되돌린다.
+이 폴더에서 고친 것을 꺼내고(git -C ${tree} diff ${record.head} HEAD > ${join(dirname(recordFile(tree)), 'fixes.diff')}), 새 폴더로 펼친 뒤(node tools/patch-stack.mjs checkout <새 폴더>) 거기서 git apply ${join(dirname(recordFile(tree)), 'fixes.diff')} 하고 패치마다 그 파일만 git add 해 fold 한다`);
+  if (!record) console.warn('펼칠 때 적은 패치 기록이 없는 옛 폴더라 펼친 뒤 바뀐 패치를 보지 못했다. 이번 내보내기부터 기록한다.\n다시 쓴 패치가 이 폴더에서 고친 것뿐인지 저장소에서 git status로 보고, 아니면 저장소에서 git show HEAD:<파일> > <파일>로 되돌린 뒤 새 폴더로 펼친다');
   const commits = text(tree, ['log', '--reverse', '--format=%H %s', `${base}..HEAD`]).split('\n').map(line => [line.slice(0, 40), line.slice(41)]);
   const subjects = commits.map(([, subject]) => subject);
   if (subjects.join('\n') !== names.join('\n')) {
@@ -127,6 +150,7 @@ export function exportStack(tree, base, patches, names) {
     for (const [file, old] of before) if (old) writeFileSync(file, old); else rmSync(file);
     throw error;
   }
+  recordPatches(tree, patches, names);
   return names.filter(name => before.has(join(patches, name)));
 }
 
@@ -155,6 +179,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       git(tree, ['checkout', '-q', '--detach', lock.rhwpCommit]); // 파일을 한 번에 받는다(패치를 적용하며 하나씩 받으면 수십 분)
       git(tree, ['update-ref', 'refs/heads/docwork', commitStack(tree, lock.rhwpCommit, patches, names)]);
       git(tree, ['checkout', '-q', 'docwork']);
+      recordPatches(tree, patches, names); // 펼친 스택의 커밋을 head로 적는다
       console.log(`${names.length}개 패치를 커밋으로 펼침: ${tree}`);
     } else if (command === 'fold') {
       const pushed = isPushed(repo, patch);
