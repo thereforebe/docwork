@@ -17,4 +17,5 @@ def parse_pdf(path: Path) -> ParsedDocument:
     except Exception as e:
         raise ParseError(f"Failed to read PDF {path}: {e}") from e
 
-    return ParsedDocument(path=path, text="\n".join(pages))
+    text = "\n".join(pages).encode("utf-8", "replace").decode("utf-8")
+    return ParsedDocument(path=path, text=text)

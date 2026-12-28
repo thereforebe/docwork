@@ -1,6 +1,7 @@
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
+import errno
 import json
 import multiprocessing
 import os
@@ -182,9 +183,18 @@ class Index:
     def text_slice(self, id: str, offset: int, limit: int) -> dict | None:
         """Part of the extracted text in characters, without loading the whole row."""
         with self.connection() as db:
-            row = db.execute("""SELECT path, name, status, error, mtime, indexed_at, length(text) AS total,
-                substr(text, ?, ?) AS text FROM documents WHERE id=?""", (offset + 1, limit, id)).fetchone()
-            return dict(row) if row else None
+            row = db.execute("""SELECT path, name, status, error, mtime, indexed_at,
+                instr(text, char(0)) AS has_nul, length(text) AS total,
+                CASE WHEN instr(text, char(0)) THEN text ELSE substr(text, ?, ?) END AS text
+                FROM documents WHERE id=?""", (offset + 1, limit, id)).fetchone()
+            if not row:
+                return None
+            result = dict(row)
+            if result.pop("has_nul"):
+                clean = result["text"].replace("\0", "")
+                result["total"] = len(clean)
+                result["text"] = clean[offset:offset + limit]
+            return result
 
     def upsert(self, path: str, digest: str, size: int, text: str,
                status: str = "ready", error: str = "", db=None, mtime: float = 0):
@@ -192,6 +202,7 @@ class Index:
             with self.connection() as connection:
                 return self.upsert(path, digest, size, text, status, error, connection, mtime)
         id = document_id(path)
+        text = text.replace("\0", "")
         search_text = normalized(text) if status == "ready" else ""
         db.execute("""INSERT INTO documents(id,path,name,hash,size,status,text,search_text,error,indexed_at,mtime)
             VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
@@ -275,13 +286,14 @@ class Index:
         if regex:
             if not query.strip() or len(query) > 300:
                 raise ValueError("정규식은 1~300자로 입력하세요")
-            sources = [query]
+            sources = [rf"\b(?:{query})\b" if word else query]
         else:
-            sources = [re.escape(term) for term in dict.fromkeys(unicodedata.normalize("NFC", query).split())]
-            if not sources:
+            terms = list(dict.fromkeys(unicodedata.normalize("NFC", query).split()))
+            if not terms:
                 return self._page(0, [], offset)
+            sources = [self._word_source(term) if word else re.escape(term) for term in terms]
         try:
-            patterns = [rx.compile(rf"\b(?:{source})\b" if word else source, flags) for source in sources]
+            patterns = [rx.compile(source, flags) for source in sources]
         except rx.error as error:
             raise ValueError(f"정규식 오류: {error}") from error
         deadline = time.monotonic() + ADVANCED_TIMEOUT
@@ -335,6 +347,13 @@ class Index:
         return " AND ".join(where) + self._scope_sql(scope), args + self._scope_args(scope)
 
     @staticmethod
+    def _word_source(term: str) -> str:
+        # Only attach \b where the term starts or ends with a word character so '(주)', 'C++', '100%' still match.
+        left = r"\b" if rx.match(r"\w", term[0]) else ""
+        right = r"\b" if rx.match(r"\w", term[-1]) else ""
+        return f"{left}{re.escape(term)}{right}"
+
+    @staticmethod
     def _result(row, contexts: list[str]) -> dict:
         result = {key: row[key] for key in ("id", "path", "name", "size", "status", "indexed_at", "mtime")}
         result["contexts"] = contexts
@@ -348,14 +367,15 @@ class Index:
         if regex:
             if not query.strip() or len(query) > 300:
                 raise ValueError("정규식은 1~300자로 입력하세요")
-            sources = [query]
+            sources = [rf"\b(?:{query})\b" if word else query]
         else:
             words = normalized(query) if light else unicodedata.normalize("NFC", query)
-            sources = [re.escape(term) for term in dict.fromkeys(words.split())]
-            if not sources:
+            terms = list(dict.fromkeys(words.split()))
+            if not terms:
                 return self._page(0, [], offset)
+            sources = [self._word_source(term) if word else re.escape(term) for term in terms]
         try:
-            patterns = [rx.compile(rf"\b(?:{source})\b" if word else source, flags) for source in sources]
+            patterns = [rx.compile(source, flags) for source in sources]
         except rx.error as error:
             raise ValueError(f"정규식 오류: {error}") from error
         if regex:
@@ -558,6 +578,9 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
             mtime = (storage.root / relative).stat().st_mtime
             size, digest = storage.hash_path(relative, limit)
             if not deferred and old and old["hash"] == digest and old["status"] in SETTLED:
+                if old["mtime"] != mtime or old["size"] != size:
+                    with index.connection() as db:
+                        db.execute("UPDATE documents SET mtime=?, size=? WHERE id=?", (mtime, size, document_id(relative)))
                 progress["skipped"] += 1
                 return
             text = parse.text(storage.root / relative)
@@ -646,8 +669,13 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
                     row["hash"], row["size"] = "", -1 if row["size"] > LARGE_BYTES else row["size"]
         reported = time.monotonic()
         for directory, dirs, files in os.walk(storage.root, followlinks=False, onerror=enumeration_errors.append):
-            dirs[:] = [name for name in dirs if name not in SKIP_DIRS and not name.startswith(".")
-                       and not (Path(directory) / name).is_symlink()]
+            try:
+                dirs[:] = [name for name in dirs if name not in SKIP_DIRS and not name.startswith(".")
+                           and not (Path(directory) / name).is_symlink()]
+            except PermissionError:
+                enumeration_errors.append(PermissionError(errno.EACCES, "Permission denied", directory))
+                dirs.clear()
+                continue
             for name in sorted(files):
                 if cancel is not None and cancel.is_set():
                     raise Cancelled
@@ -655,8 +683,14 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
                 if path.suffix.lower() not in supported_extensions() or name.startswith("."):
                     continue
                 relative = path.relative_to(storage.root).as_posix()
-                if path.is_symlink():
+                try:
+                    if path.is_symlink():
+                        continue
+                except FileNotFoundError:
                     continue
+                except PermissionError:
+                    enumeration_errors.append(PermissionError(errno.EACCES, "Permission denied", directory))
+                    break
                 if not storable(relative):
                     unreadable.append(printable(relative))
                     continue
@@ -665,6 +699,9 @@ def refresh(documents_dir: str, data_dir: str, job_id: str, cancel=None, timeout
                     info = path.stat()
                 except FileNotFoundError:
                     continue  # Deleted since os.walk listed its folder; the first pass that reads every folder drops its row.
+                except PermissionError:
+                    enumeration_errors.append(PermissionError(errno.EACCES, "Permission denied", directory))
+                    break
                 seen.add(relative)
                 old = known.get(relative)
                 if info.st_size > LARGE_BYTES:

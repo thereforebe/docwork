@@ -96,7 +96,8 @@ class Public:
     # ── 국회 의안(열린국회정보 국회의원 발의법률안) ──────────────────────
     def _bills(self, params: dict, ttl) -> dict:
         common = {"Type": "json", "pIndex": "1", **params}
-        return self.cache.get("assembly:" + urlencode(sorted(common.items())),
+        prefix = "assembly:key:" if self.assembly_key else "assembly:sample:"
+        return self.cache.get(prefix + urlencode(sorted(common.items())),
                               ASSEMBLY + "?" + urlencode({**({"KEY": self.assembly_key} if self.assembly_key else {}), **common}),
                               ttl, parse_open_api("nzmimeepazxkubdpn"), "열린국회정보에 연결하지 못했습니다")
 
@@ -186,7 +187,8 @@ class Public:
         rows, page, available, stale = [], 1, 0, False
         while True:
             params = {"Type": "json", "pIndex": str(page), "pSize": "1000", "FSCL_YY": year, "OFFC_NM": office}
-            body = self.cache.get("fiscal:" + urlencode(sorted(params.items())),
+            prefix = "fiscal:key:" if self.fiscal_key else "fiscal:sample:"
+            body = self.cache.get(prefix + urlencode(sorted(params.items())),
                                   FISCAL + "?" + urlencode({**({"Key": self.fiscal_key} if self.fiscal_key else {}), **params}),
                                   DAY, parse_open_api("ExpenditureBudgetInit5"), "열린재정에 연결하지 못했습니다")
             rows += body["rows"]
