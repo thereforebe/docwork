@@ -1,0 +1,105 @@
+diff --git a/rhwp-studio/src/command/commands/insert.ts b/rhwp-studio/src/command/commands/insert.ts
+index 6306226f..dd490c23 100644
+--- a/rhwp-studio/src/command/commands/insert.ts
++++ b/rhwp-studio/src/command/commands/insert.ts
+@@ -148,9 +148,11 @@ function insertNote(
+     kind: 'snapshot',
+     operationType: kind === 'footnote' ? 'insertFootnote' : 'insertEndnote',
+     operation: (wasm) => {
++      // 캐럿 자리는 각주 같은 개체도 한 칸으로 센다. 엔진은 원문 글자 자리를 받는다(#127).
++      const at = wasm.logicalToTextOffset(pos.sectionIndex, pos.paragraphIndex, pos.charOffset);
+       result = kind === 'footnote'
+-        ? wasm.insertFootnote(pos.sectionIndex, pos.paragraphIndex, pos.charOffset)
+-        : wasm.insertEndnote(pos.sectionIndex, pos.paragraphIndex, pos.charOffset);
++        ? wasm.insertFootnote(pos.sectionIndex, pos.paragraphIndex, at)
++        : wasm.insertEndnote(pos.sectionIndex, pos.paragraphIndex, at);
+       if (!result.ok) throw new Error(`[insert:${kind}] 삽입 실패`);
+       return { ...pos, charOffset: pos.charOffset + 1 };
+     },
+diff --git a/rhwp-studio/tests/find-wasm.test.ts b/rhwp-studio/tests/find-wasm.test.ts
+index 4b9c8e50..e706ab4b 100644
+--- a/rhwp-studio/tests/find-wasm.test.ts
++++ b/rhwp-studio/tests/find-wasm.test.ts
+@@ -2,7 +2,7 @@ import test from 'node:test';
+ import assert from 'node:assert/strict';
+ import { spawnSync } from 'node:child_process';
+ import { fileURLToPath } from 'node:url';
+-for (const mode of ['walk', 'jump', 'click', 'replace', 'cell', 'caret', 'subedit', 'stale', 'pages', 'nested', 'column', 'page-number']) {
++for (const mode of ['walk', 'jump', 'click', 'replace', 'cell', 'caret', 'subedit', 'stale', 'pages', 'nested', 'column', 'page-number', 'cellcmd', 'note2']) {
+   test(`TEST-STUDIO-FIND: 실제 WASM에서 찾기·바꾸기 (${mode})`, () => {
+     const result = spawnSync(process.execPath, ['--experimental-transform-types', '--no-warnings',
+       fileURLToPath(new URL('./support/find-wasm.runner.mjs', import.meta.url)), mode], { encoding: 'utf8', timeout: 30000 });
+diff --git a/rhwp-studio/tests/support/find-wasm.runner.mjs b/rhwp-studio/tests/support/find-wasm.runner.mjs
+index 406f27f3..a00996ee 100644
+--- a/rhwp-studio/tests/support/find-wasm.runner.mjs
++++ b/rhwp-studio/tests/support/find-wasm.runner.mjs
+@@ -462,6 +462,69 @@ if (mode === 'walk') {
+     const texts = [...saved.renderPageSvg(0).matchAll(/>([^<]*)<\/text>/g)].map((m) => m[1]).join('').replace(/\s/g, '');
+     assert.equal(texts, `본문-${label.split(', ')[0]}-`, label);
+   }
++} else if (mode === 'cellcmd') {
++  // 표 칸 안에서 쓴 각주·미주·쪽 나누기·감추기는 칸 문단 번호로 본문 문단을 고치지 않는다(#127).
++  const { pageCommands } = await load('command/commands/page.ts');
++  const { insertCommands } = await load('command/commands/insert.ts');
++  const { ModalDialog } = await load('ui/dialog.ts');
++  const toasts = [];
++  const node = () => ({ style: {}, setAttribute() {}, addEventListener() {}, remove() {}, appendChild(c) { if (c.textContent) toasts.push(c.textContent); } });
++  globalThis.document = { getElementById: () => null, createElement: node, body: node() };
++  globalThis.requestAnimationFrame = () => 0;
++  // 알림을 닫는 8초 타이머가 시험을 붙잡지 않게 한다.
++  const st = setTimeout; globalThis.setTimeout = (...a) => st(...a).unref();
++  // 감추기 대화상자는 화면 없이 '쪽 번호 위치'만 켜고 확인한 것으로 한다.
++  let opened;
++  ModalDialog.prototype.show = function () { opened = this.current; this.onSet([false, false, false, false, false, true]); };
++  const run = (id, before = () => {}) => {
++    // 칸 글 사이의 표 때문에 캐럿 자리(3)와 글자 자리(2)가 다르다.
++    const { wasm } = open(['<CHAR>본문이다</CHAR>', table(true, [[`<CHAR>칸</CHAR>${table(true, [['<CHAR>안</CHAR>']])}<CHAR>글</CHAR>`]])]);
++    const ci = wasm.searchAllText('글', true, true)[0].cellContext.ctrlIdx;
++    const cellPath = [{ controlIndex: ci, cellIndex: 0, cellParaIndex: 0 }];
++    // 칸 안의 캐럿은 paragraphIndex 에 칸 문단 번호(0)를 담는다. 본문 0번 문단과 번호가 같다.
++    const pos = { sectionIndex: 0, paragraphIndex: 0, charOffset: 3, parentParaIndex: 1, controlIndex: ci, cellIndex: 0, cellParaIndex: 0, cellPath };
++    const ih = { wasm, getPosition: () => pos, getCursorPosition: () => pos, executeOperation: ({ operation }) => operation(wasm),
++      cursor: { isInHeaderFooter: () => false, isInFootnote: () => false, getPosition: () => pos, getRect: () => ({ pageIndex: 0 }) } };
++    before(wasm, JSON.stringify(cellPath));
++    const shown = toasts.length;
++    try { [...pageCommands, ...insertCommands].find((c) => c.id === id).execute({ wasm, getInputHandler: () => ih, eventBus: { emit() {} } }); } catch {}
++    return { wasm, ci, notice: toasts.slice(shown).some((m) => m.startsWith('본문에서만')), body: wasm.getParagraphCount(0) === 2 && wasm.getTextRange(0, 0, 0, 99) === '본문이다' && wasm.getLogicalLength(0, 0) === 4 };
++  };
++  // 칸 문단에 각주·미주를 넣을 엔진 함수는 있으나 Studio가 칸 안 각주를 고치는 모드가 없어, 쪽 나누기와 함께 알리고 막는다.
++  for (const id of ['insert:footnote', 'insert:endnote', 'page:break']) {
++    const r = run(id);
++    assert.ok(r.body, `칸 안 ${id}가 본문 문단을 바꿨다`);
++    assert.ok(r.notice, `칸 안 ${id}가 알리지 않았다`);
++  }
++  // 감추기는 한/글처럼 캐럿이 있는 칸 문단에 넣는다.
++  const h = run('page:hide');
++  assert.equal(JSON.parse(h.wasm.doc.getPageHide(0, 0)).exists, false, '칸 안 감추기가 본문 문단에 들어갔다');
++  const hides = JSON.parse(h.wasm.doc.getPageHidesOnPage(0)).hides;
++  assert.deepEqual(hides.map((x) => [x.para, x.cellPath, x.hidePageNum]), [[1, [{ controlIndex: h.ci, cellIndex: 0, cellParaIndex: 0 }], true]]);
++  // 대화상자는 그 쪽에 이미 있는 감추기를 보여 준다.
++  run('page:hide', (wasm, path) => wasm.doc.setPageHideOnPage(0, 1, path, 0, true, false, false, false, false, false));
++  assert.deepEqual(opened, [true, false, false, false, false, false], '칸 안 감추기 대화상자가 그 쪽의 감추기를 보여 주지 않았다');
++} else if (mode === 'note2') {
++  // 한 문단의 둘째 각주·미주도 캐럿 자리에 들어가고, 캐럿은 그 뒤에 놓인다(#127).
++  const { insertCommands } = await load('command/commands/insert.ts');
++  for (const id of ['insert:footnote', 'insert:endnote']) {
++    const note = insertCommands.find((c) => c.id === id);
++    const { wasm } = open(['<CHAR>가나다라마</CHAR>']);
++    let pos = { sectionIndex: 0, paragraphIndex: 0, charOffset: 2 };
++    const ih = { wasm, getPosition: () => pos, getCursorPosition: () => pos, executeOperation: ({ operation }) => { pos = operation(wasm); }, cursor: { isInHeaderFooter: () => false, isInFootnote: () => false } };
++    const services = { wasm, getInputHandler: () => ih, eventBus: { emit() {} } };
++    const shown = () => Array.from({ length: wasm.getLogicalLength(0, 0) }, (_, i) => {
++      const [a, b] = [i, i + 1].map((at) => wasm.logicalToTextOffset(0, 0, at));
++      return a === b ? '■' : wasm.getTextRange(0, 0, a, 1);
++    }).join('');
++    note.execute(services);
++    assert.equal(shown(), '가나■다라마', id);
++    assert.equal(pos.charOffset, 3, id);
++    pos = { ...pos, charOffset: 4 };
++    note.execute(services);
++    assert.equal(shown(), '가나■다■라마', `${id}: 둘째가 캐럿 자리에 들어가지 않았다`);
++    assert.equal(pos.charOffset, 5, `${id}: 캐럿이 둘째 뒤에 놓이지 않았다`);
++  }
+ } else {
+   // 칸 안에서 글자처럼 취급한 표 뒤의 낱말을 바꿔도 앞 글자와 표는 그대로다.
+   const inner = table(true, [['<CHAR>안쪽</CHAR>']]);
