@@ -242,7 +242,7 @@ function Invoke-FileCommit {
         if (-not $Overwrite -and [IO.File]::Exists($Target)) { return $false }
         try {
             if ($Overwrite -and [IO.File]::Exists($Target)) {
-                $backup = "$Target.convert-hwp-bak-" + [guid]::NewGuid().ToString('N')
+                $backup = "$Target.bak-" + [guid]::NewGuid().ToString('N').Substring(0, 8)
                 try {
                     [IO.File]::Replace($Temporary, $Target, $backup)
                     try { [IO.File]::Delete($backup) } catch { }

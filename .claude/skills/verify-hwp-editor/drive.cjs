@@ -83,7 +83,10 @@ app.whenReady().then(async () => {
         await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
       } else if (kind === 'cmd') {
         const res = await win.webContents.executeJavaScript(`window.__hwpStudio.commands.execute(${JSON.stringify(value)}, undefined, { allowDialog: true })`);
-        if (res && res.ok === false) throw new Error('명령 실패: ' + value + (res.error ? ' (' + res.error + ')' : ''));
+        if (res && res.ok === false) {
+          const why = res.error || res.reason;
+          throw new Error('명령 실패: ' + value + (why ? ' (' + why + ')' : ''));
+        }
       } else if (kind === 'click') {
         const found = await studio.executeJavaScript(`(() => { const e = document.querySelector(${JSON.stringify(value)}); e?.click(); return !!e; })()`);
         if (!found) throw new Error('누를 요소 없음: ' + value);

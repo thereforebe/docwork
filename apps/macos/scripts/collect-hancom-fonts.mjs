@@ -55,7 +55,15 @@ fs.mkdirSync(stage, { recursive: true });
 const faces = [];
 const css = [];
 let bytes = 0;
+let trashed = null;
 try {
+  for (const dir of dirs) {
+    if (!fs.existsSync(dir)) continue;
+    for (const file of fs.readdirSync(dir)) {
+      if (!(dir === extraDir ? /\.tt[fc]$/i.test(file) : HANCOM_FILE.test(file))) continue;
+      for (const name of HFT_FACE_NAMES[file] ?? []) claimed.add(name);
+    }
+  }
   for (const dir of dirs) {
     if (!fs.existsSync(dir)) continue;
     for (const file of fs.readdirSync(dir).sort()) {
@@ -71,7 +79,6 @@ try {
       if (fixed) console.log(`${file}: cmap 범위 밖 글리프 번호 ${fixed}개를 0으로 수정`);
       fs.writeFileSync(path.join(stage, file), data);
       bytes += data.length;
-      for (const name of HFT_FACE_NAMES[file] ?? []) claimed.add(name);
       for (const f of readFontFaces(src)) {
         if (!f.family || !f.postscriptName) continue;
         const id = `${file}#${f.faceIndex}`;
@@ -106,11 +113,16 @@ try {
   if (fs.existsSync(out)) {
     const trash = path.join(os.homedir(), '.Trash');
     fs.mkdirSync(trash, { recursive: true });
-    fs.renameSync(out, path.join(trash, `hancom-fonts-${Date.now()}`));
+    trashed = path.join(trash, `hancom-fonts-${Date.now()}`);
+    fs.renameSync(out, trashed);
   }
   fs.renameSync(stage, out);
+  trashed = null;
   console.log(`${faces.length}개 face, ${(bytes / 1048576).toFixed(1)}MB 복사 -> ${out}`);
 } catch (error) {
+  if (trashed && !fs.existsSync(out) && fs.existsSync(trashed)) {
+    try { fs.renameSync(trashed, out); } catch {}
+  }
   fs.rmSync(stage, { recursive: true, force: true });
   throw error;
 }

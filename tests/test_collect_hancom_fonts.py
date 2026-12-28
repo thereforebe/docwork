@@ -97,3 +97,11 @@ def test_missing_dir_keeps_previous_bundle_and_hft_hmksm_and_zero_weight(tmp_pat
     by_file = {f["file"]: f for f in manifest["faces"]}
     assert "HFT-HMKSM.ttf" in by_file
     assert by_file["HFT-HMKSM.ttf"]["weight"] == 400
+
+    extra = tmp_path / "extra"
+    font(extra / "HMKSM-Hancom.ttf", "HMKSM")
+    subprocess.run(["node", str(app / "collect-hancom-fonts.mjs"), "--hft", str(hft), "--extra", str(extra)],
+                   cwd=tmp_path, env=env, check=True, capture_output=True)
+    by_file2 = {f["file"]: f for f in json.loads((out / "manifest.json").read_text(encoding="utf-8"))["faces"]}
+    assert "HMKSM-Hancom.ttf" in by_file2 and "휴먼명조" in by_file2["HMKSM-Hancom.ttf"]["aliases"]
+    assert "HFT-HMKSM.ttf" not in by_file2
