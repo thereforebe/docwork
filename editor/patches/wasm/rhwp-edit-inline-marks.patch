@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index aac645bd..ea03621d 100644
+index 03cd72bf..da3834ef 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
-@@ -1187,6 +1187,43 @@ mod tests {
+@@ -1234,6 +1234,58 @@ mod tests {
          assert_eq!(back.document.sections[0].paragraphs[0].text, "ABC ｄｅｆ");
      }
  
@@ -43,10 +43,25 @@ index aac645bd..ea03621d 100644
 +        assert_eq!(core.document.sections[0].paragraphs[0].text, body);
 +    }
 +
++    #[test]
++    fn hidden_comment_mid_paragraph_keeps_later_objects_in_hwpx() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "하나 둘 셋 넷").unwrap();
++        core.insert_footnote_native(0, 0, 5).unwrap();
++        core.insert_hidden_comment_native(0, 0, 2, "설명").unwrap();
++        let places = |core: &DocumentCore| {
++            let p = &core.document.sections[0].paragraphs[0];
++            (p.text.clone(), p.control_text_positions())
++        };
++        let back = DocumentCore::from_bytes(&core.export_hwpx_native().unwrap()).unwrap();
++        assert_eq!(places(&back), places(&core));
++    }
++
      /// [docwork] 각주↔미주: 종류·안쪽 번호 종류가 바뀌고 번호를 다시 매기며 저장 왕복 뒤에도 유지된다.
      #[test]
      fn convert_notes_between_footnote_and_endnote() {
-@@ -1294,6 +1331,69 @@ mod tests {
+@@ -1341,6 +1393,69 @@ mod tests {
          }
      }
  
@@ -117,7 +132,7 @@ index aac645bd..ea03621d 100644
      #[test]
      fn reorder_paragraphs_and_table_rows() {
 diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core/commands/object_ops/common.rs
-index dc9e073d..93c35c0d 100644
+index 910dbe9a..02adc2c4 100644
 --- a/src/document_core/commands/object_ops/common.rs
 +++ b/src/document_core/commands/object_ops/common.rs
 @@ -403,6 +403,20 @@ impl DocumentCore {
@@ -141,7 +156,7 @@ index dc9e073d..93c35c0d 100644
          if let Some(v) = json_str(props_json, "vertRelTo") {
              c.vert_rel_to = match v.as_str() {
                  "Paper" => crate::model::shape::VertRelTo::Paper,
-@@ -1178,16 +1192,46 @@ impl crate::document_core::DocumentCore {
+@@ -1273,16 +1287,46 @@ impl crate::document_core::DocumentCore {
          let mut counts: std::collections::BTreeMap<&'static str, usize> = Default::default();
          let mut targets: Vec<(usize, usize, usize)> = Vec::new();
          let mut cell_targets: Vec<(usize, usize, String, usize)> = Vec::new();
@@ -188,7 +203,7 @@ index dc9e073d..93c35c0d 100644
                      }
                  }
                  path.pop();
-@@ -1210,7 +1254,9 @@ impl crate::document_core::DocumentCore {
+@@ -1305,7 +1349,9 @@ impl crate::document_core::DocumentCore {
                      let erase = kinds.iter().any(|k| k == kind);
                      if erase {
                          targets.push((si, pi, ci));
@@ -198,7 +213,7 @@ index dc9e073d..93c35c0d 100644
                          cell_targets.extend(inner.into_iter().map(|(path, ci)| (si, pi, path, ci)));
                      }
                  }
-@@ -1324,6 +1370,101 @@ impl crate::document_core::DocumentCore {
+@@ -1419,6 +1465,101 @@ impl crate::document_core::DocumentCore {
      }
  }
  
@@ -300,11 +315,24 @@ index dc9e073d..93c35c0d 100644
  impl crate::document_core::DocumentCore {
      /// [docwork] 한글 2022 정렬(셀 안): cell_path_json 이 가리키는 셀의 문단 first.. 을 order 순서로 바꾼다.
      /// 경로 마지막 칸의 cellParaIndex 는 보지 않는다. 결과 `{"ok":true}`.
+diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
+index 769632f7..ca60a33f 100644
+--- a/src/parser/hwpx/section.rs
++++ b/src/parser/hwpx/section.rs
+@@ -5457,6 +5457,8 @@ fn parse_ctrl(
+                     b"hiddenComment" => {
+                         let ctrl = parse_ctrl_hidden_comment(reader)?;
+                         controls.push(ctrl);
++                        // HWP5 와 같이 8 유닛 자리를 잡는다. 없으면 뒤 컨트롤이 문단 끝으로 밀린다.
++                        text_parts.push("\u{0002}".to_string());
+                     }
+                     // 찾아보기 표식 — 책갈피와 같이 8 유닛 자리를 차지한다. 한컴 산출물
+                     // 실측(06926 section3 문단 347): 텍스트 342자에 표식 3개인데 lineseg
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index b101d623..5875da37 100644
+index 577a0186..e84ea7e3 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -3333,6 +3333,21 @@ impl HwpDocument {
+@@ -3547,6 +3547,21 @@ impl HwpDocument {
      }
  
      /// 새 번호 지정 컨트롤 삽입 (쪽 > 새 번호로 시작)
