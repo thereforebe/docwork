@@ -22,10 +22,10 @@ index d4d71fc6..243956d8 100644
      }
  
 diff --git a/src/model/master_edit.rs b/src/model/master_edit.rs
-index 4b59aaf4..cc9872c6 100644
+index 4b59aaf4..925ba6ca 100644
 --- a/src/model/master_edit.rs
 +++ b/src/model/master_edit.rs
-@@ -132,13 +132,36 @@ pub fn settle_master_pages(sd: &mut SectionDef, hwp5_slots: bool) {
+@@ -132,13 +132,37 @@ pub fn settle_master_pages(sd: &mut SectionDef, hwp5_slots: bool) {
      sd.flags = (sd.flags & !MASTER_PAGE_FLAGS_MASK) | hwp_master_flags(sd).0;
  }
  
@@ -52,8 +52,9 @@ index 4b59aaf4..cc9872c6 100644
 +    let extra_records = !same(&before.extra_child_records, &sd.extra_child_records);
 +    let footnote = !same(&before.footnote_shape, &sd.footnote_shape);
 +    let endnote = !same(&before.endnote_shape, &sd.endnote_shape);
++    let changed_flags = before.flags ^ sd.flags;
 +    for later in controls {
-+        later.flags ^= before.flags ^ sd.flags;
++        later.flags = (later.flags & !changed_flags) | (sd.flags & changed_flags);
 +        if master_pages {
 +            later.master_pages = sd.master_pages.clone();
 +        }
@@ -99,7 +100,7 @@ index 739d0ad8..7551c4f2 100644
              }
  
 diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
-index 2315d729..b4dfad0a 100644
+index 2315d729..dc732c6e 100644
 --- a/src/parser/hwpx/section.rs
 +++ b/src/parser/hwpx/section.rs
 @@ -60,6 +60,7 @@ pub fn parse_hwpx_section(xml: &str) -> Result<Section, HwpxError> {
@@ -122,7 +123,7 @@ index 2315d729..b4dfad0a 100644
                          }
                          section.paragraphs.push(para);
                      }
-@@ -11382,3 +11385,93 @@ mod tests {
+@@ -11382,3 +11385,124 @@ mod tests {
          );
      }
  }
@@ -214,5 +215,36 @@ index 2315d729..b4dfad0a 100644
 +        assert_eq!(masters, [1; 10]);
 +        let saved = core.export_hwpx_native().expect("save");
 +        assert_eq!(saved_settings(&saved), SETTINGS);
++    }
++
++    /// 첫 설정의 속성 비트를 바꾸면, 그 비트가 이미 달랐던 뒤 설정도 새 값이 된다.
++    #[test]
++    fn changed_flag_bit_reaches_later_page_setting() {
++        use crate::model::control::Control;
++        let original = include_bytes!("../../../samples/hwpx/issue2019_floating_form_74312.hwpx");
++        let mut core = DocumentCore::from_bytes(original).expect("open");
++        let section = &mut core.document.sections[0];
++        let bit = 1u32 << 20;
++        let mut defs = section.paragraphs.iter_mut().flat_map(|p| &mut p.controls).filter_map(|c| match c {
++            Control::SectionDef(sd) => Some(sd),
++            _ => None,
++        });
++        defs.next().unwrap().flags &= !bit;
++        let later = defs.next().unwrap();
++        later.flags |= bit;
++        let later_flags = later.flags;
++        section.section_def.flags = (section.section_def.flags & !bit) | bit;
++        crate::model::master_edit::sync_section_def_controls(section);
++        let flags: Vec<u32> = section
++            .paragraphs
++            .iter()
++            .flat_map(|p| &p.controls)
++            .filter_map(|c| match c {
++                Control::SectionDef(sd) => Some(sd.flags),
++                _ => None,
++            })
++            .take(2)
++            .collect();
++        assert_eq!(flags, [section.section_def.flags, later_flags]);
 +    }
 +}
