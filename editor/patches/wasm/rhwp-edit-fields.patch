@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index 93dd5c55..deb44630 100644
+index 373d2e24..3775b869 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
-@@ -1356,6 +1356,458 @@ mod tests {
+@@ -1449,6 +1449,492 @@ mod tests {
          }
      }
  
@@ -151,6 +151,40 @@ index 93dd5c55..deb44630 100644
 +        assert!(r.contains("\"endPara\":1") && r.contains("\"endOffset\":0"), "{r}");
 +        let ps = &core.document.sections[0].paragraphs;
 +        assert_eq!((ps[0].text.as_str(), marks(&core, 0), ps[1].text.as_str()), ("끝 제목 뒤\t1", vec![], "끝 제목 뒤"));
++    }
++
++    /// 제목 차례 표시가 있는 제목 맨 앞에서 Enter를 누르면 표시는 제목을 따라 새 문단으로 간다(#126).
++    #[test]
++    fn split_at_heading_start_keeps_title_mark_on_heading() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "제목").unwrap();
++        core.toggle_title_mark_native(0, 0, 0, false).unwrap();
++        let view = |c: &DocumentCore| c.document.sections[0].paragraphs.iter()
++            .map(|p| (p.text.clone(), p.title_marks.iter().map(|m| (m.char_idx, m.ignore)).collect::<Vec<_>>()))
++            .collect::<Vec<_>>();
++        let marked = vec![(String::new(), vec![]), ("제목".to_string(), vec![(0, true)])];
++        core.split_paragraph_native(0, 0, 0, None).unwrap();
++        assert_eq!(view(&core), marked);
++        for bytes in [core.export_hwp_native().unwrap(), core.export_hwpx_native().unwrap()] {
++            assert_eq!(view(&DocumentCore::from_bytes(&bytes).unwrap()), marked);
++        }
++        // 옮긴 표시의 자리도 문단 길이에 든다. 떼고 다시 붙일 수 있다.
++        assert!(core.toggle_title_mark_native(0, 1, 0, false).unwrap().contains("\"on\":false"));
++        assert!(core.toggle_title_mark_native(0, 1, 0, false).unwrap().contains("\"on\":true"));
++        core.merge_paragraph_native(0, 1).unwrap();
++        assert_eq!(view(&core), vec![("제목".to_string(), vec![(0, true)])]);
++        // 파일에서 읽은 제목 끝의 표시는 끝에서 Enter를 눌러도 제목에 남는다.
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.split_paragraph_native(0, 0, 0, None).unwrap();
++        core.insert_text_native(0, 1, 0, "제목").unwrap();
++        let para = &mut core.document.sections[0].paragraphs[1];
++        para.title_marks.push(crate::model::paragraph::TitleMark { char_idx: 2, ignore: true });
++        para.char_count += 8;
++        core.split_paragraph_native(0, 1, 2, None).unwrap();
++        assert_eq!(view(&core)[1..], [("제목".to_string(), vec![(2, true)]), (String::new(), vec![])]);
++        assert!(core.toggle_title_mark_native(0, 1, 0, false).unwrap().contains("\"on\":false"));
 +    }
 +
 +    /// 차례와 색인은 캐럿 자리에서 문단을 나눈다. 앞의 각주는 앞 문단에, 뒤의 각주는 뒤 문단에 남는다.
@@ -1300,7 +1334,7 @@ index 213b342a..c26681da 100644
 +    ] }
 +}
 diff --git a/src/model/paragraph.rs b/src/model/paragraph.rs
-index c3a9c552..6436a088 100644
+index c3a9c552..d3e95303 100644
 --- a/src/model/paragraph.rs
 +++ b/src/model/paragraph.rs
 @@ -607,7 +607,7 @@ fn keeps_boundary_text_outside(control: Option<&Control>) -> bool {
@@ -1370,27 +1404,53 @@ index c3a9c552..6436a088 100644
  
          // 1. 텍스트 삭제
          self.text.drain(byte_start..byte_end);
-@@ -2761,13 +2777,13 @@ impl Paragraph {
+@@ -2758,16 +2774,20 @@ impl Paragraph {
+         self.char_offsets.truncate(split_pos);
+ 
+         // 2-1. 제목 차례 표시 분할 — 문자 인덱스 기준이라 뒤 절반은 원점을 옮긴다.
++        // 나누는 글자 앞의 표시는 위 utf16_split 처럼 그 글자를 따라 새 문단으로 간다.
++        let marks_at_split_move = !new_char_offsets.is_empty();
++        let mark_moves =
++            |m: &TitleMark| m.char_idx > split_pos || (m.char_idx == split_pos && marks_at_split_move);
          let new_title_marks: Vec<TitleMark> = self
              .title_marks
              .iter()
 -            .filter(|m| m.char_idx >= split_pos)
-+            .filter(|m| m.char_idx > split_pos)
++            .filter(|m| mark_moves(m))
              .map(|m| TitleMark {
                  char_idx: m.char_idx - split_pos,
                  ignore: m.ignore,
              })
              .collect();
 -        self.title_marks.retain(|m| m.char_idx < split_pos);
-+        self.title_marks.retain(|m| m.char_idx <= split_pos);
++        self.title_marks.retain(|m| !mark_moves(m));
          let new_markpen_marks: Vec<MarkpenMark> = self
              .markpen_marks
              .iter()
+@@ -3033,12 +3053,14 @@ impl Paragraph {
+         //    양쪽 문단에 남은 controls와 누름틀 끝 표지는 각각 8 code unit을 차지하므로 반영 필요
+         let kept_text_code_units: u32 = self.text.chars().map(Self::char_stream_len).sum();
+         let new_text_code_units: u32 = new_text.chars().map(Self::char_stream_len).sum();
+-        let ctrl_code_units: u32 =
+-            (self.controls.len() + self.field_ranges.len() + self.orphan_field_ends.len()) as u32
+-                * 8;
++        let ctrl_code_units: u32 = (self.controls.len()
++            + self.field_ranges.len()
++            + self.orphan_field_ends.len()
++            + self.title_marks.len()) as u32
++            * 8;
+         self.char_count = kept_text_code_units + ctrl_code_units + 1; // +1 for paragraph end marker
+         let new_char_count = new_text_code_units
+-            + (new_controls.len() + new_field_ranges.len() + new_orphan_ends.len()) as u32 * 8
++            + (new_controls.len() + new_field_ranges.len() + new_orphan_ends.len() + new_title_marks.len()) as u32 * 8
+             + 1
+             - u32::from(moved_number_placeholder);
+ 
 diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
-index 769632f7..549c975a 100644
+index ca60a33f..e159cd70 100644
 --- a/src/parser/hwpx/section.rs
 +++ b/src/parser/hwpx/section.rs
-@@ -5874,6 +5874,9 @@ fn parse_field_begin_attrs(e: &quick_xml::events::BytesStart) -> Field {
+@@ -5876,6 +5876,9 @@ fn parse_field_begin_attrs(e: &quick_xml::events::BytesStart) -> Field {
      if matches!(f.field_type, FieldType::ClickHere) {
          f.extra_properties = 0x09;
      }
