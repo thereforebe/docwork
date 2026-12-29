@@ -329,7 +329,7 @@ index 2b50d1b0..7749df6b 100644
          hwpml_version,
      ))?;
 diff --git a/src/model/paragraph.rs b/src/model/paragraph.rs
-index 438406e6..226a45a6 100644
+index ed75402f..7126e7c5 100644
 --- a/src/model/paragraph.rs
 +++ b/src/model/paragraph.rs
 @@ -565,9 +565,88 @@ pub struct MarkpenMark {
@@ -454,7 +454,7 @@ index 438406e6..226a45a6 100644
              let pos = mark.stream_position(self);
              if let Some(color) = &mark.color {
                  let rgb = color
-@@ -2817,6 +2903,7 @@ impl Paragraph {
+@@ -2807,6 +2893,7 @@ impl Paragraph {
                  char_idx: m.char_idx - split_pos,
                  color: m.color.clone(),
                  utf16_pos: m.utf16_pos.map(|pos| pos.saturating_sub(utf16_split)),
@@ -462,7 +462,7 @@ index 438406e6..226a45a6 100644
              })
              .collect();
          self.markpen_marks.retain(|m| m.char_idx < split_pos);
-@@ -3292,6 +3379,7 @@ impl Paragraph {
+@@ -3282,6 +3369,7 @@ impl Paragraph {
                  char_idx: m.char_idx + self_text_len,
                  color: m.color.clone(),
                  utf16_pos: m.utf16_pos.map(|pos| pos + utf16_end),
@@ -1075,6 +1075,40 @@ index 1158b199..478c8437 100644
              if let (Some(shape), Some(profile)) = (endnote_shape, endnote_flow_profile) {
                  let sep_height = profile.separator_height_px(self.dpi);
                  // 새 쪽 첫 미주는 본문과 나눌 경계가 없다. 같은 쪽 본문 뒤에만
+diff --git a/src/serializer/body_text.rs b/src/serializer/body_text.rs
+index dbec3d85..55042b82 100644
+--- a/src/serializer/body_text.rs
++++ b/src/serializer/body_text.rs
+@@ -1421,6 +1421,12 @@ fn try_serialize_para_text_with_slots<S: crate::storage::Storage>(
+                 storage.push(&mut code_units, unit)?;
+                 prev_end = offset + 1;
+             }
++            // 붙여 넣은 그 밖의 제어 문자는 다시 열 때 8칸 컨트롤로 읽혀 뒤 일곱 글자를 삼킨다.
++            // 파서가 예약 코드(25)를 공백으로 읽듯 공백으로 쓴다.
++            c if (c as u32) < 0x20 => {
++                storage.push(&mut code_units, 0x0020)?;
++                prev_end = offset + 1;
++            }
+             c => {
+                 let mut buf = [0u16; 2];
+                 let encoded = c.encode_utf16(&mut buf);
+@@ -1995,6 +2001,16 @@ mod tests {
+         assert_eq!(parsed.paragraphs[0].char_offsets, vec![0, 1, 2, 3, 4]);
+     }
+ 
++    #[test]
++    fn pasted_control_chars_do_not_swallow_following_text() {
++        use crate::document_core::DocumentCore;
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "회의 안건\u{b}1. 예산 심의\u{c}결과\u{1}보고").unwrap();
++        let back = DocumentCore::from_bytes(&core.export_hwp_native().unwrap()).unwrap();
++        assert_eq!(back.document.sections[0].paragraphs[0].text, "회의 안건 1. 예산 심의 결과 보고");
++    }
++
+     /// 쪽 번호 시작 쪽 라운드트립 — 세 값 모두 자기 자리로 돌아와야 한다.
+     ///
+     /// 열거 대응은 한글 2022 양방향 실측이다(06731 을 HWPX 로 저장 → 속성만 바꿔
 diff --git a/src/serializer/cfb_writer.rs b/src/serializer/cfb_writer.rs
 index 74c20943..001d4c07 100644
 --- a/src/serializer/cfb_writer.rs

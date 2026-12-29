@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index 304e9bad..c374bb9f 100644
+index f16274d6..473280d7 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
-@@ -1170,6 +1170,60 @@ mod tests {
+@@ -1253,6 +1253,104 @@ mod tests {
          assert!(core.render_page_svg_native(0).is_ok());
      }
  
@@ -60,14 +60,66 @@ index 304e9bad..c374bb9f 100644
 +        }
 +    }
 +
++    /// 책갈피가 많아도 조판 부호 지우기는 쪽을 한 번만 다시 나눈다(#126: 하나마다 나눠 200개에 수 초).
++    #[test]
++    fn erase_many_bookmarks_paginates_once() {
++        use crate::diagnostics::perf_counters::WorkCounters;
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        let n = 60;
++        for i in 0..n {
++            if i > 0 {
++                core.split_paragraph_native(0, i - 1, core.document.sections[0].paragraphs[i - 1].text.chars().count(), None).unwrap();
++            }
++            core.insert_text_native(0, i, 0, "가나다라").unwrap();
++        }
++        for i in 0..n {
++            core.add_bookmark_native(0, i, 1, &format!("b{i}")).unwrap();
++        }
++        core.insert_footnote_native(0, 0, 3).unwrap();
++        let max = (usize::MAX, usize::MAX, usize::MAX);
++        let before = WorkCounters::current();
++        let r = core.erase_controls_native((0, 0, 0), max, &["bookmark".into(), "footnote".into()]).unwrap();
++        let typeset = WorkCounters::current().since(before).typeset_paragraphs;
++        assert!(r.contains(&format!("\"deleted\":{}", n + 1)), "{r}");
++        // 지운 뒤 그린 쪽이 저장본을 다시 연 것과 같다(구역을 다시 짜지 않으면 지운 각주 표시가 남는다).
++        fn runs(node: &crate::renderer::render_tree::RenderNode, out: &mut Vec<(String, Option<usize>)>) {
++            if let crate::renderer::render_tree::RenderNodeType::TextRun(run) = &node.node_type {
++                out.push((run.text.clone(), run.char_start));
++            }
++            node.children.iter().for_each(|c| runs(c, out));
++        }
++        let drawn = |core: &DocumentCore| { let mut out = Vec::new(); runs(&core.build_page_tree(0).unwrap().root, &mut out); out };
++        let reopened = DocumentCore::from_bytes(&core.export_hwp_native().unwrap()).unwrap();
++        assert_eq!(drawn(&core), drawn(&reopened));
++        assert!((n as u64..=2 * n as u64).contains(&typeset), "문단 {n}개를 {typeset}번 짬(한 번은 다시 짜야 함)");
++        assert!(core.document.sections[0].paragraphs.iter().all(|p| p.text == "가나다라" && p.controls.iter().all(|c| DocumentCore::erasable_control_kind(c).is_none())));
++    }
++
++    /// 조판 부호 지우기로 각주를 지우면 뒤 각주를 구역의 시작 번호부터 다시 센다(#126). 저장본도 같다.
++    #[test]
++    fn erase_controls_renumbers_footnotes_from_section_start() {
++        let mut core = footnoted_paragraphs(5);
++        core.erase_controls_native((0, 0, 0), (0, 1, 0), &["footnote".into()]).unwrap();
++        assert_eq!(note_numbers(&core), ("F5,F6".into(), "F5,F6".into()));
++    }
++
      /// [docwork] 조판 부호 지우기: 표 셀(중첩 표 포함) 안 책갈피도 세고 지운다. 표를 함께 지우면 안쪽은 따로 세지 않는다.
      #[test]
      fn erase_controls_inside_table_cells() {
-@@ -1206,6 +1260,54 @@ mod tests {
+@@ -1289,6 +1387,62 @@ mod tests {
          }
      }
  
 +    /// [docwork] 정렬: 구역 첫 문단을 포함해 바꿔도 구역 정의가 새 첫 문단에 남고, 표 줄 내용도 바꾼다.
++    /// 문단을 정렬해도 각주는 구역의 시작 번호부터 문서 차례로 센다(#126). 저장본도 같다.
++    #[test]
++    fn reorder_paragraphs_renumbers_footnotes_from_section_start() {
++        let mut core = footnoted_paragraphs(5);
++        core.reorder_paragraphs_native(0, 0, &[2, 0, 1]).unwrap();
++        assert_eq!(note_numbers(&core), ("F5,F6,F7".into(), "F5,F6,F7".into()));
++    }
++
 +    #[test]
 +    fn reorder_paragraphs_and_table_rows() {
 +        use crate::model::control::Control;
@@ -118,7 +170,7 @@ index 304e9bad..c374bb9f 100644
          // 셀 안 문단 정렬: (0,0) 셀에 문단 셋.
          let c00 = cell_of(&core, 0, 0);
          core.split_paragraph_in_cell_native(0, ppi, ti, c00, 0, 2, None).unwrap();
-@@ -1224,6 +1326,13 @@ mod tests {
+@@ -1307,6 +1461,13 @@ mod tests {
          core.reorder_cell_paragraphs_native(0, ppi, &path, 1, &[1, 0]).unwrap();
          assert_eq!(cell_paras(&core), "이름|다|가");
          core.reorder_cell_paragraphs_native(0, ppi, &path, 1, &[1, 0]).unwrap();
@@ -133,10 +185,10 @@ index 304e9bad..c374bb9f 100644
      #[test]
      fn html_paste_collapses_source_whitespace() {
 diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core/commands/object_ops/common.rs
-index 31d3f7c9..fbdf68c6 100644
+index 59b975f3..015ea845 100644
 --- a/src/document_core/commands/object_ops/common.rs
 +++ b/src/document_core/commands/object_ops/common.rs
-@@ -1078,8 +1078,202 @@ impl crate::document_core::DocumentCore {
+@@ -1076,8 +1076,205 @@ impl crate::document_core::DocumentCore {
          Ok("{\"ok\":true}".to_string())
      }
  }
@@ -232,7 +284,10 @@ index 31d3f7c9..fbdf68c6 100644
 +        let sorted: Vec<_> = order.iter().map(|&i| block[i].take().unwrap()).collect();
 +        section.paragraphs.splice(first..first, sorted);
 +        section.raw_stream = None;
++        self.refresh_endnote_numbers(section_idx);
 +        self.rebuild_section(section_idx);
++        // 정렬한 문단의 각주·미주도 구역의 번호 매기기대로 문서 차례로 센다.
++        self.refresh_footnote_numbers(section_idx);
 +        Ok("{\"ok\":true}".to_string())
 +    }
 +
@@ -339,7 +394,7 @@ index 31d3f7c9..fbdf68c6 100644
          let mut cell_targets: Vec<(usize, usize, String, usize)> = Vec::new();
              path: &mut Vec<(usize, usize, usize)>,
              kinds: &[String],
-@@ -1096,14 +1290,38 @@ impl crate::document_core::DocumentCore {
+@@ -1094,14 +1291,71 @@ impl crate::document_core::DocumentCore {
                  path.pop();
              }
          }
@@ -363,15 +418,50 @@ index 31d3f7c9..fbdf68c6 100644
                          let mut inner = Vec::new();
                          cell_targets.extend(inner.into_iter().map(|(path, ci)| (si, pi, path, ci)));
                      }
+-        for (si, pi, path, ci) in cell_targets.iter().rev() {
+-            self.delete_cell_control_by_path_native(*si, *pi, path, *ci, |c| Self::erasable_control_kind(c).is_some(), "조판 부호가")?;
 +                }
 +            }
 +        }
-         for (si, pi, path, ci) in cell_targets.iter().rev() {
-             self.delete_cell_control_by_path_native(*si, *pi, path, *ci, |c| Self::erasable_control_kind(c).is_some(), "조판 부호가")?;
++        // 지울 때마다 구역 전체를 다시 짜고 쪽을 나누면 책갈피 200개에 수 초 걸린다(#126).
++        // 문단마다 하던 줄·세로 자리 계산은 그대로 하고, 구역 짜기와 쪽 나누기는 끝에 한 번만 한다.
++        let mut touched = std::collections::BTreeSet::new();
++        let result = (|| {
++            for (si, pi, path, ci) in cell_targets.iter().rev() {
++                let path = Self::parse_cell_path_json(path)?;
++                let para = Self::resolve_cell_paragraph_mut(&mut self.document.sections[*si], *pi, &path)?;
++                para.remove_control(*ci);
++                Self::reflow_paragraph_line_segs_after_control_delete(para, &self.styles, self.dpi);
++                touched.insert(*si);
++            }
++            for &(si, pi, ci) in targets.iter().rev() {
++                if let crate::model::control::Control::Table(table) = self.document.sections[si].paragraphs[pi].remove_control(ci) {
++                    self.render_normalization.text_reflowed_tables.remove(&crate::document_core::TableTextReflowKey::from_table(&table));
++                }
++                let end = crate::renderer::composer::paragraph_flow_end(&self.document.sections[si].paragraphs[pi]);
++                self.reflow_paragraph(si, pi);
++                let hwp3 = self.document.layout_profile().hwp3_layout();
++                crate::renderer::composer::recalculate_section_vpos(&mut self.document.sections[si].paragraphs, pi, None, end, &self.styles, self.dpi, hwp3);
++                touched.insert(si);
++            }
++            Ok::<_, crate::error::HwpError>(())
++        })();
++        if !touched.is_empty() {
++            // 지운 것에 각주·미주가 있을 수 있으면(표·글상자 안 포함) 구역의 번호 매기기대로 다시 센다.
++            let notes = kinds.iter().any(|k| matches!(k.as_str(), "footnote" | "endnote" | "table" | "shape"));
++            for si in touched {
++                self.document.sections[si].raw_stream = None;
++                if notes {
++                    self.refresh_endnote_numbers(si);
++                }
++                self.recompose_section(si);
++                if notes {
++                    self.refresh_footnote_numbers(si);
++                }
++            }
++            self.paginate_if_needed();
 +        }
-+        for &(si, pi, ci) in targets.iter().rev() {
-+            self.delete_control_native(si, pi, ci)?;
-+        }
++        result?;
          Ok(serde_json::json!({ "counts": counts, "deleted": targets.len() + cell_targets.len() }).to_string())
 +    }
 +}

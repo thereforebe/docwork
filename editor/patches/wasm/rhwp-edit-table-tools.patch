@@ -1,11 +1,33 @@
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index 2144e2cd..e75c59e4 100644
+index c1108683..7c2b6e68 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
-@@ -1144,6 +1144,29 @@ mod tests {
+@@ -1171,6 +1171,51 @@ mod tests {
          assert_eq!(core.document.sections[1].paragraphs[0].text, "Xcd");
      }
  
++    #[test]
++    fn multicolumn_break_keeps_field_end() {
++        use crate::model::control::Control;
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "ab cdef").unwrap();
++        core.insert_date_code_native(0, 0, 5, 2026, 12, 25).unwrap();
++        core.insert_multicolumn_break_native(0, 0, 2).unwrap();
++        let fields = |core: &DocumentCore| {
++            let p = &core.document.sections[0].paragraphs[1];
++            p.field_ranges
++                .iter()
++                .filter(|r| matches!(p.controls.get(r.control_idx), Some(Control::Field(_))))
++                .map(|r| p.text.chars().take(r.end_char_idx).skip(r.start_char_idx).collect::<String>())
++                .collect::<Vec<_>>()
++        };
++        assert_eq!(fields(&core), vec!["2026년 12월 25일"]);
++        for bytes in [core.export_hwp_native().unwrap(), core.export_hwpx_native().unwrap()] {
++            assert_eq!(fields(&DocumentCore::from_bytes(&bytes).unwrap()), vec!["2026년 12월 25일"]);
++        }
++    }
++
 +    #[test]
 +    fn multicolumn_break_starts_own_zone() {
 +        let mut core = DocumentCore::new_empty();
@@ -33,10 +55,10 @@ index 2144e2cd..e75c59e4 100644
      #[test]
      fn erase_controls_inside_table_cells() {
 diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core/commands/object_ops/common.rs
-index d4b6ba21..31d3f7c9 100644
+index 3f14894f..59b975f3 100644
 --- a/src/document_core/commands/object_ops/common.rs
 +++ b/src/document_core/commands/object_ops/common.rs
-@@ -971,6 +971,140 @@ impl crate::document_core::DocumentCore {
+@@ -971,6 +971,138 @@ impl crate::document_core::DocumentCore {
      }
  }
  
@@ -77,10 +99,8 @@ index d4b6ba21..31d3f7c9 100644
 +        section.raw_stream = None;
 +        let new_para = para_idx + 1;
 +        let para = &mut section.paragraphs[new_para];
-+        para.align_ctrl_data_records();
-+        para.controls.insert(0, Control::ColumnDef(column_def));
-+        para.ctrl_data_records.insert(0, None);
-+        para.reserve_leading_extended_control_slots(1);
++        let Ok(()) =
++            para.insert_leading_definition(0, Control::ColumnDef(column_def), &crate::storage::Unbounded);
 +        para.char_count += 8;
 +        para.control_mask |= 1u32 << 0x0002;
 +        para.has_para_text = true;
@@ -262,10 +282,10 @@ index ce69bc27..8ea5ba37 100644
      pub fn transpose_table_cells_in_place_native(
          &mut self,
 diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
-index c19b87d8..1293b8e4 100644
+index 708ff623..e776bdfa 100644
 --- a/src/document_core/commands/text_editing.rs
 +++ b/src/document_core/commands/text_editing.rs
-@@ -7379,7 +7379,7 @@ impl DocumentCore {
+@@ -7364,7 +7364,7 @@ impl DocumentCore {
          if table.common.treat_as_char
              || table.common.text_wrap != TextWrap::TopAndBottom
              || table.caption.is_some()
@@ -275,10 +295,10 @@ index c19b87d8..1293b8e4 100644
              || cell.text_direction != 0
              || cell.line_wrap != 0
 diff --git a/src/model/table.rs b/src/model/table.rs
-index 58fdccd1..c32bf656 100644
+index 58fdccd1..4982ce8b 100644
 --- a/src/model/table.rs
 +++ b/src/model/table.rs
-@@ -1469,6 +1469,60 @@ impl Table {
+@@ -1469,6 +1469,73 @@ impl Table {
          Ok(changed)
      }
  
@@ -302,23 +322,28 @@ index 58fdccd1..c32bf656 100644
 +            Vec::new()
 +        };
 +        let row_height = self.get_row_heights().into_iter().max().unwrap_or(400).max(400);
-+        for cell in &mut self.cells {
-+            let (mut r, mut c) = (cell.row, cell.col);
-+            let (mut rs, mut cs) = (cell.row_span.max(1), cell.col_span.max(1));
-+            let p = &mut cell.padding;
++        // 칸과 칸 영역(cellzone)을 같은 규칙으로 옮긴다. (행, 열, 행 수, 열 수)
++        let place = |(mut r, mut c, mut rs, mut cs): (u16, u16, u16, u16)| {
 +            if diag {
 +                (r, c, rs, cs) = (c, r, cs, rs);
-+                if swap_padding {
-+                    (p.left, p.top, p.right, p.bottom) = (p.top, p.left, p.bottom, p.right);
-+                }
 +            }
 +            if flip_rows {
 +                r = rows.saturating_sub(r + rs);
-+                if swap_padding { std::mem::swap(&mut p.top, &mut p.bottom); }
 +            }
 +            if flip_cols {
 +                c = cols.saturating_sub(c + cs);
-+                if swap_padding { std::mem::swap(&mut p.left, &mut p.right); }
++            }
++            (r, c, rs, cs)
++        };
++        for cell in &mut self.cells {
++            let (r, c, rs, cs) = place((cell.row, cell.col, cell.row_span.max(1), cell.col_span.max(1)));
++            if swap_padding {
++                let p = &mut cell.padding;
++                if diag {
++                    (p.left, p.top, p.right, p.bottom) = (p.top, p.left, p.bottom, p.right);
++                }
++                if flip_rows { std::mem::swap(&mut p.top, &mut p.bottom); }
++                if flip_cols { std::mem::swap(&mut p.left, &mut p.right); }
 +            }
 +            (cell.row, cell.col, cell.row_span, cell.col_span) = (r, c, rs, cs);
 +            if diag {
@@ -330,7 +355,15 @@ index 58fdccd1..c32bf656 100644
 +        self.row_count = rows;
 +        self.col_count = cols;
 +        self.row_sizes = (0..rows).map(|r| self.cells.iter().filter(|cell| cell.row == r).count() as HwpUnit16).collect();
-+        self.zones.clear();
++        for zone in &mut self.zones {
++            let (r, c, rs, cs) = place((
++                zone.start_row,
++                zone.start_col,
++                zone.end_row.saturating_sub(zone.start_row) + 1,
++                zone.end_col.saturating_sub(zone.start_col) + 1,
++            ));
++            (zone.start_row, zone.start_col, zone.end_row, zone.end_col) = (r, c, r + rs - 1, c + cs - 1);
++        }
 +        self.update_ctrl_dimensions();
 +        self.rebuild_grid();
 +        Ok(self.cells.iter().enumerate().map(|(idx, cell)| (idx, cell.paragraphs.len())).collect())
@@ -340,10 +373,10 @@ index 58fdccd1..c32bf656 100644
      pub fn transpose_unmerged_table_in_place(&mut self) -> Result<Vec<(usize, usize)>, String> {
          if self.row_count == 0 || self.col_count == 0 {
 diff --git a/src/model/table/tests.rs b/src/model/table/tests.rs
-index 4e818639..24a74bef 100644
+index 4e818639..05b83301 100644
 --- a/src/model/table/tests.rs
 +++ b/src/model/table/tests.rs
-@@ -1415,3 +1415,38 @@ fn insert_column_inherits_shape_when_row_has_only_merged_cells() {
+@@ -1415,3 +1415,52 @@ fn insert_column_inherits_shape_when_row_has_only_merged_cells() {
          assert_inherited(cell, "insert_column");
      }
  }
@@ -381,9 +414,23 @@ index 4e818639..24a74bef 100644
 +    let p = &t.cells.iter().find(|c| c.row == 0 && c.col == 2).unwrap().padding;
 +    assert_eq!((p.left, p.right, p.top, p.bottom), (20, 10, 30, 40));
 +    assert!(t.flip_table_in_place(9, false).is_err());
++    // 칸 영역(cellzone)의 배경·테두리는 칸과 함께 옮겨 간다.
++    for kind in 0..6u8 {
++        let mut t = fresh();
++        t.zones.push(TableZone { start_row: 0, start_col: 0, end_row: 0, end_col: 1, border_fill_id: 7 });
++        t.flip_table_in_place(kind, false).unwrap();
++        assert_eq!(t.zones.len(), 1, "kind {kind}");
++        let z = &t.zones[0];
++        let mut covered: Vec<String> = (z.start_row..=z.end_row)
++            .flat_map(|r| (z.start_col..=z.end_col).map(move |c| (r, c)))
++            .map(|(r, c)| cell_text(&t, r, c))
++            .collect();
++        covered.sort();
++        assert_eq!((covered, z.border_fill_id), (vec!["a".to_string(), "b".to_string()], 7), "kind {kind}");
++    }
 +}
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 850be222..0fd2199d 100644
+index 60364a9b..08fac8cc 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
 @@ -3408,6 +3408,11 @@ impl HwpDocument {

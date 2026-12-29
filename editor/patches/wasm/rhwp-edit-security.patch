@@ -1,5 +1,39 @@
+diff --git a/src/document_core/commands/doc_summary.rs b/src/document_core/commands/doc_summary.rs
+index 77305041..c0b95347 100644
+--- a/src/document_core/commands/doc_summary.rs
++++ b/src/document_core/commands/doc_summary.rs
+@@ -255,4 +255,29 @@ mod tests {
+         let tabs = &tabbed.document.sections[0].paragraphs[1].tab_extended;
+         assert!(tabs.len() == 1 && !crate::model::paragraph::tab_ext_is_placeholder(&tabs[0]), "{tabs:?}");
+     }
++
++    /// 탭을 친 문단이 많아도 저장은 쪽마다 한 번만 그린다(#126: 문단마다 쪽을 다시 그려 600문단에 3초).
++    #[test]
++    fn many_typed_tabs_draw_each_page_once_on_save() {
++        use crate::diagnostics::perf_counters::thread_page_tree_builds;
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        for i in 0..120 {
++            if i > 0 {
++                core.split_paragraph_native(0, i - 1, core.document.sections[0].paragraphs[i - 1].text.chars().count(), None).unwrap();
++            }
++            core.insert_text_native(0, i, 0, "항목\t값\t비고").unwrap();
++        }
++        let pages = core.page_count() as u64;
++        for save in [DocumentCore::export_hwp_native, DocumentCore::export_hwpx_native] {
++            let before = thread_page_tree_builds();
++            let bytes = save(&core).unwrap();
++            let builds = thread_page_tree_builds() - before;
++            assert!(builds <= pages, "쪽 {pages}개에 {builds}번 그림");
++            let back = DocumentCore::from_bytes(&bytes).unwrap();
++            for p in [&back.document.sections[0].paragraphs[0], back.document.sections[0].paragraphs.last().unwrap()] {
++                assert!(p.tab_extended.len() == 2 && !p.tab_extended.iter().any(crate::model::paragraph::tab_ext_is_placeholder), "{:?}", p.tab_extended);
++            }
++        }
++    }
+ }
 diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
-index d4c28b4c..2eb2cfac 100644
+index 8be99bea..41d3726d 100644
 --- a/src/document_core/commands/document.rs
 +++ b/src/document_core/commands/document.rs
 @@ -305,7 +305,12 @@ impl DocumentCore {
@@ -16,7 +50,14 @@ index d4c28b4c..2eb2cfac 100644
      }
  
      fn from_parsed_document(
-@@ -4138,6 +4143,40 @@ impl DocumentCore {
+@@ -4131,11 +4136,58 @@ impl DocumentCore {
+             }
+             node.children.iter().for_each(|c| collect(c, sec, para, found));
+         }
+-        let mut out = Vec::new();
++        let mut todo = Vec::new();
++        let mut paras_on_page: BTreeMap<u32, Vec<(usize, usize)>> = BTreeMap::new();
+         for (si, s) in self.document.sections.iter().enumerate() {
              for (pi, p) in s.paragraphs.iter().enumerate() {
                  let tab_at: Vec<usize> = p.text.chars().enumerate().filter(|(_, c)| *c == '\t').map(|(i, _)| i).collect();
                  if tab_at.is_empty()
@@ -24,23 +65,35 @@ index d4c28b4c..2eb2cfac 100644
 +                {
 +                    continue;
 +                }
-+                let mut found = BTreeMap::new();
 +                for page in self.find_pages_for_paragraph(si, pi).unwrap_or_default() {
-+                    if let Ok(tree) = self.build_page_tree(page) {
-+                        collect(&tree.root, si, pi, &mut found);
-+                    }
++                    paras_on_page.entry(page).or_default().push((si, pi));
 +                }
-+                let ext: Vec<[u16; 7]> = tab_at
-+                    .iter()
-+                    .enumerate()
-+                    .map(|(n, at)| match p.tab_extended.get(n) {
-+                        Some(e) if !tab_ext_is_placeholder(e) => *e,
-+                        _ => found.get(at).copied().unwrap_or(TAB_EXT_PLACEHOLDER),
-+                    })
-+                    .collect();
-+                if ext != p.tab_extended {
-+                    out.push((si, pi, ext));
++                todo.push((si, pi, tab_at));
++            }
++        }
++        // 쪽마다 한 번만 그린다. 문단마다 그리면 탭 친 문단 600개 저장에 3초 걸렸다(#126).
++        let mut found_in: BTreeMap<(usize, usize), BTreeMap<usize, [u16; 7]>> = BTreeMap::new();
++        for (page, paras) in paras_on_page {
++            if let Ok(tree) = self.build_page_tree(page) {
++                for (si, pi) in paras {
++                    collect(&tree.root, si, pi, found_in.entry((si, pi)).or_default());
 +                }
++            }
++        }
++        let mut out = Vec::new();
++        for (si, pi, tab_at) in todo {
++            let p = &self.document.sections[si].paragraphs[pi];
++            let found = found_in.remove(&(si, pi)).unwrap_or_default();
++            let ext: Vec<[u16; 7]> = tab_at
++                .iter()
++                .enumerate()
++                .map(|(n, at)| match p.tab_extended.get(n) {
++                    Some(e) if !tab_ext_is_placeholder(e) => *e,
++                    _ => found.get(at).copied().unwrap_or(TAB_EXT_PLACEHOLDER),
++                })
++                .collect();
++            if ext != p.tab_extended {
++                out.push((si, pi, ext));
 +            }
 +        }
 +        out
@@ -57,7 +110,7 @@ index d4c28b4c..2eb2cfac 100644
      /// HWP3 계보 마커를 export 사본에 심는다(중복 방지).
      fn push_hwp3_origin_marker(doc: &mut crate::model::document::Document) {
          if !doc
-@@ -4395,6 +4434,9 @@ impl DocumentCore {
+@@ -4393,6 +4445,9 @@ impl DocumentCore {
      /// 배포용(읽기전용) 문서를 편집 가능한 일반 문서로 변환한다 (네이티브 에러 타입).
      pub fn convert_to_editable_native(&mut self) -> Result<String, HwpError> {
          let converted = self.document.convert_to_editable();
@@ -67,7 +120,7 @@ index d4c28b4c..2eb2cfac 100644
          Ok(format!("{{\"ok\":true,\"converted\":{}}}", converted))
      }
  
-@@ -4733,7 +4775,7 @@ impl DocumentCore {
+@@ -4731,7 +4786,7 @@ impl DocumentCore {
              .position(|snapshot| snapshot.id == id)
              .ok_or_else(|| HwpError::RenderError(format!("스냅샷 {} 없음", id)))?;
          let snapshot = self.snapshot_store[idx].clone();
@@ -76,7 +129,7 @@ index d4c28b4c..2eb2cfac 100644
          self.loaded_unreferenced_bin_data = snapshot.loaded_unreferenced_bin_data;
          self.restore_text_reflowed_tables_from_snapshot(&snapshot.text_reflowed_tables);
          self.bump_bin_data_epoch();
-@@ -4765,7 +4807,7 @@ impl DocumentCore {
+@@ -4763,7 +4818,7 @@ impl DocumentCore {
              return Ok(());
          }
          let snapshot = snapshot.clone();
@@ -483,10 +536,10 @@ index 00000000..8c83398a
 +}
 diff --git a/src/document_core/commands/write_password.rs b/src/document_core/commands/write_password.rs
 new file mode 100644
-index 00000000..b43fefdb
+index 00000000..380882a6
 --- /dev/null
 +++ b/src/document_core/commands/write_password.rs
-@@ -0,0 +1,316 @@
+@@ -0,0 +1,344 @@
 +//! [docwork] 한글 2022 HWPX 쓰기 암호(도움말 `file/password/`).
 +//! 한글은 `settings.xml`의 `config-item-set name="ModifyPasswordInfo"`에 PBKDF2 정보를 쓴다
 +//! (algorithm-name=PBKDF2, salt 16바이트, iteration-count=1024, hash 16바이트, base64).
@@ -507,6 +560,8 @@ index 00000000..b43fefdb
 +const ITERATIONS: u32 = 1024;
 +const SALT_LEN: usize = 16;
 +const HASH_LEN: usize = 16;
++/// 열기 암호(rhwp-password-crypto)와 같은 반복 상한. 한/글 2022는 1024회를 쓴다.
++const MAX_ITERATIONS: u32 = 1_000_000;
 +
 +struct WritePasswordInfo {
 +    salt: Vec<u8>,
@@ -592,7 +647,11 @@ index 00000000..b43fefdb
 +
 +    pub fn check_write_password_native(&self, password: &str) -> bool {
 +        let Some(info) = self.settings_xml().and_then(parse_info) else { return true };
-+        derive(password, &info.salt, info.iterations, info.hash.len()) == info.hash
++        // 상한을 넘으면 셈하지 않고 틀린 암호로 본다. 일부러 큰 수를 넣은 파일이 화면을 멈추지 못한다(#126).
++        // PBKDF2는 20바이트마다 반복을 처음부터 다시 하므로 해시 길이도 SHA-1 한 블록으로 묶는다.
++        info.iterations <= MAX_ITERATIONS
++            && info.hash.len() <= 20
++            && derive(password, &info.salt, info.iterations, info.hash.len()) == info.hash
 +    }
 +
 +    pub fn set_write_password_native(&mut self, password: Option<&str>) -> Result<(), String> {
@@ -670,6 +729,28 @@ index 00000000..b43fefdb
 +        assert!(core.check_write_password_native("fxwrite1"));
 +        assert!(!core.check_write_password_native("fxwrite2"));
 +        assert!(!core.check_write_password_native(""));
++    }
++
++    /// 반복 횟수가 상한을 넘으면 맞는 암호라도 셈하지 않고 거절한다. 편집은 계속 막는다(#126: 최댓값이면 화면이 33분 멈춤).
++    #[test]
++    fn write_password_over_iteration_cap_is_rejected() {
++        // PBKDF2-HMAC-SHA1("fxwrite1", 같은 salt, 1_000_001회, 16바이트)
++        let over = HANCOM_SETTINGS
++            .replace(">1024<", ">1000001<")
++            .replace("e9B4ITXxd7/5weCoSY4BTg==", "09wxowqrT501I99sidVvJg==");
++        let core = core_with_settings(&over);
++        assert!(core.has_write_password_native());
++        assert!(!core.check_write_password_native("fxwrite1"));
++    }
++
++    /// 해시가 길면 같은 반복을 블록마다 다시 하므로, 맞는 암호라도 20바이트를 넘으면 거절한다(#126).
++    #[test]
++    fn write_password_with_long_hash_is_rejected() {
++        let salt = B64.decode("yf7l28ivJyyFvzXwVSnUXQ==").unwrap();
++        let long = B64.encode(derive("fxwrite1", &salt, 1024, 4096));
++        let core = core_with_settings(&HANCOM_SETTINGS.replace("e9B4ITXxd7/5weCoSY4BTg==", &long));
++        assert!(core.has_write_password_native());
++        assert!(!core.check_write_password_native("fxwrite1"));
 +    }
 +
 +    #[test]
@@ -893,10 +974,10 @@ index f57a9958..4e287b98 100644
      fn test_parse_hwpx_invalid_data() {
          let result = parse_hwpx(&[0u8; 10]);
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 94e5f22a..ed7e0657 100644
+index 0a93eb26..09ea3fae 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -9745,6 +9745,41 @@ impl HwpDocument {
+@@ -9728,6 +9728,41 @@ impl HwpDocument {
              .map_err(|e| e.into())
      }
  

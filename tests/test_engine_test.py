@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+import tools.engine_test as engine_test
 from tools.engine_test import main, materials, missing_includes, touch_changed, volume
 
 PROBE = Path(__file__).parents[1] / "tools/hancom_layout_probe.sh"
@@ -16,14 +17,24 @@ PROBE = Path(__file__).parents[1] / "tools/hancom_layout_probe.sh"
 @pytest.fixture
 def docker(tmp_path, monkeypatch):
     """받은 인자를 적고 정해 준 출력·summary.tsv만 내는 가짜 docker."""
-    def install(output, summary=None, running=False, edits="pass"):
+    def install(output, summary=None, running=False, edits="pass", conflicts=0, new_ids=False):
+        """running: True면 늘 돌고 있음, 숫자면 그만큼 물어볼 동안 돌고 있음. conflicts: 그만큼 run이 이름 충돌로 죽음."""
         stub = tmp_path / "bin/docker"
         stub.parent.mkdir(exist_ok=True)
         stub.write_text(f"""#!{sys.executable}
 import sys, pathlib
+def count(name):
+    c = pathlib.Path({str(tmp_path)!r}, name)
+    n = int(c.read_text()) if c.exists() else 0
+    c.write_text(str(n + 1))
+    return n
 if sys.argv[1:3] == ["container", "inspect"]:
-    sys.exit({0 if running else 1})
+    print(f"id{{count('ids')}}" if {new_ids!r} else "id")
+    sys.exit(0 if {running!r} is True or count("inspected") < {running!r} else 1)
 if sys.argv[1] == "run":
+    if count("runs") < {conflicts!r}:
+        print('docker: Error response from daemon: Conflict. The container name "/dw-engine-test" is already in use by container "x".')
+        sys.exit(125)
     {edits}
 pathlib.Path({str(tmp_path / 'args')!r}).write_text("\\n".join(sys.argv[1:]))
 out = [a[:-5] for a in sys.argv if a.endswith(":/out")]
@@ -217,12 +228,42 @@ def test_probe_fails_when_nothing_was_measured(tmp_path, docker, docs, modes, su
     assert run.returncode == code, run.stdout + run.stderr
 
 
-def test_second_run_is_refused_while_one_is_running(tmp_path, docker, capsys):
-    # 2026-12-24: 앞 실행이 끝나기 전에 소스를 옛 것으로 바꾸고 또 돌려, 어느 소스의 결과인지 모르게 됐다.
+def test_second_run_waits_for_the_running_one(tmp_path, docker, capsys, monkeypatch):
+    # 2026-12-29: 두 작업자가 번갈아 돌려 변이 시험이 덩어리마다 거절당했고, 판정 못 한 줄을 일곱 번 다시 돌렸다.
+    monkeypatch.setattr(engine_test, "WAIT_SECONDS", 0)
+    tree = _tree(tmp_path / "t", with_doc=True)
+    args = docker("test result: ok. 1 passed; 0 failed", running=2)
+    assert main(["", str(tree), "--", "--lib"]) == 0
+    assert "기다린다" in capsys.readouterr().err
+    assert (tmp_path / "inspected").read_text() == "3" and "run" in args.read_text().split("\n")
+
+
+def test_run_that_loses_the_name_race_waits_and_runs_again(tmp_path, docker, monkeypatch):
+    # 2026-12-29: 비었다고 본 뒤 docker run 사이에 다른 실행이 이름을 먼저 잡아 "Conflict"로 죽었다.
+    monkeypatch.setattr(engine_test, "WAIT_SECONDS", 0)
+    tree = _tree(tmp_path / "t", with_doc=True)
+    docker("test result: ok. 1 passed; 0 failed", conflicts=1)
+    assert main(["", str(tree), "--", "--lib"]) == 0
+    assert (tmp_path / "runs").read_text() == "2"
+
+
+def test_limit_counts_from_each_new_run(tmp_path, docker, monkeypatch):
+    # 다른 실행들이 이어 돌면 기다린 시간이 길어도 남은 컨테이너가 아니다. 지우라고 하면 살아 있는 실행을 죽인다.
+    monkeypatch.setattr(engine_test, "WAIT_SECONDS", 0)
+    monkeypatch.setattr(engine_test, "WAIT_LIMIT", 0)
+    tree = _tree(tmp_path / "t", with_doc=True)
+    docker("test result: ok. 1 passed; 0 failed", running=3, new_ids=True)
+    assert main(["", str(tree), "--", "--lib"]) == 0
+
+
+def test_container_left_past_the_limit_is_reported(tmp_path, docker, capsys, monkeypatch):
+    # --rm 컨테이너가 끝없이 남으면 부른 쪽이 죽어 남은 것이다. 기다리지 않고 지우는 명령을 알린다.
+    monkeypatch.setattr(engine_test, "WAIT_SECONDS", 0)
+    monkeypatch.setattr(engine_test, "WAIT_LIMIT", 0)
     tree = _tree(tmp_path / "t", with_doc=True)
     args = docker("test result: ok. 1 passed; 0 failed", running=True)
     assert main(["", str(tree), "--", "--lib"]) == 1
-    assert "dw-engine-test" in capsys.readouterr().err
+    assert "docker rm -f dw-engine-test" in capsys.readouterr().err
     assert not (tree / "target").exists() and "run" not in args.read_text().split("\n")
 
 

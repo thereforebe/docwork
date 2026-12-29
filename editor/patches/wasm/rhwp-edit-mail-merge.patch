@@ -53,10 +53,10 @@ index ef2792e8..054884e0 100755
  }
 diff --git a/src/document_core/commands/mail_merge.rs b/src/document_core/commands/mail_merge.rs
 new file mode 100644
-index 00000000..44b3c660
+index 00000000..da429409
 --- /dev/null
 +++ b/src/document_core/commands/mail_merge.rs
-@@ -0,0 +1,309 @@
+@@ -0,0 +1,313 @@
 +//! [docwork] 한글 2022 [도구-메일 머지](도움말 `tools/mail_merge/`): 서식 문서의 `{{필드}}`(번호 또는 이름)를
 +//! 레코드마다 바꾸고 쪽을 나눠 이은 새 문서를 만든다. 서식 문서는 바꾸지 않는다.
 +//! ponytail: 메일 머지 필드(`FieldType::MailMerge`)가 아닌 `{{…}}` 글자만 맞춘다, 출력은 화면(새 문서)만.
@@ -132,7 +132,7 @@ index 00000000..44b3c660
 +            .ok_or_else(|| merge_err("데이터 파일 첫 줄에 필드 수(숫자)가 없습니다"))?;
 +        let records: Vec<BTreeMap<String, String>> = lines[1..]
 +            .chunks(n)
-+            .map(|chunk| chunk.iter().enumerate().map(|(i, v)| ((i + 1).to_string(), v.clone())).collect())
++            .map(|chunk| (0..n).map(|i| ((i + 1).to_string(), chunk.get(i).cloned().unwrap_or_default())).collect())
 +            .collect();
 +        serde_json::to_string(&records).map_err(|e| merge_err(e.to_string()))
 +    }
@@ -364,6 +364,10 @@ index 00000000..44b3c660
 +        }
 +        let json = DocumentCore::mail_merge_records_from_document(&d.export_hwpx_native().unwrap()).unwrap();
 +        assert_eq!(json, r#"[{"1":"홍길동","2":"회의"},{"1":"김철수","2":"교육"}]"#);
++        // 마지막 사람의 끝 칸이 비면 문서 끝 빈 문단으로만 남는다. 버리면 `{{2}}`가 바뀌지 않는다.
++        d.delete_text_native(0, 4, 0, 2).unwrap();
++        let json = DocumentCore::mail_merge_records_from_document(&d.export_hwpx_native().unwrap()).unwrap();
++        assert_eq!(json, r#"[{"1":"홍길동","2":"회의"},{"1":"김철수","2":""}]"#);
 +    }
 +}
 diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
@@ -379,10 +383,10 @@ index 4da30682..fbbe36f2 100644
  mod formatting;
  mod formatting_runs;
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index c67f0a3b..5742937f 100644
+index 733ad9f4..1298659f 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -8199,6 +8199,17 @@ impl HwpDocument {
+@@ -8180,6 +8180,17 @@ impl HwpDocument {
              .map_err(|e| e.into())
      }
  

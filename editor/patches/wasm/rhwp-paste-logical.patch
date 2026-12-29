@@ -1,5 +1,5 @@
 diff --git a/src/document_core/commands/clipboard.rs b/src/document_core/commands/clipboard.rs
-index 660ab275..5f7f4d4d 100644
+index 660ab275..ae4b4c45 100644
 --- a/src/document_core/commands/clipboard.rs
 +++ b/src/document_core/commands/clipboard.rs
 @@ -1081,7 +1081,16 @@ impl DocumentCore {
@@ -40,20 +40,15 @@ index 660ab275..5f7f4d4d 100644
              self.event_log.push(DocumentEvent::ContentPasted {
                  section: section_idx,
                  para: para_idx,
-@@ -1260,8 +1271,14 @@ impl DocumentCore {
+@@ -1260,8 +1271,10 @@ impl DocumentCore {
  
          // 4. 마지막 삽입된 문단에 오른쪽 절반 병합
          let last_para_idx = insert_idx - 1;
--        let merge_point =
++        // 캐럿은 붙인 것 바로 뒤, 곧 오른쪽 반을 잇기 전 문단의 논리 끝이다. 끝의 각주·개체도 센다.
+         let merge_point =
 -            self.document.sections[section_idx].paragraphs[last_para_idx].merge_from(&right_half);
-+        let inline_before_merge = self.document.sections[section_idx].paragraphs[last_para_idx]
-+            .controls
-+            .iter()
-+            .filter(|c| crate::document_core::helpers::is_treat_as_char_object_control(c))
-+            .count();
-+        let merge_point = self.document.sections[section_idx].paragraphs[last_para_idx]
-+            .merge_from(&right_half)
-+            + inline_before_merge;
++            logical_paragraph_length(&self.document.sections[section_idx].paragraphs[last_para_idx]);
++        self.document.sections[section_idx].paragraphs[last_para_idx].merge_from(&right_half);
  
          // 5. 영향받는 모든 문단 리플로우
          for i in para_idx..=last_para_idx {

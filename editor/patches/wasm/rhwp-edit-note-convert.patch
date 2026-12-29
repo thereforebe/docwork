@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index b647ddf3..aac645bd 100644
+index 5839eeae..2cc6d4b8 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
-@@ -1187,6 +1187,41 @@ mod tests {
+@@ -1271,6 +1271,52 @@ mod tests {
          assert_eq!(back.document.sections[0].paragraphs[0].text, "ABC ｄｅｆ");
      }
  
@@ -36,6 +36,17 @@ index b647ddf3..aac645bd 100644
 +        assert_eq!(core.document.sections[0].paragraphs[0].text, "abc");
 +    }
 +
++    /// 각주↔미주를 바꾸면 각 모양의 시작 번호부터 센다(#126). 저장본도 같다.
++    #[test]
++    fn convert_notes_numbers_from_section_shapes() {
++        let mut core = footnoted_paragraphs(5);
++        core.apply_endnote_shape_native(0, "{\"startNumber\":10}").unwrap();
++        core.convert_notes_native("toEndnote").unwrap();
++        assert_eq!(note_numbers(&core), ("E10,E11,E12".into(), "E10,E11,E12".into()));
++        core.convert_notes_native("toFootnote").unwrap();
++        assert_eq!(note_numbers(&core), ("F5,F6,F7".into(), "F5,F6,F7".into()));
++    }
++
 +    #[test]
 +    fn endnotes_start_new_page_after_footnote_page() {
 +        let mut core = DocumentCore::new_empty();
@@ -45,10 +56,10 @@ index b647ddf3..aac645bd 100644
          assert_eq!(core.page_count(), 1);
          core.insert_footnote_native(0, 0, 1).unwrap();
 diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core/commands/object_ops/common.rs
-index d46206cd..dc9e073d 100644
+index fcfe710e..c756091f 100644
 --- a/src/document_core/commands/object_ops/common.rs
 +++ b/src/document_core/commands/object_ops/common.rs
-@@ -1226,6 +1226,104 @@ impl crate::document_core::DocumentCore {
+@@ -1335,6 +1335,110 @@ impl crate::document_core::DocumentCore {
      }
  }
  
@@ -144,7 +155,13 @@ index d46206cd..dc9e073d 100644
 +        }
 +        let changed = walk.changed;
 +        if changed > 0 {
++            // 위의 차례 번호를 구역마다 각주·미주 모양(시작 번호·이어 세기·새로 시작)대로 고친다.
++            // 미주를 고친 구역은 아래에서 모두 다시 조판한다.
++            self.refresh_endnote_numbers(0);
 +            self.rebuild_derived_state();
++            for section in 0..self.document.sections.len() {
++                self.refresh_footnote_numbers(section);
++            }
 +        }
 +        Ok(format!("{{\"changed\":{}}}", changed))
 +    }
@@ -154,10 +171,10 @@ index d46206cd..dc9e073d 100644
      /// [docwork] 한글 2022 정렬(셀 안): cell_path_json 이 가리키는 셀의 문단 first.. 을 order 순서로 바꾼다.
      /// 경로 마지막 칸의 cellParaIndex 는 보지 않는다. 결과 `{"ok":true}`.
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index a64dabc9..b101d623 100644
+index a03ee7bc..577a0186 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -3333,6 +3333,12 @@ impl HwpDocument {
+@@ -3547,6 +3547,12 @@ impl HwpDocument {
      }
  
      /// 새 번호 지정 컨트롤 삽입 (쪽 > 새 번호로 시작)

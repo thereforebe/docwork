@@ -12,7 +12,7 @@
 - 시험이 읽는 표본(samples/·mydocs/·pdf/)은 트리가 아니라 커밋에서 꺼내 컨테이너에 얹는다. 트리 안에 채우지 않는다.
 - 저장소가 아닌 트리에 mydocs/·pdf/ include 대상이 없으면 빌드 전에 경로를 알리고 멈춘다. 고르기는 editor/rust-source.mjs includedDocs와 같다.
 - 시험이 하나도 돌지 않으면(이름 오타, 등록 안 된 시험) 성공으로 끝내지 않는다.
-- 한 번에 하나만 돈다(컨테이너 이름이 같다). 도는 사이에 소스가 바뀌면 어느 소스의 결과인지 모르므로 실패로 끝낸다.
+- 한 번에 하나만 돈다(컨테이너 이름이 같고 메모리가 모자란다). 다른 실행이 돌고 있으면 끝나기를 기다린다. 도는 사이에 소스가 바뀌면 어느 소스의 결과인지 모르므로 실패로 끝낸다.
 - `--test`로 부른 tests/cases/의 시험이 Cargo.toml에 없으면 등록한 사본을 컨테이너에만 얹는다. 트리의 Cargo.toml은 고치지 않는다.
 """
 from __future__ import annotations  # macOS의 python3은 3.9다
@@ -29,6 +29,9 @@ from pathlib import Path
 
 IMAGE = "docwork-editor-toolchain:latest"
 CONTAINER = "dw-engine-test"
+WAIT_SECONDS = 15  # 다른 실행이 끝났는지 보는 간격
+WAIT_LIMIT = 6 * 3600  # 이보다 오래 남은 컨테이너는 부른 쪽이 죽어 남긴 것으로 본다
+CONFLICT = b"is already in use by container"
 # Dockerfile의 같은 이름 단계(Rust 도구·패치한 원본). 이미지가 없으면 이 명령을 알리고 멈춘다.
 BUILD_IMAGE = f"docker build --target editor-toolchain -t {IMAGE} ."
 INCLUDE = re.compile(r'include_(?:str|bytes)!\(\s*"([^"]*(?:mydocs|pdf)/[^"{}*?]+)"')
@@ -125,6 +128,23 @@ def registered_manifest(tree: Path, cargo: list[str]) -> list[str]:
     return ["-v", f"{copy}:/src/Cargo.toml:ro"]
 
 
+def wait_for_container() -> bool:
+    """Waits while another run holds CONTAINER (one at a time: same name, and memory); False (reported) once one run outlives WAIT_LIMIT."""
+    last, deadline, said = None, 0.0, False
+    while (found := subprocess.run(["docker", "container", "inspect", "-f", "{{.Id}}", CONTAINER], capture_output=True)).returncode == 0:
+        if found.stdout != last:  # 다른 실행으로 바뀌었으면 남은 시간을 그 실행부터 다시 잰다
+            last, deadline = found.stdout, time.time() + WAIT_LIMIT
+        elif time.time() >= deadline:
+            print(f"다른 엔진 시험({CONTAINER})이 {WAIT_LIMIT // 3600}시간 넘게 남아 있다. "
+                  f"부른 쪽이 죽어 남은 것이면 docker rm -f {CONTAINER}", file=sys.stderr)
+            return False
+        if not said:
+            print(f"다른 엔진 시험이 돌고 있어 끝나기를 기다린다({CONTAINER})", file=sys.stderr, flush=True)
+            said = True
+        time.sleep(WAIT_SECONDS)
+    return True
+
+
 def main(argv: list[str]) -> int:
     if len(argv) < 3 or "--" not in argv:
         print(__doc__, file=sys.stderr)
@@ -146,9 +166,7 @@ def main(argv: list[str]) -> int:
     if subprocess.run(["docker", "image", "inspect", IMAGE], capture_output=True).returncode != 0:
         print(f"Docker 이미지 {IMAGE}가 없다. 저장소 루트에서 만든다: {BUILD_IMAGE}", file=sys.stderr)
         return 1
-    if subprocess.run(["docker", "container", "inspect", CONTAINER], capture_output=True).returncode == 0:
-        print(f"다른 엔진 시험이 돌고 있다({CONTAINER}). 끝난 뒤 다시 돌린다. 그때까지 그 트리의 소스도 고치지 않는다. "
-              f"부른 쪽이 죽어 남은 것이면 docker rm -f {CONTAINER}", file=sys.stderr)
+    if not wait_for_container():
         return 1
     touch_changed(tree)
     check = cargo[:1] == ["check"]  # 컴파일만 본다(패치 스택 다시 얹기)
@@ -162,18 +180,26 @@ def main(argv: list[str]) -> int:
                "-v", "dw-cargo-reg:/opt/cargo/registry", "-v", f"{volume(tree)}:/src/target", "-w", "/src",
                *(x for name in sorted(os.environ) if name.startswith("RHWP_") for x in ("-e", name)),
                *registered_manifest(tree, cargo), *options, IMAGE, "cargo", *(["check"] if check else ["test", "--profile", "release-test"]), "-p", "rhwp", *cargo[check:]]
-    ran, started = 0, time.time()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
-    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
-        try:
-            for line in process.stdout:
-                sys.stdout.buffer.write(line)
-                sys.stdout.buffer.flush()
-                if m := RESULT.match(line):
-                    ran += int(m[1]) + int(m[2])
-        except BaseException:  # 멈춰도 컨테이너의 cargo는 신호를 받지 않아 계속 돌고, 다음 실행을 막는다
-            subprocess.run(["docker", "kill", CONTAINER], capture_output=True)
-            raise
+    while True:  # 비었다고 본 뒤 docker run 사이에 다른 실행이 이름을 먼저 잡으면 다시 기다린다
+        ran, started, lost = 0, time.time(), False
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
+            try:
+                for line in process.stdout:
+                    sys.stdout.buffer.write(line)
+                    sys.stdout.buffer.flush()
+                    lost = lost or CONFLICT in line
+                    if m := RESULT.match(line):
+                        ran += int(m[1]) + int(m[2])
+            except BaseException:  # 멈춰도 컨테이너의 cargo는 신호를 받지 않아 계속 돌고, 다음 실행을 막는다
+                if not lost:
+                    subprocess.run(["docker", "kill", CONTAINER], capture_output=True)
+                raise
+        if not (lost and process.returncode == 125):
+            break
+        if not wait_for_container():
+            return 1
+        touch_changed(tree)
     if changed := changed_since(tree, started):
         for path in changed:
             os.utime(path)  # 다음 실행이 다시 짓게 한다
