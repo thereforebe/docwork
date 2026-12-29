@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
-index 12d154f4..8059ce57 100644
+index a98c33f5..d5a77cd7 100644
 --- a/src/document_core/commands/document.rs
 +++ b/src/document_core/commands/document.rs
-@@ -3001,6 +3001,7 @@ impl DocumentCore {
+@@ -3270,6 +3270,7 @@ impl DocumentCore {
          // [#7114] 어댑터 없는 경로도 같은 저장 프레임을 낸다 — 두 진입점이 다른 조판을
          // 저장하면 «저장본을 다시 열면 배치가 달라진다» 가 경로마다 갈린다.
          // 재래핑된 표가 없으면 복제 없이 live IR 을 그대로 쓴다.
@@ -10,7 +10,7 @@ index 12d154f4..8059ce57 100644
          let grown_tables = self.grown_table_heights();
          let grows_tables = grown_tables.iter().any(Option::is_some);
          let page_starts = self.shifted_page_starts();
-@@ -3014,6 +3015,7 @@ impl DocumentCore {
+@@ -3283,6 +3284,7 @@ impl DocumentCore {
              && self.render_normalization.text_reflowed_tables.is_empty()
              && cache_updates.is_empty()
              && !has_hf_field_markers
@@ -20,10 +20,10 @@ index 12d154f4..8059ce57 100644
                  .with_edit_orphaned_bin_data_pruned(
 diff --git a/src/document_core/commands/drop_cap.rs b/src/document_core/commands/drop_cap.rs
 new file mode 100644
-index 00000000..d14dc5c6
+index 00000000..a9ef158b
 --- /dev/null
 +++ b/src/document_core/commands/drop_cap.rs
-@@ -0,0 +1,192 @@
+@@ -0,0 +1,217 @@
 +//! [docwork] 한글 2022 [서식-문단 첫 글자 장식]: 문단 첫 글자를 2줄·3줄 높이 글상자로 옮겨 크게 보인다.
 +//!
 +//! 한글처럼 글상자(어울림·문단 기준)에 `dropcapstyle`을 단다. HWP 파일은 글상자 설명 문자열로 장식을 알아보고,
@@ -77,9 +77,11 @@ index 00000000..d14dc5c6
 +                    .unwrap_or_default(),
 +                _ => String::new(),
 +            };
++            // 글자는 장식 글상자가 있던 자리, 곧 그 앞 개체들 뒤로 돌아간다.
++            let before = self.document.sections[sec].paragraphs[para].controls[..ci].iter().filter(|c| c.is_logical_inline()).count();
 +            self.delete_shape_control_native(sec, para, ci)?;
 +            if !letter.is_empty() {
-+                self.insert_text_native(sec, para, 0, &letter)?;
++                self.insert_text_at_caret_native(sec, para, 0, before, &letter)?;
 +            }
 +        }
 +        if style == DropCapStyle::None {
@@ -104,9 +106,10 @@ index 00000000..d14dc5c6
 +        let width = if (letter as u32) >= 0x1100 { size } else { size * 6 / 10 };
 +        let gap = json_i32(props, "gap").unwrap_or(850).max(0) as u32;
 +
-+        self.delete_text_native(sec, para, 0, 1)?;
++        // 글자를 지우기 전에 글상자를 넣어야 글상자가 글자 앞 개체 뒤, 뒤 개체 앞에 놓인다. 없앨 때 이 자리로 글자를 돌린다.
 +        let created = self.create_shape_control_native(sec, para, 0, width, height, 0, 0, false, "Square", "textbox", false, false, &[])?;
 +        let ci = json_u32(&created, "controlIdx").unwrap_or(0) as usize;
++        self.delete_text_native(sec, para, 0, 1)?;
 +        let fill = match json_i32(props, "fillColor") {
 +            Some(color) => format!("\"fillType\":\"solid\",\"fillBgColor\":{color},"),
 +            None => "\"fillType\":\"none\",".to_string(),
@@ -202,6 +205,28 @@ index 00000000..d14dc5c6
 +    }
 +
 +    #[test]
++    fn removing_drop_cap_puts_letter_back_beside_objects() {
++        // 첫 글자 앞이나 뒤에 각주가 있어도, 장식을 바꿨다 없애면 글자는 제자리로 돌아온다.
++        for note_at in [0, 1] {
++            let mut core = DocumentCore::new_empty();
++            core.create_blank_document_native().unwrap();
++            core.insert_text_native(0, 0, 0, &"가나다라마바사 ".repeat(40)).unwrap();
++            core.insert_footnote_native(0, 0, note_at).unwrap();
++            let shape = |core: &DocumentCore| {
++                let p = &core.document.sections[0].paragraphs[0];
++                let note = p.controls.iter().position(|c| matches!(c, Control::Footnote(_))).unwrap();
++                (p.text.chars().take(3).collect::<String>(), p.control_text_positions()[note])
++            };
++            let before = shape(&core);
++            core.apply_drop_cap_native(0, 0, r#"{"style":"DoubleLine"}"#).unwrap();
++            core.apply_drop_cap_native(0, 0, r#"{"style":"TripleLine"}"#).unwrap();
++            core.apply_drop_cap_native(0, 0, r#"{"style":"None"}"#).unwrap();
++            assert!(cap(&core).is_none());
++            assert_eq!(shape(&core), before, "각주 자리 {note_at}");
++        }
++    }
++
++    #[test]
 +    fn hwp_drop_cap_is_recognized_by_ctrl_data_alone() {
 +        let mut core = DocumentCore::new_empty();
 +        core.create_blank_document_native().unwrap();
@@ -217,10 +242,10 @@ index 00000000..d14dc5c6
 +    }
 +}
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index 90859af1..95146c51 100644
+index 02acf83e..ef1f5ef9 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
-@@ -1152,12 +1152,14 @@ mod tests {
+@@ -1177,12 +1177,14 @@ mod tests {
          core.create_blank_document_native().unwrap();
          core.insert_text_native(0, 0, 0, "abcd").unwrap();
          assert!(core.insert_multicolumn_break_native(0, 0, 2).unwrap().contains("\"paraIdx\":1"));
@@ -235,7 +260,7 @@ index 90859af1..95146c51 100644
          assert!(cols(&core, 0).starts_with("{\"columnCount\":3,"));
          assert!(cols(&core, 1).starts_with("{\"columnCount\":2,"));
          for bytes in [core.export_hwp_native().unwrap(), core.export_hwpx_native().unwrap()] {
-@@ -1169,6 +1171,33 @@ mod tests {
+@@ -1194,6 +1196,33 @@ mod tests {
          assert!(core.render_page_svg_native(0).is_ok());
      }
  
@@ -270,10 +295,10 @@ index 90859af1..95146c51 100644
      #[test]
      fn overwrite_chars_keeps_shapes() {
 diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
-index f7f44518..196a2120 100644
+index b172b72f..4da30682 100644
 --- a/src/document_core/commands/mod.rs
 +++ b/src/document_core/commands/mod.rs
-@@ -22,6 +22,7 @@ mod source_line_ladder;
+@@ -24,6 +24,7 @@ mod source_line_ladder;
  // [jb] 외부 문서(다른 서식표)를 커서에 끼워 넣기 — 한글 클립보드 문서모델 붙여넣기용
  mod cell_format_origin;
  mod doc_summary;
@@ -282,10 +307,10 @@ index f7f44518..196a2120 100644
  mod footnote_ops;
  mod foreign_paste;
 diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core/commands/object_ops/common.rs
-index fe15525e..08c27ce4 100644
+index b702f03e..2ca581a6 100644
 --- a/src/document_core/commands/object_ops/common.rs
 +++ b/src/document_core/commands/object_ops/common.rs
-@@ -933,7 +933,14 @@ impl crate::document_core::DocumentCore {
+@@ -1045,7 +1045,14 @@ impl crate::document_core::DocumentCore {
              ColumnType::Distribute => 1,
              ColumnType::Parallel => 2,
          };
@@ -300,7 +325,7 @@ index fe15525e..08c27ce4 100644
          )
      }
  
-@@ -946,13 +953,33 @@ impl crate::document_core::DocumentCore {
+@@ -1058,13 +1065,33 @@ impl crate::document_core::DocumentCore {
          column_type: u8,
          same_width: bool,
          spacing_hu: i16,
@@ -334,7 +359,7 @@ index fe15525e..08c27ce4 100644
          };
          let section = &mut self.document.sections[section_idx];
          if let Some(Control::ColumnDef(cd)) = section.paragraphs[zone]
-@@ -968,6 +995,9 @@ impl crate::document_core::DocumentCore {
+@@ -1080,6 +1107,9 @@ impl crate::document_core::DocumentCore {
              };
              cd.same_width = same_width;
              cd.spacing = spacing_hu;
@@ -345,7 +370,7 @@ index fe15525e..08c27ce4 100644
              if same_width || cd.widths.len() != column_count as usize {
                  cd.widths.clear();
 diff --git a/src/model/shape.rs b/src/model/shape.rs
-index b0514bb1..944e9266 100644
+index 9d843149..e9c555d5 100644
 --- a/src/model/shape.rs
 +++ b/src/model/shape.rs
 @@ -134,7 +134,13 @@ pub struct CommonObjAttr {
@@ -363,10 +388,10 @@ index b0514bb1..944e9266 100644
          self.locked = locked;
          let lock_bit = 1 << 30;
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
-index 273d6a04..84b7e0e0 100644
+index dbcdb0d9..58b57821 100644
 --- a/src/wasm_api.rs
 +++ b/src/wasm_api.rs
-@@ -3349,6 +3349,16 @@ impl HwpDocument {
+@@ -3563,6 +3563,16 @@ impl HwpDocument {
          self.document_statistics_native()
      }
  
@@ -383,7 +408,7 @@ index 273d6a04..84b7e0e0 100644
      /// [docwork] 파일-문서 정보-글꼴 정보: 사용된 글꼴을 다른 글꼴로 바꾸기(모든 언어 목록).
      #[wasm_bindgen(js_name = replaceFontFace)]
      pub fn replace_font_face(&mut self, from: &str, to: &str) -> String {
-@@ -3508,6 +3518,7 @@ impl HwpDocument {
+@@ -3722,6 +3732,7 @@ impl HwpDocument {
          column_type: u32,
          same_width: u32,
          spacing_hu: i32,
@@ -391,7 +416,7 @@ index 273d6a04..84b7e0e0 100644
      ) -> Result<String, JsValue> {
          self.set_column_def_at_native(
              section_idx as usize,
-@@ -3516,6 +3527,7 @@ impl HwpDocument {
+@@ -3730,6 +3741,7 @@ impl HwpDocument {
              column_type as u8,
              same_width != 0,
              spacing_hu.clamp(i16::MIN as i32, i16::MAX as i32) as i16,

@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index 46f2f730..7bdf82d3 100644
+index 93dd5c55..deb44630 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
-@@ -1332,6 +1332,446 @@ mod tests {
+@@ -1356,6 +1356,458 @@ mod tests {
          }
      }
  
@@ -357,6 +357,18 @@ index 46f2f730..7bdf82d3 100644
 +        assert!(core.insert_cross_ref_native(0, 0, 2, "?책갈피", 6, 0).unwrap().contains("\"end\":3"));
 +        assert!(core.insert_cross_ref_native(0, 0, 3, "?책갈피", 6, 3).unwrap().contains("\"end\":5"));
 +        assert_eq!(core.document.sections[0].paragraphs[0].text, "쪽 1아래");
++        // 필드 안에 넣다 거절되면 넣은 글도 남지 않는다.
++        let before = format!("{:?}", core.document.sections[0].paragraphs[0].field_ranges);
++        assert!(core.insert_cross_ref_native(0, 0, 4, "?책갈피", 6, 0).is_err());
++        assert_eq!(core.document.sections[0].paragraphs[0].text, "쪽 1아래");
++        assert_eq!(format!("{:?}", core.document.sections[0].paragraphs[0].field_ranges), before);
++        let mut titled = DocumentCore::new_empty();
++        titled.create_blank_document_native().unwrap();
++        titled.insert_text_native(0, 0, 0, "제1장").unwrap();
++        titled.add_bookmark_native(0, 0, 0, "목표").unwrap();
++        titled.toggle_title_mark_native(0, 0, 0, false).unwrap();
++        assert!(titled.insert_cross_ref_native(0, 0, 3, "?목표", 6, 0).is_err());
++        assert_eq!(titled.document.sections[0].paragraphs[0].text, "제1장");
 +        core.insert_page_break_native(0, 0, 5).unwrap();
 +        assert_eq!(core.refresh_cross_refs_native(), 1);
 +        assert_eq!(core.document.sections[0].paragraphs[0].text, "쪽 2아래");
@@ -480,7 +492,7 @@ index 00000000..126c9c08
 +        let ft = super::iso_to_filetime("2026-10-24T08:31:07+09:00");
 +        let hancom = (31286086u64 << 32) | 2484586544; // 한글 값은 초 미만까지 담는다
 diff --git a/src/document_core/hyperlink.rs b/src/document_core/hyperlink.rs
-index 5a3eec72..7d6d0ea1 100644
+index 5a3eec72..3a89d42e 100644
 --- a/src/document_core/hyperlink.rs
 +++ b/src/document_core/hyperlink.rs
 @@ -7,7 +7,7 @@ use crate::error::HwpError;
@@ -587,7 +599,7 @@ index 5a3eec72..7d6d0ea1 100644
          let mut candidate = self.hyperlink_paragraph(target)?.clone();
          let (range_idx, ctrl_idx) = (edit.range_index, edit.control_index);
          let mut original_format = match &candidate.controls[ctrl_idx] {
-@@ -414,6 +444,509 @@ impl DocumentCore {
+@@ -414,6 +444,517 @@ impl DocumentCore {
          Ok(true)
      }
  
@@ -734,7 +746,7 @@ index 5a3eec72..7d6d0ea1 100644
 +            s("RefPath", &format!("{path};")), s("RefType", ref_type), s("RefContentType", content),
 +            b("RefHyperLink", false), s("RefOpenType", "HWPHYPERLINK_JUMP_CURRENTTAB"),
 +        ];
-+        let id = self.insert_field_native(&HyperlinkTarget::body(sec, para), offset, end, |field_id, _| Field {
++        let inserted = self.insert_field_native(&HyperlinkTarget::body(sec, para), offset, end, |field_id, _| Field {
 +            field_type: FieldType::CrossRef,
 +            command: command.clone(),
 +            ctrl_id: tags::FIELD_CROSSREF,
@@ -742,7 +754,15 @@ index 5a3eec72..7d6d0ea1 100644
 +            field_id,
 +            parameters: crate::model::control::ParameterList { name: Some(String::new()), items },
 +            ..Default::default()
-+        })?;
++        });
++        // 필드를 못 만들면 먼저 넣은 글도 지운다. 남기면 거절했는데 글이 생기고, 호스트는 바뀐 것이 없다고 보고 되돌릴 수 없다.
++        let id = match inserted {
++            Ok(id) => id,
++            Err(e) => {
++                self.delete_text_native(sec, para, offset, text.chars().count())?;
++                return Err(e);
++            }
++        };
 +        Ok(serde_json::json!({ "ok": true, "fieldId": id, "end": end }).to_string())
 +    }
 +
@@ -1097,7 +1117,7 @@ index 5a3eec72..7d6d0ea1 100644
      /// 링크의 시작/끝 마커만 제거한다. 표시 문자열과 글자 서식은 남긴다.
      pub fn remove_hyperlink_native(
          &mut self,
-@@ -451,7 +984,11 @@ impl DocumentCore {
+@@ -451,7 +992,11 @@ impl DocumentCore {
          let (start_raw, end_raw) = match edit.picture_marker_ends {
              Some(ends) => ends,
              None => {
@@ -1110,7 +1130,7 @@ index 5a3eec72..7d6d0ea1 100644
                  let start = if range.start_char_idx == range.end_char_idx {
                      end.checked_sub(8)
                          .ok_or_else(|| invalid("빈 필드 마커 좌표 오류"))?
-@@ -556,9 +1093,18 @@ impl DocumentCore {
+@@ -556,9 +1101,18 @@ impl DocumentCore {
          &self,
          target: &HyperlinkTarget,
          field_id: u32,
@@ -1130,7 +1150,7 @@ index 5a3eec72..7d6d0ea1 100644
          let range = &p.field_ranges[range_index];
          let (start, end) = (range.start_char_idx, range.end_char_idx);
          self.validate_hyperlink_paragraph(target, start, end)?;
-@@ -622,7 +1168,6 @@ impl DocumentCore {
+@@ -622,7 +1176,6 @@ impl DocumentCore {
              || !p.orphan_field_ends.is_empty()
              || !p.title_marks.is_empty()
              || p.controls.iter().enumerate().any(|(idx, c)| match c {
@@ -1138,7 +1158,7 @@ index 5a3eec72..7d6d0ea1 100644
                  Control::Field(_) => !p.field_ranges.iter().any(|r| {
                      r.control_idx == idx
                          && r.start_char_idx <= r.end_char_idx
-@@ -633,7 +1178,7 @@ impl DocumentCore {
+@@ -633,7 +1186,7 @@ impl DocumentCore {
                      picture.image_attr.bin_data_id == 0
                          || (start < positions[idx] && positions[idx] < end)
                  }
@@ -1147,7 +1167,7 @@ index 5a3eec72..7d6d0ea1 100644
              })
              || p.char_offsets.len() != p.text.chars().count()
          {
-@@ -716,14 +1261,39 @@ impl DocumentCore {
+@@ -716,14 +1269,39 @@ impl DocumentCore {
      }
  }
  
@@ -1189,7 +1209,7 @@ index 5a3eec72..7d6d0ea1 100644
                  Some((idx, r.control_idx))
              }
              _ => None,
-@@ -787,6 +1357,13 @@ fn raw_boundary(p: &Paragraph, offset: usize) -> u32 {
+@@ -787,6 +1365,13 @@ fn raw_boundary(p: &Paragraph, offset: usize) -> u32 {
          .unwrap_or(p.char_count.saturating_sub(1))
  }
  
@@ -1203,7 +1223,7 @@ index 5a3eec72..7d6d0ea1 100644
  /// 8-unit 마커를 넣거나 빼며 모든 raw UTF-16 참조 축을 함께 옮긴다.
  /// 첫 글자 서식의 0 anchor는 그대로 둔다. 표시 문자 인덱스는 변하지 않는다.
  fn shift_axis(p: &mut Paragraph, boundary: u32, delta: i32) -> Result<(), HwpError> {
-@@ -818,3 +1395,31 @@ fn shift_axis(p: &mut Paragraph, boundary: u32, delta: i32) -> Result<(), HwpErr
+@@ -818,3 +1403,31 @@ fn shift_axis(p: &mut Paragraph, boundary: u32, delta: i32) -> Result<(), HwpErr
          .ok_or_else(|| invalid("문단 길이 범위 초과"))?;
      Ok(())
  }
