@@ -1,0 +1,604 @@
+diff --git a/src/document_core/commands/clipboard.rs b/src/document_core/commands/clipboard.rs
+index e8102482..a1483649 100644
+--- a/src/document_core/commands/clipboard.rs
++++ b/src/document_core/commands/clipboard.rs
+@@ -1356,7 +1356,7 @@ impl DocumentCore {
+             CellCaret::Text(offset) => {
+                 let logical_offset =
+                     super::text_editing::insertion_caret_base(&cell_paras[cell_para_idx], offset);
+-                let (char_offset, after_control) = crate::document_core::helpers::logical_to_text_offset(
++                let (char_offset, after_control) = crate::document_core::helpers::logical_caret_offset(
+                     &cell_paras[cell_para_idx],
+                     logical_offset,
+                 );
+@@ -1412,7 +1412,7 @@ impl DocumentCore {
+ 
+         let split_offset = match docwork_logical {
+             Some((_, char_offset, after_control)) => {
+-                text_to_split_logical_offset(&cell_paras[cell_para_idx], char_offset, after_control)
++                text_to_split_logical_offset(&cell_paras[cell_para_idx], char_offset, after_control > 0)
+             }
+             None => caret.split_offset(&cell_paras[cell_para_idx])?,
+         };
+diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
+index a7d0f578..813b00ea 100644
+--- a/src/document_core/commands/footnote_ops.rs
++++ b/src/document_core/commands/footnote_ops.rs
+@@ -190,7 +190,7 @@ impl DocumentCore {
+         let path = Self::parse_cell_path(cell_path_json)?;
+         let para = self.resolve_paragraph_by_path(section_idx, parent_para_idx, &path)?;
+         let (text_offset, after) =
+-            crate::document_core::helpers::logical_to_text_offset(para, logical_offset);
++            crate::document_core::helpers::logical_caret_offset(para, logical_offset);
+         Ok(format!(
+             "{{\"textOffset\":{},\"afterControl\":{},\"logicalLength\":{},\"textLength\":{}}}",
+             text_offset,
+@@ -1032,11 +1032,11 @@ mod tests {
+         }
+         let path = format!("[{{\"controlIndex\":{},\"cellIndex\":0,\"cellParaIndex\":0}}]", ti);
+         let info = |core: &DocumentCore, l| core.cell_offset_info_by_path_native(0, ppi, &path, l).unwrap();
+-        assert_eq!(info(&core, 1), "{\"textOffset\":1,\"afterControl\":false,\"logicalLength\":3,\"textLength\":2}");
+-        assert_eq!(info(&core, 2), "{\"textOffset\":1,\"afterControl\":true,\"logicalLength\":3,\"textLength\":2}");
++        assert_eq!(info(&core, 1), "{\"textOffset\":1,\"afterControl\":0,\"logicalLength\":3,\"textLength\":2}");
++        assert_eq!(info(&core, 2), "{\"textOffset\":1,\"afterControl\":1,\"logicalLength\":3,\"textLength\":2}");
+         assert_eq!(core.cell_text_to_logical_by_path_native(0, ppi, &path, 1).unwrap(), 1);
+         assert_eq!(core.cell_text_to_logical_by_path_native(0, ppi, &path, 2).unwrap(), 3);
+-        crate::document_core::helpers::set_cell_insert_after_inline_control(true);
++        crate::document_core::helpers::set_cell_insert_after_inline_control(1);
+         core.insert_text_in_cell_native(0, ppi, ti, 0, 0, 1, "X").unwrap();
+         core.insert_text_in_cell_native(0, ppi, ti, 0, 0, 1, "Y").unwrap();
+         let cell_text = |core: &DocumentCore| {
+diff --git a/src/document_core/commands/foreign_paste.rs b/src/document_core/commands/foreign_paste.rs
+index 34a88740..830ed11f 100755
+--- a/src/document_core/commands/foreign_paste.rs
++++ b/src/document_core/commands/foreign_paste.rs
+@@ -109,7 +109,7 @@ impl crate::document_core::DocumentCore {
+             let target = &mut self.document.sections[section_idx].paragraphs[para_idx];
+             let caret_base = super::text_editing::insertion_caret_base(target, char_offset);
+             let (text_offset, after_control) =
+-                crate::document_core::helpers::logical_to_text_offset(target, caret_base);
++                crate::document_core::helpers::logical_caret_offset(target, caret_base);
+             let inserted_at = target.insert_text_at_caret(text_offset, &text, after_control);
+             target.inherit_inserted_text_controls(&foreign_paras[0], inserted_at);
+             self.apply_clipboard_char_shapes(
+diff --git a/src/document_core/commands/html_import.rs b/src/document_core/commands/html_import.rs
+index 0ed74348..4f7bc2c7 100644
+--- a/src/document_core/commands/html_import.rs
++++ b/src/document_core/commands/html_import.rs
+@@ -251,7 +251,7 @@ impl DocumentCore {
+             let new_chars = clip_text.chars().count();
+ 
+             let para = &mut self.document.sections[section_idx].paragraphs[para_idx];
+-            let (text_offset, after_control) = logical_to_text_offset(para, char_offset);
++            let (text_offset, after_control) = logical_caret_offset(para, char_offset);
+             let text_offset = if text_only {
+                 let inserted_at = text_offset.min(para.text.chars().count());
+                 super::text_editing::insert_body_text_with_field_affinity(
+diff --git a/src/document_core/commands/table_formula.rs b/src/document_core/commands/table_formula.rs
+index ed68b879..b2a1f26f 100644
+--- a/src/document_core/commands/table_formula.rs
++++ b/src/document_core/commands/table_formula.rs
+@@ -415,7 +415,7 @@ impl DocumentCore {
+                     0,
+                 )?;
+                 if text_len > 0 {
+-                    para.replace_text_keeping_slots(0, text_len, "", None, false);
++                    para.replace_text_keeping_slots(0, text_len, "", None, 0);
+                 }
+                 let field = Field {
+                     field_type: FieldType::Formula,
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+index 7c5050f1..365b3f44 100644
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -1324,7 +1324,7 @@ pub(super) fn insertion_caret_base(para: &Paragraph, char_offset: usize) -> usiz
+ }
+ 
+ /// 글자를 지우고 넣는다. 누름틀 문단은 누름틀 경계와 다른 컨트롤의 원시 슬롯을 지킨다.
+-/// `after_inline_control` 이면 `char_offset` 자리 개체 뒤에 넣는다 (#7444).
++/// `char_offset` 자리 개체 `objects_before`개 뒤에 넣는다 (#7444).
+ /// 실제로 지운 글자 수를 돌려준다.
+ fn replace_paragraph_text(
+     para: &mut Paragraph,
+@@ -1332,7 +1332,7 @@ fn replace_paragraph_text(
+     delete_count: usize,
+     text: &str,
+     active: Option<usize>,
+-    after_inline_control: bool,
++    objects_before: usize,
+ ) -> usize {
+     let replacement_end = char_offset + delete_count;
+     let replaced_memos = para.memos_within(char_offset, replacement_end);
+@@ -1366,7 +1366,7 @@ fn replace_paragraph_text(
+             delete_count,
+             text,
+             active,
+-            after_inline_control,
++            objects_before,
+         );
+         para.invalidate_layout_inputs();
+         return deleted;
+@@ -1384,7 +1384,7 @@ fn replace_paragraph_text(
+     } else {
+         0
+     };
+-    let inserted_at = para.insert_text_at_caret(char_offset, text, after_inline_control);
++    let inserted_at = para.insert_text_at_caret(char_offset, text, objects_before);
+     para.regrow_replaced_memos(&replaced_memos, inserted_at, text.chars().count());
+     // 본문·셀·중첩 셀이 공유하는 실제 입력 편집 경계다. 줄 구성 자체나
+     // Undo의 원본 메타 복원과 구분해, 옛 줄의 탭 전진을 다시 수용하지 않는다.
+@@ -1568,7 +1568,8 @@ pub(super) fn insert_area_text(
+         return para.insert_text_at(char_offset, text);
+     }
+     let inserted_at = char_offset.min(para.text.chars().count());
+-    para.replace_text_keeping_slots(inserted_at, 0, text, active, char_offset > inserted_at);
++    let objects_before = if char_offset > inserted_at { usize::MAX } else { 0 };
++    para.replace_text_keeping_slots(inserted_at, 0, text, active, objects_before);
+     para.invalidate_layout_inputs();
+     inserted_at
+ }
+@@ -1586,9 +1587,9 @@ pub(super) fn insert_body_text_with_field_affinity(
+     let active = active_field_control(active_field, section_idx, para_idx, None);
+     let inserted_at = char_offset.min(para.text.chars().count());
+     let after =
+-        logical.is_some_and(|offset| super::super::helpers::logical_to_text_offset(para, offset).1);
++        logical.map_or(0, |offset| super::super::helpers::logical_caret_offset(para, offset).1);
+     // A text offset and a before/after flag cannot address the gap between two objects.
+-    let next_control = logical.filter(|_| after).and_then(|offset| {
++    let next_control = logical.filter(|_| after > 0).and_then(|offset| {
+         para.controls
+             .iter()
+             .zip(para.logical_control_positions())
+@@ -1716,7 +1717,7 @@ impl DocumentCore {
+         let band_changed = local_page.is_none()
+             && self.apply_body_edit_through_picture_band(section_idx, para_idx, |para| {
+                 deleted_count =
+-                    replace_paragraph_text(para, char_offset, delete_count, text, active, false);
++                    replace_paragraph_text(para, char_offset, delete_count, text, active, 0);
+             })?;
+         let (flow_changed, affected_page_index) = if band_changed {
+             // The band owns all affected rows and pagination, including successors.
+@@ -1730,7 +1731,7 @@ impl DocumentCore {
+                 delete_count,
+                 text,
+                 active,
+-                false,
++                0,
+             );
+ 
+             self.reflow_paragraph(section_idx, para_idx);
+@@ -2039,24 +2040,24 @@ impl DocumentCore {
+         char_offset: usize,
+         text: &str,
+     ) -> Result<String, HwpError> {
+-        self.insert_text_at_caret_native(section_idx, para_idx, char_offset, false, text)
++        self.insert_text_at_caret_native(section_idx, para_idx, char_offset, 0, text)
+     }
+ 
+-    /// [#7444] `after_inline_control` 이면 `char_offset` 자리에 놓인 개체 뒤에 넣는다
++    /// [#7444] `char_offset` 자리에 놓인 개체 `objects_before`개 뒤에 넣는다
+     /// ([`Paragraph::insert_text_at_caret`]).
+     pub(crate) fn insert_text_at_caret_native(
+         &mut self,
+         section_idx: usize,
+         para_idx: usize,
+         char_offset: usize,
+-        after_inline_control: bool,
++        objects_before: usize,
+         text: &str,
+     ) -> Result<String, HwpError> {
+         let (new_offset, _) = self.insert_body_text(
+             section_idx,
+             para_idx,
+             char_offset,
+-            after_inline_control,
++            objects_before,
+             text,
+             false,
+         )?;
+@@ -2077,7 +2078,7 @@ impl DocumentCore {
+         char_offset: usize,
+         text: &str,
+     ) -> Result<Option<u32>, HwpError> {
+-        self.insert_body_text(section_idx, para_idx, char_offset, false, text, true)
++        self.insert_body_text(section_idx, para_idx, char_offset, 0, text, true)
+             .map(|(_, page)| page)
+     }
+ 
+@@ -2086,7 +2087,7 @@ impl DocumentCore {
+         section_idx: usize,
+         para_idx: usize,
+         char_offset: usize,
+-        after_inline_control: bool,
++        objects_before: usize,
+         text: &str,
+         allow_local: bool,
+     ) -> Result<(usize, Option<u32>), HwpError> {
+@@ -2113,7 +2114,7 @@ impl DocumentCore {
+         let new_chars_count = text.chars().count();
+         let active = active_field_control(self.active_field.as_ref(), section_idx, para_idx, None);
+         let apply_insert = |para: &mut Paragraph| {
+-            replace_paragraph_text(para, char_offset, 0, text, active, after_inline_control);
++            replace_paragraph_text(para, char_offset, 0, text, active, objects_before);
+         };
+         let inserted_at = insertion_caret_base(
+             &self.document.sections[section_idx].paragraphs[para_idx],
+@@ -2667,7 +2668,7 @@ impl DocumentCore {
+         let cell = (control_idx, cell_idx, cell_para_idx);
+         self.edit_cell_text(section_idx, parent_para_idx, cell, char_offset, delete_count, text, paginate_immediately, |para, text, active, after| {
+             match field_control {
+-                Some(control) => para.replace_text_keeping_slots(char_offset, delete_count, text, Some(control), false),
++                Some(control) => para.replace_text_keeping_slots(char_offset, delete_count, text, Some(control), 0),
+                 None => replace_paragraph_text(para, char_offset, delete_count, text, active, after),
+             }
+         })
+@@ -2709,11 +2710,11 @@ impl DocumentCore {
+         delete_count: usize,
+         text: &str,
+         paginate_immediately: bool,
+-        edit: impl FnOnce(&mut Paragraph, &str, Option<usize>, bool) -> usize,
++        edit: impl FnOnce(&mut Paragraph, &str, Option<usize>, usize) -> usize,
+     ) -> Result<String, HwpError> {
+         let normalized = normalize_text_newlines(text);
+         let text = normalized.as_ref();
+-        let after_inline_control = crate::document_core::helpers::take_cell_insert_after_inline_control();
++        let objects_before = crate::document_core::helpers::take_cell_insert_after_inline_control();
+         let new_chars_count = text.chars().count();
+         let focused_target_is_table_cell = !paginate_immediately
+             && is_focused_table_cell_target(
+@@ -2769,7 +2770,7 @@ impl DocumentCore {
+             );
+         let units_fp_before =
+             crate::renderer::layout::LayoutEngine::cell_paragraph_units_fingerprint(cell_para);
+-        let deleted_count = edit(cell_para, text, active, after_inline_control);
++        let deleted_count = edit(cell_para, text, active, objects_before);
+         debug_assert_eq!(deleted_count, delete_count);
+ 
+         // 부모 컨트롤 dirty 마킹 (표 또는 글상자)
+@@ -7370,15 +7371,15 @@ impl DocumentCore {
+         path: &[(usize, usize, usize)],
+         offset: usize,
+         count: usize,
+-    ) -> Result<(usize, usize, bool), HwpError> {
++    ) -> Result<(usize, usize, usize), HwpError> {
+         let para = self.resolve_paragraph_by_path(section_idx, parent_para_idx, path)?;
+-        let (start, after_control) = logical_to_text_offset(para, offset);
++        let (start, objects_before) = super::super::helpers::logical_caret_offset(para, offset);
+         let end = if count == 0 {
+             start
+         } else {
+             logical_to_text_offset(para, offset.saturating_add(count)).0
+         };
+-        Ok((start, end.saturating_sub(start), after_control))
++        Ok((start, end.saturating_sub(start), objects_before))
+     }
+ 
+     // Only a previously reflowed plain line in a horizontal, unsplit cell can
+@@ -7498,7 +7499,7 @@ impl DocumentCore {
+             section_idx,
+             parent_para_idx,
+             path,
+-            (offset, count, false),
++            (offset, count, 0),
+             text,
+             before,
+         )
+@@ -7523,7 +7524,7 @@ impl DocumentCore {
+             (
+                 offset,
+                 count,
+-                count == 0 && crate::document_core::helpers::take_cell_insert_after_inline_control(),
++                if count == 0 { crate::document_core::helpers::take_cell_insert_after_inline_control() } else { 0 },
+             )
+         };
+         self.apply_cell_text_range(section_idx, parent_para_idx, path, range, text, None)?;
+@@ -7538,7 +7539,7 @@ impl DocumentCore {
+         section_idx: usize,
+         parent_para_idx: usize,
+         path: &[(usize, usize, usize)],
+-        (start, count, after_control): (usize, usize, bool),
++        (start, count, objects_before): (usize, usize, usize),
+         text: &str,
+         local_page: Option<(u32, LineSeg)>,
+     ) -> Result<Option<u32>, HwpError> {
+@@ -7550,7 +7551,7 @@ impl DocumentCore {
+         );
+         let cell_para = self.get_cell_paragraph_mut_by_path(section_idx, parent_para_idx, path)?;
+         let frame_before = StoredVerticalFrame::capture(cell_para);
+-        replace_paragraph_text(cell_para, start, count, text, active, after_control);
++        replace_paragraph_text(cell_para, start, count, text, active, objects_before);
+ 
+         let inner_cell_para_idx = path.last().map(|entry| entry.2).unwrap_or(0);
+         self.reflow_cell_paragraph_by_path(section_idx, parent_para_idx, path, inner_cell_para_idx);
+diff --git a/src/document_core/helpers.rs b/src/document_core/helpers.rs
+index 93edaa0c..4fbe4785 100644
+--- a/src/document_core/helpers.rs
++++ b/src/document_core/helpers.rs
+@@ -33,9 +33,16 @@ pub(crate) fn navigable_text_len(para: &Paragraph) -> usize {
+ /// 논리적 오프셋: 텍스트 문자 + 인라인 컨트롤을 각각 1로 세는 위치.
+ /// 반환: (텍스트 char_offset, 컨트롤 직후 여부)
+ pub(crate) fn logical_to_text_offset(para: &Paragraph, logical_offset: usize) -> (usize, bool) {
++    let (text_offset, objects_before) = logical_caret_offset(para, logical_offset);
++    (text_offset, objects_before > 0)
++}
++
++/// [`logical_to_text_offset`] 과 같되 둘째 값은 그 글자 자리 개체 가운데 캐럿 앞에 놓인 수다.
++/// 붙어 있는 두 개체 사이(1)와 둘 뒤(2)는 글자 자리가 같아 이 수로만 가린다.
++pub(crate) fn logical_caret_offset(para: &Paragraph, logical_offset: usize) -> (usize, usize) {
+     let ctrl_positions = find_control_text_positions(para);
+     if ctrl_positions.is_empty() {
+-        return (logical_offset, false);
++        return (logical_offset, 0);
+     }
+ 
+     // 논리적 위치에서 컨트롤 슬롯을 구성
+@@ -55,6 +62,7 @@ pub(crate) fn logical_to_text_offset(para: &Paragraph, logical_offset: usize) ->
+     let mut text_idx = 0usize;
+     let mut logical_idx = 0usize;
+     let mut ctrl_cursor = 0usize; // sorted_ctrls 내 현재 위치
++    let mut objects_before = 0usize;
+ 
+     while logical_idx < logical_offset {
+         // 현재 text_idx 위치에 컨트롤이 있는지 확인
+@@ -62,8 +70,9 @@ pub(crate) fn logical_to_text_offset(para: &Paragraph, logical_offset: usize) ->
+             // 컨트롤 슬롯
+             logical_idx += 1;
+             ctrl_cursor += 1;
++            objects_before += 1;
+             if logical_idx == logical_offset {
+-                return (text_idx, true);
++                return (text_idx, objects_before);
+             }
+             continue;
+         }
+@@ -71,23 +80,25 @@ pub(crate) fn logical_to_text_offset(para: &Paragraph, logical_offset: usize) ->
+         if text_idx < text_len {
+             text_idx += 1;
+             logical_idx += 1;
++            objects_before = 0;
+         } else {
+             break;
+         }
+     }
+-    (text_idx, false)
++    (text_idx, 0)
+ }
+ 
+ thread_local! {
+-    static CELL_INSERT_AFTER_INLINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++    static CELL_INSERT_AFTER_INLINE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+ }
+ 
+-pub fn set_cell_insert_after_inline_control(after: bool) {
+-    CELL_INSERT_AFTER_INLINE.with(|c| c.set(after));
++/// 다음 칸 글자 입력을 그 글자 자리 개체 `objects_before`개 뒤에 넣게 한다([`logical_caret_offset`]).
++pub fn set_cell_insert_after_inline_control(objects_before: usize) {
++    CELL_INSERT_AFTER_INLINE.with(|c| c.set(objects_before));
+ }
+ 
+-pub(crate) fn take_cell_insert_after_inline_control() -> bool {
+-    CELL_INSERT_AFTER_INLINE.with(|c| c.replace(false))
++pub(crate) fn take_cell_insert_after_inline_control() -> usize {
++    CELL_INSERT_AFTER_INLINE.with(|c| c.replace(0))
+ }
+ 
+ /// 텍스트 오프셋 → 논리적 오프셋 변환.
+diff --git a/src/document_core/queries/field_query.rs b/src/document_core/queries/field_query.rs
+index da9e525a..1cd539a8 100644
+--- a/src/document_core/queries/field_query.rs
++++ b/src/document_core/queries/field_query.rs
+@@ -1071,7 +1071,7 @@ impl DocumentCore {
+                         ))
+                     })?;
+                     let old_len = cell_para.text.chars().count();
+-                    cell_para.replace_text_keeping_slots(0, old_len, value, None, false);
++                    cell_para.replace_text_keeping_slots(0, old_len, value, None, 0);
+                     cell_para.replace_line_segs(Vec::new());
+                     Ok(())
+                 } else {
+@@ -1120,7 +1120,7 @@ impl DocumentCore {
+         let count = fr.end_char_idx.saturating_sub(start_idx);
+         let control_idx = fr.control_idx;
+         // 값은 이 필드가 품는다 — 빈 필드여도 같은 자리의 다른 필드보다 먼저다.
+-        para.replace_text_keeping_slots(start_idx, count, value, Some(control_idx), false);
++        para.replace_text_keeping_slots(start_idx, count, value, Some(control_idx), 0);
+ 
+         // [#3380] 값을 채운 필드는 더 이상 "초기 상태"가 아니다 — properties 비트 15를 세운다.
+         //
+diff --git a/src/model/paragraph.rs b/src/model/paragraph.rs
+index bcc7bb1c..6c1eae8e 100644
+--- a/src/model/paragraph.rs
++++ b/src/model/paragraph.rs
+@@ -1942,7 +1942,7 @@ impl Paragraph {
+     /// 기준으로 삼는다 (Task #3216).
+     pub fn insert_text_at(&mut self, char_offset: usize, new_text: &str) -> usize {
+         self.edited_in_session = true; // [docwork] 한글 2022 참조 D2
+-        self.insert_text_at_caret(char_offset, new_text, false)
++        self.insert_text_at_caret(char_offset, new_text, 0)
+     }
+ 
+     /// 문단에서 복사한 텍스트는 개별 묶음 빈칸의 표기도 함께 옮긴다.
+@@ -1981,15 +1981,16 @@ impl Paragraph {
+         chars.iter().filter(|&&c| c == '\t').count()
+     }
+ 
+-    /// [`insert_text_at`](Self::insert_text_at) 과 같되, `after_inline_control` 이면
+-    /// `char_offset` 자리에 놓인 개체 **뒤**(다음 글자 앞)에 넣는다 (#7444).
++    /// [`insert_text_at`](Self::insert_text_at) 과 같되, `char_offset` 자리에 놓인 개체
++    /// `objects_before`개 **뒤**(다음 개체나 글자 앞)에 넣는다 (#7444).
+     /// 글자 위치만으로는 개체 앞뒤를 가릴 수 없어 논리 오프셋 입력이 이 값을 넘긴다.
+     pub(crate) fn insert_text_at_caret(
+         &mut self,
+         char_offset: usize,
+         new_text: &str,
+-        after_inline_control: bool,
++        objects_before: usize,
+     ) -> usize {
++        let after_inline_control = objects_before > 0;
+         self.edited_in_session = true; // [docwork] 한글 2022 참조 D2
+         if new_text.is_empty() {
+             return char_offset.min(self.text.chars().count());
+@@ -2022,8 +2023,10 @@ impl Paragraph {
+                         | Control::AutoNumber(_)
+                 )
+         };
+-        // 이 자리 컨트롤 가운데 첫 개체의 차례 — 그 앞에 놓인 같은 자리 컨트롤 수와 같다.
++        // 이 자리 컨트롤 가운데 캐럿 앞 개체 `objects_before`개 다음 첫 개체의 차례 — 그 앞에 놓인
++        // 같은 자리 컨트롤 수와 같다.
+         // 문단 끝 자동 번호는 자리표 글자가 8유닛을 차지하므로 이 자리 컨트롤로 세지 않는다.
++        let mut passed = 0;
+         let inline_object = self
+             .controls
+             .iter()
+@@ -2031,10 +2034,16 @@ impl Paragraph {
+             .enumerate()
+             .filter(|&(ci, (_, &pos))| pos == effective_char_offset && Some(ci) != trailing_number)
+             .enumerate()
+-            .find(|(_, (_, (ctrl, _)))| is_inline_object(ctrl))
++            .find(|(_, (_, (ctrl, _)))| {
++                // 개체 뒤 입력은 뒤따르는 캐럿 자리 개체 앞에만 넣는다. 없으면 갭 끝이다.
++                if passed == objects_before {
++                    return is_inline_object(ctrl) && (passed == 0 || ctrl.is_logical_inline());
++                }
++                passed += usize::from(ctrl.is_logical_inline());
++                false
++            })
+             .map(|(preceding, (index, _))| (preceding, index));
+-        let before_object =
+-            inline_object.filter(|_| !after_inline_control && char_offset <= text_len);
++        let before_object = inline_object.filter(|_| char_offset <= text_len);
+         let inserts_before_inline_control = before_object.is_some();
+ 
+         // 바이트 삽입 위치 계산
+@@ -3701,14 +3710,14 @@ impl Paragraph {
+         delete_count: usize,
+         text: &str,
+         active: Option<usize>,
+-        after_inline_control: bool,
++        objects_before: usize,
+     ) -> usize {
+         self.replace_text_at_control_boundary(
+             char_offset,
+             delete_count,
+             text,
+             active,
+-            after_inline_control,
++            objects_before,
+             None,
+         )
+     }
+@@ -3719,7 +3728,7 @@ impl Paragraph {
+         delete_count: usize,
+         text: &str,
+         active: Option<usize>,
+-        after_inline_control: bool,
++        objects_before: usize,
+         next_control: Option<usize>,
+     ) -> usize {
+         /// 갭 하나의 슬롯. 직렬화기가 같은 갭 안에서 내는 순서대로 늘어놓는다.
+@@ -3849,8 +3858,18 @@ impl Paragraph {
+                     index
+                 } else if char_offset > len {
+                     (char_offset - len).min(gap.len())
+-                } else if after_inline_control {
+-                    gap.len()
++                } else if objects_before > 0 {
++                    // 캐럿 앞 개체 다음의 캐럿 자리 개체 바로 앞이다(`insert_text_at_caret` 과 같은 자리).
++                    let mut seen = 0;
++                    gap.iter()
++                        .position(|slot| {
++                            matches!(slot, Slot::Control(ci) if self.controls[*ci].is_logical_inline())
++                                && {
++                                    seen += 1;
++                                    seen > objects_before
++                                }
++                        })
++                        .unwrap_or(gap.len())
+                 } else {
+                     gap.iter().position(object).unwrap_or(gap.len())
+                 };
+@@ -3899,7 +3918,7 @@ impl Paragraph {
+             self.delete_text_at(at, deleted);
+         }
+         if inserted > 0 {
+-            self.insert_text_at_caret(at, text, after_inline_control);
++            self.insert_text_at_caret(at, text, objects_before);
+         }
+         self.field_ranges = (ranges.iter().enumerate())
+             .map(|(ri, r)| FieldRange {
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index 759b9248..4f85b0d3 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -2202,11 +2202,11 @@ impl HwpDocument {
+         {
+             return Err(JsValue::from_str("인덱스 범위 초과"));
+         }
+-        let (text_offset, after_control) = crate::document_core::helpers::logical_to_text_offset(
++        let (text_offset, objects_before) = crate::document_core::helpers::logical_caret_offset(
+             &self.document.sections[sec].paragraphs[pi],
+             logical_offset as usize,
+         );
+-        self.insert_text_at_caret_native(sec, pi, text_offset, after_control, text)?;
++        self.insert_text_at_caret_native(sec, pi, text_offset, objects_before, text)?;
+         // 삽입 후 논리적 오프셋 반환
+         let new_text_offset = text_offset + text.chars().count();
+         let new_logical = crate::document_core::helpers::text_to_logical_offset(
+@@ -7335,8 +7335,8 @@ impl HwpDocument {
+     }
+ 
+     #[wasm_bindgen(js_name = setCellInsertAfterInlineControl)]
+-    pub fn set_cell_insert_after_inline_control(&self, after: bool) {
+-        crate::document_core::helpers::set_cell_insert_after_inline_control(after);
++    pub fn set_cell_insert_after_inline_control(&self, objects_before: u32) {
++        crate::document_core::helpers::set_cell_insert_after_inline_control(objects_before as usize);
+     }
+ 
+     #[wasm_bindgen(js_name = deleteCellInlineControlByPath)]
+diff --git a/tests/cases/docwork_cell_delete_objects.rs b/tests/cases/docwork_cell_delete_objects.rs
+index c57df3ec..380e5642 100644
+--- a/tests/cases/docwork_cell_delete_objects.rs
++++ b/tests/cases/docwork_cell_delete_objects.rs
+@@ -274,3 +274,42 @@ fn deleting_a_new_number_before_a_space_removes_only_its_slot() {
+     assert_eq!(erased, 1);
+     assert_eq!(cell(&doc).char_offsets, [0, 1]);
+ }
++
++#[test]
++fn text_typed_between_two_adjacent_objects_stays_between() {
++    // 붙은 두 표는 글자 자리가 같다. 그 사이(논리 3)에 친 글은 두 표 사이에, 둘 뒤(논리 4)에 친 글은 둘 뒤에 든다.
++    // 앞 글자 자리의 표는 세지 않는다.
++    let one = table("<CHAR>t</CHAR>", 2000);
++    let hml = format!(
++        r#"<HWPML Version="2.91"><HEAD/><BODY><SECTION><P><TEXT>{one}<CHAR>앞</CHAR>{one}{one}<CHAR>뒤</CHAR></TEXT></P></SECTION></BODY><TAIL/></HWPML>"#
++    );
++    let mut body = HwpDocument::from_bytes(hml.as_bytes()).unwrap();
++    body.insert_text_logical(0, 0, 4, "Y").unwrap();
++    body.insert_text_logical(0, 0, 3, "X").unwrap();
++    assert_eq!(read(&body.document().sections[0].paragraphs[0]), "■앞■X■Y뒤", "본문");
++
++    // 누름틀이 있는 문단은 글 앞뒤에 남을 슬롯을 따로 고른다.
++    let mut field = HwpDocument::create_empty();
++    field.insert_text_native(0, 0, 0, "앞 뒤").unwrap();
++    field.insert_click_here_field_at(0, 0, 1, "안내문", "메모", "빈 필드", true).unwrap();
++    field.insert_footnote_native(0, 0, 2).unwrap();
++    field.insert_footnote_native(0, 0, 2).unwrap();
++    field.insert_text_logical(0, 0, 3, "X").unwrap();
++    assert_eq!(read(&field.document().sections[0].paragraphs[0]), "앞 ¹X¹뒤", "누름틀 문단");
++
++    // 깊이 1 칸: Studio가 논리 자리를 글자 자리와 앞선 개체 수로 바꿔 넘긴다.
++    let mut doc = document("앞■■뒤");
++    let info = doc.cell_offset_info_by_path(0, 0, PATH, 2).unwrap();
++    assert!(info.contains(r#""textOffset":1,"afterControl":1"#), "{info}");
++    doc.set_cell_insert_after_inline_control(1);
++    doc.insert_text_in_cell(0, 0, 0, 0, 0, 1, "X").unwrap();
++    assert_eq!(read(cell(&doc)), "앞■X■뒤", "칸");
++
++    // 중첩 칸이 쓰는 논리 캐럿 입력.
++    let mut doc = document("앞■■뒤");
++    doc.replace_text_at_cell_caret_by_path(0, 0, PATH, 2, 0, "X").unwrap();
++    assert_eq!(read(cell(&doc)), "앞■X■뒤", "칸 캐럿");
++    for saved in reopened(&doc) {
++        assert_eq!(read(cell(&saved)), "앞■X■뒤", "저장 뒤");
++    }
++}
