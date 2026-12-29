@@ -1,17 +1,51 @@
 diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
-index b2a3bd8d..be5ac14d 100644
+index bbb68b18..077d3f6a 100644
 --- a/src/renderer/layout/text_measurement.rs
 +++ b/src/renderer/layout/text_measurement.rs
-@@ -221,7 +221,7 @@ pub(crate) fn find_next_tab_stop(
+@@ -222,8 +222,13 @@ pub(crate) fn find_next_tab_stop(
      } else {
          48.0
      };
 -    let next = ((abs_x / tab_w).floor() + 1.0) * tab_w;
-+    let next = ((abs_x / tab_w + 1e-6).floor() + 1.0) * tab_w;
-     (next, 0, 0) // type=0(왼쪽), fill=0(없음)
+-    (next, 0, 0) // type=0(왼쪽), fill=0(없음)
++    (next_default_tab_stop(abs_x, tab_w), 0, 0) // type=0(왼쪽), fill=0(없음)
++}
++
++/// 기본 등간격 탭이 `abs_x`에서 가는 다음 정지점. 정지점 바로 위의 탭은 다음 정지점까지 간다
++/// (4,000 HU 간격의 28,000·44,000·56,000 HU는 px 나눗셈 몫이 n − ε). 그리기·줄 나눔이 함께 쓴다.
++fn next_default_tab_stop(abs_x: f64, tab_w: f64) -> f64 {
++    ((abs_x / tab_w + 1e-6).floor() + 1.0) * tab_w
  }
  
-@@ -3907,6 +3907,18 @@ pub(crate) fn vertical_punctuation_forms(items: &[(char, usize)]) -> Vec<char> {
+ /// 지정 인덱스부터 다음 탭(또는 문자열 끝)까지의 세그먼트 폭을 측정한다.
+@@ -523,7 +528,7 @@ fn compute_char_positions_walk(
+                 // 기본 등간격 탭: 라인 절대 위치(line_x_offset + x) 기준으로 계산.
+                 let abs_x = style.line_x_offset + x;
+                 if tab_w > 0.0 {
+-                    let next_abs = ((abs_x / tab_w).floor() + 1.0) * tab_w;
++                    let next_abs = next_default_tab_stop(abs_x, tab_w);
+                     x = (next_abs - style.line_x_offset).max(x);
+                 }
+                 tab_char_idx += 1;
+@@ -744,7 +749,7 @@ impl EmbeddedTextMeasurer {
+                         // 기본 등간격 탭: 라인 절대 위치(line_x_offset + total) 기준으로 계산
+                         let abs_x = style.line_x_offset + total;
+                         if tab_w > 0.0 {
+-                            let next_abs = ((abs_x / tab_w).floor() + 1.0) * tab_w;
++                            let next_abs = next_default_tab_stop(abs_x, tab_w);
+                             total = (next_abs - style.line_x_offset).max(total);
+                         }
+                         tab_char_idx += 1;
+@@ -3808,7 +3813,7 @@ fn measure_unrounded<S: crate::storage::Storage>(
+         if c == '\t' {
+             let abs_x = style.line_x_offset + total;
+             if tab_w > 0.0 {
+-                let next_abs = ((abs_x / tab_w).floor() + 1.0) * tab_w;
++                let next_abs = next_default_tab_stop(abs_x, tab_w);
+                 total = (next_abs - style.line_x_offset).max(total);
+             }
+             continue;
+@@ -4352,6 +4357,39 @@ pub(crate) fn vertical_punctuation_forms(items: &[(char, usize)]) -> Vec<char> {
  mod tests {
      use super::*;
  
@@ -24,6 +58,27 @@ index b2a3bd8d..be5ac14d 100644
 +            let (next, _, _) = super::find_next_tab_stop(x, &[], tab_w, false, 0.0, 0.0);
 +            let next_hu = (next * 75.0).round() as i32;
 +            assert_eq!(next_hu, hu + 4000, "{hu} HU 정지점 위의 탭");
++        }
++    }
++
++    #[test]
++    fn measured_default_tab_on_a_stop_advances_to_the_next_stop() {
++        // 글이 기본 탭 정지점에서 끝나면 그리기·줄 나눔이 재는 탭도 한 칸(4,000 HU)이다.
++        let tab_w = 4000.0 / 75.0;
++        for hu in (4000..=80000).step_by(4000) {
++            let style = TextStyle {
++                font_size: 1000.0 / 75.0,
++                default_tab_width: tab_w,
++                line_x_offset: hu as f64 / 75.0,
++                ..Default::default()
++            };
++            for (name, width) in [
++                ("compute_char_positions", compute_char_positions("\t", &style)[1]),
++                ("estimate_text_width_exact", estimate_text_width_exact("\t", &style)),
++                ("estimate_text_width_unrounded", estimate_text_width_unrounded("\t", &style)),
++            ] {
++                assert_eq!((width * 75.0).round() as i32, 4000, "{name}: {hu} HU 정지점 위의 탭");
++            }
 +        }
 +    }
 +
