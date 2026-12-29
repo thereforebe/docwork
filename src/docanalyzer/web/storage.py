@@ -350,10 +350,12 @@ class Storage:
             # Parsed before the lock: the staged file is this request's own copy.
             self._write(staged, data)
             unread = None
+            sealed = False  # a copy locked again with the open password: its original must be locked too (checked under the lock)
             try:
                 text = self.checked_text(staged)
             except StorageError as error:
-                if not restoring:
+                sealed = expected is not None and self.password_protected(data)
+                if not (restoring or sealed):
                     raise
                 # A backup holds what was in the library, also documents whose text cannot be read (encrypted, 배포용).
                 # A slow one waits for the idle queue, as in the index pass.
@@ -376,9 +378,10 @@ class Storage:
                     old, current = self.read_path(relative)
                     if current != expected:
                         raise StorageError("원본이 변경되었습니다. 다시 열거나 다른 이름으로 저장하세요", 412)
-                    # The editor exports without the password and validate() refuses encrypted bytes, so this would unlock it.
-                    if not restoring and self.password_protected(old):
-                        raise StorageError("암호가 걸리거나 배포용인 원본은 보호 없는 사본으로 덮어쓰지 않습니다. 원본은 한/글에서 고치세요", 409)
+                    # A copy without protection would unlock the original; a locked copy over an open one would lock it.
+                    if not restoring and self.password_protected(old) != sealed:
+                        raise StorageError("암호가 걸리거나 배포용인 원본은 보호 없는 사본으로 덮어쓰지 않습니다. 원본은 한/글에서 고치세요" if not sealed
+                                           else "암호가 없는 원본은 암호 사본으로 덮어쓰지 않습니다", 409)
                     info = path.stat()
                     if os.name != "nt" and info.st_uid != os.geteuid():
                         raise StorageError("원본 소유자와 실행 UID가 달라 저장을 차단했습니다", 403)
