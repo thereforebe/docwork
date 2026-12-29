@@ -1,3 +1,128 @@
+diff --git a/npm/editor/index.d.ts b/npm/editor/index.d.ts
+index 6628c841..87d747c9 100644
+--- a/npm/editor/index.d.ts
++++ b/npm/editor/index.d.ts
+@@ -394,6 +394,8 @@ export declare class RhwpEditor {
+   notifySaved(fileName?: string): Promise<{ ok: true; wasDirty: boolean }>;
+   getSaveProtectionState(): Promise<SaveProtectionState>;
+   exportPasswordProtectedDocument(request: PasswordProtectedDocumentRequest): Promise<PasswordProtectedDocumentExport>;
++  /** [docwork] Saves with the password the user typed to open the document; Studio refuses a copy that does not reopen with it. */
++  exportWithOpenPassword(request: Omit<PasswordProtectedDocumentRequest, 'password'>): Promise<PasswordProtectedDocumentExport>;
+   /** Acknowledge this exact export only after the host's durable write succeeds. */
+   acknowledgeHostSave(request: HostSaveAcknowledgment): Promise<HostSaveResult>;
+   /** 현재 문서의 에이전트 명령 fence와 SHA-256 상태 */
+diff --git a/npm/editor/index.js b/npm/editor/index.js
+index e63b2091..91e01a44 100644
+--- a/npm/editor/index.js
++++ b/npm/editor/index.js
+@@ -15,6 +15,7 @@ import {
+   PasswordSaveError,
+   validateHostSaveRequest,
+   validateHostSaveResult,
++  validateOpenPasswordExportRequest,
+   validatePasswordExportRequest,
+   validatePasswordProtectedExport,
+   validateSaveProtectionState,
+@@ -324,6 +325,13 @@ export class RhwpEditor {
+     return validatePasswordProtectedExport(result, params);
+   }
+ 
++  /** [docwork] Saves with the password the user typed to open the document; Studio refuses a copy that does not reopen with it (#122). */
++  async exportWithOpenPassword(request) {
++    const params = { ...validateOpenPasswordExportRequest(request) };
++    const result = await this._requestPasswordSave('exportWithOpenPassword', params);
++    return validatePasswordProtectedExport(result, params);
++  }
++
+   async acknowledgeHostSave(request) {
+     return validateHostSaveResult(await this._requestPasswordSave(
+       'acknowledgeHostSave', validateHostSaveRequest(request),
+diff --git a/npm/editor/password-save-contract.d.ts b/npm/editor/password-save-contract.d.ts
+index 1ad9bfb1..1b0171f1 100644
+--- a/npm/editor/password-save-contract.d.ts
++++ b/npm/editor/password-save-contract.d.ts
+@@ -18,6 +18,7 @@ export class PasswordSaveError extends Error {
+ export function isPasswordSaveMethod(method: unknown): method is PasswordSaveMethod;
+ export function validateSaveProtectionQuery(value: unknown): void;
+ export function validatePasswordExportRequest(value: unknown): PasswordProtectedDocumentRequest;
++export function validateOpenPasswordExportRequest(value: unknown): Omit<PasswordProtectedDocumentRequest, 'password'>;
+ export function validateHostSaveRequest(value: unknown): HostSaveAcknowledgment;
+ export function validateSaveProtectionState(value: unknown): SaveProtectionState;
+ export function validatePasswordProtectedExport(
+diff --git a/npm/editor/password-save-contract.js b/npm/editor/password-save-contract.js
+index b728c5c3..7994c1df 100644
+--- a/npm/editor/password-save-contract.js
++++ b/npm/editor/password-save-contract.js
+@@ -27,6 +27,7 @@ export class PasswordSaveError extends Error {
+ export function isPasswordSaveMethod(method) {
+   return method === 'getSaveProtectionState'
+     || method === 'exportPasswordProtectedDocument'
++    || method === 'exportWithOpenPassword'
+     || method === 'acknowledgeHostSave';
+ }
+ 
+@@ -79,6 +80,16 @@ export function validatePasswordExportRequest(value) {
+   return value;
+ }
+ 
++/** [docwork] Studio supplies the password typed to open the document (#122). */
++export function validateOpenPasswordExportRequest(value) {
++  if (!hasShape(value, ['schemaVersion', 'format', 'expectedDocumentEpoch', 'expectedChangeSeq'])
++    || value.schemaVersion !== 1 || !isFormat(value.format)
++    || !isCounter(value.expectedDocumentEpoch) || !isCounter(value.expectedChangeSeq)) {
++    throw new PasswordSaveError('INVALID_REQUEST');
++  }
++  return value;
++}
++
+ export function validateHostSaveRequest(value) {
+   if (!hasShape(value, receiptKeys, ['fileName']) || !isReceipt(value)
+     || (Object.hasOwn(value, 'fileName') && (typeof value.fileName !== 'string' || !value.fileName))) {
+diff --git a/npm/editor/tests/password-save-v1.contract.test.mjs b/npm/editor/tests/password-save-v1.contract.test.mjs
+index bbfcec85..44abb41a 100644
+--- a/npm/editor/tests/password-save-v1.contract.test.mjs
++++ b/npm/editor/tests/password-save-v1.contract.test.mjs
+@@ -6,6 +6,7 @@ import { EditorTransport } from '../transport.js';
+ const request = {
+   schemaVersion: 1, format: 'hwpx', password: 'fixture-secret-only', expectedDocumentEpoch: 2, expectedChangeSeq: 3,
+ };
++const { password: _password, ...openRequest } = request;
+ const receipt = {
+   schemaVersion: 1, exportId: 'a'.repeat(32), format: 'hwpx',
+   protection: 'password-protected', documentEpoch: 2, changeSeq: 3,
+@@ -41,6 +42,7 @@ test('new SDK keeps password RPCs off an old Studio and the legacy fallback', as
+     await assert.rejects(editor.getSaveProtectionState(), { code: 'UNSUPPORTED_CAPABILITY' });
+     await assert.rejects(editor.exportPasswordProtectedDocument(request), { code: 'UNSUPPORTED_CAPABILITY' });
+     await assert.rejects(editor.acknowledgeHostSave(receipt), { code: 'UNSUPPORTED_CAPABILITY' });
++    await assert.rejects(editor.exportWithOpenPassword(openRequest), { code: 'UNSUPPORTED_CAPABILITY' });
+     await assert.rejects(transport.request('exportPasswordProtectedDocument', request), { code: 'UNSUPPORTED_CAPABILITY' });
+     assert.deepEqual(requests.map(data => data.type), ['rhwp-connect']);
+     assert.ok(requests[0].capabilities.includes('password-save-v1'));
+@@ -78,6 +80,11 @@ test('SDK validates password-save responses and does not forward peer error text
+   }
+   result = artifact;
+   assert.deepEqual(await editor.exportPasswordProtectedDocument(request), artifact);
++  // #122: Studio supplies the password typed to open; the host sends none and gets the same checked artifact.
++  await assert.rejects(editor.exportWithOpenPassword(request), { code: 'INVALID_REQUEST' });
++  assert.deepEqual(await editor.exportWithOpenPassword(openRequest), artifact);
++  result = { ...artifact, changeSeq: 4 };
++  await assert.rejects(editor.exportWithOpenPassword(openRequest), { code: 'INVALID_RESPONSE' });
+   result = { schemaVersion: 1, persistedProtection: 'password-protected', loadedFormat: 'hwpx',
+     documentEpoch: 2, changeSeq: 3, requiresPasswordForSave: false };
+   await assert.rejects(editor.getSaveProtectionState(), { code: 'INVALID_RESPONSE' });
+diff --git a/npm/editor/transport.js b/npm/editor/transport.js
+index 5b442ef5..f154c3d9 100644
+--- a/npm/editor/transport.js
++++ b/npm/editor/transport.js
+@@ -28,7 +28,7 @@ const EVENT_CAPABILITIES = {
+ };
+ const LONG_RUNNING_METHODS = new Set([
+   'newDocument', 'exportWithReport', 'loadFile', 'getFontDecisionTrace', 'exportHwp', 'exportHwpVerify', 'exportHwpx', 'exportHml',
+-  'exportPasswordProtectedDocument',
++  'exportPasswordProtectedDocument', 'exportWithOpenPassword',
+ ]);
+ 
+ export function requestTimeoutFor(method, configuredTimeout) {
 diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
 index afc5f7d2..c5969b08 100644
 --- a/rhwp-studio/index.html
@@ -377,18 +502,21 @@ index 93e438ff..b340e2db 100755
 +  'setWritePassword', 'setWritePasswordInfo',
  ];
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 87f7cc63..b7a4d712 100644
+index 87f7cc63..a21d304b 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -502,6 +502,7 @@ export class WasmBridge {
+@@ -501,7 +501,9 @@ export class WasmBridge {
+   private _requiresPasswordForSave = false;
    private _loadedHwp3 = false;
    /** [docwork] 한글 2022 암호 변경/해제의 [현재 암호] 확인용. 암호 문자열 대신 무작위 salt의 PBKDF2 값만 메모리에 둔다(#5986). */
-   private _passwordVerifier: { salt: Uint8Array; hash: string } | null = null;
+-  private _passwordVerifier: { salt: Uint8Array; hash: string } | null = null;
++  // open: the password typed to open, kept only for an embed host that saves back with it (#122). It goes with the verifier.
++  private _passwordVerifier: { salt: Uint8Array; hash: string; open?: string } | null = null;
 +  private _readOnly = false;
    private _documentDigest: string | null = null;
    /** 같은 바이트를 다시 열어도 구분되는 문서 인스턴스 세대. */
    private _documentGeneration = 0;
-@@ -596,6 +597,7 @@ export class WasmBridge {
+@@ -596,6 +598,7 @@ export class WasmBridge {
      this._requiresPasswordForSave = false;
      this._loadedHwp3 = false;
      this._passwordVerifier = null;
@@ -396,7 +524,7 @@ index 87f7cc63..b7a4d712 100644
      this._documentDigest = null;
    }
  
-@@ -607,24 +609,48 @@ export class WasmBridge {
+@@ -607,24 +610,48 @@ export class WasmBridge {
      validate?: (document: HwpDocument) => void,
      prepared?: { digest: string },
    ): void {
@@ -450,7 +578,7 @@ index 87f7cc63..b7a4d712 100644
      // Candidate preparation ends before this commit. Observers and cleanup may
      // fail, but cannot return ownership of an already published document.
      const previousDoc = this.doc;
-@@ -637,6 +663,7 @@ export class WasmBridge {
+@@ -637,6 +664,7 @@ export class WasmBridge {
      this._requiresPasswordForSave = requiresPasswordForSave;
      this._loadedHwp3 = isHwp3Document(data);
      this._passwordVerifier = null;
@@ -458,7 +586,7 @@ index 87f7cc63..b7a4d712 100644
      this._documentDigest = nextDocumentDigest;
      this._documentGeneration += 1;
      const notify = (work: () => void) => {
-@@ -718,6 +745,63 @@ export class WasmBridge {
+@@ -718,6 +746,63 @@ export class WasmBridge {
      );
    }
  
@@ -522,7 +650,7 @@ index 87f7cc63..b7a4d712 100644
    /** [Task #741 후속] 외부 file path 그림 영역 영역 dev 서버 영역 영역 fetch + inject. */
    private async populateExternalImagesFromDevServer(): Promise<void> {
      if (!this.doc) return;
-@@ -787,6 +871,7 @@ export class WasmBridge {
+@@ -787,6 +872,7 @@ export class WasmBridge {
      this._requiresPasswordForSave = false;
      this._loadedHwp3 = false;
      this._passwordVerifier = null;
@@ -530,7 +658,34 @@ index 87f7cc63..b7a4d712 100644
      this.doc.setFileName(this._fileName);
      try {
        this._documentDigest = `blake3:${bytesToHex(blake3(this.doc.exportHwp()))}`;
-@@ -3760,6 +3845,15 @@ export class WasmBridge {
+@@ -867,6 +953,26 @@ export class WasmBridge {
+     this._passwordVerifier = { salt, hash: bytesToHex(pbkdf2(sha256, password, salt, { c: 20000, dkLen: 32 })) };
+   }
+ 
++  /** [docwork] The embed host saves back with the password the user typed to open (#122). Memory only. */
++  keepOpenPassword(password: string): void {
++    if (this._passwordVerifier) this._passwordVerifier.open = password;
++  }
++
++  get openPassword(): string | null {
++    return this._passwordVerifier?.open ?? null;
++  }
++
++  /** [docwork] Bytes saved with a password must not open without it, must open with it, and must hold this document. */
++  sealedCopyMatches(bytes: Uint8Array, password: string): boolean {
++    let copy: HwpDocument;
++    try { copy = HwpDocument.openWithPassword(bytes, password); } catch { return false; }
++    try {
++      try { new HwpDocument(bytes).free(); return false; } catch { /* needs the password */ }
++      // Its text, tables included: byte forms differ by format and by the time stored in an HWPX archive.
++      return copy.getTextFileUnicode() === this.doc!.getTextFileUnicode();
++    } finally { copy.free(); }
++  }
++
+   checkSavePassword(password: string): boolean | null {
+     const v = this._passwordVerifier;
+     if (!v) return null;
+@@ -3760,6 +3866,15 @@ export class WasmBridge {
      return (this.doc as any).insertMulticolumnBreak(sec, para, charOffset);
    }
  
@@ -546,11 +701,70 @@ index 87f7cc63..b7a4d712 100644
    /** [docwork] 문단이 속한 다단 구간의 단 정의. */
    getColumnDefAt(sec: number, para: number): { columnCount: number; columnType: number; sameWidth: boolean; spacing: number; direction: number } {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+diff --git a/rhwp-studio/src/embed/host-password-save.ts b/rhwp-studio/src/embed/host-password-save.ts
+index d94728f8..f79dc87c 100644
+--- a/rhwp-studio/src/embed/host-password-save.ts
++++ b/rhwp-studio/src/embed/host-password-save.ts
+@@ -19,7 +19,7 @@ type ExportReceipt = Pick<HostSaveAcknowledgment, keyof Revision | 'exportId' |
+ interface PasswordSaveDependencies {
+   wasm: Pick<WasmBridge,
+     'getLoadedDocumentFormat' | 'requiresPasswordForSave'
+-    | 'exportHwpWithPasswordAndReport' | 'exportHwpxWithPasswordAndReport'>;
++    | 'exportHwpWithPasswordAndReport' | 'exportHwpxWithPasswordAndReport' | 'openPassword' | 'sealedCopyMatches'>;
+   revision: () => Revision;
+   completeHostSave: (fileName?: string) => Promise<HostSaveResult>;
+ }
+@@ -73,6 +73,16 @@ export class HostPasswordSave {
+     return result;
+   }
+ 
++  /** [docwork] Locks the copy with the password typed to open this document (#122). A copy that does not reopen with it as this
++   * document is refused. */
++  exportWithOpenPassword(request: Omit<PasswordProtectedDocumentRequest, 'password'>): PasswordProtectedDocumentExport {
++    const password = this.deps.wasm.openPassword;
++    if (password === null) throw new PasswordSaveError('PASSWORD_SAVE_FAILED');
++    const result = this.export({ ...request, password });
++    if (!this.deps.wasm.sealedCopyMatches(result.bytes, password)) throw new PasswordSaveError('PASSWORD_SAVE_FAILED');
++    return result;
++  }
++
+   acknowledge(request: HostSaveAcknowledgment): Promise<HostSaveResult> {
+     this.checkRevision(this.deps.revision(), request.documentEpoch, request.changeSeq);
+     const pending = this.pending;
+diff --git a/rhwp-studio/src/embed/rpc-router.ts b/rhwp-studio/src/embed/rpc-router.ts
+index 9ccd31af..383e8fdc 100644
+--- a/rhwp-studio/src/embed/rpc-router.ts
++++ b/rhwp-studio/src/embed/rpc-router.ts
+@@ -1,6 +1,7 @@
+ import {
+   validateHostSaveRequest,
+   validateHostSaveResult,
++  validateOpenPasswordExportRequest,
+   validatePasswordExportRequest,
+   validateSaveProtectionQuery,
+   validateSaveProtectionState,
+@@ -78,6 +79,7 @@ export interface EmbedRpcHandlers {
+   passwordSave?: {
+     getState(): Promise<SaveProtectionState>;
+     export(request: PasswordProtectedDocumentRequest): Promise<PasswordProtectedDocumentExport>;
++    exportWithOpenPassword(request: Omit<PasswordProtectedDocumentRequest, 'password'>): Promise<PasswordProtectedDocumentExport>;
+     acknowledge(request: HostSaveAcknowledgment): Promise<EmbedNotifySavedResult>;
+   };
+   getDocumentState(): Promise<RhwpDocumentStateV1>;
+@@ -227,6 +229,8 @@ export async function routeEmbedRequest(
+       return validateSaveProtectionState(await handlers.passwordSave?.getState());
+     case 'exportPasswordProtectedDocument':
+       return handlers.passwordSave?.export(validatePasswordExportRequest(rawParams));
++    case 'exportWithOpenPassword':
++      return handlers.passwordSave?.exportWithOpenPassword(validateOpenPasswordExportRequest(rawParams));
+     case 'acknowledgeHostSave':
+       return validateHostSaveResult(await handlers.passwordSave?.acknowledge(validateHostSaveRequest(rawParams)));
+     case 'getDocumentState':
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index 33b5953a..6ab604c0 100644
+index 1848e453..ea1c40dd 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
-@@ -5643,7 +5643,7 @@ export class InputHandler {
+@@ -5647,7 +5647,7 @@ export class InputHandler {
  
    /** 현재 편집 모드를 설정한다 */
    setEditMode(mode: EditorEditMode): void {
@@ -559,7 +773,7 @@ index 33b5953a..6ab604c0 100644
      if (mode === 'form') {
        if (this.cursor.isInPictureObjectSelection()) {
          this.cursor.moveOutOfSelectedPicture();
-@@ -5691,6 +5691,7 @@ export class InputHandler {
+@@ -5695,6 +5695,7 @@ export class InputHandler {
    }
  
    private isEditableFormFieldPosition(pos: DocumentPosition): boolean {
@@ -567,7 +781,7 @@ index 33b5953a..6ab604c0 100644
      const fi = this.getFormFieldInfoAt(pos);
      if (!fi?.editableInForm) return false;
      const start = fi.startCharIdx ?? -1;
-@@ -5705,6 +5706,7 @@ export class InputHandler {
+@@ -5709,6 +5710,7 @@ export class InputHandler {
  
    canDeleteTextInFormMode(pos: DocumentPosition, count: number): boolean {
      if (this.editMode !== 'form') return true;
@@ -575,8 +789,34 @@ index 33b5953a..6ab604c0 100644
      const fi = this.getFormFieldInfoAt(pos);
      if (!fi?.editableInForm) return false;
      const start = fi.startCharIdx ?? -1;
+diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
+index 5fb44c78..81d07e94 100644
+--- a/rhwp-studio/src/i18n/locales/en.ts
++++ b/rhwp-studio/src/i18n/locales/en.ts
+@@ -971,7 +971,7 @@ const catalog = {
+   "dialog.pdfSaveFormat.hwp": "Save as HWP",
+   "dialog.hwpPassword.createPasswordInput.label": "New password",
+   "dialog.hwpPassword.createPasswordInput.label.x0c638a": "Confirm password",
+-  "dialog.hwpPassword.help.text": "The password is used only while opening this document and is not stored.",
++  "dialog.hwpPassword.help.text": "The password is never written to files, this device or a server. On the web it stays in memory while the document is open, to save it back with the same password.",
+   "dialog.hwpPassword.help.text.xd118e7": "The password must be at least 5 characters. If you forget it, the document cannot be opened.",
+   "dialog.hwpPassword.label.text": "Document password",
+   "dialog.hwpPassword.message.param.xd5255b": "the selected document",
+diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
+index 71692f1b..54d8bac5 100644
+--- a/rhwp-studio/src/i18n/locales/ko.ts
++++ b/rhwp-studio/src/i18n/locales/ko.ts
+@@ -971,7 +971,7 @@ const catalog = {
+   "dialog.pdfSaveFormat.hwp": "HWP로 저장",
+   "dialog.hwpPassword.createPasswordInput.label": "새 암호",
+   "dialog.hwpPassword.createPasswordInput.label.x0c638a": "암호 확인",
+-  "dialog.hwpPassword.help.text": "입력한 암호는 이 문서를 여는 동안에만 사용하며 저장하지 않습니다.",
++  "dialog.hwpPassword.help.text": "입력한 암호는 파일·기기·서버에 남기지 않습니다. 웹에서는 같은 암호로 원본에 저장하도록 문서가 열려 있는 동안 메모리에만 둡니다.",
+   "dialog.hwpPassword.help.text.xd118e7": "암호는 한글 또는 영문 5자 이상으로 입력해야 합니다. 암호를 잊으면 문서를 열 수 없습니다.",
+   "dialog.hwpPassword.label.text": "문서 암호",
+   "dialog.hwpPassword.message.param.xd5255b": "선택한 문서",
 diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
-index 5c48783e..551993e1 100644
+index 5c48783e..447428c7 100644
 --- a/rhwp-studio/src/main.ts
 +++ b/rhwp-studio/src/main.ts
 @@ -66,6 +66,7 @@ import { addRecentDoc, listRecentDocs } from '@/recent/recent-store';
@@ -597,7 +837,7 @@ index 5c48783e..551993e1 100644
      editMode,
      isFormMode,
      canEditFormField,
-@@ -1840,8 +1842,11 @@ async function openPasswordProtectedDocument(
+@@ -1840,8 +1842,12 @@ async function openPasswordProtectedDocument(
        if (validateBeforeOpen) await validateBeforeOpen();
        signal.throwIfAborted();
        if (wasm.documentGeneration !== generation) throw new DocumentOpenCancelledError();
@@ -607,10 +847,11 @@ index 5c48783e..551993e1 100644
 +      }
        wasm.setRecoveryCipher(cipher);
 +      wasm.rememberSavePassword(password);
++      if (chromeMode === 'embed') wasm.keepOpenPassword(password);  // the host saves back with it (#122)
        cipher = null;
        return;
      } catch (error) {
-@@ -1885,7 +1890,10 @@ async function loadDocumentForOpen(
+@@ -1885,7 +1891,10 @@ async function loadDocumentForOpen(
      return imported;
    }
    try {
@@ -622,7 +863,7 @@ index 5c48783e..551993e1 100644
    } catch (error) {
      if (!isPasswordRequiredError(error)) throw error;
      await openPasswordProtectedDocument(data, fileName, openSignal, validateBeforeOpen);
-@@ -2096,6 +2104,8 @@ async function loadBytes(
+@@ -2096,6 +2105,8 @@ async function loadBytes(
          suppressDialogs: options.suppressDialogs,
        });
        retireViewportSession();
@@ -631,7 +872,7 @@ index 5c48783e..551993e1 100644
      });
    } finally {
      if (!options.signal) finishDocumentOpen(signal);
-@@ -2285,6 +2295,7 @@ async function createNewDocument(propagateError = false): Promise<void> {
+@@ -2285,6 +2296,7 @@ async function createNewDocument(propagateError = false): Promise<void> {
        await initializeDocument(docInfo, t('ui.sbMessage.newDocPages', { p1: docInfo.pageCount }), signal, {
          suppressLocalFontPrompt: true,
        });
@@ -639,6 +880,18 @@ index 5c48783e..551993e1 100644
        retireViewportSession();
      });
    } catch (error) {
+@@ -2750,6 +2762,11 @@ installEmbedRuntime({
+         commitMemoDraft(eventBus);
+         return hostPasswordSave.export(request);
+       },
++      async exportWithOpenPassword(request) {
++        await initPromise;
++        commitMemoDraft(eventBus);
++        return hostPasswordSave.exportWithOpenPassword(request);
++      },
+       async acknowledge(request) {
+         await initPromise;
+         return hostPasswordSave.acknowledge(request);
 diff --git a/rhwp-studio/src/ui/write-password-dialog.ts b/rhwp-studio/src/ui/write-password-dialog.ts
 new file mode 100644
 index 00000000..52f2b1db
@@ -791,8 +1044,65 @@ index 00000000..52f2b1db
 +export function showOpenWritePasswordDialog(): Promise<OpenWritePasswords | null> {
 +  return new OpenWritePasswordDialog().showAsync();
 +}
+diff --git a/rhwp-studio/tests/embed-password-save-wasm.test.ts b/rhwp-studio/tests/embed-password-save-wasm.test.ts
+new file mode 100644
+index 00000000..c3bbc474
+--- /dev/null
++++ b/rhwp-studio/tests/embed-password-save-wasm.test.ts
+@@ -0,0 +1,10 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { spawnSync } from 'node:child_process';
++import { fileURLToPath } from 'node:url';
++
++test('TEST-STUDIO-PASSWORD-SAVE: 실제 WASM에서 연 암호로 다시 잠가 저장한다(#122)', () => {
++  const result = spawnSync(process.execPath, ['--experimental-transform-types', '--no-warnings',
++    fileURLToPath(new URL('./support/password-save-wasm.runner.mjs', import.meta.url))], { encoding: 'utf8', timeout: 60000 });
++  assert.equal(result.status, 0, result.stdout + result.stderr);
++});
+diff --git a/rhwp-studio/tests/embed-password-save.test.ts b/rhwp-studio/tests/embed-password-save.test.ts
+index 96db95a0..34bcf0bc 100644
+--- a/rhwp-studio/tests/embed-password-save.test.ts
++++ b/rhwp-studio/tests/embed-password-save.test.ts
+@@ -10,7 +10,7 @@ const secret = 'fixture-secret-only';
+ const request: PasswordProtectedDocumentRequest = {
+   schemaVersion: 1, format: 'hwp', password: secret, expectedDocumentEpoch: 2, expectedChangeSeq: 3,
+ };
+-const methods = ['getSaveProtectionState', 'exportPasswordProtectedDocument', 'acknowledgeHostSave'];
++const methods = ['getSaveProtectionState', 'exportPasswordProtectedDocument', 'exportWithOpenPassword', 'acknowledgeHostSave'];
+ 
+ function fixture() {
+   const revision = { documentEpoch: 2, changeSeq: 3 };
+@@ -50,6 +50,7 @@ function fixture() {
+     passwordSave: {
+       async getState() { return save.getState(); },
+       async export(params) { return save.export(params); },
++      async exportWithOpenPassword(params) { calls.push('open'); return save.exportWithOpenPassword(params); },
+       async acknowledge(params) { return save.acknowledge(params); },
+     },
+   } as EmbedRpcHandlers;
+@@ -172,6 +173,19 @@ test('validate before serializing and transfer a copy of the reported artifact',
+   assert.ok(state.dirty && state.draft && !wasm.requiresPasswordForSave);
+ });
+ 
++test('exportWithOpenPassword takes no password from the host (#122)', { timeout: 3000 }, async t => {
++  const { handlers } = fixture();
++  const seen: unknown[] = [];
++  handlers.passwordSave!.exportWithOpenPassword = async params => { seen.push(params); return { sealed: true } as never; };
++  const { rpc } = await connect(t, install(t, handlers), ['password-save-v1']);
++  const { password: _password, ...open } = request;
++  for (const malformed of [request, { ...open, format: 'hml' }, { ...open, expectedChangeSeq: -1 }]) {
++    assert.equal((await rpc('exportWithOpenPassword', malformed)).error.code, 'INVALID_REQUEST');
++  }
++  assert.deepEqual((await rpc('exportWithOpenPassword', open)).result, { sealed: true });
++  assert.deepEqual(seen, [open]);
++});
++
+ test('an edit during export and document replacement invalidate the receipt', { timeout: 3000 }, async t => {
+   const { handlers, state, wasm, revision, calls, beforeArtifact } = fixture();
+   const { rpc } = await connect(t, install(t, handlers), ['password-save-v1']);
 diff --git a/rhwp-studio/tests/hwp-password-open.test.ts b/rhwp-studio/tests/hwp-password-open.test.ts
-index dc172b3f..5158da71 100644
+index dc172b3f..8b886e12 100644
 --- a/rhwp-studio/tests/hwp-password-open.test.ts
 +++ b/rhwp-studio/tests/hwp-password-open.test.ts
 @@ -26,7 +26,7 @@ function between(source: string, start: string, end: string): string {
@@ -804,7 +1114,7 @@ index dc172b3f..5158da71 100644
    assert.match(openPath, /if \(!isPasswordRequiredError\(error\)\) throw error;/, '다른 파싱/DRM/지원 불가 오류는 숨기지 않는다');
    assert.match(openPath, /await openPasswordProtectedDocument\(data, fileName, openSignal, validateBeforeOpen\);/, '암호 필요일 때만 open command로 전환한다');
    assert.match(openPath, /return wasm\.getDocumentInfo\(\);/, '암호 open 성공 뒤 별도 metadata query를 사용한다');
-@@ -49,7 +49,7 @@ test('암호 입력은 단일 시도에만 쓰고, 취소와 오입력은 영속
+@@ -49,9 +49,11 @@ test('암호 입력은 단일 시도에만 쓰고, 취소와 오입력은 영속
    const passwordPath = between(mainSource, 'async function openPasswordProtectedDocument', 'async function loadDocumentForOpen');
    assert.match(passwordPath, /showHwpPasswordDialog\(fileName, retryMessage\)/, '문서 이름만 대화상자에 전달한다');
    assert.match(passwordPath, /if \(password === null\) throw new DocumentOpenCancelledError\(\);/, '취소를 별도 상태로 전달한다');
@@ -812,8 +1122,12 @@ index dc172b3f..5158da71 100644
 +  assert.match(passwordPath, /wasm\.loadDocumentWithWriteCheck\(data, fileName, password, showWritePasswordOpenDialog, signal\)/, 'WASM 암호 열기 API를 사용한다');
    assert.doesNotMatch(passwordPath, /return\s+wasm\.loadDocumentWithPassword/, '암호 open 반환값을 metadata로 전달하지 않는다');
    assert.match(passwordPath, /password = '';/, '시도 뒤 지역 암호 참조를 비운다');
++  assert.match(passwordPath, /wasm\.rememberSavePassword\(password\);\n\s*if \(chromeMode === 'embed'\) wasm\.keepOpenPassword\(password\);/,
++    'embed 호스트가 연 암호로 다시 저장하도록 문서와 함께만 기억한다(#122)');
    assert.doesNotMatch(passwordPath, /localStorage|sessionStorage|addRecentDoc|autosave|documentDigest|console\./, '암호값을 영속/로그 경로로 보내지 않는다');
-@@ -71,7 +71,7 @@ test('#6731 암호 open command와 DocumentInfo query는 반환값 경계로 분
+   assert.match(passwordPath, /암호가 일치하지 않거나 문서가 손상되었습니다\. 다시 입력하세요\./, '오입력/암호문 손상은 재입력 상태로 설명한다');
+ });
+@@ -71,7 +73,7 @@ test('#6731 암호 open command와 DocumentInfo query는 반환값 경계로 분
    );
    assert.match(
      commandPath,
@@ -822,7 +1136,7 @@ index dc172b3f..5158da71 100644
      '암호는 open command의 입력으로만 전달해야 합니다',
    );
    assert.doesNotMatch(
-@@ -80,7 +80,7 @@ test('#6731 암호 open command와 DocumentInfo query는 반환값 경계로 분
+@@ -80,7 +82,7 @@ test('#6731 암호 open command와 DocumentInfo query는 반환값 경계로 분
      'password 이름을 가진 호출의 반환값을 metadata 운반자로 사용하면 안 됩니다',
    );
    const validateIndex = commandPath.indexOf('await validateBeforeOpen();');
@@ -847,7 +1161,7 @@ index 3bfc600d..72fe7177 100644
    assert.match(indexSource, /data-cmd="security:password-change"/);
  });
 diff --git a/rhwp-studio/tests/mutation-routing-guard.test.ts b/rhwp-studio/tests/mutation-routing-guard.test.ts
-index 2b680821..b5e3801d 100644
+index 1ddc0fcd..d377593e 100644
 --- a/rhwp-studio/tests/mutation-routing-guard.test.ts
 +++ b/rhwp-studio/tests/mutation-routing-guard.test.ts
 @@ -58,7 +58,7 @@ function bridgePublicMethods(): string[] {
@@ -859,6 +1173,87 @@ index 2b680821..b5e3801d 100644
  
  test('MUTATING_VERB 는 MUTATING_METHODS 전 항목을 커버한다(drift 사각 방지)', () => {
    // 목록에 있으나 동사 패턴에 안 걸리는 이름이 있으면, 그 계열의 신규 브리지
+diff --git a/rhwp-studio/tests/support/password-save-wasm.runner.mjs b/rhwp-studio/tests/support/password-save-wasm.runner.mjs
+new file mode 100644
+index 00000000..96dfbd9d
+--- /dev/null
++++ b/rhwp-studio/tests/support/password-save-wasm.runner.mjs
+@@ -0,0 +1,75 @@
++// 암호 문서를 연 암호로 다시 잠가 내보내는 embed 저장(#122)을 실제 WASM 문서로 확인한다. 암호는 시험용 합성 값이다.
++// tests/embed-password-save-wasm.test.ts 가 실행한다. 직접: node --experimental-transform-types --no-warnings tests/support/password-save-wasm.runner.mjs
++import assert from 'node:assert/strict';
++import { registerHooks } from 'node:module';
++import { readFileSync } from 'node:fs';
++import { fileURLToPath, pathToFileURL } from 'node:url';
++import { dirname, join } from 'node:path';
++const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
++const src = join(root, 'src');
++const repo = join(root, '..');
++registerHooks({ resolve(specifier, context, next) {
++  if (/\.css(\?.*)?$/.test(specifier)) return { url: 'data:text/javascript,export default ""', shortCircuit: true };
++  if (specifier === '@wasm/rhwp.js') return { url: pathToFileURL(join(repo, 'pkg/rhwp.js')).href, shortCircuit: true };
++  if (specifier.startsWith('@/')) return { url: pathToFileURL(join(src, specifier.slice(2).replace(/(\.ts)?$/, '.ts'))).href, shortCircuit: true };
++  if (/^\.\.?\//.test(specifier) && !/\.([cm]?[tj]s|json)$/.test(specifier)) return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
++  return next(specifier, context);
++} });
++const { initSync, HwpDocument } = await import(pathToFileURL(join(repo, 'pkg/rhwp.js')));
++initSync({ module: readFileSync(join(repo, 'pkg/rhwp_bg.wasm')) });
++const { WasmBridge } = await import(pathToFileURL(join(src, 'core/wasm-bridge.ts')));
++const { HostPasswordSave } = await import(pathToFileURL(join(src, 'embed/host-password-save.ts')));
++WasmBridge.prototype.populateExternalImagesFromDevServer = async () => {};  // reads import.meta.env, which only Vite provides
++
++const PASSWORD = 'synthetic-open-1';
++const HML = new TextEncoder().encode('<HWPML Version="2.91"><HEAD/><BODY><SECTION><P><TEXT><CHAR>합성 원문</CHAR></TEXT></P></SECTION></BODY><TAIL/></HWPML>');
++const text = (doc) => doc.getTextRange(0, 0, 0, 100);
++const refuses = (work, code) => assert.throws(work, (error) => error.code === code);
++
++/** 연 암호를 친 것처럼 암호 문서를 열고(main.ts openPasswordProtectedDocument가 하는 순서) 저장기를 붙인다. */
++async function opened(format) {
++  const seed = new HwpDocument(HML);
++  const file = format === 'hwp' ? seed.exportHwpWithPassword(PASSWORD) : seed.exportHwpxWithPassword(PASSWORD);
++  seed.free();
++  const wasm = new WasmBridge();
++  await wasm.loadDocumentWithWriteCheck(file, `암호.${format}`, PASSWORD, async () => 'edit', new AbortController().signal);
++  wasm.rememberSavePassword(PASSWORD);
++  wasm.keepOpenPassword(PASSWORD);
++  const revision = { documentEpoch: 1, changeSeq: 1 };
++  const save = new HostPasswordSave({ wasm, revision: () => revision, completeHostSave: async () => ({ ok: true, wasDirty: true }) });
++  return { wasm, save, file, request: { schemaVersion: 1, format, expectedDocumentEpoch: 1, expectedChangeSeq: 1 } };
++}
++
++for (const format of ['hwp', 'hwpx']) {
++  // 저장한 바이트는 암호 없이는 열리지 않고, 연 암호로는 고친 글을 담고 열린다. 받은 표는 한 번 확인된다.
++  const { wasm, save, request } = await opened(format);
++  wasm.insertText(0, 0, 0, '고침 ');
++  const saved = save.exportWithOpenPassword(request);
++  assert.throws(() => new HwpDocument(saved.bytes), `${format}: 암호 없이 열림`);
++  assert.throws(() => HwpDocument.openWithPassword(saved.bytes, 'synthetic-wrong-2'), `${format}: 다른 암호로 열림`);
++  const reopened = HwpDocument.openWithPassword(saved.bytes, PASSWORD);
++  assert.equal(text(reopened), '고침 합성 원문', format);
++  reopened.free();
++  const { bytes, byteCount, contentLoss, ...receipt } = saved;
++  assert.deepEqual(await save.acknowledge(receipt), { ok: true, wasDirty: true });
++
++  // 다시 잠근 사본이 이 문서로 열리지 않으면(옛 파일, 암호 없는 사본) 거절하고, 그 표로는 저장됨을 알릴 수 없다.
++  const stale = await opened(format);
++  stale.wasm.insertText(0, 0, 0, '고침 ');
++  const exportName = format === 'hwp' ? 'exportHwpWithPasswordAndReport' : 'exportHwpxWithPasswordAndReport';
++  const real = stale.wasm[exportName].bind(stale.wasm);
++  for (const swap of [() => stale.file, () => (format === 'hwp' ? stale.wasm.doc.exportHwp() : stale.wasm.doc.exportHwpx()),
++    () => real('synthetic-other-3').bytes]) {
++    stale.wasm[exportName] = (password) => ({ ...real(password), bytes: swap() });
++    refuses(() => stale.save.exportWithOpenPassword(stale.request), 'PASSWORD_SAVE_FAILED');
++  }
++  stale.wasm[exportName] = real;
++  const good = stale.save.exportWithOpenPassword(stale.request);
++  assert.equal(good.format, format);
++
++  // 다른 문서를 열면 연 암호는 그 문서와 함께 사라진다.
++  wasm.loadDocument(HML, '다른.hwp');
++  assert.equal(wasm.openPassword, null);
++  refuses(() => save.exportWithOpenPassword(request), 'PASSWORD_SAVE_FAILED');
++}
++console.log('password-save-wasm ok');
 diff --git a/rhwp-studio/tests/track-changes-review.test.ts b/rhwp-studio/tests/track-changes-review.test.ts
 new file mode 100644
 index 00000000..195ee40c

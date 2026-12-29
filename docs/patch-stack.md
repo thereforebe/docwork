@@ -141,7 +141,7 @@
 | S23.17 `rhwp-edit-master-page-studio.patch` | 바탕쪽 편집 |
 | S23.18 `rhwp-edit-render-studio.patch` | CanvasKit 차트·수식 글리프 대체·힌팅 끔·무늬 채움·첫 문서 로드 마무리. 원본도 같은 결함을 `loadPreparedDocument`의 `notifyInitialSelection` 대기로 막지만, 그 기전은 교체하는 선택이 확정을 알릴 때만 풀려 docwork 행위 시험(S23 session 묶음 `canvas-view-load-behavior.test.ts`, 적재 자신이 epoch·세션 교체 뒤 다시 시도)을 0/8로 통과하지 못해(재시도 루프는 8/8) 재시도 루프를 원본 `loadPreparedDocument` 앞부분에 두고 유지함. 원본 주석의 위험(교체된 선택 응답이 늦어지면 기다림이 길어짐)은 남음 |
 | S23.19 `rhwp-edit-spellcheck-studio.patch` | 맞춤법 검사 1단계(F8 창·맞춤법 도우미 밑줄·사용자 사전) |
-| S23.20 `rhwp-edit-security-studio.patch` | 문서 암호·변경 내용 추적·배포용 문서 |
+| S23.20 `rhwp-edit-security-studio.patch` | 문서 암호·변경 내용 추적·배포용 문서. embed에서는 연 암호를 문서와 함께 메모리에만 두고, 호스트가 `exportWithOpenPassword`로 그 암호를 걸어 내보냄(다시 열어 글이 같지 않으면 거절) |
 | S23.21 `rhwp-edit-session-studio.patch` | 새 문서 HWPX 저장·iPad 실행 취소/저장 단축키·로드 경합 시험 |
 | S23.22 `rhwp-edit-followup-studio.patch` | 한글 2022 재점검 후속(한 기능으로 나뉘지 않은 부분). 글자 모양·쪽 테두리 대화상자의 무늬는 원본 번호 체계(없음 -1, HWP 저장값 0~5, 0은 가로줄)를 쓰고 이 패치에는 그 시험만 있음. Rust 쪽은 W10.15 |
 | S24 `rhwp-hft-jamo-studio.patch` | HFT 호환 자모의 바탕 대체 |

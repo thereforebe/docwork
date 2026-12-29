@@ -320,15 +320,25 @@ test('a new document drafts under its file once it is saved', async () => {
   assert.ok(user.bar()); await user.click('draft-restore'); assert.ok(user.shows('글2'));
 });
 
-test('a document with a password is never stored without it, on the server or on the device', async () => {
-  const user = await visit(), {files, drafts, page: {element}} = user.world, said = () => element('message').textContent;
+test('a document with a password is saved to its original with that password and never stored without it', async () => {
+  const user = await visit(), {files, backups, drafts, page: {element}} = user.world, said = () => element('message').textContent;
   files.set(DOC, [LOCK, '원본']); await user.open();
   const opened = said(), note = element('autosave'); assert.ok(!note.hidden); assert.match(note.textContent, /암호/);  // stays when another notice replaces the first
   await user.type(); await user.wait(33000); await user.act(user.hide); assert.equal(drafts.size, 0);
-  await user.click('save'); assert.deepEqual([...files], [[DOC, [LOCK, '원본']]]); assert.match(said(), /암호/);
-  await user.click('save-as'); assert.ok(!element('save-dialog').open);
+  await user.click('save-as'); assert.ok(!element('save-dialog').open); assert.match(said(), /원본에 저장하면 연 암호를 그대로 걸어/);
+  assert.equal(note.textContent, '· 암호 문서라 임시저장 안 됨');  // saving to the original is not blocked any more
   assert.ok(user.shows('글1') && user.tab().dirty);
+  await user.click('save'); assert.deepEqual([...files], [[DOC, [LOCK, '원본', '글1']]]); assert.deepEqual(backups.get(DOC), [[LOCK, '원본']]);
+  assert.ok(!user.tab().dirty); assert.match(said(), /NAS 저장 완료/);
   assert.match(opened, /암호/);  // said before the first edit, not at the first save
+});
+
+test('a save whose locked copy the editor refuses leaves the original and the text on screen', async () => {
+  const user = await visit(), {files, page: {element}} = user.world;
+  files.set(DOC, [LOCK, '원본']); await user.open(); await user.type();
+  user.tab().editor.exportWithOpenPassword = async () => {throw Object.assign(new Error('The password-save operation failed.'), {code: 'PASSWORD_SAVE_FAILED'});};
+  await user.click('save'); assert.deepEqual([...files], [[DOC, [LOCK, '원본']]]);
+  assert.match(element('message').textContent, /암호를 지킨 채/); assert.ok(user.shows('글1') && user.tab().dirty);
 });
 
 test('a draft kept from an earlier version of the page does not open a way around that', async () => {
@@ -359,6 +369,7 @@ test('a password typed after the page gave up waiting does not open a way around
   await user.type(); await user.wait(33000); assert.ok(!user.has('비밀'));
   for (const id of ['message', 'autosave']) assert.match(world.page.element(id).textContent, /암호 문서/);  // not the time of an older draft
   await user.saveAs('새 이름'); assert.deepEqual([...files], [[DOC, [LOCK, '비밀']]]);
+  assert.match(world.page.element('message').textContent, /암호 문서입니다/);  // refused here, not by the server
 });
 
 test('a password typed late is noticed by a save that comes before any autosave', async () => {
@@ -385,6 +396,13 @@ test('a file opens although the editor cannot say whether it has a password, and
   answer(); await user.click('save'); assert.deepEqual(files.get(DOC), ['밖에서 고침', '글1']);
 });
 
+test('a file whose password the editor could not tell of at first is saved locked with it', async () => {
+  const user = await visit(), {files} = user.world;
+  await user.open(); const answer = silence(user.tab().editor);
+  files.set(DOC, [LOCK, '원본']); await user.click('reopen'); assert.equal(user.tab().locked, null);
+  answer(); await user.type(); await user.click('save'); assert.deepEqual(files.get(DOC), [LOCK, '원본', '글1']);
+});
+
 test('restoring a draft does not hide a password the editor could not tell of', async () => {
   const user = await visit(), {files, drafts} = user.world;
   await user.open(); await user.type(); await user.wait(33000);
@@ -395,10 +413,10 @@ test('restoring a draft does not hide a password the editor could not tell of', 
   await user.click('save'); assert.deepEqual([...files], [[DOC, [LOCK, '원본']]]);
 });
 
-test('a document known to have a password is refused before it is exported', async () => {
+test('a document known to have a password is exported only with it', async () => {
   const user = await visit(), {files, exports} = user.world;
   files.set(DOC, [LOCK, '원본']); await user.open(); await user.type(); await user.click('save');
-  assert.equal(exports.length, 0);
+  assert.deepEqual(exports, ['sealed hwpx']);
 });
 
 test('a document can be saved again once its file has no password', async () => {

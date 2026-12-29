@@ -14,9 +14,9 @@ type Tab = {doc: Doc | null; law: LawRef | null; view: ResearchView | null; etag
   // and the longest wait after it, an offered draft from an earlier visit, whether one was restored,
   // and the draft this tab came from when its original is gone (keeps its name, format and link to the original).
   draftKey: string; draftAt: number; draftNote: string; draftTimer: number; draftSince: number; draftWait: number; offered: Draft | null; restored: boolean; lost: Draft | null;
-  // The NAS file has an open password. The editor exports without it, so nothing from this tab may be stored.
+  // The NAS file has an open password. Only the original takes this tab's text, locked again with the password typed to open it.
   locked: boolean | null};  // null: the editor could not say, so it is asked again before anything is stored
-const LOCKED = '암호 문서입니다. 여기서 저장하면 암호가 풀리므로 저장과 임시저장을 막았습니다. 고치려면 NAS의 원본 파일을 한/글에서 여세요';
+const LOCKED = '암호 문서입니다. 원본에 저장하면 연 암호를 그대로 걸어 저장합니다. 이 기기 임시저장과 다른 이름으로 저장은 하지 않습니다';
 const tabName = (tab: Tab) => tab.doc?.name ?? tab.lost?.name ?? tab.view?.name ?? (tab.law ? `${tab.law.name} (${ymd(tab.law.effective)})` : '새 문서');
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const input = (id: string) => element<HTMLInputElement>(id);
@@ -77,7 +77,7 @@ function updateControls() {
   documentArea.classList.toggle('no-doc', !active); documentArea.classList.toggle('dirty', !!active?.dirty);
   document.querySelector<HTMLElement>('.dirty-label')!.hidden = !active?.dirty;
   const autosave = element('autosave');
-  autosave.textContent = active?.locked ? '· 암호 문서라 저장·임시저장 안 됨' : active?.offered ? '· 임시저장 멈춤(복구·버리기 선택 필요)' : active?.draftNote || (active?.draftAt ? `· 이 기기에 임시저장 ${shortTime(active.draftAt).split(' ').pop()}` : '');
+  autosave.textContent = active?.locked ? '· 암호 문서라 임시저장 안 됨' : active?.offered ? '· 임시저장 멈춤(복구·버리기 선택 필요)' : active?.draftNote || (active?.draftAt ? `· 이 기기에 임시저장 ${shortTime(active.draftAt).split(' ').pop()}` : '');
   autosave.hidden = !(active?.dirty || active?.locked) || !autosave.textContent;
   element('draft-bar').hidden = !active?.offered;
   if (active?.offered) element('draft-text').textContent = `이 기기에 임시저장본이 있습니다 · ${shortTime(active.offered.savedAt)}`
@@ -197,6 +197,13 @@ async function exportToStore(tab: Tab, editor: RhwpEditor, format: 'hwp' | 'hwpx
   const [exported, secret] = await Promise.all([editor.exportWithReport(format), hasPassword(editor)]);
   if (secret) tab.locked = true;
   return exported;
+}
+/** The editor locks the copy again with the password typed to open the file, and refuses one that does not reopen with it as this document. */
+async function exportLocked(editor: RhwpEditor, format: 'hwp' | 'hwpx') {
+  try {
+    const state = await editor.getSaveProtectionState();
+    return await editor.exportWithOpenPassword({schemaVersion: 1, format, expectedDocumentEpoch: state.documentEpoch, expectedChangeSeq: state.changeSeq});
+  } catch {throw new Error('암호를 지킨 채 저장하지 못해 원본을 그대로 두었습니다. 다시 열어 암호를 넣은 뒤 저장하세요');}
 }
 function saveKey(event: KeyboardEvent) {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
@@ -480,7 +487,6 @@ async function persist(path: string, original: boolean) {
   const editor = tab.editor;
   const format = formatOf(path);
   const closeAfter = closeAfterSave; closeAfterSave = false;
-  if (tab.locked) throw new Error(LOCKED);
   // The server refuses a path that has a file. When that file is gone but a tab still holds it, both tabs would share its id and draft key.
   const target = path.normalize('NFC').split('/').filter(part => part && part !== '.').join('/');  // a folder keeps its own spelling on the server, so both sides are compared in NFC
   if (!original && tabs.some(other => other !== tab && (other.doc ?? other.lost)?.path.normalize('NFC') === target))
@@ -489,8 +495,10 @@ async function persist(path: string, original: boolean) {
   tab.pane.inert = true;
   editor.element.blur();
   try {
-    const exported = await exportToStore(tab, editor, format);
-    if (tab.locked) throw new Error(LOCKED);
+    const plain = tab.locked ? null : await exportToStore(tab, editor, format);
+    if (tab.locked && !original) throw new Error(LOCKED);
+    // Also when the editor could not tell at load() (locked null) and says so now: the plain export above is dropped.
+    const exported = tab.locked ? await exportLocked(editor, format) : plain!;
     if (lossy(exported)) {
       throw new Error(`내용 손실 ${exported.contentLoss.count}건: 원본 저장 차단. ${exported.contentLoss.losses.map(loss=>`${loss.code} (${loss.path})`).join(', ')}`);
     }
