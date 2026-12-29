@@ -21,7 +21,17 @@ const titles = body => {
 };
 // 공개 저장소라 누구나 PR에 리뷰와 댓글을 단다. 병합을 풀어 주는 글(Duet 리뷰, 지적에 단 답)은 저장소 주인 계정의 것만 센다.
 const byOwner = ({authorAssociation}) => authorAssociation === 'OWNER';
-const DUET = '[Claude Duet 자동 리뷰]', isDuet = review => byOwner(review) && review.body.startsWith(DUET);
+const AUTO_PREFIXES = ['[Claude Duet 자동 리뷰]', '[Antigravity 자동 리뷰]'];
+const autoPrefix = body => AUTO_PREFIXES.find(prefix => body.startsWith(prefix));
+const isAutoReview = review => Boolean(byOwner(review) && autoPrefix(review.body));
+const HOME_PATH = /(?:\/Users\/[^\s/`'"()]+|[A-Za-z]:[\\/]+Users[\\/][^\s\\/`'"()]+)/g;
+
+/** PR 글·댓글에 로컬 홈 경로나 설정된 비공개 저장소 이름이 섞였는지 본다. */
+export function privateLeaks(text, names = '') {
+  const found = [...text.matchAll(HOME_PATH)].map(m => m[0]);
+  if (names) for (const m of text.matchAll(new RegExp(names, 'gm'))) found.push(m[0]);
+  return [...new Set(found)];
+}
 
 /** 아직 끝나지 않은 것의 목록. 비었으면 병합해도 된다. */
 export function openItems({checks, threads, reviews, comments, truncated}) {
@@ -31,11 +41,11 @@ export function openItems({checks, threads, reviews, comments, truncated}) {
   for (const {name, conclusion, detailsUrl} of checks) if (!['SUCCESS', 'SKIPPED', 'NEUTRAL'].includes(conclusion)) items.push(`CI ${name}: ${conclusion || '진행 중'}${detailsUrl ? ' ' + detailsUrl : ''}`);
   for (const {isResolved, path, body, last = body} of threads) {
     if (!isResolved) items.push(`대화 ${path}: ${titles(body)[0] ?? body.slice(0, 80)}`);
-    else if (last !== body && last.startsWith(DUET) && !/해결 확인|^(?:#\d+의 )?[0-9a-f]{7,40}에서 해결된 것을 확인했습니다/m.test(last)) items.push(`대화 ${path}(닫은 뒤에 온 답): ${last.split('\n').filter(Boolean)[1]?.slice(0, 80)}`);
+    else if (last !== body && autoPrefix(last) && !/해결 확인|^(?:#\d+의 )?[0-9a-f]{7,40}에서 해결된 것을 확인했습니다/m.test(last)) items.push(`대화 ${path}(닫은 뒤에 온 답): ${last.split('\n').filter(Boolean)[1]?.slice(0, 80)}`);
   }
-  // Claude Duet이 뒤의 리뷰에 다시 적은 지적은 그 리뷰의 것으로 센다(남음은 다시 세고, 해결 확인은 세지 않는다).
+  // 자동 리뷰어(Claude Duet·Antigravity)가 뒤의 리뷰에 다시 적은 지적은 같은 리뷰어의 마지막 것으로 센다(남음은 다시 세고, 해결 확인은 세지 않는다).
   for (const [at, review] of reviews.entries()) for (const title of titles(review.body)) {
-    if (isDuet(review) && reviews.slice(at + 1).some(later => isDuet(later) && later.body.includes(title))) continue;
+    if (isAutoReview(review) && reviews.slice(at + 1).some(later => isAutoReview(later) && autoPrefix(later.body) === autoPrefix(review.body) && later.body.includes(title))) continue;
     if (!comments.some(comment => byOwner(comment) && comment.createdAt > review.submittedAt && comment.body.includes(title))) items.push(`리뷰 본문: ${title}`);
   }
   return items;
@@ -60,10 +70,10 @@ export const textMark = body => createHash('sha256').update(body.split(/\r?\n/).
 
 /** 받아야 하는 검토 가운데 아직 없는 것. Duet은 PR 33개 중 32개를 몇 분에서 몇 시간 안에 검토했고, 넷은 그 전에 병합해 지적이 뒤늦게 왔다(#100·#101·#132·#135). */
 export function missingReviews({head, reviews, body}) {
-  const last = reviews.findLast(isDuet), oid = last?.commit?.oid;
+  const last = reviews.findLast(isAutoReview), oid = last?.commit?.oid;
   const review = body.split('\n').find(line => line.includes(`독립 검토(${head.slice(0, 7)})`));
   return [
-    !reviews.some(review => isDuet(review) && review.commit?.oid === head) && `Claude Duet: 최신 커밋 ${head.slice(0, 7)} 검토 전(${oid ? '마지막 리뷰: ' + oid.slice(0, 7) : '이 PR의 리뷰 없음'}). 올 때까지 기다리고, 오지 않으면 사용자에게 묻는다`,
+    !reviews.some(review => isAutoReview(review) && review.commit?.oid === head) && `자동 리뷰(Claude Duet·Antigravity): 최신 커밋 ${head.slice(0, 7)} 검토 전(${oid ? '마지막 리뷰: ' + oid.slice(0, 7) : '이 PR의 리뷰 없음'}). 올 때까지 기다리고, 오지 않으면 사용자에게 묻는다`,
     !review ? `독립 검토: 최신 커밋의 결과가 PR 본문에 없음. 읽기 전용 서브에이전트에게 커밋과 PR 글을 보이고 Verification에 '독립 검토(${head.slice(0, 7)}): 글 <표식>. 결과'로 적는다`
       : !review.includes(`글 ${textMark(body)}`) && '독립 검토: 검토를 받은 뒤 PR 글이 바뀌었거나 글 표식이 없음. 바뀐 문장의 근거를 검토받고 검토자가 `node tools/pr-review.mjs --text <글 파일>`로 읽은 표식을 적는다',
   ].filter(Boolean);
@@ -98,14 +108,28 @@ function read(pr) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (process.argv[2] === '--text') { console.log(textMark(readFileSync(process.argv[3], 'utf8'))); process.exit(); }
+  const [arg, file] = process.argv.slice(2);
+  const privateNames = spawnSync('git', ['config', 'docwork.privateNames'], {encoding: 'utf8'}).stdout?.trim() || '';
+  if (arg === '--text' && file) {
+    const text = readFileSync(file, 'utf8'), leaks = privateLeaks(text, privateNames);
+    if (leaks.length) { console.error(`PR 글에 비공개 경로나 이름이 있음: ${leaks.join(', ')}`); process.exit(1); }
+    console.log(textMark(text)); process.exit();
+  }
+  if (!/^\d+$/.test(arg ?? '')) {
+    console.error(arg?.startsWith('-')
+      ? `알 수 없는 옵션 ${arg}: 이 체크아웃이 origin/main보다 뒤처졌을 수 있다\n사용법: node tools/pr-review.mjs <PR 번호> | --text <PR 글 파일>`
+      : '사용법: node tools/pr-review.mjs <PR 번호> | --text <PR 글 파일>');
+    process.exit(2);
+  }
   const gh = (...args) => {
     const result = spawnSync('gh', args, {encoding: 'utf8', maxBuffer: 1 << 28});
     if (result.status !== 0) { console.error(result.stderr || String(result.error)); process.exit(2); }
     return result.stdout;
   };
-  const {pullRequest, pullRequests} = JSON.parse(gh('api', 'graphql', '-f', 'query=' + QUERY, '-F', 'owner={owner}', '-F', 'name={repo}', '-F', 'number=' + process.argv[2])).data.repository;
-  const pr = read(pullRequest), items = [...openItems(pr), ...missingReviews(pr), ...askUser({...pr, diff: gh('pr', 'diff', process.argv[2])})], late = lateItems(pullRequests.nodes.map(read).filter(({number}) => number !== pr.number));
+  const {pullRequest, pullRequests} = JSON.parse(gh('api', 'graphql', '-f', 'query=' + QUERY, '-F', 'owner={owner}', '-F', 'name={repo}', '-F', 'number=' + arg)).data.repository;
+  const pr = read(pullRequest), leaks = privateLeaks([pr.body, ...pr.comments.filter(byOwner).map(c => c.body)].join('\n'), privateNames);
+  const items = [...openItems(pr), ...missingReviews(pr), ...askUser({...pr, diff: gh('pr', 'diff', arg)}), ...(leaks.length ? [`PR 글·댓글에 비공개 경로나 이름이 있음: ${leaks.join(', ')}`] : [])];
+  const late = lateItems(pullRequests.nodes.map(read).filter(({number}) => number !== pr.number));
   // 한도 소진은 여기서 풀 수 없어 실패로 세지 않고, 병합할 사람이 알도록 함께 적는다.
   console.log([...(items.length ? items : ['CI 통과, 남은 지적 없음']), codexNote(pr),
     late.length && `\n병합된 PR에 답 없는 지적 ${late.length}건(이 PR의 병합은 막지 않는다. 고치거나 까닭을 그 PR에 답한다):`, ...late].filter(Boolean).join('\n'));
