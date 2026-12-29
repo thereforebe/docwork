@@ -118,7 +118,8 @@
     "wasm/rhwp-section-page-defs.patch",
     "wasm/rhwp-old-hangul-caret.patch",
     "wasm/rhwp-edit-tac-host-reflow.patch",
-    "wasm/rhwp-hwpx-reopen-omitted-lines.patch"
+    "wasm/rhwp-hwpx-reopen-omitted-lines.patch",
+    "wasm/rhwp-edit-format-reflow.patch"
   ],
   "sdkPatches": [
     "sdk/rhwp-docwork-sdk.patch"

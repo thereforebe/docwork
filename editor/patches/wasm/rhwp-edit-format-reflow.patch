@@ -1,0 +1,132 @@
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+index 156c627f..9a9cd0b4 100644
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -23,6 +23,10 @@ pub(super) fn char_shape_mods_affect_text_flow(mods: &crate::model::style::CharS
+         || mods.spacings.is_some()
+         || mods.relative_sizes.is_some()
+         || mods.char_offsets.is_some()
++        // 굵게(HFT 글꼴의 굵기 전진)·위/아래 첨자(줄인 전진)도 글자 폭을 바꾼다.
++        || mods.bold.is_some()
++        || mods.superscript.is_some()
++        || mods.subscript.is_some()
+ }
+ 
+ /// [#4324] `ParaShapeMods` 변경이 줄바꿈(LineSeg 재계산)에 영향을 주는지 판정한다.
+@@ -48,16 +52,17 @@ pub(super) fn char_shape_mods_affect_text_flow(mods: &crate::model::style::CharS
+ /// 번호·글머리표의 종류·수준·정의 ID도 공통 목록 영역을 바꾼다.
+ /// 저장된 기존 줄 캐시로 내보내면 한컴이 마커 없는 배치를 재사용하므로 무효화한다.
+ ///
++/// `font_line_height`(줄 높이), `single_line`(한 줄로 입력), `tab_def_id`(탭 정지점)도
++/// 다시 짠 줄을 바꾼다.
++///
+ /// 나머지 필드(alignment, spacing_before/after, widow_orphan,
+-/// keep_with_next, keep_lines, page_break_before, font_line_height, single_line,
+-/// auto_space_kr_en/num, vertical_align, tab_def_id, border_fill_id,
++/// keep_with_next, keep_lines, page_break_before,
++/// auto_space_kr_en/num, vertical_align, border_fill_id,
+ /// border_spacing, border_connect, border_ignore_margin)는 `reflow_line_segs`/
+ /// `fill_lines`가 읽지 않는다 — 정렬은 이미 배치된 줄 안에서의 렌더링 배분일 뿐이고,
+ /// 문단 테두리/배경은 레이아웃 완료 후 장식 사각형으로만 그려지며(layout.rs
+ /// render_para_border_groups), 문단 간격·쪽나눔 휴리스틱은 `rebuild_section`이 매번
+-/// 다시 계산하는 vpos/페이지네이션 단계에서 처리된다. `tab_def_id`는 현재
+-/// `resolve_single_para_style`이 `default_tab_width`를 4000 HWPUNIT 상수로 고정해
+-/// 두므로(별개 결함 가능성, 이 이슈 범위 밖) 오늘 시점 코드에서 흐름에 영향이 없다.
++/// 다시 계산하는 vpos/페이지네이션 단계에서 처리된다.
+ pub(super) fn para_shape_mods_affect_text_flow(mods: &crate::model::style::ParaShapeMods) -> bool {
+     mods.line_spacing.is_some()
+         || mods.line_spacing_type.is_some()
+@@ -69,6 +74,9 @@ pub(super) fn para_shape_mods_affect_text_flow(mods: &crate::model::style::ParaS
+         || mods.head_type.is_some()
+         || mods.para_level.is_some()
+         || mods.numbering_id.is_some()
++        || mods.font_line_height.is_some()
++        || mods.single_line.is_some()
++        || mods.tab_def_id.is_some()
+ }
+ 
+ /// 명시한 줄 간격이 현재 값과 종류를 그대로 유지하면 재조판 대상에서 뺀다.
+@@ -3769,17 +3777,7 @@ mod tests {
+         };
+         assert!(!para_shape_mods_affect_text_flow(&mods));
+ 
+-        // tab_def_id: 현재 resolve_single_para_style이 default_tab_width를 상수로 고정해
+-        // 두므로(별개 결함), 오늘 시점 코드 기준으로는 흐름에 영향이 없다.
+-        let mods = ParaShapeMods {
+-            tab_def_id: Some(2),
+-            ..Default::default()
+-        };
+-        assert!(!para_shape_mods_affect_text_flow(&mods));
+-
+         let mods = ParaShapeMods {
+-            font_line_height: Some(true),
+-            single_line: Some(true),
+             auto_space_kr_en: Some(true),
+             auto_space_kr_num: Some(true),
+             vertical_align: Some(1),
+@@ -3788,6 +3786,65 @@ mod tests {
+         assert!(!para_shape_mods_affect_text_flow(&mods));
+     }
+ 
++    /// 서식을 바꾼 직후의 줄은 다음 편집 뒤의 줄과 같다(바로 다시 나눈다).
++    #[test]
++    fn format_changes_rebreak_lines_at_once() {
++        type Change = fn(&mut DocumentCore);
++        let text = "가나다라마바사 아자차카타파하 ".repeat(8);
++        let tabbed = "가나다라\t마바사\t".repeat(9);
++        fn char_format(core: &mut DocumentCore, json: &str) {
++            let len = core.document.sections[0].paragraphs[0].text.chars().count();
++            core.apply_char_format_native(0, 0, 0, len, json).unwrap();
++        }
++        let cases: [(&str, Option<&str>, &str, &str, Change); 6] = [
++            ("진하게", Some("휴먼명조"), r#"{"alignment":"left"}"#, &text, |c| {
++                char_format(c, r#"{"bold":true}"#)
++            }),
++            ("위 첨자", None, "{}", &text, |c| char_format(c, r#"{"superscript":true}"#)),
++            ("아래 첨자", None, "{}", &text, |c| char_format(c, r#"{"subscript":true}"#)),
++            ("한 줄로 입력", None, "{}", &text, |c| {
++                c.apply_para_format_native(0, 0, r#"{"singleLine":true}"#).unwrap();
++            }),
++            ("글꼴에 어울리는 줄 높이", Some("맑은 고딕"), "{}", &text, |c| {
++                c.apply_para_format_native(0, 0, r#"{"fontLineHeight":true}"#).unwrap();
++            }),
++            ("탭 설정", None, r#"{"alignment":"left"}"#, &tabbed, |c| {
++                c.apply_para_format_native(
++                    0,
++                    0,
++                    r#"{"tabStops":[{"position":20000,"type":0,"fill":0}]}"#,
++                )
++                .unwrap();
++            }),
++        ];
++        let lines = |core: &DocumentCore| -> Vec<_> {
++            core.document.sections[0].paragraphs[0]
++                .line_segs
++                .iter()
++                .map(|l| (l.text_start, l.line_height, l.line_spacing))
++                .collect()
++        };
++        let mut stale = Vec::new();
++        for (name, font, para_format, body, change) in cases {
++            let mut core = DocumentCore::new_empty();
++            core.create_blank_document_native().unwrap();
++            core.insert_text_native(0, 0, 0, body).unwrap();
++            if let Some(font) = font {
++                let ids = core.find_or_create_font_ids_native(font);
++                char_format(&mut core, &format!(r#"{{"fontIds":{ids:?}}}"#));
++            }
++            core.apply_para_format_native(0, 0, para_format).unwrap();
++            change(&mut core);
++            let formatted = lines(&core);
++            core.insert_text_native(0, 0, 0, "z").unwrap();
++            core.delete_text_native(0, 0, 0, 1).unwrap();
++            if formatted != lines(&core) {
++                stale.push(format!("{name}: 서식 직후 {formatted:?} / 다음 편집 뒤 {:?}", lines(&core)));
++            }
++        }
++        assert!(stale.is_empty(), "{stale:#?}");
++    }
++
+     #[test]
+     fn apply_char_format_in_nested_cell_by_path_preserves_outer_cell() {
+         let mut core = DocumentCore::new_empty();
