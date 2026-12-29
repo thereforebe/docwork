@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index 03cd72bf..da3834ef 100644
+index 2cc6d4b8..373d2e24 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
-@@ -1234,6 +1234,58 @@ mod tests {
+@@ -1271,6 +1271,58 @@ mod tests {
          assert_eq!(back.document.sections[0].paragraphs[0].text, "ABC ｄｅｆ");
      }
  
@@ -61,7 +61,7 @@ index 03cd72bf..da3834ef 100644
      /// [docwork] 각주↔미주: 종류·안쪽 번호 종류가 바뀌고 번호를 다시 매기며 저장 왕복 뒤에도 유지된다.
      #[test]
      fn convert_notes_between_footnote_and_endnote() {
-@@ -1341,6 +1393,69 @@ mod tests {
+@@ -1397,6 +1449,69 @@ mod tests {
          }
      }
  
@@ -129,10 +129,10 @@ index 03cd72bf..da3834ef 100644
 +    }
 +
      /// [docwork] 정렬: 구역 첫 문단을 포함해 바꿔도 구역 정의가 새 첫 문단에 남고, 표 줄 내용도 바꾼다.
+     /// 문단을 정렬해도 각주는 구역의 시작 번호부터 문서 차례로 센다(#126). 저장본도 같다.
      #[test]
-     fn reorder_paragraphs_and_table_rows() {
 diff --git a/src/document_core/commands/object_ops/common.rs b/src/document_core/commands/object_ops/common.rs
-index 910dbe9a..02adc2c4 100644
+index c756091f..2236b6c7 100644
 --- a/src/document_core/commands/object_ops/common.rs
 +++ b/src/document_core/commands/object_ops/common.rs
 @@ -403,6 +403,20 @@ impl DocumentCore {
@@ -156,7 +156,7 @@ index 910dbe9a..02adc2c4 100644
          if let Some(v) = json_str(props_json, "vertRelTo") {
              c.vert_rel_to = match v.as_str() {
                  "Paper" => crate::model::shape::VertRelTo::Paper,
-@@ -1273,16 +1287,46 @@ impl crate::document_core::DocumentCore {
+@@ -1276,16 +1290,46 @@ impl crate::document_core::DocumentCore {
          let mut counts: std::collections::BTreeMap<&'static str, usize> = Default::default();
          let mut targets: Vec<(usize, usize, usize)> = Vec::new();
          let mut cell_targets: Vec<(usize, usize, String, usize)> = Vec::new();
@@ -203,7 +203,7 @@ index 910dbe9a..02adc2c4 100644
                      }
                  }
                  path.pop();
-@@ -1305,7 +1349,9 @@ impl crate::document_core::DocumentCore {
+@@ -1308,7 +1352,9 @@ impl crate::document_core::DocumentCore {
                      let erase = kinds.iter().any(|k| k == kind);
                      if erase {
                          targets.push((si, pi, ci));
@@ -213,7 +213,7 @@ index 910dbe9a..02adc2c4 100644
                          cell_targets.extend(inner.into_iter().map(|(path, ci)| (si, pi, path, ci)));
                      }
                  }
-@@ -1419,6 +1465,101 @@ impl crate::document_core::DocumentCore {
+@@ -1439,6 +1485,101 @@ impl crate::document_core::DocumentCore {
      }
  }
  
