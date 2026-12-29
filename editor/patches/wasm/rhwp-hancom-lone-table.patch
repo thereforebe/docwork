@@ -156,6 +156,39 @@ index bebefa0f..ec3ab523 100644
                  _ => continue,
              };
              // 단 폭을 채운 어울림 개체는 옆에 글 차선이 없어 자리차지 밴드와 같이 글줄을
+diff --git a/src/renderer/typeset/table/block/deferred_float.rs b/src/renderer/typeset/table/block/deferred_float.rs
+index 917d24ee..d22d7991 100644
+--- a/src/renderer/typeset/table/block/deferred_float.rs
++++ b/src/renderer/typeset/table/block/deferred_float.rs
+@@ -87,9 +87,17 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+     let table_top = hwpunit_to_px(i32::from(table.outer_margin_top), dpi);
+     let bottom =
+         table_top + ft.effective_height + hwpunit_to_px(i32::from(table.outer_margin_bottom), dpi);
++    // 앞서 다음 쪽으로 미룬 상자 아래에 쌓는다. 모두 쪽 맨 위에 두면 이어진 빈 문단의 두 표가 겹친다(#128).
++    let frame_top = st
++        .deferred_next_page_stored_frames
++        .iter()
++        .map(|frame| frame.placement.occupied_bottom)
++        .fold(0.0, f64::max);
+     let available = st.available_height();
+     // 현재 쪽에 들어가는지는 offset 을 적용한 실제 현재 쪽 위치로 판정한다.
++    // 앞서 미룬 상자 아래에 다음 쪽 본문이 모자라면 이 길로 미루지 않는다(RowBreak 갈래의 새 쪽 판정과 같다).
+     if !bottom.is_finite()
++        || frame_top > 0.0 && frame_top + bottom > st.base_available_height()
+         || st.current_height + current_page_offset + bottom <= available
+         || st.current_height + fmt.height_for_fit > available
+     {
+@@ -155,8 +163,8 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+             stored_host_origin: None,
+             stored_successor_line_origin: restart_para.map(|_| bottom),
+             table_left: None,
+-            table_top,
+-            occupied_bottom: bottom,
++            table_top: frame_top + table_top,
++            occupied_bottom: frame_top + bottom,
+         },
+         following_body_para_index: restart_para,
+     });
 diff --git a/src/renderer/typeset/table/block/entry.rs b/src/renderer/typeset/table/block/entry.rs
 index e984ea56..0bfc49fc 100644
 --- a/src/renderer/typeset/table/block/entry.rs
@@ -223,3 +256,134 @@ index e984ea56..0bfc49fc 100644
  }
  
  /// 앞 글자처럼 취급 표의 host 글줄은 저장 사다리에서 표 높이만큼 흐름을 차지한다.
+diff --git a/tests/cases/lone_table_deferred_stack.rs b/tests/cases/lone_table_deferred_stack.rs
+new file mode 100644
+index 00000000..69b24872
+--- /dev/null
++++ b/tests/cases/lone_table_deferred_stack.rs
+@@ -0,0 +1,125 @@
++//! #128: 쪽 영역 안으로 제한한 나누지 않는 자리차지 표가 이어진 빈 문단 둘에 걸려 둘 다 다음 쪽으로
++//! 넘어가면, 둘째 표는 첫 표 바깥 상자 아래에 놓인다(겹침 허용 꺼짐). 수정 전에는 미룬 표를 모두
++//! 쪽 맨 위에 두어 두 표가 같은 자리에 겹쳐 그려졌다.
++//! 기대값은 같은 두 표가 한 쪽에서 앞 쪽 없이 흐를 때의 쌓임(앞 표 아래 + 바깥 아래·위 여백)이다.
++//! 한/글 2022로 같은 조작을 재지는 않았다(겹침 허용을 끈 표는 겹쳐 놓이지 않는다는 속성만 근거로 씀).
++#![cfg(not(target_arch = "wasm32"))]
++
++use rhwp::document_core::DocumentCore;
++use rhwp::renderer::render_tree::{BoundingBox, RenderNode, RenderNodeType};
++
++fn add_line(core: &mut DocumentCore, text: &str) {
++    let last = core.document().sections[0].paragraphs.len() - 1;
++    core.insert_text_native(0, last, 0, text).expect("글");
++    let len = core.document().sections[0].paragraphs[last].text.chars().count();
++    core.split_paragraph_native(0, last, len, None).expect("Enter");
++}
++
++/// 마지막 빈 문단에 「쪽 영역 안으로 제한」·「나누지 않음」 자리차지 표를 단다.
++fn add_lone_table(core: &mut DocumentCore, row_heights: Option<&[u32]>) {
++    let last = core.document().sections[0].paragraphs.len() - 1;
++    let rows = row_heights.map_or(3, |heights| heights.len() as u16);
++    let made = core
++        .create_table_ex_native(0, last, 0, rows, 2, false, None, row_heights)
++        .expect("표");
++    let json: serde_json::Value = serde_json::from_str(&made).expect("JSON");
++    let para = json["paraIdx"].as_u64().expect("paraIdx") as usize;
++    let control = json["controlIdx"].as_u64().expect("controlIdx") as usize;
++    core.set_table_properties_native(0, para, control, r#"{"restrictInPage":true,"pageBreak":0}"#)
++        .expect("표 속성");
++}
++
++fn tables(node: &RenderNode, out: &mut Vec<BoundingBox>) {
++    if matches!(node.node_type, RenderNodeType::Table(_)) {
++        out.push(node.bbox);
++        return;
++    }
++    for child in &node.children {
++        tables(child, out);
++    }
++}
++
++fn page_tables(core: &DocumentCore) -> Vec<(u32, BoundingBox)> {
++    let mut out = Vec::new();
++    for page in 0..core.page_count() {
++        let tree = core.build_page_render_tree(page).expect("쪽");
++        let mut boxes = Vec::new();
++        tables(&tree.root, &mut boxes);
++        out.extend(boxes.into_iter().map(|b| (page, b)));
++    }
++    out
++}
++
++fn document(lines_before: usize, row_heights: Option<&[u32]>) -> DocumentCore {
++    let mut core = DocumentCore::new_empty();
++    core.create_blank_document_native().expect("빈 문서");
++    for i in 0..lines_before {
++        add_line(&mut core, &format!("line{i}"));
++    }
++    add_lone_table(&mut core, row_heights);
++    add_lone_table(&mut core, row_heights);
++    for i in 0..5 {
++        add_line(&mut core, &format!("after{i}"));
++    }
++    core
++}
++
++#[test]
++fn two_deferred_lone_tables_stack_on_next_page() {
++    // 39줄 뒤: 두 표가 모두 1쪽에 들지 않아 2쪽으로 미뤄진다. 40줄 뒤: 앞 문단부터 2쪽에서 흐른다.
++    let deferred = page_tables(&document(39, None));
++    let flowing = page_tables(&document(40, None));
++    assert_eq!(deferred.len(), 2, "{deferred:?}");
++    assert_eq!(flowing.len(), 2, "{flowing:?}");
++    let (first, second) = (deferred[0].1, deferred[1].1);
++    assert!(deferred.iter().all(|(page, _)| *page == 1), "{deferred:?}");
++    assert!(
++        second.y >= first.y + first.height - 0.5,
++        "둘째 표가 첫 표와 겹친다: {deferred:?}"
++    );
++    // 미룬 두 표의 간격은 한 쪽에서 이어 흐를 때와 같다.
++    let gap = |t: &[(u32, BoundingBox)]| t[1].1.y - (t[0].1.y + t[0].1.height);
++    assert!((gap(&deferred) - gap(&flowing)).abs() < 0.5, "{deferred:?} {flowing:?}");
++}
++
++/// 본문 영역 아래끝과, 그 쪽의 표·글줄 상자.
++fn page_boxes(core: &DocumentCore, page: u32) -> (f64, Vec<BoundingBox>, Vec<BoundingBox>) {
++    fn walk(node: &RenderNode, body: &mut f64, tables: &mut Vec<BoundingBox>, lines: &mut Vec<BoundingBox>) {
++        match node.node_type {
++            RenderNodeType::Body { .. } => *body = node.bbox.y + node.bbox.height,
++            RenderNodeType::Table(_) => return tables.push(node.bbox),
++            RenderNodeType::TextLine(_) => return lines.push(node.bbox),
++            _ => {}
++        }
++        for child in &node.children {
++            walk(child, body, tables, lines);
++        }
++    }
++    let (mut body, mut tables, mut lines) = (0.0, Vec::new(), Vec::new());
++    walk(&core.build_page_render_tree(page).expect("쪽").root, &mut body, &mut tables, &mut lines);
++    (body, tables, lines)
++}
++
++#[test]
++fn second_deferred_table_that_does_not_fit_below_first_stays_on_body() {
++    // 본문 높이의 6할쯤 되는 표 둘: 둘 다 1쪽에 들지 않지만 2쪽에 둘이 함께 들지도 않는다.
++    // 이 거절 판정이 없으면 둘째 표를 첫 표 아래에 쌓아 본문 아래끝 밖까지 그린다.
++    let core = document(20, Some(&[19000, 19000]));
++    let mut drawn = Vec::new();
++    for page in 0..core.page_count() {
++        let (body, tables, lines) = page_boxes(&core, page);
++        drawn.extend(tables.iter().map(|b| (page, b.height)));
++        for b in tables.iter().chain(&lines) {
++            assert!(b.y + b.height <= body + 0.5, "{page}쪽 본문 밖: {b:?} (본문 아래끝 {body})");
++        }
++        for (i, a) in tables.iter().enumerate() {
++            for b in &tables[i + 1..] {
++                assert!(a.y + a.height <= b.y + 0.5 || b.y + b.height <= a.y + 0.5, "{page}쪽 표 겹침: {a:?} {b:?}");
++            }
++        }
++    }
++    // 둘째 표도 빠지거나 일부만 그려지지 않는다: 그린 표 조각 높이의 합이 표 두 개다.
++    let whole = drawn[0].1;
++    let total: f64 = drawn.iter().map(|(_, h)| h).sum();
++    assert!(drawn.len() >= 2 && (total - 2.0 * whole).abs() <= 1.0, "표 조각(쪽, 높이): {drawn:?}");
++}
