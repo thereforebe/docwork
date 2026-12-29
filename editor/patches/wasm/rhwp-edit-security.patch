@@ -536,10 +536,10 @@ index 00000000..8c83398a
 +}
 diff --git a/src/document_core/commands/write_password.rs b/src/document_core/commands/write_password.rs
 new file mode 100644
-index 00000000..b43fefdb
+index 00000000..3b16ffac
 --- /dev/null
 +++ b/src/document_core/commands/write_password.rs
-@@ -0,0 +1,316 @@
+@@ -0,0 +1,331 @@
 +//! [docwork] 한글 2022 HWPX 쓰기 암호(도움말 `file/password/`).
 +//! 한글은 `settings.xml`의 `config-item-set name="ModifyPasswordInfo"`에 PBKDF2 정보를 쓴다
 +//! (algorithm-name=PBKDF2, salt 16바이트, iteration-count=1024, hash 16바이트, base64).
@@ -560,6 +560,8 @@ index 00000000..b43fefdb
 +const ITERATIONS: u32 = 1024;
 +const SALT_LEN: usize = 16;
 +const HASH_LEN: usize = 16;
++/// 열기 암호(rhwp-password-crypto)와 같은 반복 상한. 한/글 2022는 1024회를 쓴다.
++const MAX_ITERATIONS: u32 = 1_000_000;
 +
 +struct WritePasswordInfo {
 +    salt: Vec<u8>,
@@ -645,7 +647,8 @@ index 00000000..b43fefdb
 +
 +    pub fn check_write_password_native(&self, password: &str) -> bool {
 +        let Some(info) = self.settings_xml().and_then(parse_info) else { return true };
-+        derive(password, &info.salt, info.iterations, info.hash.len()) == info.hash
++        // 상한을 넘으면 셈하지 않고 틀린 암호로 본다. 일부러 큰 수를 넣은 파일이 화면을 멈추지 못한다(#126).
++        info.iterations <= MAX_ITERATIONS && derive(password, &info.salt, info.iterations, info.hash.len()) == info.hash
 +    }
 +
 +    pub fn set_write_password_native(&mut self, password: Option<&str>) -> Result<(), String> {
@@ -723,6 +726,18 @@ index 00000000..b43fefdb
 +        assert!(core.check_write_password_native("fxwrite1"));
 +        assert!(!core.check_write_password_native("fxwrite2"));
 +        assert!(!core.check_write_password_native(""));
++    }
++
++    /// 반복 횟수가 상한을 넘으면 맞는 암호라도 셈하지 않고 거절한다. 편집은 계속 막는다(#126: 최댓값이면 화면이 33분 멈춤).
++    #[test]
++    fn write_password_over_iteration_cap_is_rejected() {
++        // PBKDF2-HMAC-SHA1("fxwrite1", 같은 salt, 1_000_001회, 16바이트)
++        let over = HANCOM_SETTINGS
++            .replace(">1024<", ">1000001<")
++            .replace("e9B4ITXxd7/5weCoSY4BTg==", "09wxowqrT501I99sidVvJg==");
++        let core = core_with_settings(&over);
++        assert!(core.has_write_password_native());
++        assert!(!core.check_write_password_native("fxwrite1"));
 +    }
 +
 +    #[test]
