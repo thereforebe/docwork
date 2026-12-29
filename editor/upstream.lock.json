@@ -117,7 +117,8 @@
     "wasm/rhwp-text-between-objects.patch",
     "wasm/rhwp-section-page-defs.patch",
     "wasm/rhwp-old-hangul-caret.patch",
-    "wasm/rhwp-edit-tac-host-reflow.patch"
+    "wasm/rhwp-edit-tac-host-reflow.patch",
+    "wasm/rhwp-hwpx-reopen-omitted-lines.patch"
   ],
   "sdkPatches": [
     "sdk/rhwp-docwork-sdk.patch"
