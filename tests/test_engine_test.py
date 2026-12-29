@@ -258,6 +258,7 @@ def test_limit_counts_from_each_new_run(tmp_path, docker, monkeypatch):
 
 def test_container_left_past_the_limit_is_reported(tmp_path, docker, capsys, monkeypatch):
     # --rm 컨테이너가 끝없이 남으면 부른 쪽이 죽어 남은 것이다. 기다리지 않고 지우는 명령을 알린다.
+    monkeypatch.setattr(engine_test, "WAIT_SECONDS", 0)
     monkeypatch.setattr(engine_test, "WAIT_LIMIT", 0)
     tree = _tree(tmp_path / "t", with_doc=True)
     args = docker("test result: ok. 1 passed; 0 failed", running=True)
