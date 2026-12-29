@@ -220,8 +220,14 @@ export class World {
       exportWithReport: format => ask('편집기 내보내기', () => {world.exports.push(format); world.clock += world.exportMs; return encode(editor.words);}).then(bytes => ({bytes, contentLoss: {count: world.losses.length, losses: world.losses}})),
       getSaveProtectionState: () => ask('편집기에 암호 묻기', () => {
         if (editor.words.includes(HML)) throw Object.assign(new Error('Unsupported save format'), {code: 'UNSUPPORTED_SAVE_FORMAT'});
-        return {requiresPasswordForSave: editor.locked};
+        return {requiresPasswordForSave: editor.locked, documentEpoch: 1, changeSeq: 1};
       }),
+      // 편집기는 연 암호를 기억하는 문서만 그 암호로 다시 잠가 내보낸다(파일을 열 때 친 암호. 임시저장본을 읽어 들이면 없다).
+      exportWithOpenPassword: ({format}) => ask('편집기 암호 내보내기', () => {
+        if (!editor.locked) throw Object.assign(new Error('The password-save operation failed.'), {code: 'PASSWORD_SAVE_FAILED'});
+        world.exports.push(`sealed ${format}`); world.clock += world.exportMs; return encode([LOCK, ...editor.words]);
+      }).then(bytes => ({schemaVersion: 1, exportId: 'e'.repeat(32), documentEpoch: 1, changeSeq: 1, format, protection: 'password-protected',
+        bytes, byteCount: bytes.length, contentLoss: {count: world.losses.length, losses: world.losses}})),
       notifySaved: () => ask('편집기에 저장됨 알림', () => {editor.isDirty = false;}),
       commands: {context: () => ask('편집기 상태 묻기', () => ({isDirty: editor.isDirty})), execute: async () => ({ok: true})},
       destroy() {
@@ -262,7 +268,7 @@ export class World {
       return {data: {...doc(path), hash: hashOf(words), saved: true, indexed: true}};
     };
     const made = url.match(/^\/api\/documents\?path=(.+)$/);
-    if (made) return files.has(made[1]) ? {status: 409} : save(made[1], decode(body));
+    if (made) return files.has(made[1]) ? {status: 409} : decode(body).includes(LOCK) ? {status: 400} : save(made[1], decode(body));
     const [, path, rest] = url.match(/^\/api\/documents\/id-([^/]+)\/?(.*)$/) ?? [];
     if (!path) throw new Error(`world.mjs가 모르는 서버 요청: ${method} ${url}`);
     const version = rest.match(/^versions\/(\d+)\/restore$/);
@@ -270,7 +276,8 @@ export class World {
     if (!files.has(path)) return {status: 404};
     if (method !== 'GET' && header('If-Match') !== `"${hashOf(files.get(path))}"`) return {status: 412};
     if (version) return save(path, backups.get(path)[version[1]]);
-    if (method === 'PUT') return save(path, decode(body));
+    // 암호가 걸린 원본에는 암호 사본만, 암호 없는 원본에는 암호 없는 사본만 받는다.
+    if (method === 'PUT') return decode(body).includes(LOCK) !== files.get(path).includes(LOCK) ? {status: 409} : save(path, decode(body));
     if (method === 'DELETE') {backups.set(path, [...backups.get(path) ?? [], files.get(path)]); files.delete(path); return {};}
     if (rest === 'versions') return {data: (backups.get(path) ?? []).map((words, id) => ({id, hash: hashOf(words), created_at: 1, size: 1}))};
     return {data: doc(path), words: files.get(path)};

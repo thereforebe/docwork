@@ -674,6 +674,35 @@ def test_password_original_is_not_overwritten_with_a_copy_without_it(storage, cl
     assert (storage.root / "plain.hwpx").read_bytes() == hwpx("처음")
 
 
+def test_password_original_takes_a_copy_that_keeps_a_password(storage, client):
+    # #122: 웹은 연 암호로 다시 잠근 사본을 보낸다. 본문은 못 읽어도 원본 자리에 받고, 지금 파일은 이전 버전으로 남긴다.
+    headers = login(client)
+    locked_hwp = (Path(__file__).parents[1] / "hwp-convert/verification/encrypted-header-fixture.hwp").read_bytes()
+    for name, old, new, report in (("lock.hwp", locked_hwp, locked_hwp + b"\x00" * 512, {**REPORT, "outputFormat": "hwp"}),
+                                   ("lock.hwpx", encrypted_hwpx(), encrypted_hwpx() + b"\x00", REPORT)):
+        (storage.root / name).write_bytes(old)
+        refresh(str(storage.root), str(storage.data_dir), name)
+        id = document_id(name)
+        response = client.put(f"/api/documents/{id}/content", content=new,
+                              headers={**headers, "If-Match": '"' + sha256(old).hexdigest() + '"', "X-Export-Report": json.dumps(report)})
+        assert response.status_code == 200 and response.json()["saved"], response.text
+        assert (storage.root / name).read_bytes() == new and len(storage.versions(id)) == 1
+        assert storage.index.get(id)["status"] == "error"  # 암호 문서는 색인 단계와 같이 본문 없음
+        broken = client.put(f"/api/documents/{id}/content", content=b"PK\x03\x04broken",
+                            headers={**headers, "If-Match": '"' + sha256(new).hexdigest() + '"', "X-Export-Report": json.dumps(report)})
+        assert broken.status_code == 400 and (storage.root / name).read_bytes() == new, broken.text
+    # 암호 사본은 암호가 걸린 원본에만 받는다.
+    plain = hwpx("암호 없음")
+    first = storage.save("open.hwpx", plain, report=REPORT)
+    response = client.put(f"/api/documents/{first['id']}/content", content=encrypted_hwpx(),
+                          headers={**headers, "If-Match": '"' + first["hash"] + '"', "X-Export-Report": json.dumps(REPORT)})
+    assert response.status_code == 409 and "암호 사본" in response.json()["detail"], response.text
+    assert (storage.root / "open.hwpx").read_bytes() == plain
+    response = client.post("/api/documents?path=new.hwpx", content=encrypted_hwpx(),
+                           headers={**headers, "X-Export-Report": json.dumps(REPORT)})
+    assert response.status_code == 400 and not (storage.root / "new.hwpx").exists(), response.text
+
+
 def test_slow_document_restores_into_the_idle_queue(storage, client, monkeypatch):
     headers = login(client)
     storage.save("slow.hwpx", hwpx("느린 본문"), report=REPORT)
