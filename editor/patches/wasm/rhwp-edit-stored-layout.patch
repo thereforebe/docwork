@@ -792,10 +792,10 @@ index fd4bdd0f..842f276e 100644
      // [#5755] 되돌아간 문단이 통째로는 안 들어가는 경우 — 어차피 전체 배치는 실패라
      // 종전엔 split 경로로 흘러가 저장 좌표(새 쪽의 쪽-지역 좌표)를 현재 쪽 꼬리
 diff --git a/src/renderer/typeset/table/block/prepare.rs b/src/renderer/typeset/table/block/prepare.rs
-index d57e6ca4..dfb5556a 100644
+index d57e6ca4..8a2140ca 100644
 --- a/src/renderer/typeset/table/block/prepare.rs
 +++ b/src/renderer/typeset/table/block/prepare.rs
-@@ -1659,8 +1659,9 @@ impl TypesetEngine {
+@@ -1659,8 +1659,10 @@ impl TypesetEngine {
                                  .map_or(0.0, |style| style.spacing_before.max(0.0))
                                  + 0.5
                  });
@@ -803,10 +803,92 @@ index d57e6ca4..dfb5556a 100644
 -                    && host_stored_at_page_top
 +                // 편집 세션의 배치는 항목 없는 호스트 글을 그리지 않는다. 증거 사다리가 없어도 글줄이
 +                // 사라지지 않게 호스트와 표를 새 쪽에서 다시 준비한다(#128 「□ 표 다음 페이지로 …」).
-+                let restart_unemitted_host = host_starts_new_stored_page && host_stored_at_page_top
++                let restart_unemitted_host = (host_starts_new_stored_page && host_stored_at_page_top
++                    || st.profile.session_edited())
                      && host_pre_emit_restore.is_none()
                      && para_has_visible_text(para)
                      && !st.current_items.is_empty()
+diff --git a/tests/cases/edit_float_host_text_restarts.rs b/tests/cases/edit_float_host_text_restarts.rs
+new file mode 100644
+index 00000000..a1bf1225
+--- /dev/null
++++ b/tests/cases/edit_float_host_text_restarts.rs
+@@ -0,0 +1,75 @@
++//! #128: 편집 세션에서 글 있는 문단에 걸린 자리차지 표가 쪽 끝에서 다음 쪽으로 넘어갈 때, 문단 글줄을
++//! 아직 어디에도 내지 못했으면 글줄도 표와 함께 다음 쪽에 낸다. 편집 세션의 배치는 조판 항목에 없는
++//! 호스트 글을 그리지 않으므로(`session_edited` 이면 대체 그리기를 끔), 수정 전에는 제목이 모든 쪽에서
++//! 사라지고 표만 그 자리를 비운 채 그려졌다.
++//! 표본: `samples/issue3587/b-table-repeated.hwp`. 맨 앞에서 Enter 한 번이면 「□ 표 다음 페이지로
++//! 넘기기, 제목줄」 문단이 2쪽에 들지 않아 표와 함께 3쪽으로 간다. 기대값은 같은 문서를 저장했다 다시
++//! 열었을 때(편집 세션이 아님)와 같은 자리(제목 줄이 표 위)에 제목이 한 번 그려지는 것이다.
++#![cfg(not(target_arch = "wasm32"))]
++
++use rhwp::document_core::DocumentCore;
++use rhwp::renderer::render_tree::{BoundingBox, RenderNode, RenderNodeType};
++
++const HWP: &[u8] = include_bytes!("../../samples/issue3587/b-table-repeated.hwp");
++const HEADING: &str = "표 다음 페이지로 넘기기";
++
++fn text(node: &RenderNode) -> String {
++    let mut out = match &node.node_type {
++        RenderNodeType::TextRun(run) => run.text.clone(),
++        _ => String::new(),
++    };
++    for child in &node.children {
++        out.push_str(&text(child));
++    }
++    out
++}
++
++/// 본문 줄(표 안 제외) 중 `needle` 을 담은 줄의 (쪽, 상자).
++fn heading_lines(core: &DocumentCore) -> Vec<(u32, BoundingBox)> {
++    fn walk(node: &RenderNode, page: u32, out: &mut Vec<(u32, BoundingBox)>) {
++        if matches!(node.node_type, RenderNodeType::Table(_)) {
++            return;
++        }
++        if matches!(node.node_type, RenderNodeType::TextLine(_)) && text(node).contains(HEADING) {
++            out.push((page, node.bbox));
++            return;
++        }
++        for child in &node.children {
++            walk(child, page, out);
++        }
++    }
++    let mut out = Vec::new();
++    for page in 0..core.page_count() {
++        walk(&core.build_page_render_tree(page).expect("쪽").root, page, &mut out);
++    }
++    out
++}
++
++#[test]
++fn heading_moves_with_its_float_table_after_enter_above() {
++    let mut core = DocumentCore::from_bytes(HWP).expect("열기");
++    assert_eq!(heading_lines(&core).len(), 1, "열었을 때 제목 한 번");
++    core.split_paragraph_native(0, 0, 0, None).expect("Enter");
++    let edited = heading_lines(&core);
++    let reopened =
++        heading_lines(&DocumentCore::from_bytes(&core.export_hwp_native().expect("저장")).expect("다시 열기"));
++    assert_eq!(edited.len(), 1, "편집 뒤 제목이 한 번 그려져야 한다: {edited:?}");
++    assert_eq!(reopened.len(), 1, "{reopened:?}");
++    assert_eq!(edited[0].0, reopened[0].0, "{edited:?} {reopened:?}");
++    assert!((edited[0].1.y - reopened[0].1.y).abs() < 0.5, "{edited:?} {reopened:?}");
++}
++
++/// 편집 세션에서도 글 있는 호스트의 RowBreak 표가 이월되기 전에 뒤 문단이 앞 쪽 남은 자리를 채운다(#1753).
++/// 새 갈래가 이 채우기 갈래보다 먼저 잡으면 호스트·뒤 문단이 모두 표와 함께 다음 쪽으로 밀린다.
++#[test]
++fn edit_keeps_fill_before_deferred_rowbreak_table() {
++    let mut doc = rhwp::wasm_api::HwpDocument::from_bytes(include_bytes!(
++        "../../samples/task1753/deferred_takeplace_fill_ahead.hwpx"
++    ))
++    .expect("열기");
++    doc.insert_text_native(0, 0, 0, "X").expect("글자");
++    let page9 = doc.dump_page_items(Some(8));
++    for para in ["pi=51", "FullParagraph  pi=52", "FullParagraph  pi=53"] {
++        assert!(page9.contains(para), "{para} 이 9쪽에 있어야 한다\n{page9}");
++    }
++}
 diff --git a/tests/cases/edit_float_post_text_spill.rs b/tests/cases/edit_float_post_text_spill.rs
 new file mode 100644
 index 00000000..75536026
