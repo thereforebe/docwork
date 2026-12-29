@@ -54,7 +54,8 @@ test('Antigravity 자동 리뷰도 닫힌 대화 답글·본문 재리뷰·최�
 
 test('PR 글·댓글의 홈 경로와 비공개 이름은 privateLeaks가 잡는다', () => {
   const macHome = '/' + 'Users/alice', winHome = 'C:\\' + 'Users\\alice';
-  assert.deepEqual(privateLeaks('일반 설명과 web/src/main.ts', 'secret-repo'), []);
+  const ciMac = '/' + 'Users/runner/work/docwork', ciWin = 'C:\\' + 'Users\\runneradmin\\work';
+  assert.deepEqual(privateLeaks(`일반 설명과 web/src/main.ts ${ciMac} ${ciWin}`, 'secret-repo'), []);
   assert.match(privateLeaks(`로그 ${macHome}/docwork/out.log`, '')[0], new RegExp(macHome));
   assert.equal(privateLeaks(`경로 ${winHome}\\docwork`, '')[0], winHome);
   assert.match(privateLeaks('참고 secret-repo 문서', 'secret-repo|other-private')[0], /secret-repo/);

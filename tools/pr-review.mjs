@@ -24,7 +24,7 @@ const byOwner = ({authorAssociation}) => authorAssociation === 'OWNER';
 const AUTO_PREFIXES = ['[Claude Duet 자동 리뷰]', '[Antigravity 자동 리뷰]'];
 const autoPrefix = body => AUTO_PREFIXES.find(prefix => body.startsWith(prefix));
 const isAutoReview = review => Boolean(byOwner(review) && autoPrefix(review.body));
-const HOME_PATH = /(?:\/Users\/[^\s/`'"()]+|[A-Za-z]:[\\/]+Users[\\/][^\s\\/`'"()]+)/g;
+const HOME_PATH = /(?:\/Users\/(?!runner\b)[^\s/`'"()]+|[A-Za-z]:[\\/]+Users[\\/]+(?!runneradmin\b)[^\s\\/`'"()]+)/g;
 
 /** PR 글·댓글에 로컬 홈 경로나 설정된 비공개 저장소 이름이 섞였는지 본다. */
 export function privateLeaks(text, names = '') {
