@@ -99,7 +99,7 @@ index 739d0ad8..7551c4f2 100644
              }
  
 diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
-index 2315d729..95287235 100644
+index 2315d729..b4dfad0a 100644
 --- a/src/parser/hwpx/section.rs
 +++ b/src/parser/hwpx/section.rs
 @@ -60,6 +60,7 @@ pub fn parse_hwpx_section(xml: &str) -> Result<Section, HwpxError> {
@@ -122,7 +122,7 @@ index 2315d729..95287235 100644
                          }
                          section.paragraphs.push(para);
                      }
-@@ -11382,3 +11385,83 @@ mod tests {
+@@ -11382,3 +11385,93 @@ mod tests {
          );
      }
  }
@@ -184,6 +184,16 @@ index 2315d729..95287235 100644
 +        let px = |hu: u32| (f64::from(hu) * 96.0 / 7200.0 * 10.0).round() / 10.0;
 +        assert_eq!(page["marginLeft"].as_f64(), Some(px(SETTINGS[0].2)));
 +        assert_eq!(page["marginTop"].as_f64(), Some(px(SETTINGS[0].4)));
++    }
++
++    /// HWP 본문 스트림 하나에 구역 정의가 여럿이어도 구역 정의는 첫 설정이다(#119).
++    #[test]
++    fn hwp_section_stream_keeps_first_page_setting() {
++        let original = include_bytes!("../../../samples/hwpx/issue2019_floating_form_74312.hwpx");
++        let core = DocumentCore::from_bytes(original).expect("open");
++        let stream = crate::serializer::body_text::serialize_section(&core.document.sections[0]);
++        let section = crate::parser::body_text::parse_body_text_section(&stream).expect("parse");
++        assert_eq!(section.section_def.page_def.margin_left, SETTINGS[0].2);
 +    }
 +
 +    /// 바탕쪽을 더하면 구역 안의 모든 설정이 바탕쪽을 갖고, 설정마다의 용지와 여백은 그대로다(#119).
