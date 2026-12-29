@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index 373d2e24..a96c4a3d 100644
+index 373d2e24..d552b28c 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
-@@ -1449,6 +1449,528 @@ mod tests {
+@@ -1449,6 +1449,545 @@ mod tests {
          }
      }
  
@@ -220,6 +220,23 @@ index 373d2e24..a96c4a3d 100644
 +            }
 +            core.merge_paragraph_native(0, 1).unwrap();
 +            assert_eq!(at(&core, 0), before, "{name} 되돌리기");
++        }
++    }
++
++    /// 머리말·꼬리말은 문단 끝에 붙은 쪽 단위 컨트롤이라 문단을 나눠도 앞 문단에 남는다.
++    /// 옮기면 쪽 나누기 뒤 첫 쪽에서 머리말이 빠진다.
++    #[test]
++    fn split_keeps_header_and_footer_in_front_paragraph() {
++        for is_header in [true, false] {
++            let mut core = DocumentCore::new_empty();
++            core.create_blank_document_native().unwrap();
++            core.insert_text_native(0, 0, 0, "가나다").unwrap();
++            core.create_header_footer_native(0, is_header, 0).unwrap();
++            let kept = |c: &DocumentCore, p: usize| c.document.sections[0].paragraphs[p].controls.iter()
++                .any(|ctrl| matches!(ctrl, Control::Header(_) | Control::Footer(_)));
++            assert!(kept(&core, 0));
++            core.insert_page_break_native(0, 0, 1).unwrap();
++            assert!(kept(&core, 0) && !kept(&core, 1), "머리말 {is_header}");
 +        }
 +    }
 +
@@ -1370,7 +1387,7 @@ index 213b342a..c26681da 100644
 +    ] }
 +}
 diff --git a/src/model/paragraph.rs b/src/model/paragraph.rs
-index c3a9c552..14516dfd 100644
+index c3a9c552..6b7e8585 100644
 --- a/src/model/paragraph.rs
 +++ b/src/model/paragraph.rs
 @@ -607,7 +607,7 @@ fn keeps_boundary_text_outside(control: Option<&Control>) -> bool {
@@ -1440,21 +1457,27 @@ index c3a9c552..14516dfd 100644
  
          // 1. 텍스트 삭제
          self.text.drain(byte_start..byte_end);
-@@ -2686,7 +2702,12 @@ impl Paragraph {
+@@ -2686,7 +2702,18 @@ impl Paragraph {
                      // 다른 문단에서 끝나는 블록 책갈피의 시작은 놓인 글자 자리를 따라간다.
                      || (self.spanning_field_id(ci).is_some()
                          && !self.field_ranges.iter().any(|fr| fr.control_idx == ci)
 -                        && text_positions.get(ci).is_some_and(|&at| at >= split_pos)))
 +                        && text_positions.get(ci).is_some_and(|&at| at >= split_pos))
-+                    // 칸이 없는 표시(책갈피·색인 표시·쪽 번호·숨은 설명 등)도 나누는 자리 뒤의 것은 그
-+                    // 글자를 따라간다. 앞 문단에 남기면 새 문단에 주인 없는 슬롯이 남아 뒤 개체가 당겨진다.
-+                    || (!Self::is_split_movable_control(ctrl)
-+                        && !matches!(ctrl, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Field(_))
-+                        && text_positions.get(ci).is_some_and(|&at| at > split_pos)))
++                    // 칸이 없는 표시(책갈피·색인 표시·쪽 번호 위치·숨은 설명·새 번호)도 나누는 자리 뒤의
++                    // 것은 그 글자를 따라간다. 앞 문단에 남기면 새 문단에 주인 없는 슬롯이 남아 뒤 개체가
++                    // 당겨진다. 머리말·꼬리말 같은 쪽 단위 컨트롤은 문단 끝에 붙어 있어 옮기면 앞 쪽에서 빠진다.
++                    || (matches!(
++                        ctrl,
++                        Control::Bookmark(_)
++                            | Control::IndexMark(_)
++                            | Control::HiddenComment(_)
++                            | Control::PageNumberPos(_)
++                            | Control::NewNumber(_)
++                    ) && text_positions.get(ci).is_some_and(|&at| at > split_pos)))
                      && Some(ci) != kept_number
              })
              .collect();
-@@ -2758,16 +2779,20 @@ impl Paragraph {
+@@ -2758,16 +2785,20 @@ impl Paragraph {
          self.char_offsets.truncate(split_pos);
  
          // 2-1. 제목 차례 표시 분할 — 문자 인덱스 기준이라 뒤 절반은 원점을 옮긴다.
@@ -1477,7 +1500,7 @@ index c3a9c552..14516dfd 100644
          let new_markpen_marks: Vec<MarkpenMark> = self
              .markpen_marks
              .iter()
-@@ -3033,12 +3058,14 @@ impl Paragraph {
+@@ -3033,12 +3064,14 @@ impl Paragraph {
          //    양쪽 문단에 남은 controls와 누름틀 끝 표지는 각각 8 code unit을 차지하므로 반영 필요
          let kept_text_code_units: u32 = self.text.chars().map(Self::char_stream_len).sum();
          let new_text_code_units: u32 = new_text.chars().map(Self::char_stream_len).sum();
