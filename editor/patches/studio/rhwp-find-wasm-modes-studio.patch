@@ -1,8 +1,8 @@
 diff --git a/rhwp-studio/tests/find-wasm.test.ts b/rhwp-studio/tests/find-wasm.test.ts
-index e706ab4b..b166a6b0 100644
+index e706ab4b..f9b6b5fa 100644
 --- a/rhwp-studio/tests/find-wasm.test.ts
 +++ b/rhwp-studio/tests/find-wasm.test.ts
-@@ -1,11 +1,19 @@
+@@ -1,11 +1,20 @@
  import test from 'node:test';
  import assert from 'node:assert/strict';
  import { spawnSync } from 'node:child_process';
@@ -18,10 +18,11 @@ index e706ab4b..b166a6b0 100644
 +  assert.deepEqual(files.filter((f) => chain.includes(f)), [], '파일이 사슬의 시험을 가린다');
 +});
 +for (const mode of [...chain, ...files]) {
++  // 혼자 돌면 2초쯤이지만 모든 시험이 함께 도는 빌드에서는 CPU를 나눠 써서 28초까지 걸린 적이 있다.
    test(`TEST-STUDIO-FIND: 실제 WASM에서 찾기·바꾸기 (${mode})`, () => {
 -    const result = spawnSync(process.execPath, ['--experimental-transform-types', '--no-warnings',
 -      fileURLToPath(new URL('./support/find-wasm.runner.mjs', import.meta.url)), mode], { encoding: 'utf8', timeout: 30000 });
-+    const result = spawnSync(process.execPath, ['--experimental-transform-types', '--no-warnings', runner, mode], { encoding: 'utf8', timeout: 30000 });
++    const result = spawnSync(process.execPath, ['--experimental-transform-types', '--no-warnings', runner, mode], { encoding: 'utf8', timeout: 120000 });
      assert.equal(result.status, 0, result.stdout + result.stderr);
    });
  }
