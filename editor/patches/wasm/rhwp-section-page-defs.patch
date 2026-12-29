@@ -1,0 +1,250 @@
+diff --git a/src/document_core/commands/object_ops/shape.rs b/src/document_core/commands/object_ops/shape.rs
+index d4d71fc6..243956d8 100644
+--- a/src/document_core/commands/object_ops/shape.rs
++++ b/src/document_core/commands/object_ops/shape.rs
+@@ -3015,16 +3015,8 @@ impl DocumentCore {
+     }
+     /// HWP 직렬화가 읽는 문단 control stream의 구역 정의를 section 메타와 맞춘다.
+     pub(crate) fn sync_section_def_controls_from_section(&mut self, section_idx: usize) {
+-        let Some(section) = self.document.sections.get_mut(section_idx) else {
+-            return;
+-        };
+-        let section_def = section.section_def.clone();
+-        for paragraph in &mut section.paragraphs {
+-            for control in &mut paragraph.controls {
+-                if let Control::SectionDef(control_section_def) = control {
+-                    **control_section_def = section_def.clone();
+-                }
+-            }
++        if let Some(section) = self.document.sections.get_mut(section_idx) {
++            crate::model::master_edit::sync_section_def_controls(section);
+         }
+     }
+ 
+diff --git a/src/model/master_edit.rs b/src/model/master_edit.rs
+index 4b59aaf4..925ba6ca 100644
+--- a/src/model/master_edit.rs
++++ b/src/model/master_edit.rs
+@@ -132,13 +132,37 @@ pub fn settle_master_pages(sd: &mut SectionDef, hwp5_slots: bool) {
+     sd.flags = (sd.flags & !MASTER_PAGE_FLAGS_MASK) | hwp_master_flags(sd).0;
+ }
+ 
++/// 구역 정의를 HWP 저장이 읽는 문단의 구역 정의 컨트롤에 옮긴다. 첫 컨트롤은 구역 정의와 같게 두고,
++/// 구역 안 뒤 설정(#119)에는 첫 컨트롤과 달라진 바탕쪽·각주·미주 모양과 속성 비트만 옮긴다.
+ pub fn sync_section_def_controls(section: &mut Section) {
+-    let sd = section.section_def.clone();
+-    for para in &mut section.paragraphs {
+-        for control in &mut para.controls {
+-            if let Control::SectionDef(s) = control {
+-                **s = sd.clone();
+-            }
++    fn same<T: serde::Serialize>(a: &T, b: &T) -> bool {
++        serde_json::to_value(a).ok() == serde_json::to_value(b).ok()
++    }
++    let sd = &section.section_def;
++    let mut controls = section.paragraphs.iter_mut().flat_map(|p| &mut p.controls).filter_map(|c| match c {
++        Control::SectionDef(s) => Some(s),
++        _ => None,
++    });
++    let Some(first) = controls.next() else { return };
++    let before = std::mem::replace(&mut **first, sd.clone());
++    let master_pages = !same(&before.master_pages, &sd.master_pages);
++    let extra_records = !same(&before.extra_child_records, &sd.extra_child_records);
++    let footnote = !same(&before.footnote_shape, &sd.footnote_shape);
++    let endnote = !same(&before.endnote_shape, &sd.endnote_shape);
++    let changed_flags = before.flags ^ sd.flags;
++    for later in controls {
++        later.flags = (later.flags & !changed_flags) | (sd.flags & changed_flags);
++        if master_pages {
++            later.master_pages = sd.master_pages.clone();
++        }
++        if extra_records {
++            later.extra_child_records = sd.extra_child_records.clone();
++        }
++        if footnote {
++            later.footnote_shape = sd.footnote_shape.clone();
++        }
++        if endnote {
++            later.endnote_shape = sd.endnote_shape.clone();
+         }
+     }
+ }
+diff --git a/src/parser/body_text.rs b/src/parser/body_text.rs
+index 739d0ad8..7551c4f2 100644
+--- a/src/parser/body_text.rs
++++ b/src/parser/body_text.rs
+@@ -113,6 +113,7 @@ pub(super) fn parse_section_with_previous(
+         });
+     let body_end = tail_start.unwrap_or(records.len());
+     let mut section = Section::default();
++    let mut has_section_def = false;
+     let mut idx = 0;
+ 
+     while idx < body_end {
+@@ -129,10 +130,14 @@ pub(super) fn parse_section_with_previous(
+             let para_records = &records[start..idx];
+             let paragraph = parse_paragraph(para_records)?;
+ 
+-            // 구역 정의 추출
+-            for ctrl in &paragraph.controls {
+-                if let Control::SectionDef(sd) = ctrl {
++            // 구역 정의는 첫 설정이다. 뒤 설정은 문단의 컨트롤로 남아 그 쪽부터 쓴다(#119).
++            if !has_section_def {
++                if let Some(sd) = paragraph.controls.iter().find_map(|ctrl| match ctrl {
++                    Control::SectionDef(sd) => Some(sd),
++                    _ => None,
++                }) {
+                     section.section_def = (**sd).clone();
++                    has_section_def = true;
+                 }
+             }
+ 
+diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
+index 2315d729..dc732c6e 100644
+--- a/src/parser/hwpx/section.rs
++++ b/src/parser/hwpx/section.rs
+@@ -60,6 +60,7 @@ pub fn parse_hwpx_section(xml: &str) -> Result<Section, HwpxError> {
+     };
+     let mut reader = Reader::from_str(xml);
+     let mut buf = Vec::new();
++    let mut has_section_def = false;
+ 
+     // [#4898] 0높이 lineseg 정규화(#2070)의 판단 범위를 구역으로 넓힌다 — 문단 단위로
+     // 보면 한컴이 접어 둔 숨은 블록까지 지우게 된다. RAII 로 되돌려 중첩 파싱(표 셀 안의
+@@ -76,8 +77,10 @@ pub fn parse_hwpx_section(xml: &str) -> Result<Section, HwpxError> {
+                     b"p" => {
+                         // 최상위 문단
+                         let (para, sec_def_opt) = parse_paragraph(e, &mut reader)?;
+-                        if let Some(sec_def) = sec_def_opt {
++                        // 구역 정의는 첫 설정이다. 뒤 설정은 문단의 컨트롤로 남아 그 쪽부터 쓴다(#119).
++                        if let Some(sec_def) = sec_def_opt.filter(|_| !has_section_def) {
+                             section.section_def = sec_def;
++                            has_section_def = true;
+                         }
+                         section.paragraphs.push(para);
+                     }
+@@ -11382,3 +11385,124 @@ mod tests {
+         );
+     }
+ }
++
++#[cfg(test)]
++mod section_page_defs_tests {
++    use crate::document_core::DocumentCore;
++
++    /// 한/글 저장본의 secPr 10개(`hp:pagePr` 폭·높이, `hp:margin` 왼쪽·오른쪽·위·아래).
++    const SETTINGS: [(u32, u32, u32, u32, u32, u32); 10] = [
++        (59500, 84100, 6750, 4950, 4225, 3025),
++        (59500, 84100, 6790, 4990, 4225, 3025),
++        (59500, 84100, 6750, 4950, 4225, 3025),
++        (59500, 84100, 6750, 4950, 4225, 3025),
++        (59500, 84100, 5510, 3710, 1120, 0),
++        (59500, 84100, 7595, 5795, 4135, 2935),
++        (59500, 84100, 7595, 5795, 4135, 2935),
++        (59500, 84100, 7600, 5800, 4135, 2935),
++        (59500, 84100, 7580, 5780, 4135, 2935),
++        (59500, 84100, 7600, 5800, 4135, 2935),
++    ];
++
++    fn saved_settings(bytes: &[u8]) -> Vec<(u32, u32, u32, u32, u32, u32)> {
++        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("zip");
++        let mut xml = String::new();
++        std::io::Read::read_to_string(
++            &mut archive.by_name("Contents/section0.xml").expect("section0"),
++            &mut xml,
++        )
++        .expect("read");
++        let attr = |tag: &str, name: &str| -> u32 {
++            let start = tag.find(&format!(" {name}=\"")).expect(name) + name.len() + 3;
++            tag[start..].split('"').next().unwrap().parse().unwrap()
++        };
++        xml.split("<hp:pagePr ")
++            .skip(1)
++            .map(|rest| {
++                let page = &rest[..rest.find('>').unwrap()];
++                let margin = &rest[rest.find("<hp:margin ").unwrap()..];
++                let margin = &margin[..margin.find('>').unwrap()];
++                let m = |name| attr(margin, name);
++                (attr(page, "width"), attr(page, "height"), m("left"), m("right"), m("top"), m("bottom"))
++            })
++            .collect()
++    }
++
++    /// 한 구역에 용지 설정이 여럿인 HWPX(#119)를 그대로 저장해도 설정마다 용지와 여백이 그대로이고,
++    /// 1쪽은 첫 설정의 여백을 따른다.
++    #[test]
++    fn every_page_setting_in_one_section_survives_save() {
++        let original = include_bytes!("../../../samples/hwpx/issue2019_floating_form_74312.hwpx");
++        assert_eq!(saved_settings(original), SETTINGS);
++        let core = DocumentCore::from_bytes(original).expect("open");
++        let saved = core.export_hwpx_native().expect("save");
++        assert_eq!(saved_settings(&saved), SETTINGS);
++
++        let page: serde_json::Value =
++            serde_json::from_str(&core.get_page_info_native(0).expect("page 1")).unwrap();
++        let px = |hu: u32| (f64::from(hu) * 96.0 / 7200.0 * 10.0).round() / 10.0;
++        assert_eq!(page["marginLeft"].as_f64(), Some(px(SETTINGS[0].2)));
++        assert_eq!(page["marginTop"].as_f64(), Some(px(SETTINGS[0].4)));
++    }
++
++    /// HWP 본문 스트림 하나에 구역 정의가 여럿이어도 구역 정의는 첫 설정이다(#119).
++    #[test]
++    fn hwp_section_stream_keeps_first_page_setting() {
++        let original = include_bytes!("../../../samples/hwpx/issue2019_floating_form_74312.hwpx");
++        let core = DocumentCore::from_bytes(original).expect("open");
++        let stream = crate::serializer::body_text::serialize_section(&core.document.sections[0]);
++        let section = crate::parser::body_text::parse_body_text_section(&stream).expect("parse");
++        assert_eq!(section.section_def.page_def.margin_left, SETTINGS[0].2);
++    }
++
++    /// 바탕쪽을 더하면 구역 안의 모든 설정이 바탕쪽을 갖고, 설정마다의 용지와 여백은 그대로다(#119).
++    #[test]
++    fn master_page_added_to_section_keeps_every_page_setting() {
++        let original = include_bytes!("../../../samples/hwpx/issue2019_floating_form_74312.hwpx");
++        let mut core = DocumentCore::from_bytes(original).expect("open");
++        core.create_master_page_native(0, r#"{"applyTo":0}"#).expect("master page");
++        let masters: Vec<usize> = core.document.sections[0]
++            .paragraphs
++            .iter()
++            .flat_map(|p| &p.controls)
++            .filter_map(|c| match c {
++                crate::model::control::Control::SectionDef(sd) => Some(sd.master_pages.len()),
++                _ => None,
++            })
++            .collect();
++        assert_eq!(masters, [1; 10]);
++        let saved = core.export_hwpx_native().expect("save");
++        assert_eq!(saved_settings(&saved), SETTINGS);
++    }
++
++    /// 첫 설정의 속성 비트를 바꾸면, 그 비트가 이미 달랐던 뒤 설정도 새 값이 된다.
++    #[test]
++    fn changed_flag_bit_reaches_later_page_setting() {
++        use crate::model::control::Control;
++        let original = include_bytes!("../../../samples/hwpx/issue2019_floating_form_74312.hwpx");
++        let mut core = DocumentCore::from_bytes(original).expect("open");
++        let section = &mut core.document.sections[0];
++        let bit = 1u32 << 20;
++        let mut defs = section.paragraphs.iter_mut().flat_map(|p| &mut p.controls).filter_map(|c| match c {
++            Control::SectionDef(sd) => Some(sd),
++            _ => None,
++        });
++        defs.next().unwrap().flags &= !bit;
++        let later = defs.next().unwrap();
++        later.flags |= bit;
++        let later_flags = later.flags;
++        section.section_def.flags = (section.section_def.flags & !bit) | bit;
++        crate::model::master_edit::sync_section_def_controls(section);
++        let flags: Vec<u32> = section
++            .paragraphs
++            .iter()
++            .flat_map(|p| &p.controls)
++            .filter_map(|c| match c {
++                Control::SectionDef(sd) => Some(sd.flags),
++                _ => None,
++            })
++            .take(2)
++            .collect();
++        assert_eq!(flags, [section.section_def.flags, later_flags]);
++    }
++}

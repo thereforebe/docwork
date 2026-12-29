@@ -114,7 +114,8 @@
     "wasm/rhwp-edited-tac-table-growth.patch",
     "wasm/rhwp-hancom-saved-flow-before-inline-table.patch",
     "wasm/rhwp-memo-object-positions.patch",
-    "wasm/rhwp-text-between-objects.patch"
+    "wasm/rhwp-text-between-objects.patch",
+    "wasm/rhwp-section-page-defs.patch"
   ],
   "sdkPatches": [
     "sdk/rhwp-docwork-sdk.patch"
