@@ -82,7 +82,7 @@ export function missingReviews({head, reviews, body}) {
 /** 에이전트가 묻지 않고 병합하면 안 되는 PR. 시험 예외는 tools/unseen_changes.py가 받아들이므로 여기서 사람에게 넘긴다. */
 export const askUser = ({external, diff}) => [
   external && '외부 기여자의 PR: 사용자가 병합한다',
-  diff.split(/^diff --git /m).some(file => file.startsWith('a/web/src/') && /^\+.*시험 없음\(\d/m.test(file)) && '새 시험 예외(`시험 없음(…)`)가 있음: 사용자에게 보이고 병합할지 묻는다',
+  diff.split(/^diff --git /m).some(file => /^a\/(web\/src|src\/docanalyzer\/web)\//.test(file) && /^\+.*시험 없음\(\d/m.test(file)) && '새 시험 예외(`시험 없음(…)`)가 있음: 사용자에게 보이고 병합할지 묻는다',
 ].filter(Boolean);
 
 // shortcut: 대화마다 뒤 댓글 20개만 본다(지금까지 최대 5개), 남의 댓글이 그만큼 이어지면 닫은 뒤에 온 답을 놓치므로 그때 늘린다.

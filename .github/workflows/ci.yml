@@ -104,6 +104,11 @@ jobs:
       - name: Web changes no test sees
         if: env.CODE != 'false' && github.event_name == 'pull_request'
         run: python tools/unseen_changes.py origin/main...HEAD web/src -- node --test 'web/scripts/*.test.mjs'
+      - name: Python web changes no test sees
+        if: env.CODE != 'false' && github.event_name == 'pull_request'
+        env:
+          PYTHONPATH: src:.
+        run: python tools/unseen_changes.py origin/main...HEAD src/docanalyzer/web -- pytest -q tests/test_web.py
       # Docker 단계를 GitHub Actions 캐시로 재사용한다. 입력(패치·고정 커밋·스크립트)이 그대로인 단계는
       # 다시 실행하지 않는다(cargo target은 BuildKit 캐시 마운트라 호스트 실행기에서는 매번 비어 있다). Studio 패치 목록만 바뀐 lock은
       # WASM 입력이 같아 WASM·Rust 층을 그대로 쓴다(Dockerfile wasm-lock 단계).

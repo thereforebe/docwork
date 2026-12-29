@@ -33,7 +33,8 @@ const dockerCheck=target=>dockerBuild(target,'--output','type=cacheonly');
 const dot={env:{...process.env,NODE_OPTIONS:[process.env.NODE_OPTIONS,`--test-reporter=${process.argv.includes('--log')?'spec':'dot'}`].filter(Boolean).join(' ')}};
 const GATES={
   docs:()=>run(python,['tools/audit_git_documents.py']),
-  python:()=>{run(python,['-m','pytest','-q'],{env:{...process.env,PYTHONPATH:join(root,'src')+':'+root}});run('sh',['mcp/test.sh'],{env:{...process.env,PYTHON:python}});},
+  python:()=>{run(python,['-m','pytest','-q'],{env:{...process.env,PYTHONPATH:join(root,'src')+':'+root}});run('sh',['mcp/test.sh'],{env:{...process.env,PYTHON:python}});
+    run(python,['tools/unseen_changes.py','origin/main...HEAD','src/docanalyzer/web','--',python,'-m','pytest','-q','tests/test_web.py'],{env:{...process.env,PYTHONPATH:'src:.'}});},
   node:()=>{run('npm',['test','--prefix','web'],dot);run('npm',['test','--prefix','apps/macos'],dot);run(process.execPath,['--test','apps/ipad/Checks/scripts.test.mjs'],dot);
     run(python,['tools/unseen_changes.py','origin/main...HEAD','web/src','--',process.execPath,'--test','web/scripts/*.test.mjs']);}, // web의 npm test가 editor/tests도 돈다
   'swift-checks':swiftChecks,

@@ -119,6 +119,7 @@ test('외부 기여자의 PR과 새 시험 예외는 사용자에게 넘긴다',
   const diff = (file, line) => `diff --git a/${file} b/${file}\n@@ -1 +1 @@\n${line}\n`, exempt = '// 시험 없음(2027-01-31까지): 브라우저만 봄';
   assert.deepEqual(askUser({external: false, diff: diff('web/src/a.ts', '+x') + diff('editor/tests/a.mjs', '+' + exempt) + diff('web/src/b.ts', '-' + exempt)}), []);
   assert.match(askUser({external: false, diff: diff('README.md', '+x') + diff('web/src/a.ts', '+' + exempt)})[0], /새 시험 예외/);
+  assert.match(askUser({external: false, diff: diff('src/docanalyzer/web/app.py', '+# 시험 없음(2027-01-31까지): 까닭')})[0], /새 시험 예외/);
   assert.match(askUser({external: true, diff: ''})[0], /외부 기여자/);
 });
 
