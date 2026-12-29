@@ -88,7 +88,7 @@ index 16923b68..23704b0d 100644
      id: 'tool:quick-correct-edit',
      opensDialog: true,
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 00be0574..87f7cc63 100644
+index 52273d6b..d8985c8f 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
 @@ -5279,6 +5279,10 @@ export class WasmBridge {
@@ -1006,14 +1006,14 @@ index 00000000..f12b6935
 +  }
 +}
 diff --git a/rhwp-studio/src/view/canvas-view.ts b/rhwp-studio/src/view/canvas-view.ts
-index 50f844d2..c6b31fb5 100644
+index 50f844d2..fcd621ac 100644
 --- a/rhwp-studio/src/view/canvas-view.ts
 +++ b/rhwp-studio/src/view/canvas-view.ts
 @@ -21,6 +21,7 @@ import {
    type RendererSessionSelection,
  } from './renderer-session';
  import { applyGridOverlayBox, createGridClipCornerOverlay, createGridOverlay } from './grid-overlay';
-+import { renderSpellOverlay } from './spell-overlay';
++import { releaseSpellOverlay, renderSpellOverlay } from './spell-overlay';
  import { renderHanjaPronounceOverlay } from './hanja-pronounce-overlay';
  import { getGridViewSettings } from './grid-settings';
  import { userSettings } from '@/core/user-settings';
@@ -1025,12 +1025,27 @@ index 50f844d2..c6b31fb5 100644
      const settings = getGridViewSettings();
      if (!settings.visible) return;
  
+@@ -2552,12 +2554,14 @@ export class CanvasView {
+     this.scrollContent
+       .querySelectorAll(`[data-rhwp-grid-page="${pageIdx}"], [data-rhwp-memo-page="${pageIdx}"], [data-rhwp-hanja-page="${pageIdx}"]`)
+       .forEach((el) => el.remove());
++    releaseSpellOverlay(pageIdx);
+   }
+ 
+   private removeAllGridOverlays(): void {
+     this.scrollContent
+       .querySelectorAll('[data-rhwp-grid-page], [data-rhwp-memo-page], [data-rhwp-hanja-page]')
+       .forEach((el) => el.remove());
++    releaseSpellOverlay();
+   }
+ 
+   /**
 diff --git a/rhwp-studio/src/view/spell-overlay.ts b/rhwp-studio/src/view/spell-overlay.ts
 new file mode 100644
-index 00000000..efa03986
+index 00000000..c943e6f7
 --- /dev/null
 +++ b/rhwp-studio/src/view/spell-overlay.ts
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,90 @@
 +import type { WasmBridge } from '@/core/wasm-bridge';
 +import type { EventBus } from '@/core/event-bus';
 +import type { SelectionRect } from '@/core/types';
@@ -1104,6 +1119,15 @@ index 00000000..efa03986
 +  else draw(pageIdx);
 +}
 +
++/** 쪽의 캔버스를 내놓을 때 부른다(쪽을 주지 않으면 모든 쪽). 그 캔버스는 다른 쪽에 다시 빌려주므로 물결선과 자리를 함께 버린다. */
++export function releaseSpellOverlay(pageIdx?: number): void {
++  for (const [idx, slot] of pages) {
++    if (pageIdx !== undefined && idx !== pageIdx) continue;
++    removeLayer(slot, idx);
++    pages.delete(idx);
++  }
++}
++
 +export function currentSpellIssues(wasm: WasmBridge): DocSpellIssue[] {
 +  if (!spellHelperEnabled()) return [];
 +  return issues ?? documentSpellIssues(wasm);
@@ -1112,6 +1136,82 @@ index 00000000..efa03986
 +let menuIssue: DocSpellIssue | null = null;
 +export const spellMenuIssue = (): DocSpellIssue | null => menuIssue;
 +export function setSpellMenuIssue(issue: DocSpellIssue | null): void { menuIssue = issue; }
+diff --git a/rhwp-studio/tests/spell-overlay-relent.test.ts b/rhwp-studio/tests/spell-overlay-relent.test.ts
+new file mode 100644
+index 00000000..725b3716
+--- /dev/null
++++ b/rhwp-studio/tests/spell-overlay-relent.test.ts
+@@ -0,0 +1,70 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { fileURLToPath } from 'node:url';
++import { createServer } from 'vite';
++import { FakeElement, fakeRoot, installFakeDocument } from './support/fake-dom.ts';
++
++const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
++
++// 화면 밖으로 나간 쪽의 캔버스는 다른 쪽에 다시 빌려준다. 맞춤법 물결선이 그 캔버스를 계속 붙들면
++// 다음 검사 때 앞 쪽의 물결선을 새 쪽 자리에 그린다(#128).
++test('화면 밖으로 나간 쪽의 맞춤법 물결선은 그 캔버스를 받은 다른 쪽에 그려지지 않는다', async () => {
++  installFakeDocument();
++  const vite = await createServer({
++    root: fileURLToPath(new URL('..', import.meta.url)),
++    appType: 'custom',
++    logLevel: 'silent',
++    server: { middlewareMode: true },
++  });
++  try {
++    const { CanvasView } = await vite.ssrLoadModule('/src/view/canvas-view.ts');
++    const { CanvasPool } = await vite.ssrLoadModule('/src/view/canvas-pool.ts');
++    const { EventBus } = await vite.ssrLoadModule('/src/core/event-bus.ts');
++    const scroll = fakeRoot.appendChild(new FakeElement('div'));
++    const eventBus = new EventBus();
++    // 첫째·둘째 쪽에 틀린 말이 하나씩 있다(문단 번호 = 쪽 번호). 맞춤법 검사·물결선 코드는 실제 것이고 문서 질의만 흉내 낸다.
++    const wasm = {
++      spellTargets: () => [0, 1].map((para) => ({ sec: 0, para, isTextBox: false, text: '안 되요' })),
++      textToLogicalOffset: (_sec: number, _para: number, offset: number) => offset,
++      getSelectionRects: (_sec: number, para: number) => [{ pageIndex: para, x: 10, y: 20, width: 30, height: 15 }],
++    };
++    const view = Object.assign(Object.create(CanvasView.prototype), {
++      scrollContent: scroll, canvasPool: new CanvasPool(4), viewportManager: { getZoom: () => 1 }, wasm, eventBus, pages: [],
++      renderSurfaceDecisions: new Map(), cancelPendingPrefetch: () => {},
++      pageRenderer: { cancelReRender: () => {}, removePageLayers: () => {}, releasePageDiagnostics: () => {}, resetImageRetryState: () => {}, removeAllPageLayers: () => {} },
++    });
++    const show = (page: number, top: number) => {
++      const canvas = view.canvasPool.acquire(page);
++      scroll.appendChild(canvas);
++      canvas.style.top = `${top}px`;
++      view.renderGridOverlay(page, canvas);
++      return canvas;
++    };
++    const waves = () => scroll.querySelectorAll('[data-rhwp-spell-page]')
++      .map((layer) => `${Number(layer.dataset.rhwpSpellPage) + 1}쪽 물결선 @${layer.style.top}`);
++
++    const first = show(0, 10);
++    show(1, 1143);
++    await wait(600);
++    assert.deepEqual(waves(), ['1쪽 물결선 @10px', '2쪽 물결선 @1143px'], '두 쪽에 물결선이 그려진다');
++
++    view.discardActivePageSurface(0);
++    assert.deepEqual(waves(), ['2쪽 물결선 @1143px'], '화면 밖으로 나간 쪽의 물결선만 치운다');
++
++    assert.equal(show(3, 3409), first, '같은 캔버스를 넷째 쪽이 받는다');
++    eventBus.emit('document-changed');
++    await wait(600);
++    assert.deepEqual(waves(), ['2쪽 물결선 @1143px'], '편집 뒤에도 첫 쪽 물결선을 넷째 쪽 자리에 그리지 않는다');
++
++    // 배율을 바꾸거나 문서를 바꾸면 모든 쪽을 내놓는다.
++    view.releaseAllRenderedPages();
++    assert.deepEqual(waves(), [], '모든 쪽을 내놓으면 물결선도 모두 치운다');
++    show(5, 5675);
++    show(6, 6808);
++    eventBus.emit('document-changed');
++    await wait(600);
++    assert.deepEqual(waves(), [], '내놓은 쪽의 물결선을 캔버스를 받은 쪽 자리에 그리지 않는다');
++  } finally {
++    await vite.close();
++  }
++});
 diff --git a/rhwp-studio/tests/spelling.test.ts b/rhwp-studio/tests/spelling.test.ts
 new file mode 100644
 index 00000000..472ffa1d
