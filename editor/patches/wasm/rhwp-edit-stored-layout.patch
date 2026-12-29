@@ -11,7 +11,7 @@ index 513303a5..e7bac3c5 100644
          stored_flow_shifted: _,
          cell_lines_edited: _,
 diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
-index c19b87d8..994bb5ce 100644
+index e776bdfa..fa28ef3c 100644
 --- a/src/document_core/commands/text_editing.rs
 +++ b/src/document_core/commands/text_editing.rs
 @@ -24,6 +24,7 @@ use crate::renderer::page_layout::PageLayoutInfo;
@@ -22,7 +22,7 @@ index c19b87d8..994bb5ce 100644
  mod stored_vertical_frame;
  use stored_vertical_frame::{StoredFloatPageBreak, StoredVerticalFrame};
  
-@@ -1736,7 +1737,7 @@ impl DocumentCore {
+@@ -1721,7 +1722,7 @@ impl DocumentCore {
              // The band owns all affected rows and pagination, including successors.
              (true, None)
          } else {
@@ -31,7 +31,7 @@ index c19b87d8..994bb5ce 100644
  
              deleted_count = replace_paragraph_text(
                  &mut self.document.sections[section_idx].paragraphs[para_idx],
-@@ -1758,6 +1759,7 @@ impl DocumentCore {
+@@ -1743,6 +1744,7 @@ impl DocumentCore {
                  self.dpi,
                  doc_hwp3_layout,
              );
@@ -39,7 +39,7 @@ index c19b87d8..994bb5ce 100644
  
              let flow_after = body_paragraph_flow_signature(
                  &self.document.sections[section_idx].paragraphs[para_idx],
-@@ -2342,7 +2344,7 @@ impl DocumentCore {
+@@ -2327,7 +2329,7 @@ impl DocumentCore {
      }
  
      /// 본문 문단 글자 편집의 공통 꼬리. 그림 밴드를 거치는 편집이 아니면 raw 스트림을
@@ -48,7 +48,7 @@ index c19b87d8..994bb5ce 100644
      /// 다단 재배치가 수렴할 때까지(최대 3회) 반복한다. 끝으로 `caret_char_offset` 에 캐럿을 둔다.
      fn apply_body_text_edit(
          &mut self,
-@@ -2364,8 +2366,8 @@ impl DocumentCore {
+@@ -2349,8 +2351,8 @@ impl DocumentCore {
                      && original.title_marks.is_empty())
                  .then(|| self.effective_layout_profile())
              });
@@ -59,7 +59,7 @@ index c19b87d8..994bb5ce 100644
              apply(&mut self.document.sections[section_idx].paragraphs[para_idx]);
  
              // line_segs 재계산 (리플로우) → 재구성 → 재페이지네이션
-@@ -2386,6 +2388,7 @@ impl DocumentCore {
+@@ -2371,6 +2373,7 @@ impl DocumentCore {
                  stored_end_for_reset,
                  retained_origin,
              );
@@ -67,7 +67,7 @@ index c19b87d8..994bb5ce 100644
              if let Some(page) = local_page
                  .filter(|_| retained_origin.is_none())
                  .and_then(|before| before.unchanged_page(self, section_idx, para_idx))
-@@ -2423,6 +2426,8 @@ impl DocumentCore {
+@@ -2408,6 +2411,8 @@ impl DocumentCore {
                  if new_col == old_col {
                      break;
                  }
@@ -76,7 +76,7 @@ index c19b87d8..994bb5ce 100644
                  // [Task #2299] 리셋 판별용 — reflow 이전 저장 흐름 end 캡처.
                  let stored_end_for_reset = crate::renderer::composer::paragraph_flow_end(
                      &self.document.sections[section_idx].paragraphs[para_idx],
-@@ -2922,9 +2927,12 @@ impl DocumentCore {
+@@ -2907,9 +2912,12 @@ impl DocumentCore {
                  table_structure_fingerprint,
              });
          }
@@ -92,7 +92,7 @@ index c19b87d8..994bb5ce 100644
          if has_compat_projection {
              self.invalidate_render_normalization_section(section_idx);
          }
-@@ -3287,9 +3295,12 @@ impl DocumentCore {
+@@ -3272,9 +3280,12 @@ impl DocumentCore {
              });
          }
  
@@ -108,7 +108,7 @@ index c19b87d8..994bb5ce 100644
          // Immediate edits need the same revision bump as deferred edits and
          // insertion. Otherwise pagination can reuse a projection that still
          // paints text which has already been deleted from the editable IR.
-@@ -7517,6 +7528,7 @@ impl DocumentCore {
+@@ -7502,6 +7513,7 @@ impl DocumentCore {
              Some(path),
          );
          let cell_para = self.get_cell_paragraph_mut_by_path(section_idx, parent_para_idx, path)?;
@@ -116,7 +116,7 @@ index c19b87d8..994bb5ce 100644
          replace_paragraph_text(cell_para, start, count, text, active, after_control);
  
          let inner_cell_para_idx = path.last().map(|entry| entry.2).unwrap_or(0);
-@@ -7533,7 +7545,14 @@ impl DocumentCore {
+@@ -7518,7 +7530,14 @@ impl DocumentCore {
          let outer_ctrl = path[0].0;
          self.mark_cell_control_dirty(section_idx, parent_para_idx, outer_ctrl);
  
@@ -215,7 +215,7 @@ index 00000000..7a719896
 +    }
 +}
 diff --git a/src/model/paragraph.rs b/src/model/paragraph.rs
-index 1601df23..438406e6 100644
+index 6b7e8585..225cf1fe 100644
 --- a/src/model/paragraph.rs
 +++ b/src/model/paragraph.rs
 @@ -215,6 +215,8 @@ pub struct Paragraph {
@@ -249,7 +249,7 @@ index 1601df23..438406e6 100644
      #[inline]
      pub fn stored_text_partition_is_dirty(&self) -> bool {
          self.stored_text_partition_dirty
-@@ -1855,6 +1865,7 @@ impl Paragraph {
+@@ -1845,6 +1855,7 @@ impl Paragraph {
      /// 다를 수 있으므로, 삽입 뒤 위치를 알려야 하는 호출부는 요청 값이 아니라 이 값을
      /// 기준으로 삼는다 (Task #3216).
      pub fn insert_text_at(&mut self, char_offset: usize, new_text: &str) -> usize {
@@ -257,7 +257,7 @@ index 1601df23..438406e6 100644
          self.insert_text_at_caret(char_offset, new_text, false)
      }
  
-@@ -1903,6 +1914,7 @@ impl Paragraph {
+@@ -1893,6 +1904,7 @@ impl Paragraph {
          new_text: &str,
          after_inline_control: bool,
      ) -> usize {
@@ -265,7 +265,7 @@ index 1601df23..438406e6 100644
          if new_text.is_empty() {
              return char_offset.min(self.text.chars().count());
          }
-@@ -2378,6 +2390,7 @@ impl Paragraph {
+@@ -2368,6 +2380,7 @@ impl Paragraph {
          count: usize,
          remove_owned_controls: bool,
      ) -> usize {
@@ -273,7 +273,7 @@ index 1601df23..438406e6 100644
          if count == 0 {
              return 0;
          }
-@@ -2624,6 +2637,7 @@ impl Paragraph {
+@@ -2614,6 +2627,7 @@ impl Paragraph {
  
      /// 캡처한 메타데이터를 되돌린다 — 병합 undo 의 `split_at` 직후에 호출한다.
      pub fn apply_meta(&mut self, meta: ParaMeta) {
@@ -281,7 +281,7 @@ index 1601df23..438406e6 100644
          self.para_shape_id = meta.para_shape_id;
          self.style_id = meta.style_id;
          self.column_type = meta.column_type;
-@@ -2646,6 +2660,7 @@ impl Paragraph {
+@@ -2636,6 +2650,7 @@ impl Paragraph {
          self.layout_object_projection = false;
          self.source_terminal_inline_shape_line = None;
          self.layout_float_band = false;
@@ -289,7 +289,7 @@ index 1601df23..438406e6 100644
          let control_positions = self.split_logical_control_positions();
          let split_pos = self.split_text_pos_for_logical_offset(char_offset, &control_positions);
          let nb_spaces = self.materialized_nb_space_controls();
-@@ -3139,6 +3154,7 @@ impl Paragraph {
+@@ -3146,6 +3161,7 @@ impl Paragraph {
              numbering_restart: None,
              stored_text_partition_dirty: false,
              cell_format_vpos_dirty: self.cell_format_vpos_dirty,
@@ -297,7 +297,7 @@ index 1601df23..438406e6 100644
              cell_vpos_reset: Some(false),
              // 번호는 문서 순서로 다시 계산해야 하는 파생값이다 (#7436).
              numbering_marker: NumberingMarker::Unresolved,
-@@ -3182,6 +3198,7 @@ impl Paragraph {
+@@ -3189,6 +3205,7 @@ impl Paragraph {
          other: &Paragraph,
          storage: &S,
      ) -> Result<usize, S::Error> {
@@ -305,7 +305,7 @@ index 1601df23..438406e6 100644
          // 텍스트 없이 컨트롤만 있는 문단(예: 그림 복사 클립보드)도 병합 대상 (#1323)
          if other.text.is_empty() && other.controls.is_empty() && other.orphan_field_ends.is_empty()
          {
-@@ -4381,6 +4398,7 @@ impl Paragraph {
+@@ -4385,6 +4402,7 @@ impl Paragraph {
          end_char_offset: usize,
          new_char_shape_id: u32,
      ) {
@@ -313,7 +313,7 @@ index 1601df23..438406e6 100644
          self.try_map_char_shape_range(start_char_offset, end_char_offset, |_| {
              Ok::<_, std::convert::Infallible>(new_char_shape_id)
          })
-@@ -4671,6 +4689,7 @@ impl Paragraph {
+@@ -4675,6 +4693,7 @@ impl Paragraph {
  
      /// 문단 전체에 글자 스타일의 CharShape를 적용한다.
      pub fn apply_char_shape_to_entire_text(&mut self, char_shape_id: u32) {
@@ -321,7 +321,7 @@ index 1601df23..438406e6 100644
          let text_len = self.text.chars().count();
          if text_len == 0 || self.char_offsets.is_empty() {
              self.set_single_char_shape(char_shape_id);
-@@ -4702,3 +4721,11 @@ fn is_memo_control(ctrl: Option<&Control>) -> bool {
+@@ -4706,3 +4725,11 @@ fn is_memo_control(ctrl: Option<&Control>) -> bool {
  
  #[cfg(test)]
  mod tests;
@@ -374,10 +374,10 @@ index d61deaa2..202148c6 100644
 +    assert!(table_touched_in_session(&grown));
 +}
 diff --git a/src/model/table.rs b/src/model/table.rs
-index c32bf656..403ef1e8 100644
+index 4982ce8b..1422d265 100644
 --- a/src/model/table.rs
 +++ b/src/model/table.rs
-@@ -1525,6 +1525,7 @@ impl Table {
+@@ -1538,6 +1538,7 @@ impl Table {
  
      /// 병합 없는 전체 표를 제자리에서 전치한다.
      pub fn transpose_unmerged_table_in_place(&mut self) -> Result<Vec<(usize, usize)>, String> {
@@ -385,7 +385,7 @@ index c32bf656..403ef1e8 100644
          if self.row_count == 0 || self.col_count == 0 {
              return Err("행/열을 바꿀 표가 비어 있습니다".to_string());
          }
-@@ -2000,6 +2001,12 @@ impl Table {
+@@ -2013,6 +2014,12 @@ impl Table {
      ///
      /// `row_idx`: 기준 행 인덱스, `below`: true면 아래에, false면 위에 삽입.
      /// 반환: Ok(()) 또는 에러 메시지.
@@ -398,7 +398,7 @@ index c32bf656..403ef1e8 100644
      pub fn insert_row(&mut self, row_idx: u16, below: bool) -> Result<(), String> {
          self.insert_row_inheriting(row_idx, below, |_, _| {})
      }
-@@ -2012,6 +2019,7 @@ impl Table {
+@@ -2025,6 +2032,7 @@ impl Table {
          below: bool,
          mut inherit: impl FnMut(&Cell, &Cell),
      ) -> Result<(), String> {
@@ -406,7 +406,7 @@ index c32bf656..403ef1e8 100644
          if row_idx >= self.row_count {
              return Err(format!(
                  "행 인덱스 {} 범위 초과 (총 {}행)",
-@@ -2194,6 +2202,7 @@ impl Table {
+@@ -2207,6 +2215,7 @@ impl Table {
          right: bool,
          mut inherit: impl FnMut(&Cell, &Cell),
      ) -> Result<(), String> {
@@ -414,7 +414,7 @@ index c32bf656..403ef1e8 100644
          if col_idx >= self.col_count {
              return Err(format!(
                  "열 인덱스 {} 범위 초과 (총 {}열)",
-@@ -2317,6 +2326,7 @@ impl Table {
+@@ -2330,6 +2339,7 @@ impl Table {
      ///
      /// `row_idx`: 삭제할 행 인덱스. 최소 1행은 유지 (row_count == 1이면 에러).
      pub fn delete_row(&mut self, row_idx: u16) -> Result<(), String> {
@@ -422,7 +422,7 @@ index c32bf656..403ef1e8 100644
          if row_idx >= self.row_count {
              return Err(format!(
                  "행 인덱스 {} 범위 초과 (총 {}행)",
-@@ -2405,6 +2415,7 @@ impl Table {
+@@ -2418,6 +2428,7 @@ impl Table {
      ///
      /// `col_idx`: 삭제할 열 인덱스. 최소 1열은 유지 (col_count == 1이면 에러).
      pub fn delete_column(&mut self, col_idx: u16) -> Result<(), String> {
@@ -430,7 +430,7 @@ index c32bf656..403ef1e8 100644
          if col_idx >= self.col_count {
              return Err(format!(
                  "열 인덱스 {} 범위 초과 (총 {}열)",
-@@ -2489,6 +2500,7 @@ impl Table {
+@@ -2502,6 +2513,7 @@ impl Table {
          end_row: u16,
          end_col: u16,
      ) -> Result<(), String> {
@@ -438,7 +438,7 @@ index c32bf656..403ef1e8 100644
          // 범위 유효성 검증
          if start_row > end_row || start_col > end_col {
              return Err("병합 범위가 유효하지 않습니다".to_string());
-@@ -2622,6 +2634,7 @@ impl Table {
+@@ -2635,6 +2647,7 @@ impl Table {
      /// 원본 셀은 (target_col, target_row)에 col_span=1, row_span=1로 축소되고,
      /// 나머지 위치에 새 빈 셀이 생성된다.
      pub fn split_cell(&mut self, target_row: u16, target_col: u16) -> Result<(), String> {
@@ -446,7 +446,7 @@ index c32bf656..403ef1e8 100644
          // 대상 셀 찾기 및 검증
          let cell_idx = self
              .cells
-@@ -2747,6 +2760,7 @@ impl Table {
+@@ -2760,6 +2773,7 @@ impl Table {
          equal_row_height: bool,
          merge_first: bool,
      ) -> Result<(), String> {
@@ -454,7 +454,7 @@ index c32bf656..403ef1e8 100644
          if n_rows < 1 || m_cols < 1 {
              return Err("분할 행/열 수는 1 이상이어야 합니다".to_string());
          }
-@@ -3102,6 +3116,7 @@ impl Table {
+@@ -3115,6 +3129,7 @@ impl Table {
          m_cols: u16,
          equal_row_height: bool,
      ) -> Result<(), String> {
@@ -518,7 +518,7 @@ index e492fc2d..75fa8421 100644
                  && stored_page_frame_boundaries <= 1
                  && table.common.height > 0
 diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
-index bca2ae8a..d0c8a2c9 100755
+index bca2ae8a..3d8e3fd1 100755
 --- a/src/renderer/typeset.rs
 +++ b/src/renderer/typeset.rs
 @@ -3077,6 +3077,32 @@ fn last_stored_vpos(para: &Paragraph) -> Option<i32> {
@@ -564,6 +564,28 @@ index bca2ae8a..d0c8a2c9 100755
                  || split_host_prefix.is_some())
                  && !table.common.treat_as_char
                  && is_para_topbottom_float(&table.common);
+@@ -6952,8 +6979,20 @@ impl TypesetEngine {
+                     .and_then(|table_line| para.line_segs.get(table_line))
+                     .zip(para.line_segs.get(post_table_start))
+                     .is_some_and(|(prev, next)| stored_line_restarts_page(prev, next));
++            // 아래 줄 나눔(#7678)과 같은 줄 판정으로 표 뒤 첫 글줄부터 이 쪽에 들지 않으면 남길 줄이
++            // 없다. 편집 세션에서는 표 칸을 고치지 않았어도 글줄 전체를 다음 쪽으로 보낸다(#128: 표 위
++            // Enter로 밀린 글이 쪽 밖에 그려졌다). 세션 밖은 배치의 대체 그리기가 그 글을 이 쪽에 다시 그린다.
++            let post_text_starts_below_body = self.profile.get().session_edited()
++                && is_visible_para_float
++                && !table.common.treat_as_char
++                && st.current_height
++                    + fmt
++                        .host_text_bounds(para, post_table_start..post_table_start + 1, self.dpi)
++                        .0
++                    > st.available_height() + 0.5;
+             if ((self.tac_table_line_index(para, table, fmt) == Some(0)
+-                || session_grown_topbottom_spill)
++                || session_grown_topbottom_spill
++                || post_text_starts_below_body)
+                 && st.current_height + post_content_height > st.available_height() + 0.5
+                 || post_text_restarts_page)
+                 && !st.current_items.is_empty()
 diff --git a/src/renderer/typeset/controls/tac_reconcile.rs b/src/renderer/typeset/controls/tac_reconcile.rs
 index 05828949..5c5ba8f3 100644
 --- a/src/renderer/typeset/controls/tac_reconcile.rs
@@ -769,6 +791,129 @@ index fd4bdd0f..842f276e 100644
                      || stored_rewind_at_matching_flow_position)));
      // [#5755] 되돌아간 문단이 통째로는 안 들어가는 경우 — 어차피 전체 배치는 실패라
      // 종전엔 split 경로로 흘러가 저장 좌표(새 쪽의 쪽-지역 좌표)를 현재 쪽 꼬리
+diff --git a/src/renderer/typeset/table/block/prepare.rs b/src/renderer/typeset/table/block/prepare.rs
+index d57e6ca4..dfb5556a 100644
+--- a/src/renderer/typeset/table/block/prepare.rs
++++ b/src/renderer/typeset/table/block/prepare.rs
+@@ -1659,8 +1659,9 @@ impl TypesetEngine {
+                                 .map_or(0.0, |style| style.spacing_before.max(0.0))
+                                 + 0.5
+                 });
+-                let restart_unemitted_host = host_starts_new_stored_page
+-                    && host_stored_at_page_top
++                // 편집 세션의 배치는 항목 없는 호스트 글을 그리지 않는다. 증거 사다리가 없어도 글줄이
++                // 사라지지 않게 호스트와 표를 새 쪽에서 다시 준비한다(#128 「□ 표 다음 페이지로 …」).
++                let restart_unemitted_host = host_starts_new_stored_page && host_stored_at_page_top
+                     && host_pre_emit_restore.is_none()
+                     && para_has_visible_text(para)
+                     && !st.current_items.is_empty()
+diff --git a/tests/cases/edit_float_post_text_spill.rs b/tests/cases/edit_float_post_text_spill.rs
+new file mode 100644
+index 00000000..75536026
+--- /dev/null
++++ b/tests/cases/edit_float_post_text_spill.rs
+@@ -0,0 +1,101 @@
++//! #128: 편집 세션에서 문단 기준 자리차지 표 아래 호스트 글줄이 쪽 끝에 걸리면, 들어가는 줄까지 이 쪽에
++//! 두고 나머지를 다음 쪽으로 넘긴다(#7678). 첫 줄부터 들어가지 않으면 글줄 전체를 다음 쪽으로 보낸다.
++//! 수정 전에는 표 칸을 고치지 않은 편집(표 위 Enter)에서 이 넘김이 꺼져 글줄이 쪽 아래 여백과 용지
++//! 밖에 그려졌다.
++//! 문서는 이 편집기로 만들어 HWP로 저장했다 다시 연 것이다(다시 연 문서의 편집이 편집 세션이다).
++//! 기대값: 호스트 글줄은 어느 쪽에서든 본문 아래끝 안에 있고, 모두 그려진다.
++#![cfg(not(target_arch = "wasm32"))]
++
++use rhwp::document_core::DocumentCore;
++use rhwp::renderer::render_tree::{BoundingBox, RenderNode, RenderNodeType};
++
++const HOST: &str = "호스트본문가나다라마바사 ";
++
++fn text(node: &RenderNode) -> String {
++    let mut out = match &node.node_type {
++        RenderNodeType::TextRun(run) => run.text.clone(),
++        _ => String::new(),
++    };
++    for child in &node.children {
++        out.push_str(&text(child));
++    }
++    out
++}
++
++fn add_line(core: &mut DocumentCore, text: &str) {
++    let last = core.document().sections[0].paragraphs.len() - 1;
++    core.insert_text_native(0, last, 0, text).expect("글");
++    let len = core.document().sections[0].paragraphs[last].text.chars().count();
++    core.split_paragraph_native(0, last, len, None).expect("Enter");
++}
++
++/// 줄 22개 뒤 문단에 세 줄 글과, 그 문단 맨 앞에 건 자리차지 표(4행, 쪽 영역 안으로 제한). 저장했다 다시 연다.
++fn document() -> DocumentCore {
++    let mut core = DocumentCore::new_empty();
++    core.create_blank_document_native().expect("빈 문서");
++    for i in 0..22 {
++        add_line(&mut core, &format!("line{i}"));
++    }
++    let host = core.document().sections[0].paragraphs.len() - 1;
++    core.insert_text_native(0, host, 0, &HOST.repeat(10)).expect("호스트 글");
++    let made = core
++        .create_table_ex_native(0, host, 0, 4, 2, true, None, Some(&[2500; 4]))
++        .expect("표");
++    let json: serde_json::Value = serde_json::from_str(&made).expect("JSON");
++    let control = json["controlIdx"].as_u64().expect("controlIdx") as usize;
++    core.set_table_properties_native(
++        0,
++        host,
++        control,
++        r#"{"treatAsChar":false,"textWrap":"TopAndBottom","vertRelTo":"Para","vertAlign":"Top","horzRelTo":"Para","vertOffset":0,"restrictInPage":true}"#,
++    )
++    .expect("표 속성");
++    DocumentCore::from_bytes(&core.export_hwp_native().expect("저장")).expect("다시 열기")
++}
++
++/// 본문 줄(표 안 제외) 중 `needle` 을 담은 줄의 (쪽, 상자)와 그 쪽 본문 아래끝.
++fn lines_with(core: &DocumentCore, needle: &str) -> Vec<(u32, BoundingBox, f64)> {
++    fn walk(node: &RenderNode, needle: &str, page: u32, body_bottom: f64, out: &mut Vec<(u32, BoundingBox, f64)>) {
++        if matches!(node.node_type, RenderNodeType::Table(_)) {
++            return;
++        }
++        if matches!(node.node_type, RenderNodeType::TextLine(_)) && text(node).contains(needle) {
++            out.push((page, node.bbox, body_bottom));
++            return;
++        }
++        for child in &node.children {
++            walk(child, needle, page, body_bottom, out);
++        }
++    }
++    fn body(node: &RenderNode) -> Option<BoundingBox> {
++        if matches!(node.node_type, RenderNodeType::Body { .. }) {
++            return Some(node.bbox);
++        }
++        node.children.iter().find_map(body)
++    }
++    let mut out = Vec::new();
++    for page in 0..core.page_count() {
++        let tree = core.build_page_render_tree(page).expect("쪽");
++        let body = body(&tree.root).expect("본문");
++        walk(&tree.root, needle, page, body.y + body.height, &mut out);
++    }
++    out
++}
++
++#[test]
++fn host_text_below_float_table_stays_in_body_after_enters_above() {
++    let mut core = document();
++    for enters in 1..=12 {
++        core.split_paragraph_native(0, 0, 0, None).expect("Enter");
++        let lines = lines_with(&core, "호스트");
++        assert_eq!(lines.len(), 3, "Enter {enters}: 호스트 세 줄이 모두 그려져야 한다: {lines:?}");
++        for (page, line, body_bottom) in &lines {
++            assert!(
++                line.y + line.height <= body_bottom + 0.5,
++                "Enter {enters}: {page}쪽 호스트 줄 {line:?} 이 본문 아래끝 {body_bottom:.1} 을 넘는다"
++            );
++        }
++    }
++}
++
++
 diff --git a/tests/cases/w98_inert_edit.rs b/tests/cases/w98_inert_edit.rs
 new file mode 100644
 index 00000000..af3505a1
