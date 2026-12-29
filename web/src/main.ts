@@ -203,7 +203,11 @@ async function exportLocked(editor: RhwpEditor, format: 'hwp' | 'hwpx') {
   try {
     const state = await editor.getSaveProtectionState();
     return await editor.exportWithOpenPassword({schemaVersion: 1, format, expectedDocumentEpoch: state.documentEpoch, expectedChangeSeq: state.changeSeq});
-  } catch {throw new Error('암호를 지킨 채 저장하지 못해 원본을 그대로 두었습니다. 다시 열어 암호를 넣은 뒤 저장하세요');}
+  } catch (error) {
+    // Only a lost or rejected open password needs a reopen; a timeout or a changed document keeps the edits here for another try.
+    throw new Error((error as {code?: string}).code === 'PASSWORD_SAVE_FAILED' ? '암호를 지킨 채 저장하지 못해 원본을 그대로 두었습니다. 다시 열어 암호를 넣은 뒤 저장하세요'
+      : '암호를 지킨 채 저장하지 못해 원본을 그대로 두었습니다. 고친 글은 이 탭에 남아 있으니 다시 저장하세요');
+  }
 }
 function saveKey(event: KeyboardEvent) {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {

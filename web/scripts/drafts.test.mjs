@@ -338,7 +338,11 @@ test('a save whose locked copy the editor refuses leaves the original and the te
   files.set(DOC, [LOCK, '원본']); await user.open(); await user.type();
   user.tab().editor.exportWithOpenPassword = async () => {throw Object.assign(new Error('The password-save operation failed.'), {code: 'PASSWORD_SAVE_FAILED'});};
   await user.click('save'); assert.deepEqual([...files], [[DOC, [LOCK, '원본']]]);
-  assert.match(element('message').textContent, /암호를 지킨 채/); assert.ok(user.shows('글1') && user.tab().dirty);
+  assert.match(element('message').textContent, /다시 열어 암호를 넣은/); assert.ok(user.shows('글1') && user.tab().dirty);
+  // A timeout is not a lost password: reopening would drop the edits, so it says to save again.
+  user.tab().editor.exportWithOpenPassword = async () => {throw Object.assign(new Error('timed out'), {code: 'TIMEOUT'});};
+  await user.click('save'); assert.deepEqual([...files], [[DOC, [LOCK, '원본']]]);
+  assert.match(element('message').textContent, /이 탭에 남아 있으니 다시 저장/); assert.ok(user.shows('글1') && user.tab().dirty);
 });
 
 test('a draft kept from an earlier version of the page does not open a way around that', async () => {
