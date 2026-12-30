@@ -116,7 +116,8 @@
     "wasm/rhwp-memo-object-positions.patch",
     "wasm/rhwp-text-between-objects.patch",
     "wasm/rhwp-section-page-defs.patch",
-    "wasm/rhwp-old-hangul-caret.patch"
+    "wasm/rhwp-old-hangul-caret.patch",
+    "wasm/rhwp-edit-tac-host-reflow.patch"
   ],
   "sdkPatches": [
     "sdk/rhwp-docwork-sdk.patch"
