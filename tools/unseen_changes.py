@@ -29,7 +29,7 @@ RUNNING: set[subprocess.Popen] = set()
 # 훅과 git rebase --exec가 넘기는 GIT_DIR를 물려받으면 사본이 아니라 작업 중인 저장소를 고친다(editor/git-env.mjs와 같다).
 LOCAL = set(subprocess.run(["git", "rev-parse", "--local-env-vars"], check=True, capture_output=True, encoding="utf-8").stdout.split())
 ENV = {name: value for name, value in os.environ.items() if name not in LOCAL - {"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"}}
-# 자료형·주석·빈칸을 뺀 실행 코드
+# 자료형·주석·빈칸을 뺀 실행 코드(Python은 docstring도 뺀다)
 STRIP = "let s='';process.stdin.setEncoding('utf8').on('data',d=>s+=d).on('end',()=>process.stdout.write(require('node:module').stripTypeScriptTypes(s).replace(/^\\s*\\/\\*[^]*?\\*\\/|\\/\\*.*?\\*\\//gm,'').replace(/(^|\\s)\\/\\/.*$/gm,'').replace(/\\s+/g,'')))"
 
 
@@ -39,7 +39,11 @@ def git(folder: Path | str, *args: str, **options) -> str:
 
 def runs(name: str, text: str) -> str:
     if name.endswith(".py"):
-        return ast.dump(ast.parse(text))
+        tree = ast.parse(text)
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and ast.get_docstring(node) is not None:
+                del node.body[0]
+        return ast.dump(tree)
     return subprocess.run(["node", "--no-warnings", "-e", STRIP], input=text, check=True, capture_output=True, encoding="utf-8").stdout
 
 
@@ -85,7 +89,7 @@ def main(argv: list[str]) -> int:
     found = changes(repo, revisions, paths)
     end = git(repo, "rev-parse", re.split(r"\.\.\.?", revisions)[-1] or "HEAD").strip()
     listed = subprocess.run(["git", "-C", repo, "grep", "-nE", "시험 없음\\([0-9-]+까지\\)", end, "--", *paths], capture_output=True, encoding="utf-8", env=ENV).stdout
-    expired = [row for row in listed.splitlines() if any(until < TODAY for until in EXEMPT.findall(row))]
+    expired = [row for row in listed.splitlines() if not re.search(r"(^|/)test", row.split(":", 2)[1]) and any(until < TODAY for until in EXEMPT.findall(row))]
     for row in expired:
         print("기한이 지난 예외  " + row.split(":", 1)[1])
     if not found:

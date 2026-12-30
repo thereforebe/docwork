@@ -131,7 +131,9 @@ test('verify-local은 실패한 검사와 돌리지 않은 검사를 적는다',
   assert.match(typo.stderr, /lint.*rust-lint/s);
   // 인자 없이 부르면 가벼운 검사만 돈다: 전체를 push마다 되풀이해 42분씩 들었다(2026-12-26)
   const light = spawnSync(process.execPath, [join(temp, 'editor/cli.mjs'), 'verify-local'], { cwd: temp, encoding: 'utf8', env: { ...process.env, PATH: '' } });
-  assert.match(light.stdout, /실패: docs, python, node\n돌리지 않음: .*native.*rust-tests/);
+  assert.match(light.stdout, /실패: docs, python, node, unseen\n돌리지 않음: .*native.*rust-tests/);
+  // 하나가 실패해도 나머지 경로를 모두 본다
+  for (const path of ['web/src', 'src/docanalyzer/web', 'tools/*.mjs editor/*.mjs', 'tools/engine_test.py']) assert.ok(light.stderr.includes(path), path);
   // --log는 시험마다 이름과 결과를 검사별 파일에 남기고, 실패하면 끝부분을 화면에도 보인다
   mkdirSync(join(temp, 'bin'));
   writeFileSync(join(temp, 'bin/python'), '#!/bin/sh\necho "$PYTEST_ADDOPTS $*"\necho 까닭 >&2\necho "판정 못 함  a.ts:3"\n[ "$1" != -m ]\n', { mode: 0o755 });
