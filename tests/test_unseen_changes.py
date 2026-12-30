@@ -13,7 +13,7 @@ def run(folder: Path, before: str, after: str) -> subprocess.CompletedProcess:
     git = ["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
     subprocess.run([*git, "init", "-q"], check=True)
     (folder / "test.mjs").write_text("import {add} from './src/a.ts'; if (add(1, 2) !== 3) process.exit(1);\n")
-    (folder / "src").mkdir()
+    (folder / "src").mkdir(exist_ok=True)
     for text in (before, after):
         (folder / "src/a.ts").write_text(text, encoding="utf-8")
         subprocess.run([*git, "add", "."], check=True)
@@ -33,6 +33,13 @@ def test_types_comments_and_dated_exemptions_pass(tmp_path):
     before = "export const add = (a: any, b: any) => a + b; // 말\n\nexport const other = 1;\n"
     after = f"export const add = (a: number, b: number) => a + b; // 가나다 {'가' * 40000}\n\nexport const other = 2; // 시험 없음({until}까지): 화면에만 보인다\n"
     assert run(tmp_path, before, after).returncode == 0
+
+
+def test_a_python_docstring_is_not_a_change():
+    # 최근 도구 PR 8개를 다시 재니 docstring만 바꾼 곳 셋이 '안 보는 변경'으로 걸렸다(#166·#175)
+    runs = runpy.run_path(str(TOOL))["runs"]
+    code = '"""{0}"""\ndef f():\n    """{0}"""\n    return {1}\n'
+    assert runs("a.py", code.format("앞", 1)) == runs("a.py", code.format("뒤", 1)) != runs("a.py", code.format("앞", 2))
 
 
 def test_removing_unused_code_is_only_noted(tmp_path):
@@ -77,3 +84,11 @@ def test_an_expired_exemption_is_reported(tmp_path):
     before = "export const add = (a: any, b: any) => a + b;\n\nexport const other = 1;\n"
     result = run(tmp_path, before, before.replace("other = 1;", "other = 2; // 시험 없음(2026-01-01까지): 지난 까닭"))
     assert result.returncode == 1 and "기한이 지난 예외  src/a.ts:3" in result.stdout
+
+
+def test_an_expired_exemption_quoted_in_a_test_is_not_reported(tmp_path):
+    # editor/tests의 예시 문구 때문에 2027-02-01부터 코드 PR의 CI가 모두 실패할 뻔했다
+    (tmp_path / "src/tests").mkdir(parents=True)
+    (tmp_path / "src/tests/b.mjs").write_text("// 시험 없음(2026-01-01까지): 예시\n", encoding="utf-8")
+    before = "export const add = (a: any, b: any) => a - b;\n"
+    assert run(tmp_path, before, before.replace("-", "+")).returncode == 0

@@ -31,12 +31,25 @@ const dockerBuild=(target,...args)=>run('docker',['build','--target',target,...a
 // 시험만 돌리는 단계는 이미지를 내보내지 않는다. 내보내면 돌 때마다 이름 없는 4~9GB 이미지가 남는다. 결과는 빌드 캐시에 남는다.
 const dockerCheck=target=>dockerBuild(target,'--output','type=cacheonly');
 const dot={env:{...process.env,NODE_OPTIONS:[process.env.NODE_OPTIONS,`--test-reporter=${process.argv.includes('--log')?'spec':'dot'}`].filter(Boolean).join(' ')}};
+// 되돌려도 시험이 통과하는 변경을 막을 제품 코드와 그 시험. CI와 verify-local이 함께 쓴다.
+const PYTEST=[python,'-m','pytest','-q','-x'],NODE_TEST=[process.execPath,'--test'],GUARDS=['engine_test','patch_mutants','unseen_changes'];
+const SEEN_BY=[
+  [['web/src'],[...NODE_TEST,'web/scripts/*.test.mjs']],
+  [['src/docanalyzer/web'],[...PYTEST,'tests/test_web.py']],
+  [['tools/*.mjs','editor/*.mjs'],[...NODE_TEST,'editor/tests/*.test.mjs']],
+  // shortcut: 한 번에 95초인 파이썬 시험 전체 대신 검사 도구 셋만 본다, 측정 도구(hancom_*·hft_*)에서도 시험 없는 변경이 지적되면 더한다
+  [GUARDS.map(name=>`tools/${name}.py`),[...PYTEST,...GUARDS.map(name=>`tests/test_${name}.py`)]],
+];
+function unseenChanges(){
+  const failed=[];
+  for(const [paths,test] of SEEN_BY)try{run(python,['tools/unseen_changes.py','origin/main...HEAD',...paths,'--',...test],{env:{...process.env,PYTHONPATH:'src:.'}});}catch(error){failed.push(`${paths.join(' ')}: ${error.message}`);}
+  if(failed.length)throw new Error(failed.join('\n'));
+}
 const GATES={
   docs:()=>run(python,['tools/audit_git_documents.py']),
-  python:()=>{run(python,['-m','pytest','-q'],{env:{...process.env,PYTHONPATH:join(root,'src')+':'+root}});run('sh',['mcp/test.sh'],{env:{...process.env,PYTHON:python}});
-    run(python,['tools/unseen_changes.py','origin/main...HEAD','src/docanalyzer/web','--',python,'-m','pytest','-q','tests/test_web.py'],{env:{...process.env,PYTHONPATH:'src:.'}});},
-  node:()=>{run('npm',['test','--prefix','web'],dot);run('npm',['test','--prefix','apps/macos'],dot);run(process.execPath,['--test','apps/ipad/Checks/scripts.test.mjs'],dot);
-    run(python,['tools/unseen_changes.py','origin/main...HEAD','web/src','--',process.execPath,'--test','web/scripts/*.test.mjs']);}, // web의 npm test가 editor/tests도 돈다
+  python:()=>{run(python,['-m','pytest','-q'],{env:{...process.env,PYTHONPATH:join(root,'src')+':'+root}});run('sh',['mcp/test.sh'],{env:{...process.env,PYTHON:python}});},
+  node:()=>{run('npm',['test','--prefix','web'],dot);run('npm',['test','--prefix','apps/macos'],dot);run(process.execPath,['--test','apps/ipad/Checks/scripts.test.mjs'],dot);}, // web의 npm test가 editor/tests도 돈다
+  'unseen':unseenChanges,
   'swift-checks':swiftChecks,
   native:()=>{run('npm',['run','editor:native']);run('npm',['run','prepare:native']);},
   'app-checks':async()=>{run(process.execPath,[fileURLToPath(import.meta.url),'check-native']);await runAppChecks(root);},
@@ -47,7 +60,7 @@ const GATES={
   'rust-tests':()=>dockerCheck('rust-tests'),
 };
 // 인자 없이 부르면 도는 검사. 나머지는 PR의 CI가 한 번 돈다. 모두 돌리면 40분이 넘어 push마다 되풀이하지 않는다(2026-12-26).
-const LIGHT=['docs','python','node'];
+const LIGHT=['docs','python','node','unseen'];
 const cacheArgs=scope=>process.env.DOCWORK_DOCKER_CACHE==='gha'
   ?[...['nas','native','rust','runtime'].flatMap(s=>['--cache-from','type=gha,scope='+s]),...(process.env.DOCWORK_CACHE_SAVE?['--cache-to','type=gha,mode=max,ignore-error=true,scope='+scope]:[])]:[];
 const fast=process.argv.includes('--fast'),log=process.argv.includes('--log');
