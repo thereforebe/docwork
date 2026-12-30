@@ -24,6 +24,24 @@ npx electron ../../.claude/skills/verify-hwp-editor/drive.cjs ../../output/verif
 - 화면은 커서를 따라간다. 뒤쪽을 찍으려면 커서를 그리로 옮긴다. `shot:`은 화면이 멈출 때까지 스스로 기다린다.
 - 한글 조합(`ime:`)은 CDP가 만든 것이고, 실제 입력기와 저장 대화상자, Finder 열기는 거치지 않는다. 저장 처리는 `file-dialog-check.cjs`와 `menu-save-check.cjs`가 대화상자를 대신해 보고, 실제 조작은 사람이 확인한다.
 
+## 점검
+
+구동하기 전과 구동이 이상하게 끝난 뒤마다 돌린다. 모두 읽기만 한다.
+
+```bash
+DOCWORK_ALLOW_FAST_WASM=1 node --input-type=module -e "const { checkNativeDirectory } = await import('./editor/native.mjs'); checkNativeDirectory(process.cwd(), 'apps/macos/static'); console.log('앱 자원이 지금 소스와 같다')"
+lsof -nP -iTCP:47990-47999 -sTCP:LISTEN
+ls apps/macos/node_modules/.bin/electron
+```
+
+- 첫 줄은 저장소 루트에서 돌린다. `artifact engine identity mismatch` 따위로 실패하면 자원이 지금 소스와 다르다. `npm run editor:native:fast`로 다시 만든다(Docker, 수 분. 엔진 시험과 함께 돌리면 메모리가 모자랄 수 있다).
+- 둘째 줄에 포트가 남아 있으면 그 PID를 `ps -p <PID> -o command`로 본다(lsof의 이름 열은 `Electron`이다). `drive.cjs`면 앞 실행이 비정상으로 끝난 것이다. 아래 '정리'대로 그것만 끝낸다. 다른 프로그램이 포트를 쥐고 있으면 구동기는 다음 포트를 쓴다.
+- 셋째 줄이 없으면 `apps/macos`에서 `npm ci`를 한다(새 worktree는 원래 폴더의 `node_modules`를 복사해도 된다).
+
+## 기능 지도
+
+기능별 구동법과 증거는 `features/README.md`에서 고른다. 지도에 없는 기능을 증명했으면 그 기능 파일을 더한다.
+
 ## 증명
 
 - 입력은 키·조합으로, 기능은 메뉴 명령 id로 한다. 내부 API로 문서를 직접 바꾸지 않는다.
