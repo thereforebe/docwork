@@ -134,10 +134,10 @@ index c4f579fc..e978b832 100644
                  let source_offset = source_character.map(|(offset, _)| offset);
                  let requested_document_face = font_decision
 diff --git a/src/model/style.rs b/src/model/style.rs
-index 0b6f3ab7..a4149187 100644
+index 0b6f3ab7..9ad0ec94 100644
 --- a/src/model/style.rs
 +++ b/src/model/style.rs
-@@ -122,13 +122,29 @@ const HFT_FACE_NAMES: &[&str] = &[
+@@ -122,13 +122,30 @@ const HFT_FACE_NAMES: &[&str] = &[
      "휴먼가는샘체", "휴먼가는팸체", "휴먼고딕", "휴먼굵은샘체", "휴먼굵은팸체", "휴먼명조", "휴먼중간샘체", "휴먼중간팸체",
  ];
  
@@ -165,7 +165,8 @@ index 0b6f3ab7..a4149187 100644
 -            other
 +    pub fn new_face_alt_type(name: &str, lang: usize, other: u8) -> u8 {
 +        if HFT_FACE_NAMES.binary_search(&name).is_err() {
-+            return other;
++            // 한/글은 HY 글꼴(HY견고딕·HY헤드라인M 등)을 TTF로 저장한다(#128, 표본 HWP·HWPX). 'HY Graphic' 같은 띄어 쓴 영문 이름은 HFT였다.
++            return if name.starts_with("HY") && !name.starts_with("HY ") { 1 } else { other };
 +        }
 +        match HFT_FACE_SLOTS.binary_search_by(|(n, _)| n.cmp(&name)) {
 +            Ok(i) if lang < 7 && HFT_FACE_SLOTS[i].1 & (1 << lang) == 0 => 1,
@@ -173,7 +174,7 @@ index 0b6f3ab7..a4149187 100644
          }
      }
  }
-@@ -1450,10 +1466,17 @@ mod tests {
+@@ -1450,10 +1467,40 @@ mod tests {
      #[test]
      fn new_hft_face_names_are_saved_as_hft() {
          assert!(HFT_FACE_NAMES.windows(2).all(|w| w[0] < w[1]), "binary_search needs sorted unique names");
@@ -192,6 +193,29 @@ index 0b6f3ab7..a4149187 100644
 +        assert_eq!(types("HCI Acacia"), [2; 7]);
 +        assert_eq!(Font::new_face_alt_type("휴먼옛체", 1, 1), 1, "한컴 TTF로도 설치되는 이름");
 +        assert_eq!(Font::new_face_alt_type("함초롬바탕", 0, 0), 0);
++        assert_eq!(types("HY견고딕"), [1; 7], "HY 글꼴은 TTF(#128)");
++        assert_eq!(types("HY Graphic"), [0; 7], "띄어 쓴 HY 영문 이름은 TTF로 정하지 않는다");
++    }
++
++    /// [#128] 글꼴 상자에서 고른 HY 글꼴은 HWPX로 저장했다 다시 열어도 따옴표·가운뎃점 폭이 같다.
++    #[test]
++    fn hy_face_picked_in_font_box_keeps_widths_after_hwpx_reopen() {
++        use crate::document_core::DocumentCore;
++        let carets = |core: &DocumentCore| -> Vec<String> {
++            (0..=7).map(|offset| {
++                let rect: serde_json::Value = serde_json::from_str(&core.get_cursor_rect_native(0, 0, offset).unwrap()).unwrap();
++                format!("{:.2}", rect["x"].as_f64().unwrap())
++            }).collect()
++        };
++        for name in ["HY신명조", "HY중고딕", "HY헤드라인M", "HY울릉도M", "HY견고딕", "HY견명조"] {
++            let mut core = DocumentCore::new_empty();
++            core.create_blank_document_native().unwrap();
++            core.insert_text_native(0, 0, 0, "‘가’·“나”").unwrap();
++            let ids = core.find_or_create_font_ids_native(name).map(|id| id.to_string()).join(",");
++            core.apply_char_format_native(0, 0, 0, 7, &format!("{{\"fontIds\":[{ids}]}}")).unwrap();
++            let reopened = DocumentCore::from_bytes(&core.export_hwpx_native().unwrap()).unwrap();
++            assert_eq!(carets(&core), carets(&reopened), "{name}");
++        }
      }
  
      #[test]
