@@ -14,6 +14,13 @@ from tools.engine_test import main, materials, missing_includes, touch_changed, 
 PROBE = Path(__file__).parents[1] / "tools/hancom_layout_probe.sh"
 
 
+@pytest.fixture(autouse=True)
+def samples(tmp_path, monkeypatch):
+    """실제 output/rhwp-samples(와 그 잠금)를 건드리지 않는다. 하위 프로세스에도 넘어간다."""
+    monkeypatch.setenv("DOCWORK_SAMPLES", str(tmp_path / "rhwp-samples"))
+    return tmp_path / "rhwp-samples"
+
+
 @pytest.fixture
 def docker(tmp_path, monkeypatch):
     """받은 인자를 적고 정해 준 출력·summary.tsv만 내는 가짜 docker."""
@@ -108,13 +115,49 @@ def test_samples_come_from_the_commit_not_the_tree(sparse_tree, docker):
     assert not list((sparse_tree / "samples").iterdir()), "트리 안에는 채우지 않는다"
 
 
-def test_samples_already_taken_out_next_door_are_reused(tmp_path, sparse_tree):
-    # 2026-12-26: 같은 표본이 옆 작업 폴더에 있는데 부분 복제본에서 하나씩 다시 받아 한 시간이 넘게 걸렸다.
+def test_trees_share_one_sample_folder_and_fetch_only_what_differs(tmp_path, sparse_tree, samples):
+    # 2026-12-30: 트리마다 표본 목록의 해시로 폴더를 따로 두어, 한 파일만 달라도 부분 복제본에서 1만여 개를 하나씩 다시 받았다.
     first, second = tmp_path / "a/tree", tmp_path / "b/tree"
     for tree in (first, second):
         shutil.copytree(sparse_tree, tree)
-    place = materials(first)
-    assert place.is_relative_to(tmp_path / "a") and materials(second) == place
+    assert materials(first) == samples
+    kept = (samples / "pdf/keys/가.pdf").stat().st_mtime_ns
+    (second / "samples").mkdir()
+    (second / "samples/new.hwp").write_text("new")
+    (second / "samples/[1] a.hwp").write_text("changed")
+    (second / "src/keys.rs").write_text('fn a(key: &str) { read(format!("pdf/keys/{key}.pdf")); }')
+    subprocess.run(["git", "-C", str(second), "add", "-A", "--sparse"], check=True)
+    subprocess.run(["git", "-C", str(second), "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "b"], check=True)
+    assert materials(second) == samples
+    assert (samples / "samples/new.hwp").read_text() == "new" and (samples / "samples/[1] a.hwp").read_text() == "changed"
+    assert not (samples / "pdf/이름 빈칸.pdf").exists(), "이 트리의 시험이 적지 않은 표본은 치운다"
+    assert (samples / "pdf/keys/가.pdf").stat().st_mtime_ns == kept, "같은 표본은 다시 받지 않는다"
+    assert materials(first) == samples and (samples / "samples/[1] a.hwp").read_text() == "hwp" and (samples / "pdf/이름 빈칸.pdf").exists()
+
+
+def test_interrupted_fetch_leaves_nothing_another_tree_cannot_clean(tmp_path, sparse_tree, samples, monkeypatch):
+    # 받다가 멈춘 파일이 manifest에 없으면, 그 파일이 없는 트리에서도 남아 samples/를 통째로 읽는 시험이 없는 표본을 시험한다.
+    first, second = tmp_path / "a/tree", tmp_path / "b/tree"
+    for tree in (first, second):
+        shutil.copytree(sparse_tree, tree)
+    (second / "samples").mkdir()
+    (second / "samples/new.hwp").write_text("new")
+    subprocess.run(["git", "-C", str(second), "add", "-A", "--sparse"], check=True)
+    subprocess.run(["git", "-C", str(second), "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "b"], check=True)
+    real = subprocess.run
+
+    def broken(args, **options):
+        done = real(args, **options)
+        if "checkout" in args:
+            raise subprocess.CalledProcessError(1, args)  # 받은 뒤 멈춤
+        return done
+    monkeypatch.setattr(engine_test.subprocess, "run", broken)
+    with pytest.raises(subprocess.CalledProcessError):
+        materials(second)
+    assert (samples / "samples/new.hwp").exists()
+    monkeypatch.setattr(engine_test.subprocess, "run", real)
+    assert materials(first) == samples
+    assert not (samples / "samples/new.hwp").exists() and (samples / "samples/[1] a.hwp").read_text() == "hwp"
 
 
 @pytest.mark.parametrize("cargo, jobs", [(["--lib"], 6), (["--test", "one"], 6), (["check"], 6), (["--test", "*"], 2), (["--no-fail-fast"], 2)])
@@ -139,6 +182,22 @@ def test_stopping_the_tool_stops_the_container(tmp_path, docker):
         time.sleep(0.05)
     assert args.read_text().split("\n") == ["kill", "dw-engine-test"]
     assert running.wait() == 1
+
+
+@pytest.mark.skipif(engine_test.fcntl is None, reason="Windows는 엔진 시험을 돌리지 않는다")
+def test_run_waits_while_another_holds_the_sample_folder(tmp_path, docker, samples):
+    # 표본 폴더가 하나라, 한 실행이 표본을 바꾸는 동안 다른 실행이 그 폴더를 얹고 돌면 안 된다.
+    args = docker("test result: ok. 1 passed; 0 failed")
+    samples.mkdir()
+    with open(samples / "lock", "w") as held:
+        engine_test.fcntl.flock(held, engine_test.fcntl.LOCK_EX)
+        tool = Path(__file__).parents[1] / "tools/engine_test.py"
+        running = subprocess.Popen([sys.executable, str(tool), str(_tree(tmp_path / "t", with_doc=True)), "--", "--lib"],
+                                   stderr=subprocess.PIPE, text=True)
+        assert "표본 폴더를 쓰고 있어" in running.stderr.readline()
+        time.sleep(0.3)
+        assert running.poll() is None and not args.exists()
+    assert running.wait(timeout=30) == 0 and args.exists()
 
 
 def test_tree_whose_repository_is_gone_is_a_plain_folder(tmp_path):

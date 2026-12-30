@@ -10,6 +10,7 @@
 - 트리마다 cargo target 볼륨을 따로 쓴다. 두 트리가 한 볼륨을 쓰면 cargo가 앞 트리의 빌드를 재사용한다.
 - cargo는 수정 시각만 본다. 앞 실행 뒤 내용이 바뀐 소스는 시각을 새로 찍어 다시 짓게 한다(rsync -a는 옛 시각을 남긴다).
 - 시험이 읽는 표본(samples/·mydocs/·pdf/)은 트리가 아니라 커밋에서 꺼내 컨테이너에 얹는다. 트리 안에 채우지 않는다.
+  꺼낸 표본은 트리와 상관없이 본 작업 폴더의 output/rhwp-samples 하나에 두고, 트리마다 다른 파일만 받거나 치운다.
 - 저장소가 아닌 트리에 mydocs/·pdf/ include 대상이 없으면 빌드 전에 경로를 알리고 멈춘다. 고르기는 editor/rust-source.mjs includedDocs와 같다.
 - 시험이 하나도 돌지 않으면(이름 오타, 등록 안 된 시험) 성공으로 끝내지 않는다.
 - 한 번에 하나만 돈다(컨테이너 이름이 같고 메모리가 모자란다). 다른 실행이 돌고 있으면 끝나기를 기다린다. 도는 사이에 소스가 바뀌면 어느 소스의 결과인지 모르므로 실패로 끝낸다.
@@ -26,6 +27,11 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # Windows: 엔진 시험은 Docker가 있는 Mac에서만 돈다
+    fcntl = None
 
 IMAGE = "docwork-editor-toolchain:latest"
 CONTAINER = "dw-engine-test"
@@ -45,8 +51,18 @@ def volume(tree: Path) -> str:
     return "dw-rhwp-target-probe-" + hashlib.sha256(str(tree.resolve()).encode()).hexdigest()[:12] + os.environ.get("DOCWORK_TARGET_SUFFIX", "")
 
 
+def samples_dir() -> Path:
+    """표본 폴더는 하나다: worktree에서 불러도 저장소 본 작업 폴더의 output/rhwp-samples. 시험은 DOCWORK_SAMPLES로 바꾼다."""
+    if override := os.environ.get("DOCWORK_SAMPLES"):
+        return Path(override)
+    here = Path(__file__).resolve().parents[1]
+    common = subprocess.run(["git", "-C", str(here), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                            capture_output=True, text=True).stdout.strip()
+    return (Path(common).parent if common else here) / "output" / "rhwp-samples"
+
+
 def materials(tree: Path) -> Path | None:
-    """커밋한 표본을 트리 옆 rhwp-samples/로 꺼낸다. 희소 트리 안에 채우면 git rebase·checkout이 시험 중에도 치운다(2026-12-21·23).
+    """커밋한 표본을 표본 폴더(samples_dir)로 꺼낸다. 희소 트리 안에 채우면 git rebase·checkout이 시험 중에도 치운다(2026-12-21·23).
     mydocs/는 모두 12GB라 .rs에 적힌 경로로 시작하는 파일만 꺼낸다(폴더와 `{key}` 앞까지만 적은 것도 그 아래를 모두 꺼낸다)."""
     if not (tree / ".git").exists() or subprocess.run(["git", "-C", str(tree), "rev-parse"], capture_output=True).returncode:
         return None
@@ -60,21 +76,36 @@ def materials(tree: Path) -> Path | None:
     whole = {b"mydocs/", b"pdf/", b"mydocs/pr/assets", b"mydocs/pr/assets/"}  # 폴더 전체를 가리키는 말은 표본 이름이 아니다
     named = tuple(set(re.findall(rb'"[^"\n]*?((?:mydocs|pdf)/[^"{\n]*)', git("grep", "-hE", "(mydocs|pdf)/", "--", "*.rs"))) - whole)
     entries = [line.split(b"\t", 1) for line in git("ls-tree", "-r", "-z", "HEAD", "--", *MATERIALS, check=True).split(b"\0") if line]
-    wanted = [(meta, path) for meta, path in entries if path.startswith((b"samples/", *named))]
-    name = hashlib.sha256(repr(wanted).encode()).hexdigest()[:16]
-    # 부분 복제본에서는 없는 표본을 하나씩 받아 한 시간이 넘는다(2026-12-26). 옆 작업 폴더가 이미 꺼낸 것이 있으면 그것을 쓴다.
-    place = next(tree.parent.parent.glob(f"*/rhwp-samples/{name}"), tree.parent / "rhwp-samples" / name)
-    if not place.exists():
-        print(f"표본 {len(wanted)}개를 처음 꺼낸다. 오래 걸릴 수 있다: {place}", file=sys.stderr, flush=True)
-        part = place.with_name(f"{place.name}.{os.getpid()}")
-        for name in MATERIALS:
-            (part / name).mkdir(parents=True)
-        if wanted:
-            git("--literal-pathspecs", f"--work-tree={part}", "-c", "core.sparseCheckout=false", "checkout", "-q", "HEAD",
-                "--pathspec-from-file=-", "--pathspec-file-nul", input=b"\0".join(path for _, path in wanted), check=True,
-                env={**os.environ, "GIT_INDEX_FILE": str(part / "index")})
-            (part / "index").unlink()
-        part.rename(place)
+    wanted = {path: meta for meta, path in entries if path.startswith((b"samples/", *named))}
+    # 부분 복제본에서는 없는 표본을 하나씩 받아 모두 받으면 한 시간이 넘는다(2026-12-26). 트리마다 조금 다른 표본도 한 폴더에서 다른 것만 바꾼다.
+    place = samples_dir()
+    manifest = place / "manifest"  # 꺼내 둔 파일: 경로마다 git ls-tree의 모드·종류·blob
+
+    def save(entries: dict[bytes, bytes]) -> None:
+        part = manifest.with_name("manifest.part")  # 쓰다 끊겨도 manifest가 반쯤 남지 않게 바꿔 끼운다
+        part.write_bytes(b"\0".join(meta + b"\t" + path for path, meta in entries.items()))
+        os.replace(part, manifest)
+
+    had = dict(line.split(b"\t", 1)[::-1] for line in manifest.read_bytes().split(b"\0") if line) if manifest.exists() else {}
+    keep = {path: meta for path, meta in had.items() if wanted.get(path) == meta}
+    fetch = [path for path in wanted if path not in keep]
+    if keep != had or fetch:
+        print(f"표본 {len(fetch)}개를 받고 {len(had) - len(keep)}개를 치운다: {place}", file=sys.stderr, flush=True)
+        place.mkdir(parents=True, exist_ok=True)
+        # 바꿀 파일은 '모름'으로 적어 둔다. 도중에 멈추면 다음 실행이 원하면 다시 받고, 원하지 않으면 치운다.
+        save({**dict.fromkeys([*had.keys() - keep.keys(), *fetch], b"?"), **keep})
+        for path in had.keys() - keep.keys():
+            (place / os.fsdecode(path)).unlink(missing_ok=True)
+        if fetch:
+            index = place / "index"
+            index.unlink(missing_ok=True)
+            git("--literal-pathspecs", f"--work-tree={place}", "-c", "core.sparseCheckout=false", "checkout", "-q", "HEAD",
+                "--pathspec-from-file=-", "--pathspec-file-nul", input=b"\0".join(fetch), check=True,
+                env={**os.environ, "GIT_INDEX_FILE": str(index)})
+            index.unlink()
+        save(wanted)
+    for name in MATERIALS:
+        (place / name).mkdir(parents=True, exist_ok=True)
     for name in MATERIALS:
         (tree / name).mkdir(exist_ok=True)  # 읽기 전용으로 얹은 트리 안에는 docker가 자리를 만들지 못한다
     return place
@@ -151,6 +182,15 @@ def main(argv: list[str]) -> int:
         return 2
     split = argv.index("--")
     tree, options, cargo = Path(argv[1]).resolve(), argv[2:split], argv[split + 1:]
+    # 표본 폴더를 바꾸는 동안 다른 실행이 그 폴더를 얹고 돌지 않게, 끝날 때까지 잠근다(프로세스가 끝나면 풀린다).
+    samples_dir().mkdir(parents=True, exist_ok=True)
+    lock = open(samples_dir() / "lock", "w")
+    if fcntl:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("다른 엔진 시험이 표본 폴더를 쓰고 있어 끝나기를 기다린다", file=sys.stderr, flush=True)
+            fcntl.flock(lock, fcntl.LOCK_EX)
     try:
         place = materials(tree)
     except ValueError as error:
