@@ -211,10 +211,12 @@ export class World {
     const world = this, channel = `editor${++this.editors}`;
     const ask = (label, work, quiet) => editor.dead ? Promise.reject(new Error('Editor destroyed')) : world.wait(channel, label, work, quiet);
     const element = page.document.createElement('iframe'); pane.append(element);
-    const editor = {element, words: [], locked: false, isDirty: false, dead: false, onDocumentChanged() {},  // 사람이 치는 글에는 오지 않는 신호
+    const editor = {element, words: [], locked: false, isDirty: false, dead: false, replacing: false, onDocumentChanged() {},  // 사람이 치는 글에는 오지 않는 신호
       // 문서가 바뀌는 때와 다 열렸다는 답이 오는 때 사이에 다른 요청이 끼어들 수 있다.
-      loadFile: (bytes, name, options, where = world.caller()) => ask('편집기 문서 교체', () => {
-        const words = decode(bytes); editor.locked = words.includes(LOCK); editor.words = words.filter(word => word !== LOCK); editor.isDirty = false; world.inspect(where);})
+      // Studio는 요청을 받자마자 옛 문서 대신 빈 쪽을 보인다(rhwp-studio main.ts loadBytes의 showBlankPage). 그동안 옛 글에는 칠 수 없다.
+      loadFile: (bytes, name, options, where = world.caller()) => (editor.replacing = true, ask('편집기 문서 교체', () => {
+        editor.replacing = false;
+        const words = decode(bytes); editor.locked = words.includes(LOCK); editor.words = words.filter(word => word !== LOCK); editor.isDirty = false; world.inspect(where);}))
         .then(() => editor.dead ? Promise.reject(new Error('Editor destroyed')) : world.wait(`${channel}-load`, '문서 열림', () => {})),
       newDocument: () => ask('편집기 새 문서', () => {editor.words = []; editor.isDirty = false;}),
       exportWithReport: format => ask('편집기 내보내기', () => {world.exports.push(format); world.clock += world.exportMs; return encode(editor.words);}).then(bytes => ({bytes, contentLoss: {count: world.losses.length, losses: world.losses}})),
