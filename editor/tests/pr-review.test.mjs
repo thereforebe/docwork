@@ -5,7 +5,7 @@ import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {delimiter, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {askUser, codexNote, lateItems, missingReviews, openItems, privateLeaks, textMark} from '../../tools/pr-review.mjs';
+import {askUser, codexNote, lateItems, missingReviews, openItems, privateLeaks, textMark, unopenedSave} from '../../tools/pr-review.mjs';
 
 const finding = title => `**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  ${title}**\n\n설명`;
 const passed = {checks: [{name: 'test', conclusion: 'SUCCESS'}], threads: [], reviews: [], comments: []};
@@ -125,6 +125,22 @@ test('외부 기여자의 PR과 새 시험 예외는 사용자에게 넘긴다',
   assert.match(askUser({external: true, diff: ''})[0], /외부 기여자/);
 });
 
+// 패치 파일의 diff다. 앞 글자 하나는 패치가 바뀐 것, 그다음 글자는 패치가 엔진을 바꾸는 것이다.
+const enginePatch = (path, ...rows) => ['diff --git a/editor/patches/wasm/x.patch b/editor/patches/wasm/x.patch', '--- a/editor/patches/wasm/x.patch', '+++ b/editor/patches/wasm/x.patch', '@@ -1,9 +1,9 @@',
+  ` diff --git a/${path} b/${path}`, '-index 111..222', '+index 111..333', ` --- a/${path}`, ` +++ b/${path}`, '-@@ -1 +1 @@', '+@@ -2 +2 @@', ...rows, ''].join('\n');
+const writer = 'src/serializer/cfb_writer.rs';
+
+test('저장 코드를 고친 PR은 한/글로 저장본을 연 기록이 있어야 끝난다', () => {
+  // 패치에서 저장 코드를 바꾼 PR 넷 가운데 셋(#134·#167·#179)이 '한/글로 열어 보지 않았다'고 적은 채 병합됐다. #179 뒤에야 한글 2024 암호 문서를 암호를 건 채 저장한 파일이 열리지 않는 것이 드러났다
+  const changed = enginePatch(writer, '-+    old();', '++    new();');
+  const left = (body, diff = changed) => unopenedSave({body, diff});
+  assert.match(left('- 돌리지 않은 것: 고친 엔진이 쓴 파일의 한/글 열기.')[0], /src\/serializer\/cfb_writer\.rs.*저장본 확인\(요청/);
+  assert.deepEqual(left('- 저장본 확인(요청 AZ): 파일 4개가 대화상자 없이 64쪽으로 열림'), []);
+  assert.equal(left('- 저장본 확인(요청 AZ): ').length, 1);
+  assert.match(unopenedSave({body: '', diff: '', upstream: true})[0], /원본 갱신/);
+  for (const same of [enginePatch(writer), enginePatch(writer, '++    // 주석만'), enginePatch('src/serializer/cfb_writer/tests.rs', '++    new();'), enginePatch('src/layout.rs', '++    new();')]) assert.deepEqual(left('', same), []);
+});
+
 test('병합한 뒤에 달린 지적도 답할 때까지 알린다', () => {
   // PR #52: 병합 6시간 뒤에 온 대화 4건을 아무도 보지 않았다.
   const merged = {number: 52, checks: [], reviews: [], comments: [], threads: [{isResolved: false, path: 'mcp/Dockerfile', body: '**[낮음] 하는 일이 없음**'}]};
@@ -176,6 +192,8 @@ test('남은 것이 하나라도 있으면 1로, 모두 끝났으면 0으로 끝
   };
   try {
     writeFileSync(join(dir, 'gh'), `#!/bin/sh\n[ "$1" = api ] && echo "$@" > '${dir}/query' && exec cat '${dir}/graph'\nexec cat '${dir}/diff'\n`, {mode: 0o755});
+    writeFileSync(join(dir, 'git'), `#!/bin/sh\ncase "$*" in diff*-U99999*) exec cat '${dir}/patches';; esac\nexit 0\n`, {mode: 0o755});
+    writeFileSync(join(dir, 'patches'), enginePatch(writer, '++    new();'));
     const done = run(pr());
     assert.equal(done.status, 0, done.stdout + done.stderr);
     assert.match(readFileSync(join(dir, 'query'), 'utf8'), /last:comments[^}]*authorAssociation/); // 빠지면 닫은 뒤에 온 답을 놓치고 0으로 끝난다
@@ -183,6 +201,8 @@ test('남은 것이 하나라도 있으면 1로, 모두 끝났으면 0으로 끝
     for (const [name, change, diff] of [['CI', pr('FAILURE')], ['독립 검토', {...pr(), body: ''}], ['Claude Duet', {...pr(), reviews: list()}], ['Claude Duet', {...pr(), reviews: list({...review, authorAssociation: 'NONE'})}],
       ['닫은 뒤에 온 답', {...pr(), reviewThreads: list({isResolved: true, path: 'a', comments: {nodes: [{body: '지적'}]}, last: {nodes: [{authorAssociation: 'OWNER', body: '[Claude Duet 자동 리뷰]\n\n부분 해결'}, {authorAssociation: 'NONE', body: '남의 댓글'}]}})}], ['외부 기여자', {...pr(), isCrossRepository: true}],
       ['비공개', {...pr(), comments: list({authorAssociation: 'OWNER', createdAt: '2026-12-22T05:00:00Z', body: `${'/' + 'Users/alice'}/docwork/x.log`})}],
+      ['저장본 확인', pr(), 'diff --git a/editor/patches/wasm/x.patch b/editor/patches/wasm/x.patch\n'],
+      ['저장본 확인', pr(), 'diff --git a/editor/upstream.lock.json b/editor/upstream.lock.json\n+  "rhwpCommit": "abc",\n'],
       ['새 시험 예외', pr(), 'diff --git a/web/src/a.ts b/web/src/a.ts\n+// 시험 없음(2027-01-31까지): 까닭\n']]) {
       const result = run(change, diff);
       assert.equal(result.status, 1, name); assert.match(result.stdout, new RegExp(name));

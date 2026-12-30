@@ -85,6 +85,19 @@ export const askUser = ({external, diff}) => [
   diff.split(/^diff --git /m).some(file => /^a\/(web\/src|src\/docanalyzer\/web|tools|editor(?!\/(tests|patches)))\//.test(file) && /^\+.*시험 없음\(\d/m.test(file)) && '새 시험 예외(`시험 없음(…)`)가 있음: 사용자에게 보이고 병합할지 묻는다',
 ].filter(Boolean);
 
+/** 저장 코드를 고쳤는데 고친 엔진의 저장본을 한/글로 연 기록이 없는 것. diff는 패치 파일 전체를 문맥으로 담은 것이다(-U99999). 원본을 갱신하면 저장 코드가 패치 밖에서 바뀐다. */
+export function unopenedSave({body, diff, upstream}) {
+  const changed = new Set(upstream ? ['rhwp 원본 갱신'] : []);
+  let path = '';
+  for (const line of diff.split('\n')) {
+    path = line.match(/^[ +-]diff --git a\/(\S+) /)?.[1] ?? path;
+    // 바깥 부호(패치가 바뀜) 다음의 안쪽 부호(엔진이 바뀜)까지 있는 줄만 센다. 파일 머리줄과 주석·빈 줄은 뺀다.
+    if (/^src\/serializer\/(?!.*tests?\b)/.test(path) && /^[+-][+-](?!\+\+ |-- |\s*(?:\/\/|$))/.test(line)) changed.add(path);
+  }
+  return changed.size && !/저장본 확인\(요청 [A-Z]+\)[^\S\n]*:[^\S\n]*\S/.test(body)
+    ? [`저장 코드(${[...changed].join(', ')})를 고쳤는데 한/글로 연 기록이 없음. 고친 엔진이 쓴 파일을 한/글 2022에서 열고 Verification에 '저장본 확인(요청 <ID>): 결과'로 적는다. 열어 볼 수 없으면 사용자에게 병합할지 묻는다`] : [];
+}
+
 // shortcut: 대화마다 뒤 댓글 20개만 본다(지금까지 최대 5개), 남의 댓글이 그만큼 이어지면 닫은 뒤에 온 답을 놓치므로 그때 늘린다.
 const FIELDS = `number body isCrossRepository
   commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{... on CheckRun{name conclusion detailsUrl} ... on StatusContext{name:context conclusion:state detailsUrl:targetUrl}}}}}}}
@@ -121,14 +134,21 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       : '사용법: node tools/pr-review.mjs <PR 번호> | --text <PR 글 파일>');
     process.exit(2);
   }
-  const gh = (...args) => {
-    const result = spawnSync('gh', args, {encoding: 'utf8', maxBuffer: 1 << 28});
+  const output = (command, ...args) => {
+    const result = spawnSync(command, args, {encoding: 'utf8', maxBuffer: 1 << 28});
     if (result.status !== 0) { console.error(result.stderr || String(result.error)); process.exit(2); }
     return result.stdout;
   };
+  const gh = (...args) => output('gh', ...args);
   const {pullRequest, pullRequests} = JSON.parse(gh('api', 'graphql', '-f', 'query=' + QUERY, '-F', 'owner={owner}', '-F', 'name={repo}', '-F', 'number=' + arg)).data.repository;
   const pr = read(pullRequest), leaks = privateLeaks([pr.body, ...pr.comments.filter(byOwner).map(c => c.body)].join('\n'), privateNames);
-  const items = [...openItems(pr), ...missingReviews(pr), ...askUser({...pr, diff: gh('pr', 'diff', arg)}), ...(leaks.length ? [`PR 글·댓글에 비공개 경로나 이름이 있음: ${leaks.join(', ')}`] : [])];
+  const diff = gh('pr', 'diff', arg);
+  let patches = '';
+  if (diff.includes('diff --git a/editor/patches/wasm/')) {
+    output('git', 'fetch', '-q', 'origin', 'main', `refs/pull/${arg}/head`);
+    patches = output('git', 'diff', '--no-color', '--no-ext-diff', '-U99999', `origin/main...${pr.head}`, '--', 'editor/patches/wasm');
+  }
+  const items = [...openItems(pr), ...missingReviews(pr), ...askUser({...pr, diff}), ...unopenedSave({...pr, diff: patches, upstream: /^\+\s*"rhwpCommit"/m.test(diff)}), ...(leaks.length ? [`PR 글·댓글에 비공개 경로나 이름이 있음: ${leaks.join(', ')}`] : [])];
   const late = lateItems(pullRequests.nodes.map(read).filter(({number}) => number !== pr.number));
   // 한도 소진은 여기서 풀 수 없어 실패로 세지 않고, 병합할 사람이 알도록 함께 적는다.
   console.log([...(items.length ? items : ['CI 통과, 남은 지적 없음']), codexNote(pr),
