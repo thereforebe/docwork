@@ -1,0 +1,142 @@
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+index fa722435..98b3d5cf 100755
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -9545,6 +9545,32 @@ impl LayoutEngine {
+                     .is_some_and(|style| style.auto_tab_left && style.indent < 0.0)
+             {
+                 fixed_tab_prefix_by_run(&leading_space_plan.line, 1)
++            } else if needs_justify_spacing
++                && has_tabs
++                && left_tabs_only
++                // 이 세션에 손대지 않은 문단의 한/글 저장 줄은 위의 저장 줄 판정만 따른다.
++                // 다시 지은 줄은 첫 저장 줄의 구현 표시를 이어받으므로 문단의 편집 여부로 가른다.
++                && !((profile.hwp5_stored_pagination_layout() || profile.hwpx_stored_layout())
++                    && !profile.session_edited()
++                    && para.is_some_and(|p| {
++                        !p.touched_in_session()
++                            && p.line_segs.get(line_idx).is_some_and(|seg| {
++                                seg.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY == 0
++                            })
++                    }))
++                && !is_hancom_company_pua_logo_line
++                && !justify_prefix_before_saved_table
++            {
++                // 저장 줄(`saved_left_tab_count`)과 같이 마지막 왼쪽 탭까지는 자연 폭으로 두고 뒤
++                // 내용만 벌린다. 탭 앞 글을 벌리면 탭이 다음 정지점으로 건너뛰어 오른쪽 여백을 넘는다.
++                let tabs = leading_space_plan
++                    .line
++                    .runs
++                    .iter()
++                    .flat_map(|run| effective_text_for_metrics(run).chars())
++                    .filter(|&ch| ch == '\t')
++                    .count();
++                fixed_tab_prefix_by_run(&leading_space_plan.line, tabs)
+             } else if needs_justify_spacing
+                 && !is_hancom_company_pua_logo_line
+                 && !justify_prefix_before_saved_table
+@@ -16172,3 +16198,104 @@ mod docwork_control_label_tests {
+         assert_eq!(ends, vec![(String::new(), Some(4), label.bbox.x + label.bbox.width)]);
+     }
+ }
++
++#[cfg(test)]
++mod justify_tab_tests {
++    //! 양쪽 정렬 문단의 탭 줄은 오른쪽 여백 안에서 끝난다.
++    use crate::document_core::DocumentCore;
++
++    #[test]
++    fn justified_line_with_tabs_stays_inside_the_right_margin() {
++        let sentence = "첫째,\t사업의 목적과 필요성을 설명하고\t둘째,\t추진 체계와 예산 계획을 제시한다.\t";
++        for (name, text, korean_break_unit) in [
++            ("글자 단위", sentence.repeat(4), 1),
++            ("어절 단위", "가나다라\t마바사\t".repeat(14), 0),
++        ] {
++            let mut core = DocumentCore::new_empty();
++            core.create_blank_document_native().unwrap();
++            core.insert_text_native(0, 0, 0, &text).unwrap();
++            core.apply_para_format_native(
++                0,
++                0,
++                &format!(r#"{{"alignment":"justify","koreanBreakUnit":{korean_break_unit}}}"#),
++            )
++            .unwrap();
++            // 저장했다 다시 연 문서의 줄도 우리가 지은 줄(구현 표시)이라 같은 배치를 쓴다.
++            let reopened = DocumentCore::from_bytes(&core.export_hwp_native().unwrap()).unwrap();
++            assert_glyphs_inside_body(&core, &format!("{name}/편집"));
++            assert_glyphs_inside_body(&reopened, &format!("{name}/다시 엶"));
++        }
++    }
++
++    fn assert_glyphs_inside_body(core: &DocumentCore, label: &str) {
++        let page: serde_json::Value =
++            serde_json::from_str(&core.get_page_info_native(0).unwrap()).unwrap();
++        let body_right = page["bodyRight"].as_f64().unwrap();
++        let layout: serde_json::Value =
++            serde_json::from_str(&core.get_page_text_layout_native(0).unwrap()).unwrap();
++        for run in layout["runs"].as_array().unwrap() {
++            // 글자 시작 자리(charX)로 본다. 끝 경계에는 마지막 글자 뒤 자간이 붙는다.
++            let text = run["text"].as_str().unwrap();
++            let x = run["x"].as_f64().unwrap();
++            for (i, ch) in text.chars().enumerate().filter(|(_, ch)| !ch.is_whitespace()) {
++                let start = x + run["charX"][i].as_f64().unwrap();
++                assert!(start < body_right, "{label}: {ch:?}({text:?}) 시작 {start} ≥ 본문 {body_right}");
++            }
++        }
++    }
++
++    #[test]
++    fn edited_hancom_hwpx_justified_tab_line_stays_inside_the_right_margin() {
++        // 한/글이 저장한 HWPX의 빈 양쪽 정렬 문단에 글을 친다. 다시 지은 줄은 첫 저장 줄의
++        // 구현 표시(없음)를 이어받지만 편집한 문단이라 편집 전 한/글 저장 줄로 다루지 않는다.
++        let bytes = std::fs::read("samples/hwpx/para-001.hwpx").unwrap();
++        let text = "첫째,\t사업의 목적과 필요성을 설명하고\t둘째,\t추진 체계와 예산 계획을 제시한다.\t";
++        for (name, tab_stops) in [
++            ("기본 탭", None),
++            ("채움 탭", Some(r#"{"tabStops":[{"position":8000,"type":0,"fill":3}]}"#)),
++        ] {
++            let mut core = DocumentCore::from_bytes(&bytes).unwrap();
++            core.insert_text_native(0, 1, 0, &text.repeat(4)).unwrap();
++            if let Some(format) = tab_stops {
++                core.apply_para_format_native(0, 1, format).unwrap();
++            }
++            core.insert_text_native(0, 1, 0, "가").unwrap();
++            assert_glyphs_inside_body(&core, name);
++        }
++    }
++
++    #[test]
++    fn unedited_stored_justified_line_with_a_leader_tab_keeps_its_layout() {
++        // 한/글 저장 줄(구현 표시 없음)의 채움 왼쪽 탭은 저장 줄 판정이 탭 앞 자연 폭을 고정하지 않는다.
++        // 편집 전 문서의 이 줄은 종전 배치를 지킨다: 탭 앞 글 간격도 양쪽 정렬로 조정된다.
++        use crate::model::paragraph::LineSeg;
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        let text = "첫째,\t사업의 목적과 필요성을 설명하고\t둘째,\t추진 체계와 예산 계획을 제시한다.\t";
++        core.insert_text_native(0, 0, 0, &text.repeat(4)).unwrap();
++        core.apply_para_format_native(
++            0,
++            0,
++            r#"{"alignment":"justify","koreanBreakUnit":1,"tabStops":[{"position":8000,"type":0,"fill":3}]}"#,
++        )
++        .unwrap();
++        // 불러온 뒤 손대지 않은 한/글 문단: 저장 줄에 구현 표시가 없고 이 세션의 편집 표시도 없다.
++        // 저장할 때 탭 폭은 이 상태로 그린 배치에서 정해진다.
++        let para = &mut core.document.sections[0].paragraphs[0];
++        para.edited_in_session = false;
++        for seg in &mut para.line_segs {
++            seg.tag &= !LineSeg::TAG_IMPLEMENTATION_PROPERTY;
++        }
++        let core = DocumentCore::from_bytes(&core.export_hwp_native().unwrap()).unwrap();
++        let layout: serde_json::Value =
++            serde_json::from_str(&core.get_page_text_layout_native(0).unwrap()).unwrap();
++        let runs = layout["runs"].as_array().unwrap();
++        // 첫 탭 뒤, 마지막 탭 앞의 `사업` 글자 간격.
++        let gap = |run: &serde_json::Value| {
++            let i = run["text"].as_str().unwrap().chars().position(|ch| ch == '사').unwrap();
++            run["charX"][i + 1].as_f64().unwrap() - run["charX"][i].as_f64().unwrap()
++        };
++        let (justified, last) = (gap(&runs[0]), gap(runs.last().unwrap()));
++        assert!((justified - last).abs() > 0.5, "탭 앞 글이 자연 폭({last})으로 바뀌었다: {justified}");
++    }
++}
