@@ -329,7 +329,7 @@ index 2b50d1b0..7749df6b 100644
          hwpml_version,
      ))?;
 diff --git a/src/model/paragraph.rs b/src/model/paragraph.rs
-index ed75402f..7126e7c5 100644
+index 225cf1fe..285f32ba 100644
 --- a/src/model/paragraph.rs
 +++ b/src/model/paragraph.rs
 @@ -565,9 +565,88 @@ pub struct MarkpenMark {
@@ -454,7 +454,7 @@ index ed75402f..7126e7c5 100644
              let pos = mark.stream_position(self);
              if let Some(color) = &mark.color {
                  let rgb = color
-@@ -2807,6 +2893,7 @@ impl Paragraph {
+@@ -2822,6 +2908,7 @@ impl Paragraph {
                  char_idx: m.char_idx - split_pos,
                  color: m.color.clone(),
                  utf16_pos: m.utf16_pos.map(|pos| pos.saturating_sub(utf16_split)),
@@ -462,7 +462,7 @@ index ed75402f..7126e7c5 100644
              })
              .collect();
          self.markpen_marks.retain(|m| m.char_idx < split_pos);
-@@ -3282,6 +3369,7 @@ impl Paragraph {
+@@ -3299,6 +3386,7 @@ impl Paragraph {
                  char_idx: m.char_idx + self_text_len,
                  color: m.color.clone(),
                  utf16_pos: m.utf16_pos.map(|pos| pos + utf16_end),
@@ -695,7 +695,7 @@ index 4e287b98..6b622a4d 100644
          drop_first_section_def_like_hancom(first);
      }
 diff --git a/src/parser/hwpx/section.rs b/src/parser/hwpx/section.rs
-index 8302bcd8..2315d729 100644
+index 2011ce45..17f4a24c 100644
 --- a/src/parser/hwpx/section.rs
 +++ b/src/parser/hwpx/section.rs
 @@ -479,7 +479,7 @@ fn parse_section_def_start(e: &quick_xml::events::BytesStart, sec_def: &mut Sect
@@ -866,7 +866,7 @@ index 8302bcd8..2315d729 100644
                      // 소프트 하이픈 — 줄바꿈 자리에서만 보인다. 리터럴 '-' 와 구별해야
                      // 저장 왕복에서 단어가 갈라지지 않는다.
                      // [#7993] 한/글은 이 요소를 `hp:hypen` 으로 적는다(스키마 문서의 `hyphen`
-@@ -6194,7 +6276,7 @@ fn hwpx_part_utf16_width(s: &str, axis_5251: bool) -> u32 {
+@@ -6196,7 +6278,7 @@ fn hwpx_part_utf16_width(s: &str, axis_5251: bool) -> u32 {
          "\u{0002}" | "\u{0003}" | "\u{0004}" | "\u{0012}" => 8,
          TITLE_MARK_PART_IGNORE | TITLE_MARK_PART_KEEP => 8,
          // [#6956] 형광펜 표지는 글자 축을 소비하지 않는다.
@@ -875,7 +875,7 @@ index 8302bcd8..2315d729 100644
          PAGE_FOOTER_SLOT_PART => {
              if axis_5251 {
                  0
-@@ -7272,6 +7354,7 @@ fn calc_utf16_len_from_parts(parts: &[String]) -> u32 {
+@@ -7274,6 +7356,7 @@ fn calc_utf16_len_from_parts(parts: &[String]) -> u32 {
              TITLE_MARK_PART_IGNORE | TITLE_MARK_PART_KEEP => 8,
              // [#6956] 형광펜 표지는 글자 축을 소비하지 않는다.
              p if p.starts_with(MARKPEN_BEGIN_PART_PREFIX) || p == MARKPEN_END_PART => 0,
@@ -883,7 +883,7 @@ index 8302bcd8..2315d729 100644
              PAGE_FOOTER_SLOT_PART => 8,
              _ => s.chars().map(hwpx_char_utf16_width).sum(),
          })
-@@ -8202,6 +8285,14 @@ fn parse_common_shape_children(
+@@ -8204,6 +8287,14 @@ fn parse_common_shape_children(
  mod tests {
      use super::*;
  
@@ -1110,7 +1110,7 @@ index dbec3d85..55042b82 100644
      ///
      /// 열거 대응은 한글 2022 양방향 실측이다(06731 을 HWPX 로 저장 → 속성만 바꿔
 diff --git a/src/serializer/cfb_writer.rs b/src/serializer/cfb_writer.rs
-index 74c20943..001d4c07 100644
+index 74c20943..3727d7af 100644
 --- a/src/serializer/cfb_writer.rs
 +++ b/src/serializer/cfb_writer.rs
 @@ -400,6 +400,12 @@ where
@@ -1126,7 +1126,7 @@ index 74c20943..001d4c07 100644
      let mut extra_streams = storage
          .clone_record(&doc.extra_streams)
          .map_err(storage_error)?;
-@@ -784,6 +790,13 @@ where
+@@ -784,6 +790,14 @@ where
          .map_err(storage_error)?;
  
      // 2. /DocInfo (조건부 압축)
@@ -1135,12 +1135,13 @@ index 74c20943..001d4c07 100644
 +        with_block = with_password_block(doc_info_bytes);
 +        with_block.as_slice()
 +    } else {
-+        doc_info_bytes
++        with_block = without_password_block(doc_info_bytes);
++        with_block.as_slice()
 +    };
      let doc_info_data = if compressed {
          compress_stream_with_storage(doc_info_bytes, storage)?
      } else {
-@@ -974,8 +987,7 @@ where
+@@ -974,8 +988,7 @@ where
              .map_err(storage_error)?;
      }
  
@@ -1150,7 +1151,7 @@ index 74c20943..001d4c07 100644
          if let Some(ref image) = prv.image {
              storage
                  .push(
-@@ -1033,6 +1045,35 @@ where
+@@ -1033,6 +1046,50 @@ where
          .map_err(SerializeError::CfbError)
  }
  
@@ -1183,14 +1184,29 @@ index 74c20943..001d4c07 100644
 +    out
 +}
 +
++/// 암호 없이 쓰는 HWP에서 한글 2024 암호 블록(레코드 앞 256바이트)을 뺀다. 한/글 2022는 암호 비트가 꺼진 HWP의 282바이트 레코드를 손상으로 보고 열지 않는다.
++fn without_password_block(doc_info: &[u8]) -> Vec<u8> {
++    let Some(header) = doc_info.get(..4).map(|h| u32::from_le_bytes(h.try_into().unwrap())) else {
++        return doc_info.to_vec();
++    };
++    let (tag, size) = (header & 0x3ff, (header >> 20) as usize);
++    let skip = crate::parser::doc_info::document_properties_fields_offset(size);
++    if tag != tags::HWPTAG_DOCUMENT_PROPERTIES as u32 || skip == 0 || size >= 0xfff || doc_info.len() < 4 + size {
++        return doc_info.to_vec();
++    }
++    let mut out = ((header & 0x000f_ffff) | (((size - skip) as u32) << 20)).to_le_bytes().to_vec();
++    out.extend_from_slice(&doc_info[4 + skip..]);
++    out
++}
++
  fn encrypt_if_password(data: Vec<u8>, password: Option<&[u8]>) -> Vec<u8> {
      match password {
          Some(value) => encrypt_hwp5_stream(&data, value),
 diff --git a/src/serializer/cfb_writer/tests.rs b/src/serializer/cfb_writer/tests.rs
-index 9f77f952..9f756ec7 100644
+index 9f77f952..e6ad8a8a 100644
 --- a/src/serializer/cfb_writer/tests.rs
 +++ b/src/serializer/cfb_writer/tests.rs
-@@ -1831,3 +1831,29 @@ fn test_compressed_ole_storage_payload_is_deflated() {
+@@ -1831,3 +1831,45 @@ fn test_compressed_ole_storage_payload_is_deflated() {
      );
      assert_eq!(&payload[4..], &ole_cfb[..]);
  }
@@ -1219,6 +1235,22 @@ index 9f77f952..9f756ec7 100644
 +    let mut v = vec![1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0];
 +    v.extend_from_slice(&[0; 12]);
 +    v
++}
++
++#[test]
++fn unlocked_hancom2024_hwp_saves_plain_document_properties() {
++    let src = std::fs::read("samples/hwp3-sample16-hwp5-2024-password-123456.hwp").unwrap();
++    let doc = crate::parser::parse_hwp_with_password(&src, b"123456").unwrap();
++    let bytes = serialize_hwp(&doc).unwrap();
++    let mut cfb = crate::parser::cfb_reader::CfbReader::open(&bytes).unwrap();
++    let raw = cfb.read_stream_raw("/DocInfo").unwrap();
++    let info = if doc.header.compressed { decompress_stream(&raw).unwrap() } else { raw };
++    let header = u32::from_le_bytes(info[..4].try_into().unwrap());
++    // 한/글 2022는 암호 없는 HWP의 282바이트 문서 정보를 손상으로 보고 열지 않는다(요청 AY).
++    assert_eq!((header & 0x3ff, header >> 20), (u32::from(tags::HWPTAG_DOCUMENT_PROPERTIES), 26));
++    let back = crate::parser::parse_hwp(&bytes).unwrap();
++    assert_eq!(back.doc_properties.section_count, 1);
++    assert_eq!(back.sections.len(), doc.sections.len());
 +}
 diff --git a/src/serializer/content_loss.rs b/src/serializer/content_loss.rs
 index 73ebccbe..121de351 100644
