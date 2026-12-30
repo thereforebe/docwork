@@ -1,0 +1,105 @@
+diff --git a/src/document_core/queries/cursor_rect.rs b/src/document_core/queries/cursor_rect.rs
+index b7c99c3a..4cfd1300 100644
+--- a/src/document_core/queries/cursor_rect.rs
++++ b/src/document_core/queries/cursor_rect.rs
+@@ -8462,4 +8462,24 @@ mod tests {
+             "페이지 경로의 실제 빌드를 카운터로 관측해야 한다"
+         );
+     }
++
++    /// [#128] 옛한글(한양 PUA) 글자 뒤의 캐럿은 그려진 다음 글자 앞에 선다.
++    #[test]
++    fn old_hangul_pua_caret_follows_drawn_glyphs() {
++        use crate::document_core::DocumentCore;
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, "가\u{E0BC}\u{E0BC}\u{E0BC}나").unwrap();
++        let caret = |offset| {
++            let rect: serde_json::Value = serde_json::from_str(&core.get_cursor_rect_native(0, 0, offset).unwrap()).unwrap();
++            rect["x"].as_f64().unwrap()
++        };
++        let svg = core.render_page_svg_native(0).unwrap();
++        let drawn = svg.split("<text x=\"").find(|tag| tag.contains(">나</text>")).expect("나 글자");
++        let drawn_x: f64 = drawn[..drawn.find('"').unwrap()].parse().unwrap();
++        // 캐럿 x는 0.1 단위로 반올림해 나온다.
++        assert!((caret(4) - drawn_x).abs() < 0.06, "나 앞 캐럿 {} / 그린 자리 {drawn_x}", caret(4));
++        let steps: Vec<f64> = (1..4).map(|offset| caret(offset + 1) - caret(offset)).collect();
++        assert!(steps.iter().all(|step| (step - steps[0]).abs() < 0.11), "옛한글 글자마다 같은 폭: {steps:?}");
++    }
+ }
+diff --git a/src/renderer/render_tree.rs b/src/renderer/render_tree.rs
+index 8b361e9c..cc88f278 100644
+--- a/src/renderer/render_tree.rs
++++ b/src/renderer/render_tree.rs
+@@ -1321,6 +1321,9 @@ impl TextRunNode {
+             self.style.literal_soft_hyphen,
+         );
+         let replay_text = super::composer::one_to_one_pua_replay_text(metric_text);
++        if let Some(positions) = self.old_hangul_source_positions(&replay_text) {
++            return std::borrow::Cow::Owned(positions);
++        }
+         super::replay_positions_or_compute(
+             &replay_text,
+             &self.style,
+@@ -1328,6 +1331,25 @@ impl TextRunNode {
+         )
+     }
+ 
++    /// 조판과 그리기는 옛한글(한양 PUA) 글자를 풀어 쓴 자모로 잰다(#128). 원래 글자의 경계는 그 자모 위치에서 고른다.
++    fn old_hangul_source_positions(&self, text: &str) -> Option<Vec<f64>> {
++        use super::pua_oldhangul::map_pua_old_hangul;
++        let display = self.display_text.as_deref()?;
++        if !text.chars().any(|ch| map_pua_old_hangul(ch).is_some()) {
++            return None;
++        }
++        let jamos = |ch| map_pua_old_hangul(ch).map_or_else(|| vec![ch], <[char]>::to_vec);
++        if !text.chars().flat_map(jamos).eq(display.chars()) {
++            return None;
++        }
++        let positions = super::replay_positions_or_compute(display, &self.style, self.layout_positions.as_deref());
++        let mut at = 0;
++        Some(std::iter::once(positions[0]).chain(text.chars().map(|ch| {
++            at += map_pua_old_hangul(ch).map_or(1, <[char]>::len);
++            positions[at]
++        })).collect())
++    }
++
+     /// Bounded sidecar가 전체 positions를 복제하지 않고 검증된 prefix만 빌린다.
+     ///
+     /// `prefix_replay_text`가 실제 replay 문자열의 scalar prefix가 아니거나 전체
+@@ -2869,6 +2891,35 @@ impl DerefMut for PageRenderTree {
+ mod tests {
+     use super::*;
+ 
++    /// [#128] 그린 글이 옛한글을 자모로 풀지 않았으면(글꼴이 PUA 글리프를 가짐) 캐럿 위치는 원래 계산을 따른다.
++    #[test]
++    fn old_hangul_caret_keeps_old_positions_when_display_keeps_pua() {
++        let text = "가\u{E0BC}나";
++        assert!(crate::renderer::pua_oldhangul::map_pua_old_hangul('\u{E0BC}').is_some_and(|j| j.len() > 1));
++        let run = TextRunNode {
++            text: text.to_string(),
++            style: TextStyle::default(),
++            char_shape_id: None,
++            para_shape_id: None,
++            section_index: None,
++            para_index: None,
++            char_start: None,
++            cell_context: None,
++            is_para_end: false,
++            is_line_break_end: false,
++            rotation: 0.0,
++            is_vertical: false,
++            char_overlap: None,
++            border_fill_id: 0,
++            baseline: 12.0,
++            field_marker: Default::default(),
++            layout_positions: None,
++            display_text: Some(text.to_string()),
++        };
++        assert_eq!(run.old_hangul_source_positions(text), None);
++        assert_eq!(run.replay_positions_for(text).len(), text.chars().count() + 1);
++    }
++
+     #[test]
+     fn docwork_header_footer_area_has_no_label() {
+         let bbox = BoundingBox::new(0.0, 0.0, 10.0, 10.0);
