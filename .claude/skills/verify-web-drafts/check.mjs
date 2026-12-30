@@ -40,7 +40,7 @@ function moves(world) {
     }
     if (active && (!phone || screen === 'doc')) {
       const {editor, pane, button: head} = active;
-      if (editor && !editor.dead && active.loaded && !pane.inert && !element('panes').inert && world.words.size < MAX_WORDS) {
+      if (editor && !editor.dead && !editor.replacing && active.loaded && !pane.inert && !element('panes').inert && world.words.size < MAX_WORDS) {
         add('글 입력', () => world.type('글'));
         add('Enter 편집', () => world.type('Enter'));
       }
@@ -65,7 +65,8 @@ function moves(world) {
       if (!element('close-sheet').hidden) {
         const choice = name => element('close-sheet').querySelector(`[data-close=${name}]`);
         add('저장하고 닫기', () => choice('save').click());
-        add('변경 버리고 닫기', () => {world.agree(active?.editor?.words ?? []); world.dropped = active; choice('discard').click();});
+        // 저장 중에는 닫지 않고 탭이 남으므로(main.ts close-sheet) 그 뒤 친 글은 버리기에 든 것이 아니다.
+        add('변경 버리고 닫기', () => {world.agree(active?.editor?.words ?? []); world.dropped = app.busy ? null : active; choice('discard').click();});
         add('계속 편집', () => choice('cancel').click());
       } else {
         add('뒤로 단추', () => document.querySelector('.document').querySelector('[data-back]').click());
@@ -173,7 +174,7 @@ function fingerprint(world, budget) {
   const rows = selector => document.querySelectorAll(selector).map(row => row.dataset.id ?? row.textContent.replace(/\d+:\d+/, ''));
   const state = {phone: world.phone,
     tabs: app.tabs.map(tab => [tab === app.active, tab.doc?.id, version(tab.etag), tab.dirty, tab.creating, tab.loaded, tab.restored, tab.locked, !!tab.draftNote, !!tab.draftAt,
-      key(tab.draftKey), draft(tab.offered), draft(tab.lost), tab.pane.inert, tab.editor && [tab.editor.isDirty, tab.editor.locked, words(tab.editor.words)], !!world.timers.find(timer => timer.id === tab.draftTimer)]),
+      key(tab.draftKey), draft(tab.offered), draft(tab.lost), tab.pane.inert, tab.editor && [tab.editor.isDirty, tab.editor.locked, tab.editor.replacing, words(tab.editor.words)], !!world.timers.find(timer => timer.id === tab.draftTimer)]),
     app: [app.closing, app.closeAfterSave, app.checkingDirty, world.loggedIn, element('login').hidden, element('save-dialog').open, element('close-sheet').hidden,
       element('app').dataset.screen, world.trail.map(entry => entry.screen), world.at],
     drafts: [...world.drafts.values()].map(draft), files: [...world.files].map(([path, list]) => [path, words(list)]), moved: [...world.moved.keys()],

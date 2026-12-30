@@ -22,10 +22,10 @@ description: 웹 화면의 "이 기기 임시저장"이 사용자가 친 글을 
 
 ## 이 변경이 검사 대상인가
 
-맞춘 커밋: `2bb7b5e`. 그 뒤 검사하는 코드가 바뀌었는지는 이렇게 본다.
+맞춘 커밋: `2f0d6b7`. 그 뒤 검사하는 코드가 바뀌었는지는 이렇게 본다.
 
 ```bash
-git diff --stat 2bb7b5e -- web/index.html web/src/main.ts web/src/drafts.ts web/src/ui-helpers.mjs \
+git diff --stat 2f0d6b7 -- web/index.html web/src/main.ts web/src/drafts.ts web/src/ui-helpers.mjs \
   src/docanalyzer/web/storage.py src/docanalyzer/web/app.py editor/upstream.lock.json editor/patches
 ```
 
@@ -71,6 +71,6 @@ node .claude/skills/verify-web-drafts/check.mjs --break   # 일부러 깬 코드
 
 **다 해 본 범위.** 시작 상태 일곱 가지(처음, 임시저장본이 남음, 새 문서의 임시저장본, 원본 이름이 바뀜, 원본 없이 연 임시저장본, '복구·버리기'에 답하지 않고 고침, 문서 둘을 연 채 새로고침)에서 데스크톱과 휴대폰 화면으로 조작 세 걸음. 첫 걸음에는 끝나지 않은 일마다 끼어드는 일 하나와 그 뒤 끝나는 차례를 모두 해 본다(답하지 않고 고친 시작은 조작만). 글은 세 번까지 치고 탭은 둘까지 연다. 같은 상태는 한 번만 이어 간다(`fingerprint`). `fingerprint`에서 값을 빼면 놓치는 순서가 생기므로, `Tab`이나 화면 전역 값이 늘면 함께 넣는다.
 
-**가정.** 글자는 `keydown`과 `input`을, Enter·Backspace는 `keydown`만, 메뉴와 도구 단추는 `pointerup`만 낸다(웹 화면의 편집기에서 셈. iPhone·iPad에서는 세지 않음). 편집기는 요청을 받은 순서대로 처리하고 닫으면 기다리던 요청을 모두 거절한다고 본다. 거절은 `npm/editor`의 `destroy()`로 확인했지만, 순서는 편집기에 대기열이 없어 확인되지 않은 가정이다. 암호 약속(6)도 이 순서에 기댄다: 내보내기를 먼저 청하고 암호를 물어야 그 답이 내보낸 글보다 옛것이 아니다. IndexedDB 거래는 만든 순서대로 끝난다.
+**가정.** 글자는 `keydown`과 `input`을, Enter·Backspace는 `keydown`만, 메뉴와 도구 단추는 `pointerup`만 낸다(웹 화면의 편집기에서 셈. iPhone·iPad에서는 세지 않음). 편집기는 요청을 받은 순서대로 처리하고 닫으면 기다리던 요청을 모두 거절한다고 본다. 문서 교체(`loadFile`)를 청하면 편집기는 바로 옛 문서 대신 빈 쪽을 보이므로(Studio `loadBytes`의 `showBlankPage`), 교체가 끝날 때까지 화면에 옛 글이 없어 칠 수 없다고 본다(보이지 않는 옛 문서에 들어간 키는 '화면의 글'이 아니다). 거절은 `npm/editor`의 `destroy()`로 확인했지만, 순서는 편집기에 대기열이 없어 확인되지 않은 가정이다. 암호 약속(6)도 이 순서에 기댄다: 내보내기를 먼저 청하고 암호를 물어야 그 답이 내보낸 글보다 옛것이 아니다. IndexedDB 거래는 만든 순서대로 끝난다.
 
 **보지 않는 것.** 네 걸음 이상 이어져야 드러나는 순서, 두 브라우저 창이 같은 문서를 여는 경우, 강제 종료 때 아직 기기에 없던 글(화면이 가려질 때의 저장과 쉬지 않고 칠 때의 저장은 보통 시험이 본다), 밖에서 고친 원본을 덮어쓰는지(보통 시험), 저장 공간 부족(보통 시험), 내용 손실이 보고되는 내보내기(보통 시험), 편집기가 암호 여부를 답하지 못하거나 기다리다 포기한 뒤 암호를 넣는 경우(보통 시험), 7일이 지난 임시저장본, 정전으로 끊긴 서버 저장, 이전 버전 복원, 파일 올리기, 실제 Safari의 IndexedDB와 화면 숨김 동작.
