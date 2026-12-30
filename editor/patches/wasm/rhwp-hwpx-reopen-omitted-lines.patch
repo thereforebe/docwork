@@ -1,0 +1,52 @@
+diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
+index 52006b63..b24027eb 100644
+--- a/src/document_core/commands/document.rs
++++ b/src/document_core/commands/document.rs
+@@ -1029,16 +1029,13 @@ impl DocumentCore {
+                     );
+                 // An HWP5 export omits temporary lines but writes a distinct
+                 // placeholder for paragraphs that actually had no lines.
+-                // Rebuild omitted body rows for paper-anchored wrap shapes so
+-                // pagination can place them at the text anchor's page.
++                // Rebuild omitted body rows so pagination can place
++                // paper-anchored wrap shapes at the text anchor's page and
++                // caret movement sees the same lines as before the save.
+                 let unlined_paper_shape_host = profile.hwp5_origin_hwpx()
+                     && !profile.hwp3_layout()
+                     && para.line_segs.is_empty()
+                     && !para.text.trim().is_empty()
+-                    && para
+-                        .controls
+-                        .iter()
+-                        .any(|control| matches!(control, Control::Shape(_)))
+                     && para.controls.iter().all(|control| match control {
+                         Control::Shape(shape) => {
+                             crate::renderer::composer::control_is_square_float_object(control)
+@@ -5868,3 +5865,27 @@ mod w77_caption_ladder_tests {
+         );
+     }
+ }
++
++#[cfg(test)]
++mod reopen_line_tests {
++    //! 새 문서를 HWPX로 저장했다 다시 열어도 캐럿 이동이 쓰는 줄 정보는 저장 전과 같다.
++    use crate::document_core::DocumentCore;
++
++    fn line_starts(core: &DocumentCore, para: usize) -> Vec<usize> {
++        DocumentCore::build_line_char_starts(&core.document.sections[0].paragraphs[para])
++    }
++
++    #[test]
++    fn new_document_reopened_from_hwpx_keeps_its_lines() {
++        let mut core = DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.insert_text_native(0, 0, 0, &"가나다라마바사 아자차카타파하 ".repeat(8)).unwrap();
++        let typed = line_starts(&core, 0);
++        assert!(typed.len() >= 3, "시험 전제: 여러 줄 문단 {typed:?}");
++
++        let reopened = DocumentCore::from_bytes(&core.export_hwpx_native().unwrap()).unwrap();
++        assert_eq!(line_starts(&reopened, 0), typed, "HWPX 다시 열기");
++        let reopened = DocumentCore::from_bytes(&core.export_hwp_native().unwrap()).unwrap();
++        assert_eq!(line_starts(&reopened, 0), typed, "HWP 다시 열기");
++    }
++}
