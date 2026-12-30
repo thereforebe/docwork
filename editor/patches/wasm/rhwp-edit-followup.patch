@@ -1110,7 +1110,7 @@ index dbec3d85..55042b82 100644
      ///
      /// 열거 대응은 한글 2022 양방향 실측이다(06731 을 HWPX 로 저장 → 속성만 바꿔
 diff --git a/src/serializer/cfb_writer.rs b/src/serializer/cfb_writer.rs
-index 74c20943..3727d7af 100644
+index 74c20943..33f5f4a3 100644
 --- a/src/serializer/cfb_writer.rs
 +++ b/src/serializer/cfb_writer.rs
 @@ -400,6 +400,12 @@ where
@@ -1141,7 +1141,75 @@ index 74c20943..3727d7af 100644
      let doc_info_data = if compressed {
          compress_stream_with_storage(doc_info_bytes, storage)?
      } else {
-@@ -974,8 +988,7 @@ where
+@@ -794,7 +808,7 @@ where
+             &mut streams,
+             (
+                 storage.string("/DocInfo").map_err(storage_error)?,
+-                encrypt_if_password(doc_info_data, password),
++                encrypt_if_password(doc_info_data, password, compressed),
+             ),
+         )
+         .map_err(storage_error)?;
+@@ -810,7 +824,7 @@ where
+             storage.copy_slice(section_bytes).map_err(storage_error)?
+         };
+         storage
+-            .push(&mut streams, (path, encrypt_if_password(data, password)))
++            .push(&mut streams, (path, encrypt_if_password(data, password, compressed)))
+             .map_err(storage_error)?;
+     }
+     for (index, bytes) in viewtext_history {
+@@ -826,7 +840,7 @@ where
+                     storage
+                         .display(&format_args!("/ViewText/Section{index}"))
+                         .map_err(storage_error)?,
+-                    encrypt_if_password(data, password),
++                    encrypt_if_password(data, password, compressed),
+                 ),
+             )
+             .map_err(storage_error)?;
+@@ -862,7 +876,7 @@ where
+             .load_raw()
+             .filter(|stored| stored.compressed == should_compress)
+         {
+-            streams.push((path, encrypt_if_password(stored.bytes, password)));
++            streams.push((path, encrypt_if_password(stored.bytes, password, compressed)));
+             continue;
+         }
+ 
+@@ -884,7 +898,7 @@ where
+                     storage
+                         .push(
+                             &mut streams,
+-                            (path, encrypt_if_password(stored.bytes, password)),
++                            (path, encrypt_if_password(stored.bytes, password, compressed)),
+                         )
+                         .map_err(storage_error)?;
+                     continue;
+@@ -905,7 +919,7 @@ where
+                     storage
+                         .push(
+                             &mut streams,
+-                            (path, encrypt_if_password(Vec::new(), password)),
++                            (path, encrypt_if_password(Vec::new(), password, compressed)),
+                         )
+                         .map_err(storage_error)?;
+                     continue;
+@@ -929,7 +943,7 @@ where
+                     storage
+                         .push(
+                             &mut streams,
+-                            (path, encrypt_if_password(Vec::new(), password)),
++                            (path, encrypt_if_password(Vec::new(), password, compressed)),
+                         )
+                         .map_err(storage_error)?;
+                     continue;
+@@ -970,12 +984,11 @@ where
+             payload
+         };
+         storage
+-            .push(&mut streams, (path, encrypt_if_password(data, password)))
++            .push(&mut streams, (path, encrypt_if_password(data, password, compressed)))
              .map_err(storage_error)?;
      }
  
@@ -1151,10 +1219,28 @@ index 74c20943..3727d7af 100644
          if let Some(ref image) = prv.image {
              storage
                  .push(
-@@ -1033,6 +1046,50 @@ where
+@@ -1009,7 +1022,12 @@ where
+         let payload = if password.is_some()
+             && (path.starts_with("/Scripts/") || path.starts_with("/BinData/"))
+         {
+-            encrypt_if_password(storage.copy_slice(data).map_err(storage_error)?, password)
++            // 고아 BinData는 압축하지 않은 그림일 수 있다(BMP 머리는 deflate로 읽히기도 한다).
++            encrypt_if_password(
++                storage.copy_slice(data).map_err(storage_error)?,
++                password,
++                compressed && path.starts_with("/Scripts/"),
++            )
+         } else {
+             storage.copy_slice(data).map_err(storage_error)?
+         };
+@@ -1033,11 +1051,85 @@ where
          .map_err(SerializeError::CfbError)
  }
  
+-fn encrypt_if_password(data: Vec<u8>, password: Option<&[u8]>) -> Vec<u8> {
+-    match password {
+-        Some(value) => encrypt_hwp5_stream(&data, value),
+-        None => data,
 +fn with_password_block(doc_info: &[u8]) -> Vec<u8> {
 +    let Some(header) = doc_info.get(..4).map(|h| u32::from_le_bytes(h.try_into().unwrap())) else {
 +        return doc_info.to_vec();
@@ -1199,14 +1285,49 @@ index 74c20943..3727d7af 100644
 +    out
 +}
 +
- fn encrypt_if_password(data: Vec<u8>, password: Option<&[u8]>) -> Vec<u8> {
-     match password {
-         Some(value) => encrypt_hwp5_stream(&data, value),
++/// 한/글은 암호 스트림마다 본문 CRC·길이와 날것 8바이트를 붙이고, 이 꼬리가 없으면 문서에 따라 암호가 틀렸다며 열지 않는다.
++fn encrypt_if_password(data: Vec<u8>, password: Option<&[u8]>, compressed: bool) -> Vec<u8> {
++    let Some(password) = password else {
++        return data;
++    };
++    // 압축하지 않은 바이트도 앞부분이 온전한 deflate로 읽힐 수 있어, 압축한 스트림만 본다.
++    let Some(sealed) = compressed.then(|| deflate_with_checksums(&data)).flatten() else {
++        return encrypt_hwp5_stream(&data, password);
++    };
++    // 암호 문서에서 온 스트림은 통째로 넘겨야 기억해 둔 암호문을 다시 써서 느린 암호화를 건너뛴다.
++    let from_password_file = data.len() == sealed.len() + 8 && data.starts_with(&sealed);
++    let mut out = encrypt_hwp5_stream(if from_password_file { &data } else { &sealed }, password);
++    out.truncate(sealed.len());
++    out.extend_from_slice(&[0x38, 0xa4, 0xce, 0x59]);
++    out.extend_from_slice(&crc32fast::hash(&sealed).to_le_bytes());
++    out
++}
++
++/// deflate 끝까지만 두고 16바이트로 맞춘 뒤 푼 본문의 CRC와 길이를 붙인다. 온전한 deflate가 아니거나 상한을 넘으면 `None`.
++fn deflate_with_checksums(data: &[u8]) -> Option<Vec<u8>> {
++    let mut inflate = flate2::CrcReader::new(flate2::read::DeflateDecoder::new(data));
++    let limit = MAX_BIN_DATA_BYTES as u64;
++    let size = std::io::copy(
++        &mut std::io::Read::take(&mut inflate, limit + 1),
++        &mut std::io::sink(),
++    )
++    .ok()
++    .filter(|&size| size <= limit)?;
++    let mut out = data[..inflate.get_ref().total_in() as usize].to_vec();
++    for value in [inflate.crc().sum(), size as u32] {
++        out.resize(out.len().next_multiple_of(16), 0);
++        out.extend_from_slice(&value.to_le_bytes());
+     }
++    out.resize(out.len().next_multiple_of(16), 0);
++    Some(out)
+ }
+ 
+ /// BinDataContent에 대응하는 BinData 정보(storage_id, extension, should_compress) 찾기
 diff --git a/src/serializer/cfb_writer/tests.rs b/src/serializer/cfb_writer/tests.rs
-index 9f77f952..e6ad8a8a 100644
+index 9f77f952..9ce5a131 100644
 --- a/src/serializer/cfb_writer/tests.rs
 +++ b/src/serializer/cfb_writer/tests.rs
-@@ -1831,3 +1831,45 @@ fn test_compressed_ole_storage_payload_is_deflated() {
+@@ -1831,3 +1831,110 @@ fn test_compressed_ole_storage_payload_is_deflated() {
      );
      assert_eq!(&payload[4..], &ole_cfb[..]);
  }
@@ -1251,6 +1372,71 @@ index 9f77f952..e6ad8a8a 100644
 +    let back = crate::parser::parse_hwp(&bytes).unwrap();
 +    assert_eq!(back.doc_properties.section_count, 1);
 +    assert_eq!(back.sections.len(), doc.sections.len());
++}
++
++#[test]
++fn password_hwp_streams_carry_hancom_tail() {
++    use crate::parser::{cfb_reader::CfbReader, parse_hwp_with_password};
++    use crate::password_crypto::decrypt_hwp5_stream;
++    let src = std::fs::read("samples/hwp3-sample16-hwp5-2024-password-123456.hwp").unwrap();
++    let mut hancom = CfbReader::open(&src).unwrap();
++    let doc = parse_hwp_with_password(&src, b"123456").unwrap();
++    let u32_at = |bytes: &[u8], at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
++    for password in [&b"123456"[..], b"fxpassB2"] {
++        let bytes = serialize_hwp_with_password(&doc, password).unwrap();
++        let mut saved = CfbReader::open(&bytes).unwrap();
++        for path in ["/DocInfo", "/BodyText/Section0"] {
++            let raw = saved.read_stream_raw(path).unwrap();
++            let (body, end) = raw.split_at(raw.len() - 8);
++            assert_eq!(end[..4], [0x38, 0xa4, 0xce, 0x59], "{path}");
++            let plain = decrypt_hwp5_stream(body, password);
++            let mut inflate = flate2::read::DeflateDecoder::new(plain.as_slice());
++            let mut content = Vec::new();
++            std::io::Read::read_to_end(&mut inflate, &mut content).unwrap();
++            let crc_at = (inflate.total_in() as usize).next_multiple_of(16);
++            assert_eq!(plain.len(), crc_at + 32, "{path}: 꼬리 길이");
++            assert_eq!(u32_at(&plain, crc_at), crc32fast::hash(&content), "{path}");
++            assert_eq!(u32_at(&plain, crc_at + 16), content.len() as u32, "{path}");
++            assert_eq!(u32_at(end, 4), crc32fast::hash(&plain), "{path}");
++        }
++        // 그림과 스크립트는 평문이 원본과 같으므로 암호를 바꿔도 길이와 끝 8바이트가 한/글 파일과 같다.
++        let mut kept = 0;
++        for path in hancom.list_streams() {
++            if path.starts_with("/BinData/") || path.starts_with("/Scripts/") {
++                let (raw, original) = (saved.read_stream_raw(&path).unwrap(), hancom.read_stream_raw(&path).unwrap());
++                assert_eq!(raw.len(), original.len(), "{path}");
++                assert_eq!(raw[raw.len() - 8..], original[original.len() - 8..], "{path}");
++                assert_eq!(raw == original, password == b"123456", "{path}");
++                kept += 1;
++            }
++        }
++        assert_eq!(kept, 9);
++        assert_eq!(parse_hwp_with_password(&bytes, password).unwrap().sections.len(), doc.sections.len());
++        assert!(parse_hwp_with_password(&bytes, b"wrong").is_err());
++    }
++}
++
++#[test]
++fn password_save_keeps_streams_that_only_look_like_deflate() {
++    const SCRIPT: &str = "/Scripts/DefaultJScript";
++    const ORPHAN: &str = "/BinData/ORPHAN.bin";
++    // 길이 3으로 시작하는 압축 안 된 스크립트는 앞 2바이트가 온전한 빈 deflate다.
++    let raw = b"\x03\0\0\0a\0b\0c\0".to_vec();
++    for (compressed, path) in [(false, SCRIPT), (false, ORPHAN), (true, ORPHAN)] {
++        let mut core = crate::document_core::DocumentCore::new_empty();
++        core.create_blank_document_native().unwrap();
++        core.document.header.compressed = compressed;
++        core.document.header.flags = u32::from(compressed);
++        core.document.header.raw_data = None;
++        core.document.provenance.format = crate::model::provenance::SourceFormat::Hwp5;
++        core.document.extra_streams.retain(|(name, _)| name != path);
++        core.document.extra_streams.push((path.to_string(), raw.clone()));
++        let bytes = serialize_hwp_with_password(&core.document, b"fxpassA1").unwrap();
++        let back = crate::parser::parse_hwp_with_password(&bytes, b"fxpassA1").unwrap();
++        assert_eq!(back.header.compressed, compressed);
++        let kept = back.extra_streams.iter().find(|(name, _)| name == path).unwrap();
++        assert_eq!(kept.1, raw, "{path} compressed={compressed}");
++    }
 +}
 diff --git a/src/serializer/content_loss.rs b/src/serializer/content_loss.rs
 index 73ebccbe..121de351 100644
