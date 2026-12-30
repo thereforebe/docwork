@@ -5,7 +5,7 @@ import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {delimiter, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {askUser, codexNote, lateItems, missingReviews, openItems, textMark} from '../../tools/pr-review.mjs';
+import {askUser, codexNote, lateItems, missingReviews, openItems, privateLeaks, textMark} from '../../tools/pr-review.mjs';
 
 const finding = title => `**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  ${title}**\n\n설명`;
 const passed = {checks: [{name: 'test', conclusion: 'SUCCESS'}], threads: [], reviews: [], comments: []};
@@ -39,6 +39,46 @@ test('리뷰 본문에만 적힌 지적은 제목을 적은 댓글로 답해야 
 });
 
 const duet = (oid, body) => ({authorAssociation: 'OWNER', submittedAt: '2026-12-22T04:13:33Z', commit: {oid}, body: `[Claude Duet 자동 리뷰]\n\n${body}`});
+const antigravity = (oid, body) => ({authorAssociation: 'OWNER', submittedAt: '2026-12-29T01:30:00Z', commit: {oid}, body: `[Antigravity 자동 리뷰]\n\n${body}`});
+
+test('Antigravity 자동 리뷰도 닫힌 대화 답글·본문 재리뷰·최신 커밋 검토 판정에 포함한다', () => {
+  const thread = last => ({...passed, threads: [{isResolved: true, path: 'a', body: finding('x'), last: `[Antigravity 자동 리뷰]\n\n${last}`}]});
+  assert.deepEqual(openItems(thread('f340448로 **부분 해결**입니다.\n\n남는 경우')), ['대화 a(닫은 뒤에 온 답): f340448로 **부분 해결**입니다.']);
+  assert.deepEqual(openItems(thread('282a378에서 해결된 것을 확인했습니다. 설명')), []);
+  const first = antigravity('a', '**[중간] First**\n설명\n\n**[낮음] Second**\n설명');
+  const again = antigravity('b', '**해결 확인 — [중간] First**: 설명\n\n**남음 — [낮음] Second**: 설명');
+  assert.deepEqual(openItems({...passed, reviews: [first, again]}), ['리뷰 본문: Second']);
+  const [head, body] = ['9526428aaaa', `- 독립 검토(9526428): 글 ${textMark('')}. 지적 없음`];
+  assert.deepEqual(missingReviews({head, body, reviews: [antigravity(head, '지적 사항 없음.')]}), []);
+});
+
+test('PR 글·댓글의 홈 경로와 비공개 이름은 privateLeaks가 잡는다', () => {
+  const macHome = '/' + 'Users/alice', winHome = 'C:\\' + 'Users\\alice';
+  const ciMac = '/' + 'Users/runner/work/docwork', ciWin = 'C:\\' + 'Users\\runneradmin\\work';
+  assert.deepEqual(privateLeaks(`일반 설명과 web/src/main.ts ${ciMac} ${ciWin}`, 'secret-repo'), []);
+  assert.match(privateLeaks(`로그 ${macHome}/docwork/out.log`, '')[0], new RegExp(macHome));
+  assert.equal(privateLeaks(`경로 ${winHome}\\docwork`, '')[0], winHome);
+  assert.match(privateLeaks('참고 secret-repo 문서', 'secret-repo|other-private')[0], /secret-repo/);
+});
+
+test('알 수 없는 옵션과 비공개 경로가 든 --text는 gh를 부르기 전에 실패한다', () => {
+  const script = fileURLToPath(new URL('../../tools/pr-review.mjs', import.meta.url));
+  const dir = mkdtempSync(join(tmpdir(), 'pr-review-cli-'));
+  try {
+    const unknown = spawnSync(process.execPath, [script, '--bogus'], {encoding: 'utf8'});
+    assert.equal(unknown.status, 2);
+    assert.match(unknown.stderr, /origin\/main/);
+    const clean = join(dir, 'clean.md'), leaky = join(dir, 'leaky.md');
+    writeFileSync(clean, '## Why\n\n설명\n');
+    writeFileSync(leaky, `## Verification\n\n${'/' + 'Users/alice'}/docwork/output/a.log\n`);
+    const ok = spawnSync(process.execPath, [script, '--text', clean], {encoding: 'utf8'});
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout.trim(), /^[0-9a-f]{6}$/);
+    const bad = spawnSync(process.execPath, [script, '--text', leaky], {encoding: 'utf8'});
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /비공개/);
+  } finally { rmSync(dir, {recursive: true}); }
+});
 
 test('Claude Duet이 본문에 적은 지적은 마지막 리뷰의 것을 센다', () => {
   // PR #79: 재리뷰 본문에 지적 2건이 남았는데 '남은 지적 없음'으로 알렸다
@@ -80,6 +120,7 @@ test('외부 기여자의 PR과 새 시험 예외는 사용자에게 넘긴다',
   const diff = (file, line) => `diff --git a/${file} b/${file}\n@@ -1 +1 @@\n${line}\n`, exempt = '// 시험 없음(2027-01-31까지): 브라우저만 봄';
   assert.deepEqual(askUser({external: false, diff: diff('web/src/a.ts', '+x') + diff('editor/tests/a.mjs', '+' + exempt) + diff('web/src/b.ts', '-' + exempt)}), []);
   assert.match(askUser({external: false, diff: diff('README.md', '+x') + diff('web/src/a.ts', '+' + exempt)})[0], /새 시험 예외/);
+  assert.match(askUser({external: false, diff: diff('src/docanalyzer/web/app.py', '+# 시험 없음(2027-01-31까지): 까닭')})[0], /새 시험 예외/);
   assert.match(askUser({external: true, diff: ''})[0], /외부 기여자/);
 });
 
@@ -140,6 +181,7 @@ test('남은 것이 하나라도 있으면 1로, 모두 끝났으면 0으로 끝
     assert.match(done.stdout, /남은 지적 없음[^]*PR #2 대화 a: 늦은 지적/); // 다른 PR의 지적은 알리기만 한다
     for (const [name, change, diff] of [['CI', pr('FAILURE')], ['독립 검토', {...pr(), body: ''}], ['Claude Duet', {...pr(), reviews: list()}], ['Claude Duet', {...pr(), reviews: list({...review, authorAssociation: 'NONE'})}],
       ['닫은 뒤에 온 답', {...pr(), reviewThreads: list({isResolved: true, path: 'a', comments: {nodes: [{body: '지적'}]}, last: {nodes: [{authorAssociation: 'OWNER', body: '[Claude Duet 자동 리뷰]\n\n부분 해결'}, {authorAssociation: 'NONE', body: '남의 댓글'}]}})}], ['외부 기여자', {...pr(), isCrossRepository: true}],
+      ['비공개', {...pr(), comments: list({authorAssociation: 'OWNER', createdAt: '2026-12-22T05:00:00Z', body: `${'/' + 'Users/alice'}/docwork/x.log`})}],
       ['새 시험 예외', pr(), 'diff --git a/web/src/a.ts b/web/src/a.ts\n+// 시험 없음(2027-01-31까지): 까닭\n']]) {
       const result = run(change, diff);
       assert.equal(result.status, 1, name); assert.match(result.stdout, new RegExp(name));

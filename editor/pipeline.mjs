@@ -41,6 +41,8 @@ if(action==='checkout'){
   apply(lock.sdkPatches);
   run('node',['--test',join(editor,'tests','sdk-patch.test.mjs')],{env:{...process.env,RHWP_SDK_FIXTURE:source}});
   apply(lock.studioPatches);
+  // node --test는 TypeScript 형을 검사하지 않으므로 시험 전에 tsc --noEmit으로 형 오류를 먼저 잡는다.
+  run(join(source,'rhwp-studio/node_modules/.bin/tsc'),['--noEmit'],{cwd:join(source,'rhwp-studio')});
   // node --test는 아무 파일도 못 찾은 glob을 통과로 친다: 원본에서 시험 폴더가 옮겨지면 시험이 빠진 채 통과하지 않게 막는다.
   for(const pattern of lock.studioTests)if(!globSync(pattern,{cwd:join(source,'rhwp-studio')}).length)throw new Error('no Studio tests match '+pattern);
   run('node',['--test',...lock.studioTests],{cwd:join(source,'rhwp-studio')});
