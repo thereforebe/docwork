@@ -5,7 +5,7 @@ import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {delimiter, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {askUser, codexNote, lateItems, missingReviews, openItems, privateLeaks, textMark, unopenedSave} from '../../tools/pr-review.mjs';
+import {askUser, codexNote, lateItems, missingReviews, openItems, privateLeaks, textMark, unopenedSave, untestedPatch} from '../../tools/pr-review.mjs';
 
 const finding = title => `**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  ${title}**\n\n설명`;
 const passed = {checks: [{name: 'test', conclusion: 'SUCCESS'}], threads: [], reviews: [], comments: []};
@@ -141,6 +141,20 @@ test('저장 코드를 고친 PR은 한/글로 저장본을 연 기록이 있어
   for (const same of [enginePatch(writer), enginePatch(writer, '++    // 주석만'), enginePatch('src/serializer/cfb_writer/tests.rs', '++    new();'), enginePatch('src/layout.rs', '++    new();')]) assert.deepEqual(left('', same), []);
 });
 
+test('패치의 제품 코드를 고친 PR은 본문이나 커밋에 수정 전 확인이 있어야 끝난다', () => {
+  // PR #134·#135·#137·#138·#183: 패치의 제품 코드를 고치면서 수정 전 코드에서 시험이 실패하는지 적지 않은 채 올렸다
+  const studioPatch = (path, ...rows) => enginePatch(path, ...rows).replaceAll('wasm/x.patch', 'studio/x.patch');
+  const changed = studioPatch('rhwp-studio/src/engine/command.ts', '-+  old();', '++  new();');
+  assert.match(untestedPatch({body: '## Verification\n- 시험 통과', commits: 'fix(editor): 고침', diff: changed})[0], /command\.ts.*수정 전/);
+  assert.deepEqual(untestedPatch({body: '- 수정 전 실패: 표시가 남음', commits: '', diff: changed}), []);
+  assert.deepEqual(untestedPatch({body: '', commits: '고치기 전 코드에서 실패했다', diff: changed}), []);
+  assert.deepEqual(untestedPatch({body: '바꾸기 전에는 돌지 않음', commits: '', diff: changed}), []);
+  const deleted = 'diff --git a/editor/patches/wasm/old.patch b/editor/patches/wasm/old.patch\ndeleted file mode 100644\n--- a/editor/patches/wasm/old.patch\n+++ /dev/null\n@@ -1,3 +0,0 @@\n-diff --git a/src/a.rs b/src/a.rs\n-+    old();\n';
+  for (const exempt of [deleted, studioPatch('rhwp-studio/src/a.ts', '++  // 주석만'), enginePatch('src/a/tests.rs', '++    t();'),
+    enginePatch('src/a/test_foo.rs', '++    t();'), studioPatch('rhwp-studio/tests/a.test.ts', '++  t();'),
+    studioPatch('rhwp-studio/tests/support/find-wasm-modes/a.mjs', '++  t();'), enginePatch('Cargo.toml', '++name = "x"')]) assert.deepEqual(untestedPatch({body: '', commits: '', diff: exempt}), []);
+});
+
 test('병합한 뒤에 달린 지적도 답할 때까지 알린다', () => {
   // PR #52: 병합 6시간 뒤에 온 대화 4건을 아무도 보지 않았다.
   const merged = {number: 52, checks: [], reviews: [], comments: [], threads: [{isResolved: false, path: 'mcp/Dockerfile', body: '**[낮음] 하는 일이 없음**'}]};
@@ -192,10 +206,15 @@ test('남은 것이 하나라도 있으면 1로, 모두 끝났으면 0으로 끝
   };
   try {
     writeFileSync(join(dir, 'gh'), `#!/bin/sh\n[ "$1" = api ] && echo "$@" > '${dir}/query' && exec cat '${dir}/graph'\nexec cat '${dir}/diff'\n`, {mode: 0o755});
-    writeFileSync(join(dir, 'git'), `#!/bin/sh\ncase "$*" in diff*-U99999*) exec cat '${dir}/patches';; esac\nexit 0\n`, {mode: 0o755});
+    writeFileSync(join(dir, 'git'), `#!/bin/sh\ncase "$*" in diff*-U99999*--\\ editor/patches) exec cat '${dir}/patches';; log*--format=%B*) exec cat '${dir}/commits';; esac\nexit 0\n`, {mode: 0o755});
     writeFileSync(join(dir, 'patches'), enginePatch(writer, '++    new();'));
+    writeFileSync(join(dir, 'commits'), 'fix: 암호 꼬리\n\n수정 전 실패: 꼬리 없음\n');
     const done = run(pr());
     assert.equal(done.status, 0, done.stdout + done.stderr);
+    const studioDiff = 'diff --git a/editor/patches/studio/x.patch b/editor/patches/studio/x.patch\n';
+    writeFileSync(join(dir, 'patches'), enginePatch('rhwp-studio/src/a.ts', '++  new();').replaceAll('wasm/x.patch', 'studio/x.patch'));
+    assert.equal(run(pr(), studioDiff).status, 0, '커밋 메시지에만 수정 전 실패를 적어도 통과한다');
+    writeFileSync(join(dir, 'patches'), enginePatch(writer, '++    new();'));
     assert.match(readFileSync(join(dir, 'query'), 'utf8'), /last:comments[^}]*authorAssociation/); // 빠지면 닫은 뒤에 온 답을 놓치고 0으로 끝난다
     assert.match(done.stdout, /남은 지적 없음[^]*PR #2 대화 a: 늦은 지적/); // 다른 PR의 지적은 알리기만 한다
     for (const [name, change, diff] of [['CI', pr('FAILURE')], ['독립 검토', {...pr(), body: ''}], ['Claude Duet', {...pr(), reviews: list()}], ['Claude Duet', {...pr(), reviews: list({...review, authorAssociation: 'NONE'})}],
@@ -207,5 +226,9 @@ test('남은 것이 하나라도 있으면 1로, 모두 끝났으면 0으로 끝
       const result = run(change, diff);
       assert.equal(result.status, 1, name); assert.match(result.stdout, new RegExp(name));
     }
+    writeFileSync(join(dir, 'patches'), enginePatch('rhwp-studio/src/a.ts', '++  new();').replaceAll('wasm/x.patch', 'studio/x.patch'));
+    writeFileSync(join(dir, 'commits'), 'fix(editor): 줄 나눔\n');
+    const noPreFail = run(pr(), 'diff --git a/editor/patches/studio/x.patch b/editor/patches/studio/x.patch\n');
+    assert.equal(noPreFail.status, 1); assert.match(noPreFail.stdout, /수정 전/);
   } finally { rmSync(dir, {recursive: true}); }
 });
