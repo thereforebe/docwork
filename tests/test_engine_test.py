@@ -160,12 +160,32 @@ def test_interrupted_fetch_leaves_nothing_another_tree_cannot_clean(tmp_path, sp
     assert not (samples / "samples/new.hwp").exists() and (samples / "samples/[1] a.hwp").read_text() == "hwp"
 
 
-@pytest.mark.parametrize("cargo, jobs", [(["--lib"], 6), (["--test", "one"], 6), (["check"], 6), (["--test", "*"], 2), (["--no-fail-fast"], 2)])
-def test_many_targets_build_with_fewer_jobs(tmp_path, docker, cargo, jobs):
-    # 2026-12-26: 시험 파일 여섯을 함께 짓다가 메모리 부족으로 시험을 하나도 돌리지 못했다.
+@pytest.mark.parametrize("cargo", [["--lib"], ["--lib", "--", "mail*"], ["--test", "one"], ["check"], ["check", "--lib"]])
+def test_single_target_builds_with_six_jobs(tmp_path, docker, cargo):
     args = docker("test result: ok. 1 passed; 0 failed")
     assert main(["", str(_tree(tmp_path / "t", with_doc=True)), "--", *cargo]) == 0
-    assert f"CARGO_BUILD_JOBS={jobs}" in args.read_text().split("\n")
+    assert "CARGO_BUILD_JOBS=6" in args.read_text().split("\n")
+
+
+@pytest.mark.parametrize("cargo", [
+    # 2026-12-31(3ecb6198): JOBS=2로도 --lib과 --test 넷을 함께 짓다가 11.6GB 컨테이너가 SIGKILL로 죽어 15분을 허비했다.
+    ["--lib", "--test", "docwork_delete_marks", "--test", "issue_9630_hyperlink_end_typing"],
+    ["--test", "old", "--test", "new"],
+    ["--test", "*"],
+    ["--test=one"],
+    ["--lib", "--bins"],
+    ["--lib", "--doc"],
+    ["--tests"],
+    ["--all-targets"],
+    ["--no-fail-fast"],
+    ["--test"],
+    [],
+])
+def test_multiple_or_unbounded_targets_are_refused_before_docker_runs(tmp_path, docker, capsys, cargo):
+    args = docker("test result: ok. 1 passed; 0 failed")
+    assert main(["", str(_tree(tmp_path / "t", with_doc=True)), "--", *cargo]) == 2
+    assert "한 번에 하나" in capsys.readouterr().err
+    assert not args.exists()
 
 
 def test_stopping_the_tool_stops_the_container(tmp_path, docker):
@@ -343,7 +363,7 @@ def test_new_case_runs_without_editing_the_manifest(tmp_path, docker):
     for name in ("old", "new"):
         (tree / f"tests/cases/{name}.rs").write_text("")
     args = docker("test result: ok. 1 passed; 0 failed")
-    assert main(["", str(tree), "--", "--test", "old", "--test", "new"]) == 0
+    assert main(["", str(tree), "--", "--test", "new"]) == 0
     mounted = [a[: -len(":/src/Cargo.toml:ro")] for a in args.read_text().split("\n") if a.endswith(":/src/Cargo.toml:ro")]
     assert [Path(m).read_text().count('name = "new"') for m in mounted] == [1]
     assert Path(mounted[0]).read_text().count('name = "old"') == 1
