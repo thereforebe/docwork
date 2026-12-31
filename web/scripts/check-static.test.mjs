@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdirSync,mkdtempSync,writeFileSync,readFileSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 
-test('정적 산출물의 로컬 경로·필수 리소스 확인',()=>{
+test('정적 산출물의 로컬 경로·필수 리소스 확인',t=>{
   const parent=fileURLToPath(new URL('../../output/docsearch/',import.meta.url));
   mkdirSync(parent,{recursive:true});
-  const root=mkdtempSync(join(parent,'static-'));
+  const root=mkdtempSync(join(parent,'static-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
   const studio=join(root,'rhwp');mkdirSync(join(studio,'fonts'),{recursive:true});
   writeFileSync(join(studio,'index.html'),'<script src="/rhwp/theme-init.js"></script><script src="/rhwp/locale-init.js"></script>');
   for(const name of ['theme-init.js','locale-init.js','fonts/NotoSansKR-Regular.woff2','fonts/NotoSerifKR-Regular.woff2','core.wasm'])writeFileSync(join(studio,name),'fixture');
