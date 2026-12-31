@@ -133,6 +133,19 @@ index 75fa8421..91bd6948 100644
                      pushed.max(min_y)
                  } else {
                      let clamped = pushed.clamp(min_y, body_bottom.max(min_y));
+diff --git a/src/renderer/typeset/state.rs b/src/renderer/typeset/state.rs
+index 8b92503c..d88296b3 100644
+--- a/src/renderer/typeset/state.rs
++++ b/src/renderer/typeset/state.rs
+@@ -1556,7 +1556,7 @@ impl TypesetState {
+                         frame.kind,
+                         super::DeferredStoredFrameKind::Table
+                             | super::DeferredStoredFrameKind::AbsoluteShape
+-                    )
++                    ) && frame.target_page.is_none_or(|page| page <= self.data.pages.len() + 1)
+                 })
+                 .map(|frame| frame.placement.occupied_bottom)
+                 .reduce(f64::max),
 diff --git a/src/renderer/typeset/state/transition.rs b/src/renderer/typeset/state/transition.rs
 index bebefa0f..ec3ab523 100644
 --- a/src/renderer/typeset/state/transition.rs
@@ -157,30 +170,64 @@ index bebefa0f..ec3ab523 100644
              };
              // 단 폭을 채운 어울림 개체는 옆에 글 차선이 없어 자리차지 밴드와 같이 글줄을
 diff --git a/src/renderer/typeset/table/block/deferred_float.rs b/src/renderer/typeset/table/block/deferred_float.rs
-index 917d24ee..d22d7991 100644
+index 917d24ee..07a78112 100644
 --- a/src/renderer/typeset/table/block/deferred_float.rs
 +++ b/src/renderer/typeset/table/block/deferred_float.rs
-@@ -87,9 +87,17 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+@@ -87,6 +87,13 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
      let table_top = hwpunit_to_px(i32::from(table.outer_margin_top), dpi);
      let bottom =
          table_top + ft.effective_height + hwpunit_to_px(i32::from(table.outer_margin_bottom), dpi);
-+    // 앞서 다음 쪽으로 미룬 상자 아래에 쌓는다. 모두 쪽 맨 위에 두면 이어진 빈 문단의 두 표가 겹친다(#128).
-+    let frame_top = st
-+        .deferred_next_page_stored_frames
-+        .iter()
-+        .map(|frame| frame.placement.occupied_bottom)
-+        .fold(0.0, f64::max);
++    // 앞서 미룬 상자 아래에 쌓는다. 모두 쪽 맨 위에 두면 이어진 빈 문단의 두 표가 겹친다(#128).
++    // 앞 상자 아래에 들지 않으면 한/글 2022처럼 그다음 쪽 맨 위에 표 하나씩 놓는다.
++    let next_page = st.pages.len() + 1;
++    let (mut page, mut frame_top) = pending_frame_end(st).unwrap_or((next_page, 0.0));
++    if frame_top + bottom > st.base_available_height() {
++        (page, frame_top) = (page + usize::from(frame_top > 0.0), 0.0);
++    }
      let available = st.available_height();
      // 현재 쪽에 들어가는지는 offset 을 적용한 실제 현재 쪽 위치로 판정한다.
-+    // 앞서 미룬 상자 아래에 다음 쪽 본문이 모자라면 이 길로 미루지 않는다(RowBreak 갈래의 새 쪽 판정과 같다).
      if !bottom.is_finite()
-+        || frame_top > 0.0 && frame_top + bottom > st.base_available_height()
-         || st.current_height + current_page_offset + bottom <= available
-         || st.current_height + fmt.height_for_fit > available
-     {
-@@ -155,8 +163,8 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+@@ -99,11 +106,13 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+     // 시작하면, 그 문단이 이월 상자의 재시작 줄을 소유한다(`stored_table_next_page_placement`
+     // 와 같은 계약). 그 문단의 앞 간격은 상자 아래끝에 다시 붙지 않는다(#8997 식량안보
+     // 보고서 s2 문단 893 → 896: 빈 문단 894·895 는 89쪽, 896 의 저장 줄 22586HU = 상자 높이).
++    // 다음다음 쪽부터 놓는 상자는 먼저 만나는 되감긴 줄이 앞 상자의 것이라 재시작 문단을 찾지 않는다.
+     let restart_para = (saved_host
++        && page == next_page
+         && !st.profile.session_edited()
+         && (st.profile.hwp5_stored_pagination_layout() || st.profile.hwpx_stored_layout()))
+     .then(|| {
+-        let frame_hu = (bottom * 7200.0 / dpi).round() as i64;
++        let frame_hu = ((frame_top + bottom) * 7200.0 / dpi).round() as i64;
+         input
+             .paragraphs_all
+             .iter()
+@@ -121,7 +130,7 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+                         para_idx,
+                         *index,
+                         input.paragraphs_all,
+-                        bottom,
++                        frame_top + bottom,
+                         dpi,
+                     )
+             })
+@@ -139,8 +148,8 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+     st.advance_flow_by(fmt.total_height);
+     st.mark_pre_emitted_host(para_idx);
+     st.defer_stored_frame(DeferredStoredFrameControl {
+-        // 재시작 문단은 표와 같은 다음 쪽에서 시작한다(`entry` 의 저장 이월 경로와 같다).
+-        target_page: restart_para.map(|_| st.pages.len() + 1),
++        // 재시작 문단은 표와 같은 쪽에서 시작한다(`entry` 의 저장 이월 경로와 같다).
++        target_page: (restart_para.is_some() || page > next_page).then_some(page),
+         kind: DeferredStoredFrameKind::Table,
+         para_index: para_idx,
+         control_index: ctrl_idx,
+@@ -153,16 +162,29 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+             },
+             anchor_y: 0.0,
              stored_host_origin: None,
-             stored_successor_line_origin: restart_para.map(|_| bottom),
+-            stored_successor_line_origin: restart_para.map(|_| bottom),
++            stored_successor_line_origin: restart_para.map(|_| frame_top + bottom),
              table_left: None,
 -            table_top,
 -            occupied_bottom: bottom,
@@ -189,11 +236,112 @@ index 917d24ee..d22d7991 100644
          },
          following_body_para_index: restart_para,
      });
+     true
+ }
+ 
++/// 미뤄 둔 상자 가운데 가장 뒤 쪽의 번호와 그 쪽에서 상자들이 차지한 아래끝.
++fn pending_frame_end(st: &TypesetState) -> Option<(usize, f64)> {
++    let next_page = st.pages.len() + 1;
++    st.deferred_next_page_stored_frames
++        .iter()
++        .map(|frame| (frame.target_page.unwrap_or(next_page), frame.placement.occupied_bottom))
++        .reduce(|a, b| match a.0.cmp(&b.0) {
++            std::cmp::Ordering::Equal => (a.0, a.1.max(b.1)),
++            std::cmp::Ordering::Less => b,
++            std::cmp::Ordering::Greater => a,
++        })
++}
++
+ /// 저장 호스트와 뒤 본문이 같은 쪽의 연속 글줄임을 실제 저장 사다리로 확인한다.
+ /// 개체만 이월될 때에도 이 줄들은 현재 쪽에 남는다. 계산 줄을 저장 줄로 간주하지 않는다.
+ /// 호스트 줄의 보이는 글자 여부는 이 연속성 증명과 무관하다(#8651: 「<서식1>」 호스트).
+@@ -194,11 +216,6 @@ fn saved_host_matches_current_frame(
+     let Some(line) = next.line_segs.first() else {
+         return false;
+     };
+-    let real_line = |line: &crate::model::paragraph::LineSeg| {
+-        line.tag & crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY == 0
+-            && line.vertical_pos >= 0
+-            && line.line_height > 0
+-    };
+     let Some(style) = input.styles.para_styles.get(next.para_shape_id as usize) else {
+         return false;
+     };
+@@ -216,9 +233,13 @@ fn saved_host_matches_current_frame(
+     let host_origin = st.vpos_col_anchor + hwpunit_to_px(host_vpos, dpi);
+     let next_end = st.vpos_col_anchor + hwpunit_to_px(next_bottom, dpi);
+     let gap = crate::renderer::px_to_hwpunit(input.fmt.spacing_after + style.spacing_before, dpi);
+-    real_line(host)
+-        && real_line(line)
+-        && next.controls.is_empty()
++    host.tag & crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY == 0
++        // 편집기가 쓴 HWP를 한/글이 HWPX로 저장하면 뒤 문단의 줄에만 구현 비트가 남아, 뒤 줄은 아래의 자리로만 가린다.
++        && [host, line].iter().all(|line| line.vertical_pos >= 0 && line.line_height > 0)
++        // 뒤 문단도 떠 있는 표만 매단 빈 문단이면 그 줄도 이 쪽의 글줄이다.
++        && next.controls.iter().all(|control| {
++            matches!(control, crate::model::control::Control::Table(next) if is_para_topbottom_float(&next.common))
++        })
+         && !next.stored_text_partition_is_dirty()
+         && !next.cell_format_vpos_dirty
+         && next.column_type == crate::model::paragraph::ColumnBreakType::None
+@@ -229,9 +250,26 @@ fn saved_host_matches_current_frame(
+         .abs()
+             <= dpi / 7200.0
+         && next_end <= st.base_available_height()
+-        && i64::from(line.vertical_pos)
++        && (i64::from(line.vertical_pos)
+             == i64::from(host.vertical_pos)
+                 + i64::from(host.line_height)
+                 + i64::from(host.line_spacing)
+                 + i64::from(gap)
++            // 뒤 문단이 새 쪽에서 시작하면 앞서 미룬 표의 아래끝이나, 이 표까지 쌓인 아래끝에서 시작한다.
++            // 앞서 미룬 표가 없으면 뒤 문단도 떠 있는 표만 매단 때만 받는다(다른 본문은 `entry`의 저장 이월 경로).
++            || pending_frame_end(st)
++                .map(|(_, top)| top)
++                .or((!next.controls.is_empty()).then_some(0.0))
++                .is_some_and(|top| {
++                    let table = input.table;
++                    let frame = input.ft.effective_height
++                        + hwpunit_to_px(
++                            i32::from(table.outer_margin_top) + i32::from(table.outer_margin_bottom),
++                            dpi,
++                        );
++                    [top, top + frame].iter().any(|end| {
++                        *end > 0.0
++                            && i64::from(line.vertical_pos) == (end * 7200.0 / dpi).round() as i64
++                    })
++                }))
+ }
 diff --git a/src/renderer/typeset/table/block/entry.rs b/src/renderer/typeset/table/block/entry.rs
-index e984ea56..0bfc49fc 100644
+index e984ea56..d877083a 100644
 --- a/src/renderer/typeset/table/block/entry.rs
 +++ b/src/renderer/typeset/table/block/entry.rs
-@@ -275,7 +275,34 @@ impl TypesetEngine {
+@@ -258,6 +258,24 @@ impl TypesetEngine {
+                 }
+             }
+         }
++        // 앞서 표를 미뤘고 이 표를 매단 빈 문단의 줄이 이 쪽에 들지 않으면, 한/글 2022처럼 줄을 다음 쪽의
++        // 미룬 표 아래에 두고 표를 놓을 쪽을 정한다. 그대로 두면 표가 앞 표 아래에서 잘린다.
++        // 저장된 줄이 쪽 맨 위(0)이면 미룬 표가 없어도 넘긴다. 앞 줄에 구현 비트가 있으면 쪽 되감김이 보이지 않는다.
++        while st.col_count == 1
++            && input.is_first_placed
++            && (!st.deferred_next_page_stored_frames.is_empty()
++                || !st.current_items.is_empty()
++                    && matches!(input.para.line_segs.as_slice(), [line] if line.vertical_pos == 0))
++            && input.table.layout_page_break() == crate::model::table::TablePageBreak::None
++            && input.table.common.flow_with_text
++            && is_para_topbottom_float(&input.table.common)
++            && !para_has_visible_text(input.para)
++            && st.current_height + input.fmt.height_for_fit > st.available_height()
++        {
++            st.advance_column_or_new_page();
++            input.para_start_height = st.current_height;
++            input.budget_para_start_height = st.current_height;
++        }
+         let BlockTableInput {
+             para_idx,
+             ctrl_idx,
+@@ -275,7 +293,34 @@ impl TypesetEngine {
              composed_all,
              ..
          } = input;
@@ -229,7 +377,7 @@ index e984ea56..0bfc49fc 100644
              return None;
          }
          // 원본 개체의 다음 쪽 상자와 본문 재시작은 같은 계획을 소비한다.
-@@ -3712,6 +3739,26 @@ impl TypesetEngine {
+@@ -3712,6 +3757,26 @@ impl TypesetEngine {
              stored_completed_row_frames,
          })
      }
@@ -258,15 +406,15 @@ index e984ea56..0bfc49fc 100644
  /// 앞 글자처럼 취급 표의 host 글줄은 저장 사다리에서 표 높이만큼 흐름을 차지한다.
 diff --git a/tests/cases/lone_table_deferred_stack.rs b/tests/cases/lone_table_deferred_stack.rs
 new file mode 100644
-index 00000000..69b24872
+index 00000000..3ae565c6
 --- /dev/null
 +++ b/tests/cases/lone_table_deferred_stack.rs
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,248 @@
 +//! #128: 쪽 영역 안으로 제한한 나누지 않는 자리차지 표가 이어진 빈 문단 둘에 걸려 둘 다 다음 쪽으로
 +//! 넘어가면, 둘째 표는 첫 표 바깥 상자 아래에 놓인다(겹침 허용 꺼짐). 수정 전에는 미룬 표를 모두
 +//! 쪽 맨 위에 두어 두 표가 같은 자리에 겹쳐 그려졌다.
 +//! 기대값은 같은 두 표가 한 쪽에서 앞 쪽 없이 흐를 때의 쌓임(앞 표 아래 + 바깥 아래·위 여백)이다.
-+//! 한/글 2022로 같은 조작을 재지는 않았다(겹침 허용을 끈 표는 겹쳐 놓이지 않는다는 속성만 근거로 씀).
++//! 한/글 2022가 연 같은 문서와 맞는지는 `deferred_tables_are_placed_whole_like_hancom`이 본다.
 +#![cfg(not(target_arch = "wasm32"))]
 +
 +use rhwp::document_core::DocumentCore;
@@ -364,10 +512,133 @@ index 00000000..69b24872
 +    (body, tables, lines)
 +}
 +
++/// 한/글 2022가 저장하듯 본문 문단마다 줄 정보를 넣어 다시 연 문서. `vpos`는 문단 순서의 세로 자리다.
++/// 편집기가 쓴 HWP를 한/글이 HWPX로 저장하면(`from_hwp`) 표 없는 문단의 줄에 구현 비트가 남는다.
++fn opened(core: &DocumentCore, vpos: &[u32], from_hwp: bool) -> DocumentCore {
++    use std::io::{Cursor, Read, Write};
++    let bytes = core.export_hwpx_native().expect("HWPX");
++    let mut input = zip::ZipArchive::new(Cursor::new(bytes)).expect("zip");
++    let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
++    for i in 0..input.len() {
++        let mut entry = input.by_index(i).expect("파일");
++        let name = entry.name().expect("이름").to_string();
++        let mut data = Vec::new();
++        entry.read_to_end(&mut data).expect("읽기");
++        if name == "Contents/section0.xml" {
++            let xml = String::from_utf8(data).expect("UTF-8");
++            assert!(!xml.contains("<hp:lineseg "), "줄 정보가 이미 있다");
++            let (mut out, mut depth, mut lines, mut table) = (String::new(), 0, vpos.iter(), false);
++            for piece in xml.split_inclusive('>') {
++                if piece.ends_with("</hp:p>") {
++                    depth -= 1;
++                    if depth == 0 {
++                        let y = lines.next().expect("문단 수");
++                        let flags = if from_hwp && !std::mem::take(&mut table) { 2147876864u32 } else { 393216 };
++                        out += &piece[..piece.len() - "</hp:p>".len()];
++                        out += &format!(r#"<hp:linesegarray><hp:lineseg textpos="0" vertpos="{y}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="42520" flags="{flags}"/></hp:linesegarray></hp:p>"#);
++                        continue;
++                    }
++                }
++                depth += usize::from(piece.contains("<hp:p "));
++                table |= piece.contains("<hp:tbl ");
++                out += piece;
++            }
++            assert!(lines.next().is_none(), "문단 수");
++            data = out.into_bytes();
++        }
++        output.start_file(name, zip::write::SimpleFileOptions::default()).expect("쓰기");
++        output.write_all(&data).expect("쓰기");
++    }
++    DocumentCore::from_bytes(&output.finish().expect("zip").into_inner()).expect("다시 열기")
++}
++
++/// 높이가 다른 표를 이어 단 문서. 표마다 두 줄이고 높이는 두 줄의 합이다. 뒤 글은 `lines_after`의 앞 번호만큼 비어 있다.
++fn tables_document(lines_before: usize, heights: &[u32], lines_after: std::ops::Range<usize>) -> DocumentCore {
++    let mut core = DocumentCore::new_empty();
++    core.create_blank_document_native().expect("빈 문서");
++    for i in 0..lines_before {
++        add_line(&mut core, &format!("line{i}"));
++    }
++    for height in heights {
++        add_lone_table(&mut core, Some(&[height / 2, height / 2]));
++    }
++    for i in 0..lines_after.end {
++        add_line(&mut core, &if i < lines_after.start { String::new() } else { format!("after{i}") });
++    }
++    core
++}
++
++/// 한/글 2022(12.0.0.4605)에서 연 같은 문서의 PDF에서 잰 표 위치(쪽, 위끝 pt)와 쪽마다의 글줄 수.
++/// 미뤄진 표는 앞 표 아래에 들면 쌓이고, 들지 않으면 그다음 쪽 맨 위에 하나씩 놓인다. 뒤 글은 앞쪽부터 채운다.
++#[test]
++fn deferred_tables_are_placed_whole_like_hancom() {
++    // 줄 정보는 한/글이 저장한 값이다. 끝의 빈 문단까지 센다.
++    let run = |from: u32, n: u32| (0..n).map(move |i| from + 1600 * i);
++    let cases: [(&str, usize, &[u32], std::ops::Range<usize>, &[(u32, f64)], &[usize], Vec<u32>); 11] = [
++        ("뒤 글이 세 쪽에 걸친다", 20, &[38000, 38000], 0..45, &[(1, 102.0), (2, 102.0)], &[39, 17, 9],
++            run(0, 41).chain(run(38566, 17)).chain(run(38566, 10)).collect()),
++        ("표가 셋", 20, &[38000, 38000, 38000], 0..10, &[(1, 102.0), (2, 102.0), (3, 102.0)], &[30, 0, 0, 0],
++            run(0, 34).collect()),
++        ("둘째 표는 첫 쪽에 든다", 20, &[38000, 10000], 0..10, &[(1, 102.0), (0, 438.0)], &[30, 0],
++            run(0, 22).chain(run(44166, 11)).collect()),
++        ("셋째 표는 첫 쪽에 든다", 20, &[38000, 38000, 10000], 0..10, &[(1, 102.0), (2, 102.0), (0, 454.0)], &[30, 0, 0],
++            run(0, 23).chain(run(45766, 11)).collect()),
++        ("뒤 셋이 한 쪽에 쌓인다", 20, &[20000, 20000, 20000, 20000], 0..10,
++            &[(0, 422.0), (1, 102.0), (1, 307.0), (1, 513.0)], &[25, 2, 3],
++            run(0, 21).chain(run(52566, 8)).chain(run(61698, 2)).chain(run(0, 4)).collect()),
++        ("낮은 표 둘이 쌓이고 뒤 글이 그 아래에서 시작한다", 39, &[3846, 3846], 0..5, &[(1, 102.0), (1, 146.0)], &[39, 5],
++            run(0, 41).chain(run(8824, 6)).collect()),
++        ("뒤 문단 스물이 비었다", 20, &[38000, 38000], 20..45, &[(1, 102.0), (2, 102.0)], &[20, 16, 9],
++            run(0, 41).chain(run(38566, 17)).chain(run(38566, 10)).collect()),
++        ("둘째 표의 문단이 첫 표 아래에서 시작한다", 40, &[38000, 38000], 0..45, &[(1, 102.0), (2, 102.0)], &[40, 16, 17, 12],
++            run(0, 41).chain(run(38566, 17)).chain(run(38566, 17)).chain(run(0, 13)).collect()),
++        ("뒤 글이 첫 표 아래에서 시작한다", 39, &[38000, 38000], 0..45, &[(1, 102.0), (2, 102.0)], &[39, 17, 17, 11],
++            run(0, 41).chain(run(38566, 17)).chain(run(38566, 17)).chain(run(0, 12)).collect()),
++        ("첫 표의 문단이 쪽 맨 위에서 시작한다", 41, &[38000, 38000], 0..45, &[(1, 102.0), (2, 102.0)], &[41, 16, 17, 12],
++            run(0, 41).chain([0]).chain(run(38566, 17)).chain(run(38566, 17)).chain(run(0, 13)).collect()),
++        ("셋째 표의 문단이 첫 표 아래에서 시작한다", 39, &[38000, 38000, 38000], 0..45,
++            &[(1, 102.0), (2, 102.0), (3, 102.0)], &[39, 16, 17, 12],
++            run(0, 41).chain(run(38566, 17)).chain(run(38566, 17)).chain(run(38566, 13)).collect()),
++    ];
++    for (name, before, heights, after, want, lines_per_page, vpos) in cases {
++        let edited = tables_document(before, heights, after);
++        for (side, core) in [
++            ("편집", &edited),
++            ("한/글 저장본", &opened(&edited, &vpos, false)),
++            ("HWP를 열어 저장한 HWPX", &opened(&edited, &vpos, true)),
++        ] {
++            let got: Vec<_> = page_tables(core).iter().map(|(page, b)| (*page, b.y * 0.75)).collect();
++            let mut want = want.to_vec();
++            want.sort_by(|a, b| a.partial_cmp(b).unwrap());
++            assert_eq!(got.len(), want.len(), "{name} {side}: 표가 잘렸다 {got:?}");
++            for (g, w) in got.iter().zip(&want) {
++                assert!(g.0 == w.0 && (g.1 - w.1).abs() <= 1.0, "{name} {side}: {got:?} != {want:?}");
++            }
++            let lines: Vec<_> = (0..core.page_count()).map(|page| body_lines(core, page)).collect();
++            assert_eq!(lines, lines_per_page, "{name} {side}");
++        }
++    }
++}
++
++/// 그 쪽 본문에서 표 밖의 글이 있는 줄 수.
++fn body_lines(core: &DocumentCore, page: u32) -> usize {
++    fn walk(node: &RenderNode, out: &mut usize) {
++        match &node.node_type {
++            RenderNodeType::Table(_) => return,
++            RenderNodeType::TextRun(run) if !run.text.trim().is_empty() => *out += 1,
++            _ => {}
++        }
++        node.children.iter().for_each(|child| walk(child, out));
++    }
++    let mut out = 0;
++    walk(&core.build_page_render_tree(page).expect("쪽").root, &mut out);
++    out
++}
++
 +#[test]
 +fn second_deferred_table_that_does_not_fit_below_first_stays_on_body() {
 +    // 본문 높이의 6할쯤 되는 표 둘: 둘 다 1쪽에 들지 않지만 2쪽에 둘이 함께 들지도 않는다.
-+    // 이 거절 판정이 없으면 둘째 표를 첫 표 아래에 쌓아 본문 아래끝 밖까지 그린다.
++    // 둘째 표를 첫 표 아래에 쌓으면 본문 아래끝 밖까지 그려진다.
 +    let core = document(20, Some(&[19000, 19000]));
 +    let mut drawn = Vec::new();
 +    for page in 0..core.page_count() {
