@@ -1144,10 +1144,10 @@ index 00000000..1e05e7a5
 +}
 diff --git a/tests/cases/docwork_delete_marks.rs b/tests/cases/docwork_delete_marks.rs
 new file mode 100644
-index 00000000..86a8a845
+index 00000000..ad9ccb67
 --- /dev/null
 +++ b/tests/cases/docwork_delete_marks.rs
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,180 @@
 +//! 글을 골라 지우면 그 안의 표시(책갈피·숨은 설명·새 번호·감추기)도 지워진다.
 +//! 한/글 2022에서 잰 규칙(본문): 선택 [시작, 끝]에서 시작 자리의 표시는 남고 끝 자리의 표시는 지워진다. 두 문단에
 +//! 걸친 선택에서는 둘째 문단 첫 자리의 표시도 지워진다(책갈피는 재지 못함). 한 문단 안에서 고른 글을 지울 때 쪽 번호
@@ -1313,5 +1313,18 @@ index 00000000..86a8a845
 +        let control = marked(&mut core);
 +        core.delete_range_in_cell_by_path_logical_native(0, 0, &[(control, 0, 0)], 0, from, 0, to).unwrap();
 +        assert_eq!(cell(&core, control), (text.into(), left), "논리 자리 {from}..{to}");
++    }
++    // 칸의 문단에 각주가 있으면 개체를 함께 다루는 다른 길로 지운다. 각주까지 고른 선택도 본다.
++    for (from, to, text, left, notes) in [(1, 3, "가라", 0, 1), (2, 4, "가나", 1, 1), (1, 5, "가", 0, 0)] {
++        let mut core = blank("");
++        let control = marked(&mut core);
++        core.insert_footnote_by_path_native(0, 0, &[(control, 0, 0)], 4).unwrap();
++        core.delete_range_in_cell_by_path_logical_native(0, 0, &[(control, 0, 0)], 0, from, 0, to).unwrap();
++        assert_eq!(cell(&core, control), (text.into(), left), "각주가 있는 칸 {from}..{to}");
++        let Control::Table(table) = &core.document().sections[0].paragraphs[0].controls[control] else {
++            panic!("표");
++        };
++        let left_notes = table.cells[0].paragraphs[0].controls.iter();
++        assert_eq!(left_notes.filter(|c| matches!(c, Control::Footnote(_))).count(), notes, "{from}..{to}");
 +    }
 +}
