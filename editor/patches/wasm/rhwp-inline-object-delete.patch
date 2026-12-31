@@ -1,14 +1,18 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index cf6d501c..3988f8e3 100644
+index cf6d501c..c30ddecd 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -278,6 +278,10 @@ path = "tests/overflow_cell_baseline.rs"
+@@ -278,6 +278,14 @@ path = "tests/overflow_cell_baseline.rs"
  name = "docwork_autotext_logical"
  path = "tests/cases/docwork_autotext_logical.rs"
  
 +[[test]]
 +name = "docwork_cell_delete_objects"
 +path = "tests/cases/docwork_cell_delete_objects.rs"
++
++[[test]]
++name = "docwork_delete_marks"
++path = "tests/cases/docwork_delete_marks.rs"
 +
  [dependencies]
  chrono = "0.4"
@@ -366,10 +370,92 @@ index 09757ace..267e37a6 100644
          section_idx: usize,
          parent_para_idx: usize,
 diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
-index 63083d4a..708ff623 100644
+index 63083d4a..2490905b 100644
 --- a/src/document_core/commands/text_editing.rs
 +++ b/src/document_core/commands/text_editing.rs
-@@ -292,7 +292,7 @@ fn logical_cell_boundary(
+@@ -185,11 +185,49 @@ fn cell_boundary_has_objects(
+     Ok(true)
+ }
+ 
++/// 고른 글을 지우며 그 안의 표시도 한/글 2022처럼 지운다. 시작 자리의 표시는 남기고 끝 자리의 표시는 지운다.
++/// 쪽 번호 위치와 찾아보기 표시는 한/글이 한 문단 안의 선택에서 남기므로 지우지 않는다.
++/// 표 칸에 같은 규칙을 쓰는 것과, 끝 자리에서 고르지 않은 개체·필드 뒤의 표시를 남기는 것은 재지 않고 정했다.
++/// `continued`는 앞 문단에서 이어진 선택이라 문단 첫 자리의 표시도 선택 안이라는 뜻이다.
++fn delete_text_and_marks(paragraph: &mut Paragraph, start: usize, end: usize, continued: bool) {
++    if start < end {
++        let positions = paragraph.control_text_positions();
++        for index in (0..paragraph.controls.len()).rev() {
++            let at = positions[index];
++            // 끝 자리에서 고르지 않은 개체 뒤나 거기서 시작하는 필드 안에 있는 표시는 선택 밖이다.
++            let after_object = || {
++                (0..index).any(|other| {
++                    positions[other] == end
++                        && (Paragraph::is_split_movable_control(&paragraph.controls[other])
++                            || matches!(paragraph.controls[other], Control::Field(_)))
++                })
++            };
++            if matches!(
++                paragraph.controls[index],
++                Control::Bookmark(_)
++                    | Control::HiddenComment(_)
++                    | Control::PageHide(_)
++                    | Control::NewNumber(_)
++            ) && (at > start || (continued && at == start))
++                && (at < end || (at == end && !after_object()))
++            {
++                paragraph.remove_control(index);
++            }
++        }
++    }
++    crate::document_core::queries::memo_query::delete_text_at_keeping_memos(
++        paragraph,
++        start,
++        end.saturating_sub(start),
++    );
++}
++
+ fn delete_paragraph_boundary(
+     paragraph: &mut Paragraph,
+     start: usize,
+     end: usize,
+     has_objects: bool,
++    continued: bool,
+ ) {
+     let text_len = paragraph.text.chars().count();
+     let end = end.min(text_len);
+@@ -213,11 +251,7 @@ fn delete_paragraph_boundary(
+             }
+         }
+     }
+-    crate::document_core::queries::memo_query::delete_text_at_keeping_memos(
+-        paragraph,
+-        start,
+-        end - start,
+-    );
++    delete_text_and_marks(paragraph, start, end, continued);
+ }
+ 
+ /// flat·중첩 경로 모두 같은 문단 범위를 검증한 뒤 적용한다.
+@@ -264,15 +298,17 @@ fn delete_cell_range(
+             start_offset,
+             end_offset,
+             first_objects,
++            false,
+         );
+     } else {
+-        delete_paragraph_boundary(&mut paragraphs[end_para], 0, end_offset, last_objects);
++        delete_paragraph_boundary(&mut paragraphs[end_para], 0, end_offset, last_objects, true);
+         paragraphs.drain(start_para + 1..end_para);
+         delete_paragraph_boundary(
+             &mut paragraphs[start_para],
+             start_offset,
+             first_end,
+             first_objects,
++            false,
+         );
+         let next = paragraphs.remove(start_para + 1);
+         paragraphs[start_para].merge_from(&next);
+@@ -292,7 +328,7 @@ fn logical_cell_boundary(
          return Err(HwpError::RenderError("셀 캐럿 범위 초과".into()));
      }
      let (start, after_start) = logical_to_text_offset(paragraph, from);
@@ -378,7 +464,7 @@ index 63083d4a..708ff623 100644
      let positions = paragraph.logical_control_positions();
      let text_positions = paragraph.control_text_positions();
      let controls: Vec<_> = paragraph
-@@ -309,25 +309,10 @@ fn logical_cell_boundary(
+@@ -309,40 +345,22 @@ fn logical_cell_boundary(
              (start < end
                  && matches!(control, Control::Table(_) | Control::Picture(_))
                  && (at > start || (at == start && !after_start))
@@ -405,7 +491,41 @@ index 63083d4a..708ff623 100644
      Ok((start, end, controls))
  }
  
-@@ -2676,6 +2661,7 @@ impl DocumentCore {
+ fn delete_logical_cell_boundary(
+     paragraph: &mut Paragraph,
+     (start, end, controls): (usize, usize, Vec<usize>),
++    continued: bool,
+ ) {
+     for index in controls.into_iter().rev() {
+         paragraph.remove_control(index);
+     }
+-    crate::document_core::queries::memo_query::delete_text_at_keeping_memos(
+-        paragraph,
+-        start,
+-        end - start,
+-    );
++    delete_text_and_marks(paragraph, start, end, continued);
+ }
+ 
+ fn delete_cell_range_logical(
+@@ -380,13 +398,13 @@ fn delete_cell_range_logical(
+         if start_offset == end_offset {
+             return Ok(false);
+         }
+-        delete_logical_cell_boundary(&mut paragraphs[start_para], first_boundary);
++        delete_logical_cell_boundary(&mut paragraphs[start_para], first_boundary, false);
+     } else {
+         // 양쪽 경계가 유효한지 모두 확인한 뒤 변경한다.
+         let last_boundary = logical_cell_boundary(last, 0, end_offset)?;
+-        delete_logical_cell_boundary(&mut paragraphs[end_para], last_boundary);
++        delete_logical_cell_boundary(&mut paragraphs[end_para], last_boundary, true);
+         paragraphs.drain(start_para + 1..end_para);
+-        delete_logical_cell_boundary(&mut paragraphs[start_para], first_boundary);
++        delete_logical_cell_boundary(&mut paragraphs[start_para], first_boundary, false);
+         let next = paragraphs.remove(start_para + 1);
+         paragraphs[start_para].merge_from(&next);
+     }
+@@ -2676,6 +2694,7 @@ impl DocumentCore {
      ) -> Result<String, HwpError> {
          let normalized = normalize_text_newlines(text);
          let text = normalized.as_ref();
@@ -413,7 +533,7 @@ index 63083d4a..708ff623 100644
          let new_chars_count = text.chars().count();
          let focused_target_is_table_cell = !paginate_immediately
              && is_focused_table_cell_target(
-@@ -2740,7 +2726,7 @@ impl DocumentCore {
+@@ -2740,7 +2759,7 @@ impl DocumentCore {
                  false,
              ),
              None => {
@@ -422,7 +542,58 @@ index 63083d4a..708ff623 100644
              }
          };
          debug_assert_eq!(deleted_count, delete_count);
-@@ -7486,7 +7472,12 @@ impl DocumentCore {
+@@ -4351,6 +4370,7 @@ impl DocumentCore {
+         selected: &[usize],
+         logical_boundaries: bool,
+         form_logical_range: Option<(usize, usize)>,
++        continued: bool,
+     ) -> Result<(), HwpError> {
+         if let Some((from, to)) = form_logical_range {
+             let paragraph = &mut self.document.sections[section_idx].paragraphs[para_idx];
+@@ -4365,14 +4385,16 @@ impl DocumentCore {
+                 start.0,
+                 end.0,
+                 true,
++                continued,
+             );
+             return Ok(());
+         }
+         if selected.is_empty() {
+-            crate::document_core::queries::memo_query::delete_text_at_keeping_memos(
++            delete_text_and_marks(
+                 &mut self.document.sections[section_idx].paragraphs[para_idx],
+                 start.0,
+-                end.0.saturating_sub(start.0),
++                end.0,
++                continued,
+             );
+             return Ok(());
+         }
+@@ -4568,6 +4590,7 @@ impl DocumentCore {
+                         &first_controls,
+                         boundaries.is_some(),
+                         first_form_range,
++                        false,
+                     )?;
+                     // [Task #2299] 리셋 판별용 — reflow 이전 저장 흐름 end 캡처.
+                     let stored_end_for_reset = crate::renderer::composer::paragraph_flow_end(
+@@ -4657,6 +4680,7 @@ impl DocumentCore {
+                     &last_controls,
+                     boundaries.is_some(),
+                     last_form_range,
++                    true,
+                 )?;
+                 // 2) 중간 문단 역순 제거 (composed도 동기)
+                 for mid_para in (start_para + 1..end_para).rev() {
+@@ -4680,6 +4704,7 @@ impl DocumentCore {
+                         &first_controls,
+                         boundaries.is_some(),
+                         first_form_range,
++                        false,
+                     )?;
+                 }
+                 // 4) 첫-마지막 문단 병합 (마지막 문단이 이제 start_para+1에 위치)
+@@ -7486,7 +7511,12 @@ impl DocumentCore {
          let range = if at_caret {
              self.cell_caret_text_range(section_idx, parent_para_idx, path, offset, count)?
          } else {
@@ -436,7 +607,7 @@ index 63083d4a..708ff623 100644
          };
          self.apply_cell_text_range(section_idx, parent_para_idx, path, range, text, None)?;
          Ok(super::super::helpers::json_ok_with(&format!(
-@@ -7617,6 +7608,17 @@ impl DocumentCore {
+@@ -7617,6 +7647,17 @@ impl DocumentCore {
      ) -> Result<String, HwpError> {
          let paragraphs =
              self.get_cell_paragraphs_mut_by_path(section_idx, parent_para_idx, path)?;
@@ -454,7 +625,7 @@ index 63083d4a..708ff623 100644
          let changed = if logical {
              delete_cell_range_logical(paragraphs, start_para, start_offset, end_para, end_offset)?
          } else {
-@@ -7628,6 +7630,7 @@ impl DocumentCore {
+@@ -7628,6 +7669,7 @@ impl DocumentCore {
                  start_para, start_offset
              )));
          }
@@ -462,7 +633,7 @@ index 63083d4a..708ff623 100644
  
          // [#2755] flat `delete_range_native` 셀 분기와 동일하게 병합 생존 문단(start_para)을
          // 셀 폭 기준으로 재래핑한다. by_path 리플로우는 최내곽 셀 폭을 해석하므로 깊이 1·2+ 를
-@@ -7640,7 +7643,15 @@ impl DocumentCore {
+@@ -7640,7 +7682,15 @@ impl DocumentCore {
          self.mark_cell_control_dirty(section_idx, parent_para_idx, outer_ctrl);
          self.document.sections[section_idx].raw_stream = None;
          self.mark_section_dirty(section_idx);
@@ -970,4 +1141,190 @@ index 00000000..1e05e7a5
 +        .unwrap();
 +    assert_eq!(erased, 1);
 +    assert_eq!(cell(&doc).char_offsets, [0, 1]);
++}
+diff --git a/tests/cases/docwork_delete_marks.rs b/tests/cases/docwork_delete_marks.rs
+new file mode 100644
+index 00000000..ad9ccb67
+--- /dev/null
++++ b/tests/cases/docwork_delete_marks.rs
+@@ -0,0 +1,180 @@
++//! 글을 골라 지우면 그 안의 표시(책갈피·숨은 설명·새 번호·감추기)도 지워진다.
++//! 한/글 2022에서 잰 규칙(본문): 선택 [시작, 끝]에서 시작 자리의 표시는 남고 끝 자리의 표시는 지워진다. 두 문단에
++//! 걸친 선택에서는 둘째 문단 첫 자리의 표시도 지워진다(책갈피는 재지 못함). 한 문단 안에서 고른 글을 지울 때 쪽 번호
++//! 위치와 찾아보기 표시는 늘 남았다. 표 칸, 고르지 않은 개체·필드 뒤의 표시, 둘째 문단 첫 자리에서 끝나는 선택은
++//! 재지 않고 정했다. 모든 문서는 가상 자료다.
++#![cfg(not(target_arch = "wasm32"))]
++
++use rhwp::document_core::DocumentCore;
++use rhwp::model::control::Control;
++use rhwp::model::paragraph::Paragraph;
++
++fn blank(text: &str) -> DocumentCore {
++    let mut core = DocumentCore::new_empty();
++    core.create_blank_document_native().unwrap();
++    core.insert_text_native(0, 0, 0, text).unwrap();
++    core
++}
++
++/// 글자 `at` 앞에 글과 함께 지워지는 표시 넷과 남는 표시 둘을 넣는다.
++fn add_marks(core: &mut DocumentCore, para: usize, at: usize) {
++    // 감추기는 문단 첫 자리에만 넣을 수 있어 나눈 문단에 넣고 다시 합친다.
++    if at > 0 {
++        core.split_paragraph_native(0, para, at, None).unwrap();
++        core.set_page_hide_native(0, para + 1, true, false, false, false, false, false).unwrap();
++        core.merge_paragraph_native(0, para + 1).unwrap();
++    } else {
++        core.set_page_hide_native(0, para, true, false, false, false, false, false).unwrap();
++    }
++    core.add_bookmark_native(0, para, at, "표시").unwrap();
++    core.insert_hidden_comment_native(0, para, at, "숨은 글").unwrap();
++    core.insert_new_number_native(0, para, at, 5).unwrap();
++    core.insert_index_mark_native(0, para, at, "색인", "").unwrap();
++    core.set_page_number_pos_native(0, para, at, 0, 5).unwrap();
++}
++
++fn marks(paragraph: &Paragraph) -> usize {
++    paragraph
++        .controls
++        .iter()
++        .filter(|c| {
++            matches!(
++                c,
++                Control::Bookmark(_)
++                    | Control::HiddenComment(_)
++                    | Control::IndexMark(_)
++                    | Control::NewNumber(_)
++                    | Control::PageNumberPos(_)
++                    | Control::PageHide(_)
++            )
++        })
++        .count()
++}
++
++/// 저장하고 다시 열어도 글과 표시 수가 같은지 보고 (글, 표시 수)를 돌려준다.
++fn state(core: &DocumentCore, para: usize) -> (String, usize) {
++    let read = |core: &DocumentCore| {
++        let p = &core.document().sections[0].paragraphs[para];
++        (p.text.clone(), marks(p))
++    };
++    let now = read(core);
++    for bytes in [core.export_hwp_native().unwrap(), core.export_hwpx_native().unwrap()] {
++        assert_eq!(read(&DocumentCore::from_bytes(&bytes).unwrap()), now);
++    }
++    now
++}
++
++#[test]
++fn marks_inside_the_selection_are_deleted_like_hancom() {
++    for (from, to, text, left) in [
++        (1, 3, "가라", 2),
++        (0, 2, "다라", 2),
++        (0, 1, "나다라", 6),
++        (2, 4, "가나", 6),
++        (3, 4, "가나다", 6),
++        (2, 2, "가나다라", 6),
++    ] {
++        for logical in [false, true] {
++            let mut core = blank("가나다라");
++            add_marks(&mut core, 0, 2);
++            assert_eq!(state(&core, 0), ("가나다라".into(), 6));
++            if logical {
++                core.delete_range_logical_native(0, 0, from, 0, to).unwrap();
++            } else {
++                core.delete_range_native(0, 0, from, 0, to, None).unwrap();
++            }
++            assert_eq!(state(&core, 0), (text.into(), left), "{from}..{to} logical={logical}");
++        }
++    }
++}
++
++#[test]
++fn marks_at_the_start_of_the_second_paragraph_are_deleted() {
++    for (to, text, left) in [(1, "가라", 2), (0, "가다라", 6)] {
++        let mut core = blank("가나다라");
++        core.split_paragraph_native(0, 0, 2, None).unwrap();
++        add_marks(&mut core, 1, 0);
++        core.delete_range_logical_native(0, 0, 1, 1, to).unwrap();
++        assert_eq!(core.document().sections[0].paragraphs.len(), 1);
++        assert_eq!(state(&core, 0), (text.into(), left), "둘째 문단 {to}까지");
++    }
++}
++
++#[test]
++fn a_mark_behind_an_unselected_object_stays() {
++    // 가나[표][책갈피]다라에서 '가나'만 고르면 표와 그 뒤 책갈피는 선택 밖이다.
++    let mut core = blank("가나다라");
++    core.create_table_ex_native(0, 0, 2, 1, 1, true, None, None).unwrap();
++    let paragraph = &core.document().sections[0].paragraphs[0];
++    let table = paragraph.controls.iter().position(|c| matches!(c, Control::Table(_))).unwrap();
++    core.add_bookmark_native(0, 0, 3, "표시").unwrap();
++    let paragraph = &core.document().sections[0].paragraphs[0];
++    assert!(matches!(paragraph.controls[table + 1], Control::Bookmark(_)));
++    core.delete_range_logical_native(0, 0, 0, 0, 2).unwrap();
++    assert_eq!(state(&core, 0), ("다라".into(), 1));
++}
++
++#[test]
++fn a_mark_inside_an_unselected_field_stays() {
++    // 가⟦[책갈피]홍길동⟧나에서 '가'만 고르면 필드와 그 안의 책갈피는 선택 밖이다.
++    let mut core = blank("가나");
++    core.insert_click_here_field_at(0, 0, 1, "안내", "", "칸", true).unwrap();
++    core.insert_text_native(0, 0, 1, "홍길동").unwrap();
++    core.add_bookmark_native(0, 0, 1, "표시").unwrap();
++    let paragraph = &core.document().sections[0].paragraphs[0];
++    let field = paragraph.controls.iter().position(|c| matches!(c, Control::Field(_))).unwrap();
++    assert!(matches!(paragraph.controls[field + 1], Control::Bookmark(_)));
++    core.delete_range_logical_native(0, 0, 0, 0, 1).unwrap();
++    assert_eq!(state(&core, 0), ("홍길동나".into(), 1));
++}
++
++#[test]
++fn marks_inside_a_cell_selection_are_deleted() {
++    let marked = |core: &mut DocumentCore| {
++        core.create_table_ex_native(0, 0, 0, 1, 1, true, None, None).unwrap();
++        let control = core.document().sections[0].paragraphs[0]
++            .controls
++            .iter()
++            .position(|c| matches!(c, Control::Table(_)))
++            .unwrap();
++        core.insert_text_in_cell_native(0, 0, control, 0, 0, 0, "가나다라").unwrap();
++        let place = serde_json::from_value(
++            serde_json::json!({"section": 0, "para": 0, "cellPath": [[control, 0, 0]]}),
++        )
++        .unwrap();
++        core.add_bookmark_at_native(&place, 2, "표시").unwrap();
++        control
++    };
++    let cell = |core: &DocumentCore, control: usize| {
++        let Control::Table(table) = &core.document().sections[0].paragraphs[0].controls[control] else {
++            panic!("표");
++        };
++        let p = &table.cells[0].paragraphs[0];
++        (p.text.clone(), marks(p))
++    };
++    for (from, to, text, left) in [(1, 3, "가라", 0), (2, 4, "가나", 1)] {
++        let mut core = blank("");
++        let control = marked(&mut core);
++        assert_eq!(cell(&core, control), ("가나다라".into(), 1));
++        core.delete_range_in_cell_by_path(0, 0, &[(control, 0, 0)], 0, from, 0, to).unwrap();
++        assert_eq!(cell(&core, control), (text.into(), left), "글자 자리 {from}..{to}");
++
++        let mut core = blank("");
++        let control = marked(&mut core);
++        core.delete_range_in_cell_by_path_logical_native(0, 0, &[(control, 0, 0)], 0, from, 0, to).unwrap();
++        assert_eq!(cell(&core, control), (text.into(), left), "논리 자리 {from}..{to}");
++    }
++    // 칸의 문단에 각주가 있으면 개체를 함께 다루는 다른 길로 지운다. 각주까지 고른 선택도 본다.
++    for (from, to, text, left, notes) in [(1, 3, "가라", 0, 1), (2, 4, "가나", 1, 1), (1, 5, "가", 0, 0)] {
++        let mut core = blank("");
++        let control = marked(&mut core);
++        core.insert_footnote_by_path_native(0, 0, &[(control, 0, 0)], 4).unwrap();
++        core.delete_range_in_cell_by_path_logical_native(0, 0, &[(control, 0, 0)], 0, from, 0, to).unwrap();
++        assert_eq!(cell(&core, control), (text.into(), left), "각주가 있는 칸 {from}..{to}");
++        let Control::Table(table) = &core.document().sections[0].paragraphs[0].controls[control] else {
++            panic!("표");
++        };
++        let left_notes = table.cells[0].paragraphs[0].controls.iter();
++        assert_eq!(left_notes.filter(|c| matches!(c, Control::Footnote(_))).count(), notes, "{from}..{to}");
++    }
 +}
