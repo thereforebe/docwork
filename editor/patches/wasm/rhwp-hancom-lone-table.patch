@@ -272,7 +272,7 @@ index 6f820b45..39adaab8 100644
  struct BlockTableInput<'a> {
      para_idx: usize,
 diff --git a/src/renderer/typeset/table/block/deferred_float.rs b/src/renderer/typeset/table/block/deferred_float.rs
-index 917d24ee..786ff385 100644
+index 917d24ee..a276a259 100644
 --- a/src/renderer/typeset/table/block/deferred_float.rs
 +++ b/src/renderer/typeset/table/block/deferred_float.rs
 @@ -2,13 +2,18 @@
@@ -379,7 +379,7 @@ index 917d24ee..786ff385 100644
          kind: DeferredStoredFrameKind::Table,
          para_index: para_idx,
          control_index: ctrl_idx,
-@@ -153,16 +169,115 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+@@ -153,16 +169,117 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
              },
              anchor_y: 0.0,
              stored_host_origin: None,
@@ -397,6 +397,7 @@ index 917d24ee..786ff385 100644
  }
  
 +/// 글이 없는 문단에 나누지 않는 자리차지 표(쪽 영역 안으로 제한, 세로 위치 0)만 둘 이상 걸렸는지 본다.
++/// 겹침을 허용한 표는 한/글 2022가 미룬 표들을 다음 쪽의 같은 자리에 겹쳐 두므로 뺀다.
 +pub(in crate::renderer::typeset) fn holds_several_whole_floats(para: &Paragraph) -> bool {
 +    let mut objects = para
 +        .controls
@@ -410,6 +411,7 @@ index 917d24ee..786ff385 100644
 +                && table.common.vert_align == crate::model::shape::VertAlign::Top
 +                && table.caption.is_none()
 +                && table.common.flow_with_text
++                && !table.common.allow_overlap
 +                && table.layout_page_break() == TablePageBreak::None)
 +        })
 +}
@@ -498,7 +500,7 @@ index 917d24ee..786ff385 100644
  /// 저장 호스트와 뒤 본문이 같은 쪽의 연속 글줄임을 실제 저장 사다리로 확인한다.
  /// 개체만 이월될 때에도 이 줄들은 현재 쪽에 남는다. 계산 줄을 저장 줄로 간주하지 않는다.
  /// 호스트 줄의 보이는 글자 여부는 이 연속성 증명과 무관하다(#8651: 「<서식1>」 호스트).
-@@ -194,11 +309,6 @@ fn saved_host_matches_current_frame(
+@@ -194,11 +311,6 @@ fn saved_host_matches_current_frame(
      let Some(line) = next.line_segs.first() else {
          return false;
      };
@@ -510,7 +512,7 @@ index 917d24ee..786ff385 100644
      let Some(style) = input.styles.para_styles.get(next.para_shape_id as usize) else {
          return false;
      };
-@@ -216,9 +326,13 @@ fn saved_host_matches_current_frame(
+@@ -216,9 +328,13 @@ fn saved_host_matches_current_frame(
      let host_origin = st.vpos_col_anchor + hwpunit_to_px(host_vpos, dpi);
      let next_end = st.vpos_col_anchor + hwpunit_to_px(next_bottom, dpi);
      let gap = crate::renderer::px_to_hwpunit(input.fmt.spacing_after + style.spacing_before, dpi);
@@ -527,7 +529,7 @@ index 917d24ee..786ff385 100644
          && !next.stored_text_partition_is_dirty()
          && !next.cell_format_vpos_dirty
          && next.column_type == crate::model::paragraph::ColumnBreakType::None
-@@ -229,9 +343,26 @@ fn saved_host_matches_current_frame(
+@@ -229,9 +345,26 @@ fn saved_host_matches_current_frame(
          .abs()
              <= dpi / 7200.0
          && next_end <= st.base_available_height()
@@ -649,10 +651,10 @@ index e984ea56..d877083a 100644
  /// 앞 글자처럼 취급 표의 host 글줄은 저장 사다리에서 표 높이만큼 흐름을 차지한다.
 diff --git a/tests/cases/lone_table_deferred_stack.rs b/tests/cases/lone_table_deferred_stack.rs
 new file mode 100644
-index 00000000..78333107
+index 00000000..233ed1a0
 --- /dev/null
 +++ b/tests/cases/lone_table_deferred_stack.rs
-@@ -0,0 +1,365 @@
+@@ -0,0 +1,378 @@
 +//! #128: 쪽 영역 안으로 제한한 나누지 않는 자리차지 표가 이어진 빈 문단 둘에 걸려 둘 다 다음 쪽으로
 +//! 넘어가면, 둘째 표는 첫 표 바깥 상자 아래에 놓인다(겹침 허용 꺼짐). 수정 전에는 미룬 표를 모두
 +//! 쪽 맨 위에 두어 두 표가 같은 자리에 겹쳐 그려졌다.
@@ -978,6 +980,19 @@ index 00000000..78333107
 +            }
 +        }
 +    }
++}
++
++/// 겹침을 허용한 표 둘은 한/글 2022가 다음 쪽의 같은 자리에 겹쳐 두고 뒤 글을 그 아래에서 잇는다. 기대값은 위와 같이 쟀다.
++#[test]
++fn overlap_allowed_tables_in_one_paragraph_share_the_next_page_top() {
++    let run = |from: u32, n: u32| (0..n).map(move |i| from + 1600 * i);
++    let core = gathered(&tables_document(20, &[38000, 38000], 0..45), &[&[38000, 38000]]);
++    let core = reopened(&core, |xml| {
++        assert_eq!(xml.matches(r#"allowOverlap="0""#).count(), 2);
++        xml.replace(r#"allowOverlap="0""#, r#"allowOverlap="1""#)
++    });
++    let vpos: Vec<u32> = run(0, 41).chain(run(38566, 17)).chain(run(0, 9)).collect();
++    assert_placed(&opened(&core, &vpos, false), &[(1, 102.0), (1, 102.0)], &[40, 17, 8], "겹침 허용");
 +}
 +
 +/// 그 쪽 본문에서 표 밖의 글이 있는 줄의 상자.
