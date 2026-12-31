@@ -26,7 +26,7 @@
 | W10.9 `rhwp-edit-doc-info.patch` | 문서 정보 통계·요약·글꼴 바꾸기. 2026-12-10: HWPX 문서의 요약 고치기는 원본 쓰기(`set_document_summary_json`)를 부르고 HWP용 요약 스트림을 한/글과 같은 이름(`\x05HwpSummaryInformation`)으로 새로 써서 HWP 저장본에도 남김 |
 | W10.10 `rhwp-edit-drop-cap.patch` | 문단 첫 글자 장식의 명령·탭 폭 저장과 단 방향(장식 모델·HWPX 읽기·저장·개체 띠 배치는 원본) |
 | W10.12 `rhwp-edit-personal-info.patch` | 개인 정보 보호와 관련 조회 |
-| W10.13 `rhwp-edit-mail-merge.patch` | 메일 머지 |
+| W10.13 `rhwp-edit-mail-merge.patch` | 메일 머지. 표시는 한/글 2022가 저장한 것과 같은 `MAILMERGE` 필드(HWP `%mmg`)로 감싼 `{{이름}}` 글자다. 합칠 때는 필드가 없는 `{{이름}}` 글자도 바꾼다. 표시 옆에 친 글은 필드 밖에 두고, 표시의 글을 모두 지우면 필드도 지운다 |
 | W10.14 `rhwp-edit-vertical.patch` | 세로쓰기 셀·구역 조판, 무늬 채움 |
 | W10.15 `rhwp-edit-line-numbers.patch` | 줄 번호 |
 | W10.16 `rhwp-edit-master-page.patch` | 바탕쪽 편집·저장 |
@@ -142,7 +142,7 @@
 | S23.11 `rhwp-edit-drop-cap-studio.patch` | 문단 첫 글자 장식·단 방향 |
 | S23.12 `rhwp-edit-memo-studio.patch` | 메모·열 블록·끼워 넣기. 메모 넣기·고치기·지우기는 원본 메모 API(원문 글자 오프셋)를 논리 오프셋으로 바꿔 부름. 블록 없는 새 메모는 한/글 실측대로 캐럿 낱말을 감쌈(`rhwp-studio/src/engine/memo-word.ts`). 메모를 쪽 오른쪽에 붙는 상자 하나로 모음(사용자 결정, 모양은 한/글 2022 실측 `output/hancom2022-verify/reference-20261210-AR`). 원본 여백 패널(`memo-margin.ts`)의 입력·편집·댓글을 상자 안에서 쓰고. 쓰던 메모는 다른 곳을 누르거나 저장·내보내기·문서 교체 때 반영함. 상자의 폭과 색은 문서의 메모 모양(`getMemoShape`)을 따름. '새 메모'는 원본 명령 `insert:memo-here`임. 원본 e2e `memo-ui-issue9011`은 패널 모양을 보므로 docwork에서 돌지 않음 |
 | S23.13 `rhwp-edit-personal-info-studio.patch` | 개인 정보 보호 |
-| S23.14 `rhwp-edit-mail-merge-studio.patch` | 메일 머지 |
+| S23.14 `rhwp-edit-mail-merge-studio.patch` | 메일 머지. 필드를 만들 수 없는 자리(머리말·캡션·다른 필드 안 따위)에는 표시를 글자로만 넣고 알린다. 각주에는 넣지 않는다 |
 | S23.15 `rhwp-edit-templates-studio.patch` | 세로쓰기 칸 문장 부호·스타일 마당·문서마당 |
 | S23.16 `rhwp-edit-line-numbers-studio.patch` | 줄 번호 |
 | S23.17 `rhwp-edit-master-page-studio.patch` | 바탕쪽 편집 |
