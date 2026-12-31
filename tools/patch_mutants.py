@@ -1,12 +1,14 @@
 """엔진 패치의 제품 변경을 한 덩어리씩 뺀 엔진에서 시험이 실패하는지 본다. 빼도 통과하면 그 변경은 어느 시험도 보지 않는다.
 
-사용: python3 tools/patch_mutants.py <트리> <패치 이름> -- <cargo test 인자 ...>
+사용: python3 tools/patch_mutants.py [--all] <트리> <패치 이름> -- <cargo test 인자 ...>
   예: python3 tools/patch_mutants.py output/<폴더>/merge wasm/rhwp-edited-tac-table-growth.patch -- --lib -- tac_host_rows
 트리는 patch-stack.mjs checkout으로 펼친 것이고 건드리지 않는다(고친 파일만 컨테이너에 얹는다). 덩어리마다 엔진을 다시 컴파일해 1분쯤 걸린다.
+작업 폴더에서 펼친 트리는 origin/main의 같은 패치에 이미 있던 덩어리를 건너뛰고 이번에 바뀐 덩어리만 본다(패치 전체는 --all).
 빼면 컴파일되지 않는 덩어리(새로 더한 함수처럼 다른 곳이 부르는 것)는 판정하지 못한다. 그런 함수 안의 조건은 손으로 바꿔 본다.
 """
 from __future__ import annotations  # macOS의 python3은 3.9다
 
+from collections import Counter
 import os
 import re
 import subprocess
@@ -47,6 +49,40 @@ def product_changes(tree: Path, commit: str) -> list[tuple[str, int, str]]:
     return changes
 
 
+def code_rows(hunk: str) -> list[tuple[str, ...]]:
+    """-U3 패치에 합쳐진 이웃 변경도 -U1과 같은 단위로 가르도록 문맥 3줄 이상에서 나눈다."""
+    found, sub, context = [], [], 0
+    for row in hunk.splitlines()[1:]:
+        if row.startswith(" "):
+            context += 1
+            if context >= 3 and sub:
+                found.append(tuple(sub))
+                sub = []
+        elif row[:1] in "+-":
+            context = 0
+            text = row[1:].strip()
+            if text and not text.startswith(("//", "use ", "pub use ")):
+                sub.append(row[:1] + text)
+    return [*found, *([tuple(sub)] if sub else [])]
+
+
+def base_hunks(tree: Path, patch: str) -> Counter[tuple[str, tuple[str, ...]]]:
+    owner = Path(tree, git(tree, "rev-parse", "--git-path", "docwork-repo").strip())
+    if not owner.is_file():
+        return Counter()
+    shown = subprocess.run(["git", "-C", owner.read_text(encoding="utf-8").strip(), "show", f"origin/main:editor/patches/{patch}"],
+                           capture_output=True, encoding="utf-8", errors="replace")
+    counts: Counter[tuple[str, tuple[str, ...]]] = Counter()
+    for part in re.split(r"^(?=diff --git )", shown.stdout if shown.returncode == 0 else "", flags=re.M)[1:]:
+        header, *hunks = re.split(r"^(?=@@ )", part, flags=re.M)
+        if path := re.search(r"^\+\+\+ b/(.+)$", header, re.M):
+            if "--- /dev/null" in header:
+                counts[(path[1], next(iter(code_rows(hunks[0])) if hunks else iter(()), ()))] += 1
+            else:
+                counts.update((path[1], rows) for hunk in hunks for rows in code_rows(hunk))
+    return counts
+
+
 def run_engine(tree: Path, cargo: list[str], overlay: dict[str, Path]) -> tuple[int, str]:
     mounts = [arg for path, file in overlay.items() for arg in ("-v", f"{file}:/src/{path}:ro")]
     # 덩어리마다 최적화 3은 9분, 1은 5분, 0은 1분 걸린다(첫 빌드는 7분).
@@ -57,6 +93,8 @@ def run_engine(tree: Path, cargo: list[str], overlay: dict[str, Path]) -> tuple[
 
 
 def main(argv: list[str]) -> int:
+    whole = argv[1:2] == ["--all"]
+    argv = [argv[0], *argv[1 + whole:]]
     if len(argv) < 5 or argv[3] != "--":
         print(__doc__, file=sys.stderr)
         return 2
@@ -66,6 +104,19 @@ def main(argv: list[str]) -> int:
     if not changes:
         print(f"{patch}: 빼 볼 제품 변경이 없다(커밋 제목은 lock의 패치 이름이다)", file=sys.stderr)
         return 2
+    if not whole and (old := base_hunks(tree, patch)):
+        kept = []
+        for item in changes:
+            hunk = item[2][item[2].index("@@ "):] if item[2] else "@@\n" + "\n".join("+" + r for r in git(tree, "show", f"{commit}:{item[0]}").splitlines())
+            key = (item[0], next(iter(code_rows(hunk)), ()))
+            if old[key] > 0:
+                old[key] -= 1
+            else:
+                kept.append(item)
+        if not kept:
+            print(f"{patch}: origin/main과 달라진 제품 변경이 없다(합치지 않은 변경은 먼저 patch-stack.mjs fold를 돌리고, 패치 전체는 --all을 붙인다)", file=sys.stderr)
+            return 2
+        changes = kept
     unseen = undecided = 0
     # Docker가 공유하는 폴더여야 하므로 트리 옆에 둔다.
     with tempfile.TemporaryDirectory(prefix="mutants-", dir=tree.parent) as temp:
