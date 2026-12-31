@@ -1,8 +1,8 @@
 diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
-index c1108683..7c2b6e68 100644
+index 98b6a432..f16274d6 100644
 --- a/src/document_core/commands/footnote_ops.rs
 +++ b/src/document_core/commands/footnote_ops.rs
-@@ -1171,6 +1171,51 @@ mod tests {
+@@ -1208,6 +1208,51 @@ mod tests {
          assert_eq!(core.document.sections[1].paragraphs[0].text, "Xcd");
      }
  
@@ -258,7 +258,7 @@ index 267e37a6..5ebf996c 100644
              raw_table_record_extra: Vec::new(),
              layout_page_break_cache: Default::default(),
 diff --git a/src/document_core/commands/table_ops.rs b/src/document_core/commands/table_ops.rs
-index ce69bc27..8ea5ba37 100644
+index ce69bc27..0310e2db 100644
 --- a/src/document_core/commands/table_ops.rs
 +++ b/src/document_core/commands/table_ops.rs
 @@ -1096,6 +1096,19 @@ impl DocumentCore {
@@ -272,7 +272,7 @@ index ce69bc27..8ea5ba37 100644
 +            .map_err(HwpError::RenderError)?;
 +        self.document.sections[section_idx].raw_stream = None;
 +        self.reflow_table_cell_paragraphs(section_idx, parent_para_idx, control_idx, &changed_cells);
-+        self.mark_section_dirty(section_idx);
++        self.recompose_section(section_idx);
 +        self.paginate_if_needed();
 +        self.event_log.push(DocumentEvent::TableCellsTransposed { section: section_idx, para: parent_para_idx, ctrl: control_idx });
 +        Ok(r#"{"ok":true}"#.to_string())
@@ -282,10 +282,10 @@ index ce69bc27..8ea5ba37 100644
      pub fn transpose_table_cells_in_place_native(
          &mut self,
 diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
-index 708ff623..e776bdfa 100644
+index 2490905b..af31d5c4 100644
 --- a/src/document_core/commands/text_editing.rs
 +++ b/src/document_core/commands/text_editing.rs
-@@ -7364,7 +7364,7 @@ impl DocumentCore {
+@@ -7403,7 +7403,7 @@ impl DocumentCore {
          if table.common.treat_as_char
              || table.common.text_wrap != TextWrap::TopAndBottom
              || table.caption.is_some()
@@ -295,10 +295,10 @@ index 708ff623..e776bdfa 100644
              || cell.text_direction != 0
              || cell.line_wrap != 0
 diff --git a/src/model/table.rs b/src/model/table.rs
-index 58fdccd1..4982ce8b 100644
+index 58fdccd1..1a5491cf 100644
 --- a/src/model/table.rs
 +++ b/src/model/table.rs
-@@ -1469,6 +1469,73 @@ impl Table {
+@@ -1469,6 +1469,115 @@ impl Table {
          Ok(changed)
      }
  
@@ -316,12 +316,7 @@ index 58fdccd1..4982ce8b 100644
 +            _ => return Err(format!("알 수 없는 표 뒤집기 종류 {kind}")),
 +        };
 +        let (rows, cols) = if diag { (self.col_count, self.row_count) } else { (self.row_count, self.col_count) };
-+        let widths = if diag {
-+            distribute_hwp_units(self.get_column_widths().iter().sum::<HwpUnit>().max(1800), cols)
-+        } else {
-+            Vec::new()
-+        };
-+        let row_height = self.get_row_heights().into_iter().max().unwrap_or(400).max(400);
++        let turned_height = self.get_column_widths().into_iter().fold(0, HwpUnit::saturating_add);
 +        // 칸과 칸 영역(cellzone)을 같은 규칙으로 옮긴다. (행, 열, 행 수, 열 수)
 +        let place = |(mut r, mut c, mut rs, mut cs): (u16, u16, u16, u16)| {
 +            if diag {
@@ -335,36 +330,83 @@ index 58fdccd1..4982ce8b 100644
 +            }
 +            (r, c, rs, cs)
 +        };
++        // 자기 여백을 쓰는 칸과 표의 안 여백을 같은 방향으로 옮긴다.
++        let turn_padding = |p: &mut crate::model::Padding| {
++            if diag {
++                (p.left, p.top, p.right, p.bottom) = (p.top, p.left, p.bottom, p.right);
++            }
++            if flip_rows { std::mem::swap(&mut p.top, &mut p.bottom); }
++            if flip_cols { std::mem::swap(&mut p.left, &mut p.right); }
++        };
++        for zone in &mut self.zones {
++            // 한/글 2022처럼 영역의 양 끝 칸이 옮겨 간 자리를 새 양 끝으로 삼는다.
++            // 두 끝의 앞뒤가 바뀌면 끝은 합친 칸의 마지막 줄·칸까지 간다.
++            let area = |cell: &Cell| (cell.row, cell.col, cell.row_span.max(1), cell.col_span.max(1));
++            let corner = |row, col| self.cells.iter().map(area).find(|cell| (cell.0, cell.1) == (row, col));
++            let end = corner(zone.end_row, zone.end_col).map(place);
++            let (Some((r1, c1, rs1, cs1)), Some((r2, c2, rs2, cs2))) =
++                (corner(zone.start_row, zone.start_col).map(place), end)
++            else {
++                // 칸이 시작하지 않는 자리에서 시작하거나 끝나는 영역(영역을 넣은 뒤 칸을 합친 표)은 범위 전체를 옮긴다.
++                let (r, c, rs, cs) = place((
++                    zone.start_row,
++                    zone.start_col,
++                    zone.end_row.saturating_sub(zone.start_row) + 1,
++                    zone.end_col.saturating_sub(zone.start_col) + 1,
++                ));
++                let (end_row, end_col) = end.map_or((r, c), |cell| (cell.0, cell.1));
++                (zone.start_row, zone.start_col) = (r.min(end_row), c.min(end_col));
++                (zone.end_row, zone.end_col) = ((r + rs - 1).max(end_row), (c + cs - 1).max(end_col));
++                continue;
++            };
++            (zone.start_row, zone.start_col) = (r1.min(r2), c1.min(c2));
++            (zone.end_row, zone.end_col) = if r1 > r2 || c1 > c2 {
++                ((r1 + rs1).max(r2 + rs2) - 1, (c1 + cs1).max(c2 + cs2) - 1)
++            } else {
++                (r2, c2)
++            };
++            // 끝이 합친 칸 속에 떨어지면 그 칸의 시작 자리로 당긴다. 칸이 시작하지 않는 자리에서 끝나는 영역은
++            // 한/글이 저장할 때 없앤다.
++            let covering = self.cells.iter().map(|cell| place(area(cell))).find(|&(r, c, rs, cs)| {
++                (r..r + rs).contains(&zone.end_row) && (c..c + cs).contains(&zone.end_col)
++            });
++            if let Some((r, c, ..)) = covering {
++                (zone.end_row, zone.end_col) = (r, c);
++            }
++        }
 +        for cell in &mut self.cells {
 +            let (r, c, rs, cs) = place((cell.row, cell.col, cell.row_span.max(1), cell.col_span.max(1)));
-+            if swap_padding {
-+                let p = &mut cell.padding;
-+                if diag {
-+                    (p.left, p.top, p.right, p.bottom) = (p.top, p.left, p.bottom, p.right);
-+                }
-+                if flip_rows { std::mem::swap(&mut p.top, &mut p.bottom); }
-+                if flip_cols { std::mem::swap(&mut p.left, &mut p.right); }
++            let least = cell.effective_vertical_padding_hu(&self.padding).max(0) as HwpUnit;
++            if swap_padding && cell.apply_inner_margin {
++                turn_padding(&mut cell.padding);
 +            }
 +            (cell.row, cell.col, cell.row_span, cell.col_span) = (r, c, rs, cs);
 +            if diag {
-+                cell.width = widths[c as usize..(c + cs).min(cols) as usize].iter().sum();
-+                cell.height = row_height * rs as HwpUnit;
++                // 돌린 칸은 너비와 높이를 맞바꾼다. 적힌 높이가 위아래 안 여백의 합보다 작으면 한/글 2022처럼 그 합을 쓴다.
++                (cell.width, cell.height) = (cell.height.max(least), cell.width);
 +            }
++        }
++        if swap_padding {
++            turn_padding(&mut self.padding);
 +        }
 +        self.cells.sort_by_key(|cell| (cell.row, cell.col));
 +        self.row_count = rows;
 +        self.col_count = cols;
 +        self.row_sizes = (0..rows).map(|r| self.cells.iter().filter(|cell| cell.row == r).count() as HwpUnit16).collect();
-+        for zone in &mut self.zones {
-+            let (r, c, rs, cs) = place((
-+                zone.start_row,
-+                zone.start_col,
-+                zone.end_row.saturating_sub(zone.start_row) + 1,
-+                zone.end_col.saturating_sub(zone.start_col) + 1,
-+            ));
-+            (zone.start_row, zone.start_col, zone.end_row, zone.end_col) = (r, c, r + rs - 1, c + cs - 1);
-+        }
 +        self.update_ctrl_dimensions();
++        if diag {
++            // 한/글 2022는 칸에 적힌 너비와 관계없이 열마다 좌우 안 여백에 1mm(283)를 더한 너비를 지킨다.
++            let mut widths = self.get_column_widths();
++            for cell in self.cells.iter().filter(|cell| cell.col_span == 1) {
++                let padding = cell.effective_padding(&self.padding);
++                let least = (i32::from(padding.left) + i32::from(padding.right) + 283).max(0) as HwpUnit;
++                if let Some(width) = widths.get_mut(cell.col as usize) {
++                    *width = (*width).max(least);
++                }
++            }
++            // 합친 칸만 지나는 줄도 돌리기 전 열의 너비를 높이로 갖는다.
++            self.sync_ctrl_dimensions(widths.into_iter().fold(0, HwpUnit::saturating_add), turned_height);
++        }
 +        self.rebuild_grid();
 +        Ok(self.cells.iter().enumerate().map(|(idx, cell)| (idx, cell.paragraphs.len())).collect())
 +    }
@@ -373,10 +415,10 @@ index 58fdccd1..4982ce8b 100644
      pub fn transpose_unmerged_table_in_place(&mut self) -> Result<Vec<(usize, usize)>, String> {
          if self.row_count == 0 || self.col_count == 0 {
 diff --git a/src/model/table/tests.rs b/src/model/table/tests.rs
-index 4e818639..05b83301 100644
+index 4e818639..b6732947 100644
 --- a/src/model/table/tests.rs
 +++ b/src/model/table/tests.rs
-@@ -1415,3 +1415,52 @@ fn insert_column_inherits_shape_when_row_has_only_merged_cells() {
+@@ -1415,3 +1415,199 @@ fn insert_column_inherits_shape_when_row_has_only_merged_cells() {
          assert_inherited(cell, "insert_column");
      }
  }
@@ -410,6 +452,7 @@ index 4e818639..05b83301 100644
 +    assert_eq!((merged.row, merged.col, merged.col_span), (0, 1, 1));
 +    let mut t = fresh();
 +    t.cells[0].padding = Padding { left: 10, right: 20, top: 30, bottom: 40 };
++    t.cells[0].set_apply_inner_margin(true);
 +    t.flip_table_in_place(1, true).unwrap();
 +    let p = &t.cells.iter().find(|c| c.row == 0 && c.col == 2).unwrap().padding;
 +    assert_eq!((p.left, p.right, p.top, p.bottom), (20, 10, 30, 40));
@@ -427,6 +470,152 @@ index 4e818639..05b83301 100644
 +            .collect();
 +        covered.sort();
 +        assert_eq!((covered, z.border_fill_id), (vec!["a".to_string(), "b".to_string()], 7), "kind {kind}");
++    }
++}
++
++/// 한/글 2022에서 잰 값: 돌린 칸은 너비와 높이를 맞바꾸고, 합친 칸에서 끝나는 영역은 그 칸이 옮겨 간 기준 자리까지다.
++#[test]
++fn test_flip_table_swaps_cell_sizes_and_keeps_zone_on_merged_end() {
++    let zones = [(0, 0, 0, 1), (1, 0, 1, 2), (0, 1, 1, 1), (0, 1, 2, 1), (0, 0, 0, 2), (0, 0, 1, 0)];
++    for (kind, zone) in zones.into_iter().enumerate() {
++        let mut t = make_table(2, 3);
++        for cell in &mut t.cells {
++            cell.width = 3000 + 1000 * HwpUnit::from(cell.col);
++            cell.height = 1700 + 6800 * HwpUnit::from(cell.row);
++        }
++        t.cells[0].height = 0;
++        (t.padding.top, t.padding.bottom) = (141, 141);
++        t.merge_cells(1, 1, 1, 2).unwrap();
++        t.zones.push(TableZone { start_row: 1, start_col: 0, end_row: 1, end_col: 1, border_fill_id: 7 });
++        let sizes = |t: &Table| {
++            let mut all: Vec<_> = t.cells.iter().map(|c| (c.width, c.height)).collect();
++            all.sort();
++            all
++        };
++        let before = sizes(&t);
++        t.flip_table_in_place(kind as u8, false).unwrap();
++        let turned = matches!(kind, 2 | 3 | 5);
++        let mut want: Vec<_> = before
++            .into_iter()
++            .map(|(w, h)| if turned { (if h == 0 { 282 } else { h }, w) } else { (w, h) })
++            .collect();
++        want.sort();
++        assert_eq!(sizes(&t), want, "kind {kind}");
++        let z = &t.zones[0];
++        assert_eq!((z.start_row, z.start_col, z.end_row, z.end_col), zone, "kind {kind}");
++        if turned {
++            assert_eq!((t.common.width, t.common.height), (1700 + 8500, 3000 + 4000 + 5000), "kind {kind}");
++        }
++    }
++
++    // 어느 줄에도 홀로 선 칸이 없는 열(가운데)도 돌린 표의 높이에 든다: [A A B] / [A B B].
++    let mut t = make_table(2, 3);
++    for cell in &mut t.cells {
++        cell.width = 3000 + 1000 * HwpUnit::from(cell.col);
++        cell.height = 1700;
++    }
++    t.merge_cells(0, 0, 0, 1).unwrap();
++    t.merge_cells(1, 1, 1, 2).unwrap();
++    t.flip_table_in_place(2, false).unwrap();
++    assert_eq!((t.common.width, t.common.height), (3400, 12000));
++}
++
++/// 기대값은 한/글 2022(12.0.0.4605)의 표 뒤집기 결과다: 4×4 표, 영역 (0,0)~(1,1), 합친 칸은 (1,1)에서 시작한다.
++#[test]
++fn test_flip_table_zone_covers_merged_corner_like_hancom() {
++    let cases = [
++        ((2, 1), [(1, 0, 3, 1), (0, 2, 2, 3), (0, 0, 1, 1), (2, 0, 3, 2), (1, 2, 3, 3), (0, 1, 1, 3)]),
++        ((2, 2), [(1, 0, 3, 2), (0, 1, 2, 3), (0, 0, 1, 1), (1, 0, 3, 2), (1, 1, 3, 3), (0, 1, 2, 3)]),
++        ((1, 2), [(2, 0, 3, 2), (0, 1, 1, 3), (0, 0, 1, 1), (1, 0, 3, 1), (2, 1, 3, 3), (0, 2, 2, 3)]),
++    ];
++    for ((end_row, end_col), zones) in cases {
++        for (kind, want) in zones.into_iter().enumerate() {
++            let mut t = make_table(4, 4);
++            t.merge_cells(1, 1, end_row, end_col).unwrap();
++            t.zones.push(TableZone { start_row: 0, start_col: 0, end_row: 1, end_col: 1, border_fill_id: 7 });
++            t.flip_table_in_place(kind as u8, false).unwrap();
++            let z = &t.zones[0];
++            assert_eq!((z.start_row, z.start_col, z.end_row, z.end_col), want, "합친 끝 {end_row},{end_col} kind {kind}");
++            // 반대로 돌리면 영역도 처음으로 돌아온다.
++            t.flip_table_in_place([0, 1, 2, 5, 4, 3][kind], false).unwrap();
++            let z = &t.zones[0];
++            assert_eq!((z.start_row, z.start_col, z.end_row, z.end_col), (0, 0, 1, 1), "합친 끝 {end_row},{end_col} kind {kind} 두 번");
++        }
++    }
++}
++
++/// 영역을 넣은 뒤 그 칸들을 합치면 영역이 합친 칸 안쪽에서 끝난다. 돌려도 합친 칸 전체를 덮는다.
++#[test]
++fn test_flip_table_keeps_zone_ending_inside_a_merged_cell() {
++    for (end_row, end_col) in [(1, 1), (1, 2), (2, 1), (2, 2)] {
++        for kind in 0..6u8 {
++            let mut t = make_table(3, 3);
++            t.zones.push(TableZone { start_row: 0, start_col: 0, end_row, end_col, border_fill_id: 7 });
++            t.merge_cells(0, 0, end_row, end_col).unwrap();
++            t.flip_table_in_place(kind, false).unwrap();
++            let cell = t.cells.iter().find(|cell| cell.row_span > 1).unwrap();
++            let z = &t.zones[0];
++            assert_eq!(
++                (z.start_row, z.start_col, z.end_row + 1, z.end_col + 1),
++                (cell.row, cell.col, cell.row + cell.row_span, cell.col + cell.col_span),
++                "합친 끝 {end_row},{end_col} kind {kind}"
++            );
++        }
++    }
++    // 영역이 합친 칸 안쪽에서 시작해도 시작과 끝의 차례를 지킨다.
++    let mut t = make_table(3, 4);
++    t.zones.push(TableZone { start_row: 2, start_col: 0, end_row: 2, end_col: 3, border_fill_id: 7 });
++    t.merge_cells(1, 0, 2, 0).unwrap();
++    t.flip_table_in_place(1, false).unwrap();
++    let z = &t.zones[0];
++    assert_eq!((z.start_row, z.start_col, z.end_row, z.end_col), (2, 0, 2, 3));
++}
++
++/// 낮은 칸을 90도 돌리면 칸 너비는 적힌 높이 그대로이고 표 너비만 열의 최소 너비를 지킨다(한/글 2022: 2606).
++#[test]
++fn test_flip_table_keeps_least_column_width_in_table_size() {
++    let mut t = make_table(2, 3);
++    (t.padding.left, t.padding.right, t.padding.top, t.padding.bottom) = (510, 510, 141, 141);
++    for cell in &mut t.cells {
++        (cell.width, cell.height) = (13984, 282);
++    }
++    t.flip_table_in_place(3, false).unwrap();
++    assert!(t.cells.iter().all(|cell| (cell.width, cell.height) == (282, 13984)));
++    assert_eq!((t.common.width, t.common.height), (2606, 41952));
++}
++
++/// 여백 뒤집기를 켜면 한/글 2022처럼 표의 안 여백과 자기 여백을 쓰는 칸의 여백만 옮기고, 낮은 칸은 여백의 합까지 넓힌다.
++#[test]
++fn test_flip_table_turns_table_padding_and_own_cell_padding() {
++    let sides = |p: &Padding| (p.left, p.right, p.top, p.bottom);
++    let padding = Padding { left: 700, right: 300, top: 200, bottom: 100 };
++    let kinds = [
++        (700, 300, 100, 200),
++        (300, 700, 200, 100),
++        (200, 100, 700, 300),
++        (200, 100, 300, 700),
++        (300, 700, 100, 200),
++        (100, 200, 700, 300),
++    ];
++    for (kind, want) in kinds.into_iter().enumerate() {
++        for own in [false, true] {
++            let mut t = make_table(2, 3);
++            t.padding = padding;
++            for cell in &mut t.cells {
++                (cell.width, cell.height, cell.padding) = (13984, 282, padding);
++                cell.set_apply_inner_margin(own);
++            }
++            t.flip_table_in_place(kind as u8, true).unwrap();
++            assert_eq!(sides(&t.padding), want, "kind {kind}");
++            let turned = matches!(kind, 2 | 3 | 5);
++            for cell in &t.cells {
++                assert_eq!(sides(&cell.padding), if own { want } else { sides(&padding) }, "kind {kind}");
++                assert_eq!((cell.width, cell.height), if turned { (300, 13984) } else { (13984, 282) }, "kind {kind}");
++            }
++            if turned {
++                assert_eq!(t.common.width, 2 * (300 + 283), "kind {kind}");
++            }
++        }
 +    }
 +}
 diff --git a/src/wasm_api.rs b/src/wasm_api.rs
@@ -486,10 +675,10 @@ index 60364a9b..08fac8cc 100644
          &mut self,
 diff --git a/tests/cases/docwork_new_table_page_end.rs b/tests/cases/docwork_new_table_page_end.rs
 new file mode 100644
-index 00000000..87e2b668
+index 00000000..e6d76a56
 --- /dev/null
 +++ b/tests/cases/docwork_new_table_page_end.rs
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,190 @@
 +//! [docwork] 새 문서의 기본 표와 그 아래 본문은 쪽 본문 안에 그려지고, 저장본을 다시 연 것과 같은 자리에 온다(#124).
 +#![cfg(not(target_arch = "wasm32"))]
 +
@@ -608,6 +797,16 @@ index 00000000..87e2b668
 +    let mut core = DocumentCore::from_bytes(&core.export_hwpx_native().unwrap()).unwrap();
 +    core.apply_char_format_in_cell_native(0, para, 0, 0, 0, 0, 8, r#"{"fontSize":6000}"#).unwrap();
 +    check(&core, "글자 크기");
++}
++
++/// 90도 돌린 표는 돌리기 전 줄 높이로 그려지지 않는다.
++#[test]
++fn text_below_a_table_moves_on_after_a_quarter_turn() {
++    for kind in [2, 3, 5] {
++        let (mut core, para) = unsplit_table(4, "가나다라 마바사");
++        core.flip_table_native(0, para, 0, kind, false).unwrap();
++        check(&core, &format!("돌리기 {kind}"));
++    }
 +}
 +
 +/// 한/글이 저장한 표에서 Enter를 치고 되돌리면(문단 합치기) 처음 모양으로 돌아온다.

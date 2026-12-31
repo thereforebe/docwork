@@ -16,7 +16,7 @@
 | W8 `rhwp-autotext-logical.patch` | 상용구 논리 선택·삽입과 통합 시험. `Cargo.toml` 시험 항목은 원본 생성 블록(`# END RHWP GENERATED TEST TARGETS`) 뒤에 둔다. 블록 안에 두면 원본 `rust-test-suite-manifest.mjs --prepare`가 drift로 실패한다(2026-12-06) |
 | W9 `rhwp-inline-object-delete.patch` | 인라인 개체 삭제·셀 붙여넣기 논리 위치. 개체 자리는 원본 `control_source_positions`로 찾아 누름틀 끝·제목 차례 표시까지 센다. 글을 골라 지우면 그 안의 책갈피·숨은 설명·감추기·새 번호 표시도 한/글 2022에서 잰 규칙대로 지운다(시작 자리의 표시는 남기고 끝 자리의 표시는 지움). 쪽 번호 위치와 찾아보기 표시는 한/글이 한 문단 안의 선택에서 남기므로 지우지 않는다 |
 | W10.1 `rhwp-edit-basics.patch` | 편집 키·붙여넣기 보정·쉬운 계산·쪽 번호(구역 나누기는 원본 `split_section_native`) |
-| W10.2 `rhwp-edit-table-tools.patch` | 표 자동 채우기·셀 블록 키·다단 나누기·표 뒤집기, 새 표의 기본값(쪽 경계에서 나눔·제목 줄 반복·쪽 영역 안으로 제한, 공개 한/글 저장본 기준) |
+| W10.2 `rhwp-edit-table-tools.patch` | 표 자동 채우기·셀 블록 키·다단 나누기·표 뒤집기와 돌리기(한/글 2022처럼 90도 돌린 칸은 너비와 높이를 맞바꿈), 새 표의 기본값(쪽 경계에서 나눔·제목 줄 반복·쪽 영역 안으로 제한, 공개 한/글 저장본 기준) |
 | W10.3 `rhwp-edit-text-convert.patch` | 대소문자·전각 반각 바꾸기, 정렬, 조판 부호 지우기 |
 | W10.4 `rhwp-edit-note-convert.patch` | 각주·미주 변환 |
 | W10.5 `rhwp-edit-inline-marks.patch` | 숨은 설명·글상자 조판 부호·문단 기준 너비(덧말·글자 겹치기는 원본 `compose_controls.rs`) |
