@@ -346,6 +346,12 @@ test('AGENTS.md 절을 가리키는 글은 있는 절 이름을 쓴다', () => {
   assert.deepEqual(missingAgentsSections(files, read('AGENTS.md')), [], 'AGENTS.md 절 이름을 바꾸거나 지우면 가리키는 줄도 고친다');
 });
 
+// 병합 관문(tools/pr-review.mjs)이 읽는 꼴이다. 바꾸면 관문이 지적을 놓친다. 지시문만 바꾼 PR은 문서 PR이라 pr-review.test.mjs가 돌지 않는다.
+test('자동 리뷰 지시문은 병합 관문이 읽는 꼴을 시킨다', () => {
+  const prompt = read('.github/claude-review.md');
+  for (const shape of ['`[Claude 자동 리뷰]`', '`**[높음] 제목**`', '`**해결 확인 — [높음] 제목**: 근거`', '`**남음 — [높음] 제목**: 근거`']) assert.ok(prompt.includes(shape), shape);
+});
+
 test('CLAUDE.md는 AGENTS.md를 불러오는 한 줄만 둔다', () => {
   const paths = execFileSync('git', ['ls-files', 'CLAUDE.md', '**/CLAUDE.md'], { cwd: root }).toString().split('\n').filter(Boolean);
   for (const path of paths) assert.equal(read(path).trim(), '@AGENTS.md', `${path}: 지침 본문은 같은 폴더 AGENTS.md에 쓴다`);

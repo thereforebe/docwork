@@ -60,9 +60,6 @@ test('claude-review.yml이 봇 계정으로 단 리뷰도 자동 리뷰로 세�
   const first = claude('a', '**[중간] First**\n설명\n\n**[낮음] Second**\n설명');
   assert.deepEqual(openItems({...passed, reviews: [first, claude('b', '**해결 확인 — [중간] First**: 근거\n\n**남음 — [낮음] Second**: 근거')]}), ['리뷰 본문: Second']);
   assert.deepEqual(openItems({...passed, reviews: [first, duet('b', '**해결 확인 — [중간] First**: 근거\n\n**해결 확인 — [낮음] Second**: 근거')]}), ['리뷰 본문: First', '리뷰 본문: Second'], '다른 리뷰어의 확인은 세지 않는다');
-  // 지시문이 이 꼴을 시킨다. 바꾸면 관문이 지적을 읽지 못한다.
-  const prompt = readFileSync(new URL('../../.github/claude-review.md', import.meta.url), 'utf8');
-  for (const shape of ['`[Claude 자동 리뷰]`', '`**[높음] 제목**`', '`**해결 확인 — [높음] 제목**: 근거`', '`**남음 — [높음] 제목**: 근거`']) assert.ok(prompt.includes(shape), shape);
 });
 
 test('PR 글·댓글의 홈 경로와 비공개 이름은 privateLeaks가 잡는다', () => {
