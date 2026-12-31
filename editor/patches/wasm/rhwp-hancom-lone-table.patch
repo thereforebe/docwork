@@ -18,6 +18,30 @@ index ffafbc71..715dc196 100644
  pub(crate) fn fresh_lone_float_table_host(para: &Paragraph) -> Option<&Table> {
      if !super::para_has_no_stored_line_segs(para) || para_has_non_whitespace_text(para) {
          return None;
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index 85823414..82b2b6e6 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -12443,6 +12443,19 @@ impl LayoutEngine {
+                                 | super::float_placement::ParagraphFloatFlow::SplitHost { .. }
+                                 | super::float_placement::ParagraphFloatFlow::EmptyHost
+                         )
++                        // 한 문단에서 미룬 표가 한 쪽에 쌓이면 가장 아래 표가 문단을 닫는다. 이 목록은 차례가 일정하지 않다.
++                        && !(placement.flow == super::float_placement::ParagraphFloatFlow::EmptyHost
++                            && col_content.paragraph_float_placements.iter().any(
++                                |(&(other, _), below)| {
++                                    other == item_para
++                                        && matches!(
++                                            below.flow,
++                                            super::float_placement::ParagraphFloatFlow::NextLine
++                                                | super::float_placement::ParagraphFloatFlow::EmptyHost
++                                        )
++                                        && below.occupied_bottom > placement.occupied_bottom
++                                },
++                            ))
+                     {
+                         // SplitHost는 표 뒤에도 같은 문단의 글줄이 남는다.
+                         // 표 전체가 들어가도 뒤 글줄이 다음 단에서 시작하면
 diff --git a/src/renderer/layout/integration_tests.rs b/src/renderer/layout/integration_tests.rs
 index eb929e12..fa62cab9 100644
 --- a/src/renderer/layout/integration_tests.rs
@@ -133,6 +157,69 @@ index 75fa8421..91bd6948 100644
                      pushed.max(min_y)
                  } else {
                      let clamped = pushed.clamp(min_y, body_bottom.max(min_y));
+diff --git a/src/renderer/typeset/controls/flow_table.rs b/src/renderer/typeset/controls/flow_table.rs
+index f4aefc08..8bbf62f6 100644
+--- a/src/renderer/typeset/controls/flow_table.rs
++++ b/src/renderer/typeset/controls/flow_table.rs
+@@ -371,6 +371,9 @@ pub(in crate::renderer::typeset) fn place(
+         paragraphs_all,
+     ) {
+         // Empty host para-float table placed by horizontal lane reservation.
++        if is_last_placed {
++            super::super::table::block::place_several_floats_host_line(st, para, para_idx, fmt);
++        }
+     } else {
+         let pages_before_block_table = st.flow_table_page_count();
+         engine.typeset_block_table(
+@@ -395,6 +398,9 @@ pub(in crate::renderer::typeset) fn place(
+         if engine.table_call_suspended() {
+             return false;
+         }
++        if is_last_placed {
++            super::super::table::block::place_several_floats_host_line(st, para, para_idx, fmt);
++        }
+         let deferred_query =
+             super::deferred::CoanchoredTableQuery::new(para, fmt, engine.tac_flow_query());
+         // 보류는 이어진 조각 뒤 남은 자리를 뒤 흐름이 먼저 채우게 하는 것이다(#1686
+diff --git a/src/renderer/typeset/controls/order.rs b/src/renderer/typeset/controls/order.rs
+index 2e70a14c..f387be18 100644
+--- a/src/renderer/typeset/controls/order.rs
++++ b/src/renderer/typeset/controls/order.rs
+@@ -669,7 +669,11 @@ pub(in crate::renderer::typeset) fn for_paragraph_with_storage<S: crate::storage
+     // 공동 앵커의 첫 오프셋 상자에 들어가지 않는 개체는 뒤의 첫 수용 가능한
+     // 형제에게 그 자리를 넘긴다. 이후 형제는 이미 소비한 앵커를 공유하므로
+     // 높이 정렬을 반복하지 않는다. 앞쪽 끝에서 소진된 오프셋에는 적용하지 않는다.
+-    if !flow.session_edited() && stored_control_lines.is_some() {
++    // 세로 위치가 0인 표만 여럿이면 한/글 2022는 넘치는 표가 앞에 있어도 순서를 지킨다.
++    if !flow.session_edited()
++        && stored_control_lines.is_some()
++        && !super::super::table::block::holds_several_whole_floats(para)
++    {
+         let mut opened_lines = std::collections::HashSet::new();
+         for pos in 0..ctrl_order.len() {
+             let ci = ctrl_order[pos];
+diff --git a/src/renderer/typeset/controls/paragraph_flow.rs b/src/renderer/typeset/controls/paragraph_flow.rs
+index 6b7b5050..644792a9 100644
+--- a/src/renderer/typeset/controls/paragraph_flow.rs
++++ b/src/renderer/typeset/controls/paragraph_flow.rs
+@@ -406,6 +406,17 @@ pub(in crate::renderer::typeset) fn place_with_storage<S: crate::storage::Storag
+         return Ok(());
+     }
+ 
++    while super::super::table::block::several_floats_leave_no_host_line(
++        st,
++        para,
++        para_idx,
++        &fmt,
++        measured_tables,
++        engine.dpi,
++    ) {
++        st.advance_column_or_new_page_with_storage(storage)?;
++    }
++
+     let (mut height_before, page_count_before) = st.table_paragraph_flow_position();
+     // 같은 문단의 글 위아래(비-TAC) 표가 실제로 전진시킨 흐름 끝. TAC 줄 높이 상한은
+     // TAC 줄의 과전진만 되돌린다 — 측정 높이로 자란 블록 표가 이미 차지한 공간은 회수하지 않는다.
 diff --git a/src/renderer/typeset/state.rs b/src/renderer/typeset/state.rs
 index 8b92503c..d88296b3 100644
 --- a/src/renderer/typeset/state.rs
@@ -169,11 +256,68 @@ index bebefa0f..ec3ab523 100644
                  _ => continue,
              };
              // 단 폭을 채운 어울림 개체는 옆에 글 차선이 없어 자리차지 밴드와 같이 글줄을
+diff --git a/src/renderer/typeset/table/block.rs b/src/renderer/typeset/table/block.rs
+index 6f820b45..39adaab8 100644
+--- a/src/renderer/typeset/table/block.rs
++++ b/src/renderer/typeset/table/block.rs
+@@ -16,6 +16,10 @@ mod split_host;
+ mod unrestricted_float;
+ mod whole_fit;
+ 
++pub(in crate::renderer::typeset) use deferred_float::{
++    holds_several_whole_floats, place_several_floats_host_line, several_floats_leave_no_host_line,
++};
++
+ #[derive(Clone, Copy)]
+ struct BlockTableInput<'a> {
+     para_idx: usize,
 diff --git a/src/renderer/typeset/table/block/deferred_float.rs b/src/renderer/typeset/table/block/deferred_float.rs
-index 917d24ee..07a78112 100644
+index 917d24ee..a276a259 100644
 --- a/src/renderer/typeset/table/block/deferred_float.rs
 +++ b/src/renderer/typeset/table/block/deferred_float.rs
-@@ -87,6 +87,13 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+@@ -2,13 +2,18 @@
+ //! 호스트 글줄을 분리한다.
+ 
+ use super::BlockTableInput;
++use crate::model::control::Control;
++use crate::model::paragraph::Paragraph;
+ use crate::model::table::TablePageBreak;
+ use crate::renderer::float_placement::{
+-    computed_empty_table_host, control_leaves_table_anchor_empty, is_para_topbottom_float,
+-    signed_hwpunit, ParagraphFloatFlow, ParagraphFloatPlacement,
++    blank_host_stacked_para_topbottom_tables, computed_empty_table_host,
++    control_leaves_table_anchor_empty, is_para_topbottom_float, signed_hwpunit, ParagraphFloatFlow,
++    ParagraphFloatPlacement,
+ };
++use crate::renderer::height_measurer::MeasuredTable;
+ use crate::renderer::hwpunit_to_px;
+ use crate::renderer::pagination::PageItem;
++use crate::renderer::typeset::paragraph::metrics::FormattedParagraph;
+ use crate::renderer::typeset::{DeferredStoredFrameControl, DeferredStoredFrameKind, TypesetState};
+ 
+ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi: f64) -> bool {
+@@ -56,6 +61,8 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+                 && whole <= st.base_available_height()
+         });
+     let saved_host = saved_host_matches_current_frame(st, input, dpi);
++    // 한 빈 문단에 표가 여럿이면 한/글 2022는 하나씩 매단 문단이 이어질 때처럼 들지 않는 표만 미룬다.
++    let several = holds_several_whole_floats(para);
+     // [#8651] 문단 기준 세로 offset 은 개체가 호스트와 같은 쪽에 있을 때의 원점이다.
+     // 저장 사다리가 뒤 본문을 호스트 줄 바로 다음에 둔 경우(= 개체가 이 쪽 흐름을 밀지
+     // 않고 다음 쪽으로 이월됨)에만 양수 offset 을 허용한다. 이월된 표는 offset 을 버리고
+@@ -75,7 +82,10 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+             || rowbreak_without_first_unit)
+         || !is_para_topbottom_float(&table.common)
+         || table.common.vert_align != crate::model::shape::VertAlign::Top
+-        || !(computed_empty_table_host(para, table) || saved_host || computed_visible_host)
++        || !(computed_empty_table_host(para, table)
++            || saved_host
++            || computed_visible_host
++            || several)
+         || table.caption.is_some()
+         || !ft.table_footnotes.is_empty()
+         || fmt.line_count() == 0
+@@ -87,6 +97,13 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
      let table_top = hwpunit_to_px(i32::from(table.outer_margin_top), dpi);
      let bottom =
          table_top + ft.effective_height + hwpunit_to_px(i32::from(table.outer_margin_bottom), dpi);
@@ -187,12 +331,13 @@ index 917d24ee..07a78112 100644
      let available = st.available_height();
      // 현재 쪽에 들어가는지는 offset 을 적용한 실제 현재 쪽 위치로 판정한다.
      if !bottom.is_finite()
-@@ -99,11 +106,13 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+@@ -99,11 +116,13 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
      // 시작하면, 그 문단이 이월 상자의 재시작 줄을 소유한다(`stored_table_next_page_placement`
      // 와 같은 계약). 그 문단의 앞 간격은 상자 아래끝에 다시 붙지 않는다(#8997 식량안보
      // 보고서 s2 문단 893 → 896: 빈 문단 894·895 는 89쪽, 896 의 저장 줄 22586HU = 상자 높이).
+-    let restart_para = (saved_host
 +    // 다음다음 쪽부터 놓는 상자는 먼저 만나는 되감긴 줄이 앞 상자의 것이라 재시작 문단을 찾지 않는다.
-     let restart_para = (saved_host
++    let restart_para = ((saved_host || several)
 +        && page == next_page
          && !st.profile.session_edited()
          && (st.profile.hwp5_stored_pagination_layout() || st.profile.hwpx_stored_layout()))
@@ -202,7 +347,7 @@ index 917d24ee..07a78112 100644
          input
              .paragraphs_all
              .iter()
-@@ -121,7 +130,7 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+@@ -121,7 +140,7 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
                          para_idx,
                          *index,
                          input.paragraphs_all,
@@ -211,9 +356,21 @@ index 917d24ee..07a78112 100644
                          dpi,
                      )
              })
-@@ -139,8 +148,8 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
-     st.advance_flow_by(fmt.total_height);
-     st.mark_pre_emitted_host(para_idx);
+@@ -131,16 +150,13 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+     if computed_visible_host {
+         st.record_host_text_fragment(para_idx, 0..fmt.line_count(), para, fmt, dpi);
+     }
+-    st.append_item(PageItem::PartialParagraph {
+-        para_index: para_idx,
+-        start_line: 0,
+-        end_line: fmt.line_count(),
+-    });
+-    st.advance_flow_by(fmt.total_height);
+-    st.mark_pre_emitted_host(para_idx);
++    // 문단의 줄은 표를 모두 놓은 뒤 한 번만 놓는다.
++    if input.is_last_placed {
++        place_host_line(st, para_idx, fmt);
++    }
      st.defer_stored_frame(DeferredStoredFrameControl {
 -        // 재시작 문단은 표와 같은 다음 쪽에서 시작한다(`entry` 의 저장 이월 경로와 같다).
 -        target_page: restart_para.map(|_| st.pages.len() + 1),
@@ -222,7 +379,7 @@ index 917d24ee..07a78112 100644
          kind: DeferredStoredFrameKind::Table,
          para_index: para_idx,
          control_index: ctrl_idx,
-@@ -153,16 +162,29 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+@@ -153,16 +169,117 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
              },
              anchor_y: 0.0,
              stored_host_origin: None,
@@ -239,6 +396,94 @@ index 917d24ee..07a78112 100644
      true
  }
  
++/// 글이 없는 문단에 나누지 않는 자리차지 표(쪽 영역 안으로 제한, 세로 위치 0)만 둘 이상 걸렸는지 본다.
++/// 겹침을 허용한 표는 한/글 2022가 미룬 표들을 다음 쪽의 같은 자리에 겹쳐 두므로 뺀다.
++pub(in crate::renderer::typeset) fn holds_several_whole_floats(para: &Paragraph) -> bool {
++    let mut objects = para
++        .controls
++        .iter()
++        .filter(|control| !control_leaves_table_anchor_empty(control));
++    para.text.is_empty()
++        && objects.clone().count() > 1
++        && objects.all(|control| {
++            matches!(control, Control::Table(table) if is_para_topbottom_float(&table.common)
++                && table.common.vertical_offset == 0
++                && table.common.vert_align == crate::model::shape::VertAlign::Top
++                && table.caption.is_none()
++                && table.common.flow_with_text
++                && !table.common.allow_overlap
++                && table.layout_page_break() == TablePageBreak::None)
++        })
++}
++
++/// 표 여럿을 매단 빈 문단의 마지막 표가 이 쪽에 놓였으면 그 아래에 문단의 줄을 놓는다.
++/// 저장된 줄이 있으면 뒤 문단의 저장 자리가, 계산한 줄이 있으면 마지막 표의 뒤 간격(`trailing_advance`)이 이미 그 줄을 센다.
++pub(in crate::renderer::typeset) fn place_several_floats_host_line(
++    st: &mut TypesetState,
++    para: &Paragraph,
++    para_idx: usize,
++    fmt: &FormattedParagraph,
++) {
++    let computed = st.profile.session_edited()
++        || para.line_segs.iter().all(|line| {
++            line.tag & crate::model::paragraph::LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0
++        });
++    if st.col_count == 1
++        && computed
++        && holds_several_whole_floats(para)
++        && !(blank_host_stacked_para_topbottom_tables(para) && !para.line_segs.is_empty())
++        && !st.pre_emitted_host_paras.contains(&para_idx)
++    {
++        place_host_line(st, para_idx, fmt);
++    }
++}
++
++fn place_host_line(st: &mut TypesetState, para_idx: usize, fmt: &FormattedParagraph) {
++    st.append_item(PageItem::PartialParagraph {
++        para_index: para_idx,
++        start_line: 0,
++        end_line: fmt.line_count(),
++    });
++    st.advance_flow_by(fmt.total_height);
++    st.mark_pre_emitted_host(para_idx);
++}
++
++/// 표 여럿을 매단 빈 문단에서, 이 쪽에 드는 표만 놓은 뒤 문단의 줄이 들지 않는지 본다.
++/// 한/글 2022는 이때 문단 전체를 다음 쪽에서 시작한다.
++pub(in crate::renderer::typeset) fn several_floats_leave_no_host_line(
++    st: &TypesetState,
++    para: &Paragraph,
++    para_idx: usize,
++    fmt: &FormattedParagraph,
++    measured_tables: &[MeasuredTable],
++    dpi: f64,
++) -> bool {
++    if st.col_count != 1 || st.current_items.is_empty() || !holds_several_whole_floats(para) {
++        return false;
++    }
++    let available = st.available_height();
++    let (mut bottom, mut leaves_table) = (st.current_height, false);
++    for (index, control) in para.controls.iter().enumerate() {
++        let Control::Table(table) = control else {
++            continue;
++        };
++        let Some(measured) = measured_tables
++            .iter()
++            .find(|entry| entry.para_index == para_idx && entry.control_index == index)
++        else {
++            return false;
++        };
++        let margins = i32::from(table.outer_margin_top) + i32::from(table.outer_margin_bottom);
++        let end = bottom + measured.total_height + hwpunit_to_px(margins, dpi);
++        if end <= available {
++            bottom = end;
++        } else {
++            leaves_table = true;
++        }
++    }
++    leaves_table && bottom + fmt.height_for_fit > available
++}
++
 +/// 미뤄 둔 상자 가운데 가장 뒤 쪽의 번호와 그 쪽에서 상자들이 차지한 아래끝.
 +fn pending_frame_end(st: &TypesetState) -> Option<(usize, f64)> {
 +    let next_page = st.pages.len() + 1;
@@ -255,7 +500,7 @@ index 917d24ee..07a78112 100644
  /// 저장 호스트와 뒤 본문이 같은 쪽의 연속 글줄임을 실제 저장 사다리로 확인한다.
  /// 개체만 이월될 때에도 이 줄들은 현재 쪽에 남는다. 계산 줄을 저장 줄로 간주하지 않는다.
  /// 호스트 줄의 보이는 글자 여부는 이 연속성 증명과 무관하다(#8651: 「<서식1>」 호스트).
-@@ -194,11 +216,6 @@ fn saved_host_matches_current_frame(
+@@ -194,11 +311,6 @@ fn saved_host_matches_current_frame(
      let Some(line) = next.line_segs.first() else {
          return false;
      };
@@ -267,7 +512,7 @@ index 917d24ee..07a78112 100644
      let Some(style) = input.styles.para_styles.get(next.para_shape_id as usize) else {
          return false;
      };
-@@ -216,9 +233,13 @@ fn saved_host_matches_current_frame(
+@@ -216,9 +328,13 @@ fn saved_host_matches_current_frame(
      let host_origin = st.vpos_col_anchor + hwpunit_to_px(host_vpos, dpi);
      let next_end = st.vpos_col_anchor + hwpunit_to_px(next_bottom, dpi);
      let gap = crate::renderer::px_to_hwpunit(input.fmt.spacing_after + style.spacing_before, dpi);
@@ -279,12 +524,12 @@ index 917d24ee..07a78112 100644
 +        && [host, line].iter().all(|line| line.vertical_pos >= 0 && line.line_height > 0)
 +        // 뒤 문단도 떠 있는 표만 매단 빈 문단이면 그 줄도 이 쪽의 글줄이다.
 +        && next.controls.iter().all(|control| {
-+            matches!(control, crate::model::control::Control::Table(next) if is_para_topbottom_float(&next.common))
++            matches!(control, Control::Table(next) if is_para_topbottom_float(&next.common))
 +        })
          && !next.stored_text_partition_is_dirty()
          && !next.cell_format_vpos_dirty
          && next.column_type == crate::model::paragraph::ColumnBreakType::None
-@@ -229,9 +250,26 @@ fn saved_host_matches_current_frame(
+@@ -229,9 +345,26 @@ fn saved_host_matches_current_frame(
          .abs()
              <= dpi / 7200.0
          && next_end <= st.base_available_height()
@@ -406,10 +651,10 @@ index e984ea56..d877083a 100644
  /// 앞 글자처럼 취급 표의 host 글줄은 저장 사다리에서 표 높이만큼 흐름을 차지한다.
 diff --git a/tests/cases/lone_table_deferred_stack.rs b/tests/cases/lone_table_deferred_stack.rs
 new file mode 100644
-index 00000000..3ae565c6
+index 00000000..233ed1a0
 --- /dev/null
 +++ b/tests/cases/lone_table_deferred_stack.rs
-@@ -0,0 +1,248 @@
+@@ -0,0 +1,378 @@
 +//! #128: 쪽 영역 안으로 제한한 나누지 않는 자리차지 표가 이어진 빈 문단 둘에 걸려 둘 다 다음 쪽으로
 +//! 넘어가면, 둘째 표는 첫 표 바깥 상자 아래에 놓인다(겹침 허용 꺼짐). 수정 전에는 미룬 표를 모두
 +//! 쪽 맨 위에 두어 두 표가 같은 자리에 겹쳐 그려졌다.
@@ -515,6 +760,61 @@ index 00000000..3ae565c6
 +/// 한/글 2022가 저장하듯 본문 문단마다 줄 정보를 넣어 다시 연 문서. `vpos`는 문단 순서의 세로 자리다.
 +/// 편집기가 쓴 HWP를 한/글이 HWPX로 저장하면(`from_hwp`) 표 없는 문단의 줄에 구현 비트가 남는다.
 +fn opened(core: &DocumentCore, vpos: &[u32], from_hwp: bool) -> DocumentCore {
++    reopened(core, |xml| {
++        assert!(!xml.contains("<hp:lineseg "), "줄 정보가 이미 있다");
++        let (mut out, mut depth, mut lines, mut table) = (String::new(), 0, vpos.iter(), false);
++        for piece in xml.split_inclusive('>') {
++            if piece.ends_with("</hp:p>") {
++                depth -= 1;
++                if depth == 0 {
++                    let y = lines.next().expect("문단 수");
++                    let flags = if from_hwp && !std::mem::take(&mut table) { 2147876864u32 } else { 393216 };
++                    out += &piece[..piece.len() - "</hp:p>".len()];
++                    out += &format!(r#"<hp:linesegarray><hp:lineseg textpos="0" vertpos="{y}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="42520" flags="{flags}"/></hp:linesegarray></hp:p>"#);
++                    continue;
++                }
++            }
++            depth += usize::from(piece.contains("<hp:p "));
++            table |= piece.contains("<hp:tbl ");
++            out += piece;
++        }
++        assert!(lines.next().is_none(), "문단 수");
++        out
++    })
++}
++
++/// 이어진 표 문단을 `groups`의 수만큼씩 한 문단으로 모아 다시 연 문서. 편집기는 표마다 문단을 따로 만든다.
++fn gathered(core: &DocumentCore, groups: &[&[u32]]) -> DocumentCore {
++    let last_of_group: Vec<bool> =
++        groups.iter().flat_map(|g| (1..=g.len()).map(move |i| i == g.len())).collect();
++    reopened(core, |xml| {
++        let (mut out, mut depth, mut table, mut joins, mut seen) = (String::new(), 0, false, false, 0);
++        for piece in xml.split_inclusive('>') {
++            if piece.contains("<hp:p ") {
++                depth += 1;
++                if depth == 1 && std::mem::take(&mut joins) {
++                    continue;
++                }
++            }
++            table |= piece.contains("<hp:tbl ");
++            if piece.ends_with("</hp:p>") {
++                depth -= 1;
++                if depth == 0 && std::mem::take(&mut table) {
++                    seen += 1;
++                    if !last_of_group[seen - 1] {
++                        joins = true;
++                        continue;
++                    }
++                }
++            }
++            out += piece;
++        }
++        assert_eq!(seen, last_of_group.len(), "표 문단 수");
++        out
++    })
++}
++
++fn reopened(core: &DocumentCore, rewrite: impl Fn(&str) -> String) -> DocumentCore {
 +    use std::io::{Cursor, Read, Write};
 +    let bytes = core.export_hwpx_native().expect("HWPX");
 +    let mut input = zip::ZipArchive::new(Cursor::new(bytes)).expect("zip");
@@ -526,25 +826,7 @@ index 00000000..3ae565c6
 +        entry.read_to_end(&mut data).expect("읽기");
 +        if name == "Contents/section0.xml" {
 +            let xml = String::from_utf8(data).expect("UTF-8");
-+            assert!(!xml.contains("<hp:lineseg "), "줄 정보가 이미 있다");
-+            let (mut out, mut depth, mut lines, mut table) = (String::new(), 0, vpos.iter(), false);
-+            for piece in xml.split_inclusive('>') {
-+                if piece.ends_with("</hp:p>") {
-+                    depth -= 1;
-+                    if depth == 0 {
-+                        let y = lines.next().expect("문단 수");
-+                        let flags = if from_hwp && !std::mem::take(&mut table) { 2147876864u32 } else { 393216 };
-+                        out += &piece[..piece.len() - "</hp:p>".len()];
-+                        out += &format!(r#"<hp:linesegarray><hp:lineseg textpos="0" vertpos="{y}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="42520" flags="{flags}"/></hp:linesegarray></hp:p>"#);
-+                        continue;
-+                    }
-+                }
-+                depth += usize::from(piece.contains("<hp:p "));
-+                table |= piece.contains("<hp:tbl ");
-+                out += piece;
-+            }
-+            assert!(lines.next().is_none(), "문단 수");
-+            data = out.into_bytes();
++            data = rewrite(&xml).into_bytes();
 +        }
 +        output.start_file(name, zip::write::SimpleFileOptions::default()).expect("쓰기");
 +        output.write_all(&data).expect("쓰기");
@@ -607,30 +889,123 @@ index 00000000..3ae565c6
 +            ("한/글 저장본", &opened(&edited, &vpos, false)),
 +            ("HWP를 열어 저장한 HWPX", &opened(&edited, &vpos, true)),
 +        ] {
-+            let got: Vec<_> = page_tables(core).iter().map(|(page, b)| (*page, b.y * 0.75)).collect();
-+            let mut want = want.to_vec();
-+            want.sort_by(|a, b| a.partial_cmp(b).unwrap());
-+            assert_eq!(got.len(), want.len(), "{name} {side}: 표가 잘렸다 {got:?}");
-+            for (g, w) in got.iter().zip(&want) {
-+                assert!(g.0 == w.0 && (g.1 - w.1).abs() <= 1.0, "{name} {side}: {got:?} != {want:?}");
-+            }
-+            let lines: Vec<_> = (0..core.page_count()).map(|page| body_lines(core, page)).collect();
-+            assert_eq!(lines, lines_per_page, "{name} {side}");
++            assert_placed(core, want, lines_per_page, &format!("{name} {side}"));
 +        }
 +    }
 +}
 +
-+/// 그 쪽 본문에서 표 밖의 글이 있는 줄 수.
-+fn body_lines(core: &DocumentCore, page: u32) -> usize {
-+    fn walk(node: &RenderNode, out: &mut usize) {
++fn assert_placed(core: &DocumentCore, want: &[(u32, f64)], lines_per_page: &[usize], name: &str) {
++    let mut got: Vec<_> = page_tables(core).iter().map(|(page, b)| (*page, b.y * 0.75)).collect();
++    let mut want = want.to_vec();
++    got.sort_by(|a, b| a.partial_cmp(b).unwrap());
++    want.sort_by(|a, b| a.partial_cmp(b).unwrap());
++    assert_eq!(got.len(), want.len(), "{name}: 표가 잘렸다 {got:?}");
++    for (g, w) in got.iter().zip(&want) {
++        assert!(g.0 == w.0 && (g.1 - w.1).abs() <= 1.0, "{name}: {got:?} != {want:?}");
++    }
++    let lines: Vec<_> = (0..core.page_count()).map(|page| body_lines(core, page)).collect();
++    assert_eq!(lines.iter().map(Vec::len).collect::<Vec<_>>(), lines_per_page, "{name}");
++}
++
++/// 본문의 글이 표와 겹치지 않는다.
++fn assert_apart(core: &DocumentCore, name: &str) {
++    for (page, table) in page_tables(core) {
++        for line in body_lines(core, page) {
++            assert!(
++                line.y + line.height <= table.y + 1.0 || line.y >= table.y + table.height - 1.0,
++                "{name}: {page}쪽에서 글 {line:?}이 표 {table:?}와 겹친다"
++            );
++        }
++    }
++}
++
++/// 한 문단에서 미룬 표 둘이 다음 쪽에 쌓이면 뒤 글은 아래 표 밑에서 시작한다(한/글 2022: 2쪽 첫 글줄 510pt).
++/// 수정 전에는 열 때마다 위 표를 문단의 끝으로 볼 때가 있어 여러 번 연다.
++#[test]
++fn text_starts_below_the_lowest_table_deferred_from_one_paragraph() {
++    let run = |from: u32, n: u32| (0..n).map(move |i| from + 1600 * i);
++    let core = gathered(&tables_document(39, &[20000, 20000], 0..45), &[&[20000, 20000]]);
++    let vpos: Vec<u32> = run(0, 41).chain(run(41132, 15)).chain(run(0, 30)).collect();
++    for i in 0..12 {
++        let saved = opened(&core, &vpos, false);
++        let mut edited = opened(&core, &vpos, false);
++        edited.insert_text_native(0, 0, 0, "x").expect("글");
++        for (side, core) in [("한/글 저장본", &saved), ("저장본을 고친 뒤", &edited)] {
++            assert_placed(core, &[(1, 102.0), (1, 307.0)], &[40, 15, 29], &format!("{side} {i}"));
++            assert_apart(core, &format!("{side} {i}"));
++        }
++    }
++}
++
++/// 한 문단에 표가 여럿이어도 표를 하나씩 매단 문단이 이어질 때처럼 놓인다. 문단의 줄은 지금 쪽에 드는
++/// 표 아래에 한 번 놓이고, 그 줄이 들지 않으면 문단 전체가 다음 쪽에서 시작한다. 기대값은 위와 같이 쟀다.
++#[test]
++fn several_tables_in_one_paragraph_are_placed_like_hancom() {
++    let run = |from: u32, n: u32| (0..n).map(move |i| from + 1600 * i);
++    // 표는 (쪽, 위끝 pt)와 그 차례의 높이로 적는다.
++    let cases: [(&str, usize, &[&[u32]], usize, &[(u32, f64)], &[u32], &[usize], Vec<u32>); 10] = [
++        ("표 둘을 모두 미룬다", 20, &[&[38000, 38000]], 45, &[(1, 102.0), (2, 102.0)], &[38000, 38000], &[40, 17, 8],
++            run(0, 41).chain(run(38566, 17)).chain(run(38566, 9)).collect()),
++        ("표가 셋", 20, &[&[38000, 38000, 38000]], 45, &[(1, 102.0), (2, 102.0), (3, 102.0)], &[38000, 38000, 38000], &[40, 17, 8, 0],
++            run(0, 41).chain(run(38566, 17)).chain(run(38566, 9)).collect()),
++        ("둘째 표는 첫 쪽에 든다", 20, &[&[38000, 7692]], 45, &[(0, 422.0), (1, 102.0)], &[7692, 38000], &[35, 17, 13],
++            run(0, 20).chain(run(40258, 16)).chain(run(38566, 17)).chain(run(0, 14)).collect()),
++        ("표 하나를 매단 문단이 앞에 있다", 20, &[&[38000], &[38000, 38000]], 45, &[(1, 102.0), (2, 102.0), (3, 102.0)], &[38000, 38000, 38000], &[39, 17, 9, 0],
++            run(0, 41).chain(run(38566, 17)).chain(run(38566, 10)).collect()),
++        ("문단이 쪽 맨 위에서 시작한다", 41, &[&[38000, 38000]], 20, &[(1, 102.0), (2, 102.0)], &[38000, 38000], &[41, 16, 4],
++            run(0, 41).chain(run(38566, 17)).chain(run(38566, 5)).collect()),
++        ("첫 표 아래에 문단의 줄이 들지 않는다", 20, &[&[33000, 10000]], 30, &[(1, 102.0), (1, 437.0)], &[33000, 10000], &[20, 12, 18],
++            run(0, 20).chain(run(44132, 13)).chain(run(0, 19)).collect()),
++        ("모두 첫 쪽에 든다", 20, &[&[10000, 10000]], 30, &[(0, 422.0), (0, 527.0)], &[10000, 10000], &[27, 23],
++            run(0, 20).chain(run(53132, 8)).chain(run(0, 24)).collect()),
++        ("가운데 표만 미룬다", 20, &[&[7692, 38000, 7692]], 45, &[(0, 422.0), (0, 504.0), (1, 102.0)], &[7692, 7692, 38000], &[30, 17, 18],
++            run(0, 20).chain(run(48516, 11)).chain(run(38566, 17)).chain(run(0, 19)).collect()),
++        ("본문보다 높은 표가 앞에 있다", 20, &[&[70000, 38000]], 20, &[(1, 102.0), (2, 102.0)], &[70000, 38000], &[40, 0, 0],
++            run(0, 41).chain(run(38566, 1)).collect()),
++        ("두 문단이 하나씩 미룬다", 20, &[&[10000, 38000], &[10000, 38000]], 45, &[(0, 422.0), (0, 543.0), (1, 102.0), (2, 102.0)], &[10000, 10000, 38000, 38000], &[26, 17, 17, 5],
++            run(0, 20).chain(run(42566, 1)).chain(run(54732, 7)).chain(run(38566, 17)).chain(run(38566, 17)).chain(run(0, 6)).collect()),
++    ];
++    for (name, before, groups, after, want, heights, lines_per_page, vpos) in cases {
++        let core = gathered(&tables_document(before, &groups.concat(), 0..after), groups);
++        let saved = opened(&core, &vpos, false);
++        let mut edited = opened(&core, &vpos, false);
++        edited.insert_text_native(0, 0, 0, "x").expect("글");
++        for (side, core) in [("줄 정보 없음", &core), ("한/글 저장본", &saved), ("저장본을 고친 뒤", &edited)] {
++            assert_placed(core, want, lines_per_page, &format!("{name} {side}"));
++            assert_apart(core, &format!("{name} {side}"));
++            let mut got = page_tables(core);
++            got.sort_by(|a, b| (a.0, a.1.y).partial_cmp(&(b.0, b.1.y)).unwrap());
++            for ((_, got), want) in got.iter().zip(heights) {
++                assert!((got.height * 75.0 - f64::from(*want)).abs() <= 150.0, "{name} {side}: 표 순서 {got:?} != {want}");
++            }
++        }
++    }
++}
++
++/// 겹침을 허용한 표 둘은 한/글 2022가 다음 쪽의 같은 자리에 겹쳐 두고 뒤 글을 그 아래에서 잇는다. 기대값은 위와 같이 쟀다.
++#[test]
++fn overlap_allowed_tables_in_one_paragraph_share_the_next_page_top() {
++    let run = |from: u32, n: u32| (0..n).map(move |i| from + 1600 * i);
++    let core = gathered(&tables_document(20, &[38000, 38000], 0..45), &[&[38000, 38000]]);
++    let core = reopened(&core, |xml| {
++        assert_eq!(xml.matches(r#"allowOverlap="0""#).count(), 2);
++        xml.replace(r#"allowOverlap="0""#, r#"allowOverlap="1""#)
++    });
++    let vpos: Vec<u32> = run(0, 41).chain(run(38566, 17)).chain(run(0, 9)).collect();
++    assert_placed(&opened(&core, &vpos, false), &[(1, 102.0), (1, 102.0)], &[40, 17, 8], "겹침 허용");
++}
++
++/// 그 쪽 본문에서 표 밖의 글이 있는 줄의 상자.
++fn body_lines(core: &DocumentCore, page: u32) -> Vec<BoundingBox> {
++    fn walk(node: &RenderNode, out: &mut Vec<BoundingBox>) {
 +        match &node.node_type {
 +            RenderNodeType::Table(_) => return,
-+            RenderNodeType::TextRun(run) if !run.text.trim().is_empty() => *out += 1,
++            RenderNodeType::TextRun(run) if !run.text.trim().is_empty() => out.push(node.bbox),
 +            _ => {}
 +        }
 +        node.children.iter().for_each(|child| walk(child, out));
 +    }
-+    let mut out = 0;
++    let mut out = Vec::new();
 +    walk(&core.build_page_render_tree(page).expect("쪽").root, &mut out);
 +    out
 +}
