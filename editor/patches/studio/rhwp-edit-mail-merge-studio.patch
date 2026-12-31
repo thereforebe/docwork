@@ -13,7 +13,7 @@ index e9592181..ad966c21 100644
            <div class="md-item active" data-cmd="tool:quick-correct"><span class="md-icon"></span><span class="md-label">빠른 교정 동작</span></div>
            <div class="md-item" data-cmd="tool:quick-correct-edit"><span class="md-icon"></span><span class="md-label">빠른 교정 내용</span></div>
 diff --git a/rhwp-studio/src/command/commands/tool.ts b/rhwp-studio/src/command/commands/tool.ts
-index 4199529f..16923b68 100644
+index 4199529f..27dab771 100644
 --- a/rhwp-studio/src/command/commands/tool.ts
 +++ b/rhwp-studio/src/command/commands/tool.ts
 @@ -8,6 +8,8 @@ import type { WasmBridge } from '@/core/wasm-bridge';
@@ -37,7 +37,7 @@ index 4199529f..16923b68 100644
 +    execute(services) {
 +      const ih = services.getInputHandler();
 +      if (!ih) return;
-+      new MailMergeMarkDialog((field) => ih.insertTextAtCursor(`{{${field}}}`)).show();
++      new MailMergeMarkDialog((field) => ih.insertMailMergeMark(field)).show();
 +    },
 +  },
 +  {
@@ -81,14 +81,46 @@ index 50dd34c4..7b9040eb 100644
    'C+o': action('insert-document'), 'C+S+tab': action('hanging-indent'), 'S+tab': action('hanging-indent'),
  };
  export const hancomChords: Record<string, Record<string, HancomTarget>> = {
+diff --git a/rhwp-studio/src/core/hyperlink.ts b/rhwp-studio/src/core/hyperlink.ts
+index 4c6c809b..aef73f48 100644
+--- a/rhwp-studio/src/core/hyperlink.ts
++++ b/rhwp-studio/src/core/hyperlink.ts
+@@ -14,7 +14,7 @@ export interface HyperlinkInfo {
+   /** 문서 내부 책갈피 링크의 대상 이름. 이때 uri는 `?<이름>` 원문이다. */
+   bookmark?: string;
+ }
+-export interface HyperlinkContext { text: string; links: HyperlinkInfo[] }
++export interface HyperlinkContext { text: string; links: HyperlinkInfo[]; mailMerges?: { start: number; end: number }[] }
+ 
+ /** 캡션의 특수 셀 번호를 본문/글상자로 재해석하지 않는다. */
+ export function hyperlinkTarget(pos: DocumentPosition): HyperlinkTarget {
+diff --git a/rhwp-studio/src/core/mutation-method-registry.ts b/rhwp-studio/src/core/mutation-method-registry.ts
+index b5ef184e..7168727e 100755
+--- a/rhwp-studio/src/core/mutation-method-registry.ts
++++ b/rhwp-studio/src/core/mutation-method-registry.ts
+@@ -83,7 +83,7 @@ export const MUTATING_METHODS: readonly string[] = [
+   'splitParagraphInHeaderFooter', 'mergeParagraphInHeaderFooter',
+   'applyCharFormatInHeaderFooter', 'applyParaFormatInHf', 'insertFieldInHf', 'applyHfTemplate',
+   // 필드/양식/찾아바꾸기/책갈피
+-  'insertHyperlink', 'updateHyperlink', 'replaceHyperlinkText', 'removeHyperlink',
++  'insertHyperlink', 'updateHyperlink', 'replaceHyperlinkText', 'removeHyperlink', 'insertMailMergeField',
+   'insertMemo', 'insertMemoReply', 'updateMemo', 'removeMemo',
+   'setFieldValue', 'setFieldValueByName', 'removeFieldAt', 'insertClickHereField',
+   'updateClickHereProps', 'setFormValue', 'setFormValueInCell', 'applyFormActionUpdates',
 diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 3764df9e..66bc14ee 100644
+index 3764df9e..89fe80aa 100644
 --- a/rhwp-studio/src/core/wasm-bridge.ts
 +++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -3559,6 +3559,17 @@ export class WasmBridge {
+@@ -3559,6 +3559,23 @@ export class WasmBridge {
      return JSON.parse((this.doc as any).replaceFontFace(from, to));
    }
  
++  /** [docwork] 캐럿 자리 `end` 바로 앞의 `{{name}}`을 한/글 메일 머지 필드로 감싼다. */
++  insertMailMergeField(target: HyperlinkTarget, end: number, name: string): number {
++    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
++    return (this.doc as any).insertMailMergeField(JSON.stringify(target), end, name);
++  }
++
 +  mailMerge(records: Record<string, string>[]): Uint8Array {
 +    if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
 +    return (this.doc as any).mailMerge(JSON.stringify(records));
@@ -103,11 +135,39 @@ index 3764df9e..66bc14ee 100644
    /** [docwork] 파일-문서 정보의 문서 요약(저장된 값). */
    documentSummary(): import('@/ui/document-info-dialog').DocumentSummary {
      if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
+diff --git a/rhwp-studio/src/engine/command.ts b/rhwp-studio/src/engine/command.ts
+index 644ef57b..8351ecf7 100644
+--- a/rhwp-studio/src/engine/command.ts
++++ b/rhwp-studio/src/engine/command.ts
+@@ -934,6 +934,7 @@ export class DeleteTextCommand implements EditCommand {
+       return result;
+     }
+     // 링크 글자 삭제는 범위·서식 경계를 잃으므로 일반 재삽입으로 반전할 수 없다.
++    // 메일 머지 표시도 같다. 다시 넣은 글자가 필드 밖에 놓인다.
+     // 메모 기준 범위에 닿는 삭제도 같다. 코어가 메모를 지우거나 재삽입한 글자가 범위에 붙는다.
+     // 기존 문단 조각은 상위 문단의 셀/중첩 셀/글상자까지 함께 보존한다.
+     // 캡션은 hyperlinkTarget의 지원 대상이 아니며 기존 문자 역연산을 유지한다.
+@@ -944,7 +945,7 @@ export class DeleteTextCommand implements EditCommand {
+       const start = this.position.charOffset;
+       const end = start + this.count;
+       const context = wasm.getHyperlinkContext(target);
+-      if (context.links.some(link => start < link.end && link.start < end)
++      if ([...context.links, ...(context.mailMerges ?? [])].some(link => start < link.end && link.start < end)
+         || touchesMemoAnchor(wasm.getMemoAnchors(), target, start, end)) {
+         this.fragmentId = wasm.captureDeleteRange(target.section, target.para, target.para);
+       }
 diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
-index 57e16705..28c3a25b 100755
+index 57e16705..28c61d6c 100755
 --- a/rhwp-studio/src/engine/input-handler-keyboard.ts
 +++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
-@@ -2816,6 +2816,11 @@ function handleHancomKey(this: any, e: KeyboardEvent): boolean {
+@@ -1,5 +1,6 @@
+ import { hancomEnabled, resolveHancomShortcut } from '../command/hancom-shortcuts.ts';
+ import { REGISTERED_FONTS } from '../core/font-loader';
++import { hyperlinkTarget } from '../core/hyperlink';
+ import { getLocalFonts } from '../core/local-fonts';
+ import { isBodyControl } from './picture-hit-policy';
+ /** input-handler keyboard methods — extracted from InputHandler class */
+@@ -2816,6 +2817,30 @@ function handleHancomKey(this: any, e: KeyboardEvent): boolean {
    return true;
  }
  
@@ -116,10 +176,29 @@ index 57e16705..28c3a25b 100755
 +  else pastePlainText.call(this, text, this.cursor.hasSelection());
 +}
 +
++/** 한/글은 필드만 합친다. 필드를 만들 수 없는 자리에는 편집기가 합치는 글자만 넣고 알린다. */
++export function insertMailMergeMark(this: any, field: string): void {
++  const mark = `{{${field}}}`;
++  let asText = false;
++  if (!this.canEditHyperlink()) {
++    insertTextAtCursor.call(this, mark);
++    asText = !this.cursor.isInFootnote(); // 각주에는 넣지 않고 제 알림을 띄운다
++  } else {
++    this.executeOperation({ kind: 'snapshot', operationType: 'insertMailMergeMark', operation: (wasm: WasmBridge) => {
++      if (this.cursor.hasSelection()) this.deleteSelection({ deferRecord: true });
++      const end = new InsertTextCommand(this.cursor.getPosition(), mark).execute(wasm);
++      try { wasm.insertMailMergeField(hyperlinkTarget(end), end.charOffset, field); }
++      catch { asText = true; }
++      return end;
++    } });
++  }
++  if (asText) showToast({ message: '이 자리에는 표시를 글자로만 넣었습니다. 한/글의 메일 머지는 이 표시를 바꾸지 않습니다.' });
++}
++
  function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
    const c = this.cursor;
    if (action === 'cancel-chord') return;
-@@ -2999,8 +3004,7 @@ function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
+@@ -2999,8 +3024,7 @@ function runHancomAction(this: any, action: string, e: KeyboardEvent): void {
    const texts: Record<string, string> = { 'insert-tab': '\t', 'insert-soft-hyphen': '\u00ad',
      'insert-fixed-space': '\u2007', 'insert-nonbreaking-space': '\u00a0', 'date-text': hancomDateText() }; // [docwork] 날짜/시간 형식(Ctrl+K,F)에서 고른 형식, 기본 'YYYY년 MM월 DD일'
    if (action in texts) {
@@ -130,14 +209,14 @@ index 57e16705..28c3a25b 100755
    }
    if (action === 'insert-document') {
 diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
-index 3b1a6ac0..6fe3c486 100644
+index 3b1a6ac0..b21beab3 100644
 --- a/rhwp-studio/src/engine/input-handler.ts
 +++ b/rhwp-studio/src/engine/input-handler.ts
 @@ -5961,6 +5961,8 @@ export class InputHandler {
    /** 선택 영역이 있는가? */
    hasSelection(): boolean { return this.getNonEmptySelection() !== null; }
  
-+  insertTextAtCursor(text: string): void { _keyboard.insertTextAtCursor.call(this, text); }
++  insertMailMergeMark(field: string): void { _keyboard.insertMailMergeMark.call(this, field); }
 +
    /** macOS 입력기를 거친 Option+I 상용구 실행 예약(input-handler-keyboard 참고). */
    private _autotextAfterIme: (() => void) | null = null;
@@ -414,3 +493,74 @@ index 00000000..2f22e56a
 +  assert.equal(decodeMailMergeText(new Uint8Array([0xef, 0xbb, 0xbf, 0x61])), 'a');
 +  assert.equal(decodeMailMergeText(new Uint8Array([0xc7, 0xd1])), '한');
 +});
+diff --git a/rhwp-studio/tests/mutation-routing-guard.test.ts b/rhwp-studio/tests/mutation-routing-guard.test.ts
+index 1ddc0fcd..c203349e 100644
+--- a/rhwp-studio/tests/mutation-routing-guard.test.ts
++++ b/rhwp-studio/tests/mutation-routing-guard.test.ts
+@@ -275,7 +275,7 @@ const BASELINE: Readonly<Record<string, number>> = {
+   // #8174: addressed form updates + text insertion, both inside one formAction SnapshotCommand.
+   'src/engine/input-handler-form-action.ts': 2,
+   'src/engine/input-handler-connector.ts': 1,
+-  'src/engine/input-handler-keyboard.ts': 27, // 원본 +1: 셀 안 도형 지우기(deleteCellShapeControlByPath, 7213ed1f 이관) / [docwork] 다음·이전 글꼴 findOrCreateFontIds(format.ts 와 같은 히스토리 밖 사전 등록), 문단 이동 moveParagraph·붙이기 pasteDocument·번호 새로 시작 setNumberingRestart(executeOperation 내부) / +1 [#9146]: 중첩 표 마지막 칸 Tab 줄 추가 insertTableRowByPath (기존 insertTableRow executeOperation snapshot 내부, 평면과 배타) / 원본 +1 [#10505]: 머리말·꼬리말 Tab 의 탭 문자 insertTextInHeaderFooter (강제 줄바꿈과 같은 직접 호출 뒤 executeOperation record — undo 기록됨)
++  'src/engine/input-handler-keyboard.ts': 28, // 원본 +1: 셀 안 도형 지우기(deleteCellShapeControlByPath, 7213ed1f 이관) / [docwork] 다음·이전 글꼴 findOrCreateFontIds(format.ts 와 같은 히스토리 밖 사전 등록), 문단 이동 moveParagraph·붙이기 pasteDocument·번호 새로 시작 setNumberingRestart(executeOperation 내부) / +1 [#9146]: 중첩 표 마지막 칸 Tab 줄 추가 insertTableRowByPath (기존 insertTableRow executeOperation snapshot 내부, 평면과 배타) / 원본 +1 [#10505]: 머리말·꼬리말 Tab 의 탭 문자 insertTextInHeaderFooter (강제 줄바꿈과 같은 직접 호출 뒤 executeOperation record — undo 기록됨) / [docwork] 메일 머지 표시 +1: insertMailMergeField를 executeOperation snapshot 안에서 부름
+   'src/engine/input-handler-mouse.ts': 4, // 원본 v0.9.2 moveConnectorMidpoint 1 + docwork 2 / 원본 +1 [#10403]: 표 손잡이 끌기 확정이 scaleTableByPath 를 executeOperation snapshot 안에서 호출(변화 없으면 null 로 기록 안 함)
+   'src/engine/input-handler-picture.ts': 13, // #7375 셀 도형 삭제 + #8557 그림 재배치: 각각 기존 snapshot 안의 독립 호출 1개를 유지
+   'src/engine/input-handler-table.ts': 10, // +1 [#7189]: 중첩 표 확정이 resizeTableCellsByPath 로 갈라진다 (같은 executeOperation snapshot 안, 평면 호출과 배타) / -2: 한컴 3모드 셀 크기 조절의 직접 WASM 호출을 executeOperation snapshot 경로로 이관 (undo 기록됨) / +2 [#7442]: applyKeyboardResize·resizeTableProportional 도 중첩 ctx 에서 resizeTableCellsByPath 로 갈라진다 (같은 snapshot 안, 평면 호출과 배타)
+diff --git a/rhwp-studio/tests/support/find-wasm-modes/mail-merge-mark.mjs b/rhwp-studio/tests/support/find-wasm-modes/mail-merge-mark.mjs
+new file mode 100644
+index 00000000..bab4aba8
+--- /dev/null
++++ b/rhwp-studio/tests/support/find-wasm-modes/mail-merge-mark.mjs
+@@ -0,0 +1,52 @@
++// 메일 머지 표시는 본문과 표 칸에서 한/글이 합치는 필드로 들어가고, 필드 안에서는 글자로 들어가며 알린다.
++export default async function ({ assert, load, open, table }) {
++  const { insertMailMergeMark } = await load('engine/input-handler-keyboard.ts');
++  const { InputHandler } = await load('engine/input-handler.ts');
++  const { DeleteTextCommand } = await load('engine/command.ts');
++  const toasts = [];
++  const node = () => ({ style: {}, setAttribute() {}, addEventListener() {}, remove() {}, appendChild(c) { if (c.textContent) toasts.push(c.textContent); } });
++  globalThis.document = { getElementById: () => null, createElement: node, body: node() };
++  globalThis.requestAnimationFrame = () => 0;
++  const st = setTimeout; globalThis.setTimeout = (...a) => st(...a).unref();
++  const inner = table(true, [['<CHAR>안</CHAR>']]);
++  const body = `<CHAR>앞</CHAR>${inner}<CHAR>뒤</CHAR>`;
++  for (const place of ['본문', '칸']) {
++    const { wasm } = open([place === '본문' ? body : table(true, [[body]])]);
++    const hit = wasm.searchAllText('뒤', true, true)[0];
++    const cell = hit.cellContext && { parentParaIndex: 0, controlIndex: hit.cellContext.ctrlIdx, cellIndex: 0, cellParaIndex: 0 };
++    let caret = { sectionIndex: 0, paragraphIndex: 0, ...cell, charOffset: 2 };
++    const no = () => false;
++    const ih = Object.assign(Object.create(InputHandler.prototype), {
++      executeOperation: ({ operation }) => { caret = operation(wasm); },
++      cursor: { getPosition: () => caret, hasSelection: no, isInHeaderFooter: no, isInFootnote: no, isInCellSelectionMode: no, isInPictureObjectSelection: no, isInTableObjectSelection: no },
++    });
++    const commands = () => wasm.getFieldList().filter((f) => f.fieldType === 'mailmerge').map((f) => f.value);
++    insertMailMergeMark.call(ih, '이름');
++    assert.deepEqual(commands(), ['{{이름}}'], `${place}: 필드`);
++    assert.equal(caret.charOffset, 8, `${place}: 캐럿은 표시 뒤`);
++    assert.equal(toasts.length, 0, place);
++    insertMailMergeMark.call(ih, '3');
++    assert.deepEqual(commands(), ['{{이름}}', '{{3}}'], `${place}: 이어 단 표시도 제 필드`);
++    assert.equal(toasts.length, 0, place);
++    // 표시를 지우고 되돌리면 글자가 제 필드로 돌아오고, 모두 지우면 필드도 없다.
++    for (const [at, count, left] of [[7, 1, ['{{이름}', '{{3}}']], [2, 1, ['{이름}}', '{{3}}']], [2, 6, ['{{3}}']]]) {
++      const cut = new DeleteTextCommand({ ...caret, charOffset: at }, count, 'backward');
++      for (const again of [false, true]) {
++        cut.execute(wasm);
++        assert.deepEqual(commands(), left, `${place}: ${at}에서 ${count}자 지움${again ? '(다시 실행)' : ''}`);
++        cut.undo(wasm);
++        assert.deepEqual(commands(), ['{{이름}}', '{{3}}'], `${place}: ${at}에서 ${count}자 지우고 되돌림`);
++      }
++    }
++    caret = { ...caret, charOffset: 4 };
++    insertMailMergeMark.call(ih, '2');
++    assert.deepEqual(commands(), ['{{{{2}}이름}}', '{{3}}'], `${place}: 필드 안에서는 글자`);
++    assert.match(toasts.splice(0).join(), /글자로만/, place);
++    ih.cursor.isInFootnote = () => true;
++    const before = commands();
++    insertMailMergeMark.call(ih, '4');
++    assert.deepEqual(commands(), before, `${place}: 각주를 고치는 중에는 본문을 바꾸지 않음`);
++    const told = toasts.splice(0).join();
++    assert.ok(told.includes('본문에서만') && !told.includes('글자로만'), told);
++  }
++}
