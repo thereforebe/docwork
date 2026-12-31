@@ -1,0 +1,52 @@
+name: Claude review
+# 저장소 주인의 PR에 새 커밋이 올라올 때마다 Claude가 읽고 리뷰를 게시한다. tools/pr-review.mjs가 이 리뷰를 최신 커밋의 자동 리뷰로 센다.
+# 비밀값 CLAUDE_CODE_OAUTH_TOKEN(`claude setup-token`으로 만든다, 1년)이 있어야 돈다. 만든 사람의 구독 사용량을 쓴다.
+# PR 내용을 읽는 단계에는 GitHub 토큰을 주지 않고 명령을 실행하는 도구도 뺀다(--restricted). 게시는 다음 단계가 한다.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+  pull-requests: write
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  review:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.author_association == 'OWNER' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PR: ${{ github.event.pull_request.number }}
+      HEAD: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24.21.0'
+      - run: npm install -g @anthropic-ai/claude-code@2.1.358
+      - name: Collect the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mkdir .review
+          gh pr view "$PR" --json title,body --jq '"# " + .title + "\n\n" + .body' > .review/pr.md
+          git diff "$BASE...$HEAD" > .review/pr.diff
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" --jq '.[] | select(.user.login == "github-actions[bot]") | "## " + .commit_id[0:7] + "\n\n" + .body + "\n"' > .review/previous.md
+          gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --jq '.[] | select(.author_association == "OWNER") | .body + "\n"' > .review/replies.md
+      - name: Review
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: claude -p --restricted --strict-mcp-config --tools Read,Grep,Glob --model opus < .github/claude-review.md > "$RUNNER_TEMP/review.md"
+      # 사용량 한도 같은 오류 문구가 리뷰로 올라가지 않게 첫 줄을 확인한다.
+      - name: Post the review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head -1 "$RUNNER_TEMP/review.md" | grep -qF '[Claude 자동 리뷰]' || { cat "$RUNNER_TEMP/review.md"; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" -f commit_id="$HEAD" -f event=COMMENT -F body=@"$RUNNER_TEMP/review.md" --jq .html_url
