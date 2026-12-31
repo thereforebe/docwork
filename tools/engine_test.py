@@ -182,6 +182,14 @@ def main(argv: list[str]) -> int:
         return 2
     split = argv.index("--")
     tree, options, cargo = Path(argv[1]).resolve(), argv[2:split], argv[split + 1:]
+    check = cargo[:1] == ["check"]  # 컴파일만 본다(패치 스택 다시 얹기)
+    targets = cargo[:cargo.index("--")] if "--" in cargo else cargo
+    # 시험 실행 파일 하나를 짓는 rustc가 4~5GB를 쓴다. JOBS=2로도 여럿을 함께 지으면 11.6GB 컨테이너가 죽는다(2026-12-26·31).
+    if not check and (targets.count("--lib") + targets.count("--test") != 1 or targets[-1] == "--test"
+                      or any("*" in arg or arg in ("--tests", "--all-targets")
+                             or arg.startswith(("--test=", "--bin", "--example", "--bench", "--doc")) for arg in targets)):
+        print("시험 바이너리는 한 번에 하나(--lib 또는 --test <이름> 하나)만 돌린다: 여럿을 함께 지으면 컨테이너가 메모리 부족으로 죽는다", file=sys.stderr)
+        return 2
     # 표본 폴더를 바꾸는 동안 다른 실행이 그 폴더를 얹고 돌지 않게, 끝날 때까지 잠근다(프로세스가 끝나면 풀린다).
     samples_dir().mkdir(parents=True, exist_ok=True)
     lock = open(samples_dir() / "lock", "w")
@@ -209,13 +217,10 @@ def main(argv: list[str]) -> int:
     if not wait_for_container():
         return 1
     touch_changed(tree)
-    check = cargo[:1] == ["check"]  # 컴파일만 본다(패치 스택 다시 얹기)
-    # 시험 실행 파일 하나를 짓는 rustc가 메모리를 4~5GB 쓴다. 11.6GB VM에서 여섯을 함께 지으면 메모리 부족으로 죽는다(2026-12-26).
-    one = check or (cargo.count("--lib") + cargo.count("--test") == 1 and not any("*" in arg for arg in cargo))
     # 컨테이너 제한(2026-11-24): 권한 제거·권한 상승 금지·네트워크 차단·소스 읽기 전용. 결과는 제한 없는 실행과 바이트 동일(QS 457/457 확인).
     # shortcut: 오프라인 고정(CARGO_NET_OFFLINE), 패치가 새 크레이트를 더하면 --network none을 잠시 빼고 받은 뒤 되돌린다.
     command = ["docker", "run", "--rm", "--name", CONTAINER, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--network", "none",
-               "--pids-limit", "4096", "-e", "CARGO_NET_OFFLINE=true", "-e", f"CARGO_BUILD_JOBS={6 if one else 2}",
+               "--pids-limit", "4096", "-e", "CARGO_NET_OFFLINE=true", "-e", "CARGO_BUILD_JOBS=6",
                "-v", f"{tree}:/src:ro", *(x for name in MATERIALS if place for x in ("-v", f"{place / name}:/src/{name}:ro")),
                "-v", "dw-cargo-reg:/opt/cargo/registry", "-v", f"{volume(tree)}:/src/target", "-w", "/src",
                *(x for name in sorted(os.environ) if name.startswith("RHWP_") for x in ("-e", name)),

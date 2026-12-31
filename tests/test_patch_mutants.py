@@ -134,3 +134,62 @@ def test_change_that_kills_the_test_process_is_seen(tree, monkeypatch, capsys, s
     monkeypatch.setattr(patch_mutants, "run_engine", lambda *_: next(results))
     assert patch_mutants.main(["", str(tree), "wasm/a.patch", "--", "--lib"]) == code
     assert capsys.readouterr().out.count("시험이 봄") == (2 if code == 0 else 0)
+
+
+def test_accumulated_patch_checks_only_hunks_changed_since_origin_main(tmp_path, monkeypatch, capsys):
+    # PR #179·#181: 누적 묶음 패치(81곳) 전체를 돌리면 이전 PR의 80곳을 1시간 넘게 다시 짓고 상관없는 '안 봄'으로 실패한다.
+    owner, root = tmp_path / "owner", tmp_path / "tree"
+    (owner / "editor/patches/wasm").mkdir(parents=True)
+    (root / "src").mkdir(parents=True)
+    for repo in (owner, root):
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    base_rs = "fn a() -> i32 {\n    0\n}\n\nfn b() -> i32 {\n    0\n}\n\nfn c() -> i32 {\n    0\n}\n\nfn d() -> i32 {\n    0\n}\n"
+    main_rs = "fn a() -> i32 {\n    1\n}\n\nfn b() -> i32 {\n    1\n}\n\nfn c() -> i32 {\n    9\n}\n\nfn d() -> i32 {\n    0\n}\n"
+    now_rs = "fn a() -> i32 {\n    1\n}\n\nfn b() -> i32 {\n    2\n}\n\nfn c() -> i32 {\n    9\n}\n\nfn d() -> i32 {\n    9\n}\n"
+
+    def commit(repo, path, text, msg):
+        (repo / path).write_text(text)
+        for args in (["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", msg]):
+            subprocess.run(["git", "-C", str(repo), *args], check=True)
+    commit(root, "src/lib.rs", base_rs, "base")
+    (root / "src/kept_new.rs").write_text("pub fn k() -> i32 { 1 }\n")
+    (root / "src/edited_new.rs").write_text("pub fn m() -> i32 { 1 }\n")
+    commit(root, "src/lib.rs", main_rs, "old")
+    # origin/main의 패치는 기본 -U3 문맥(a·b·c 합쳐짐)과 새 파일(--- /dev/null) 둘을 함께 담는다.
+    old_patch = subprocess.check_output(["git", "-C", str(root), "show", "--format=", "-U3", "HEAD"], text=True)
+    commit(owner, "editor/patches/wasm/a.patch", old_patch, "main")
+    subprocess.run(["git", "-C", str(owner), "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+    subprocess.run(["git", "-C", str(root), "reset", "-q", "--hard", "HEAD~1"], check=True)
+    (root / "src/kept_new.rs").write_text("pub fn k() -> i32 { 1 }\n")
+    (root / "src/edited_new.rs").write_text("pub fn m() -> i32 { 2 }\n")
+    commit(root, "src/lib.rs", now_rs, "wasm/a.patch")
+    commit(root, "src/lib.rs", "fn e() -> i32 {\n    1\n}\n\n" + now_rs, "wasm/new.patch")
+    git_dir = subprocess.check_output(["git", "-C", str(root), "rev-parse", "--git-dir"], text=True).strip()
+    (root / git_dir / "docwork-repo").write_text(str(owner))
+
+    overlays = []
+
+    def run(_tree, _cargo, overlay):
+        text = overlay["src/lib.rs"].read_text()
+        overlays.append(text)
+        # 이번 PR이 바꾼 b(1→2)와 새로 더한 두 번째 9(d)만 시험이 본다. 옛 변경 a(1)와 첫 9(c)는 안 본다.
+        ok = "    2\n" in text and text.count("    9\n") == 2
+        return (0, "test result: ok. 1 passed; 0 failed") if ok else (101, "test result: FAILED. 0 passed; 1 failed")
+    monkeypatch.setattr(patch_mutants, "run_engine", run)
+    assert patch_mutants.main(["", str(root), "wasm/a.patch", "--", "--lib"]) == 0
+    first_out = capsys.readouterr().out
+    assert "src/edited_new.rs" in first_out and "src/kept_new.rs" not in first_out
+    assert len(overlays) == 3, "기준 1번 + 이번에 바뀐 b와 새 9 둘만 본다(옛 a·c와 안 바뀐 새 파일 kept_new는 건너뛴다)"
+    assert patch_mutants.main(["", "--all", str(root), "wasm/a.patch", "--", "--lib"]) == 1
+    assert "안 보는 변경" in capsys.readouterr().out
+    # origin/main에 없는 새 패치는 모든 덩어리를 본다.
+    overlays.clear()
+    monkeypatch.setattr(patch_mutants, "run_engine", lambda *_: (101, "test result: FAILED. 0 passed; 1 failed") if overlays else (overlays.append("base") or (0, "test result: ok. 1 passed; 0 failed")))
+    assert patch_mutants.main(["", str(root), "wasm/new.patch", "--", "--lib"]) == 0
+    # 패치가 origin/main과 같으면(fold를 잊었거나 바뀐 게 없음) 안내하고 멈춘다.
+    commit(owner, "editor/patches/wasm/same.patch", subprocess.check_output(["git", "-C", str(root), "show", "--format=", "-U3", "HEAD~1"], text=True), "same")
+    subprocess.run(["git", "-C", str(owner), "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+    subprocess.run(["git", "-C", str(root), "checkout", "-q", "HEAD~1"], check=True)
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--amend", "-qm", "wasm/same.patch"], check=True)
+    assert patch_mutants.main(["", str(root), "wasm/same.patch", "--", "--lib"]) == 2
+    assert "fold" in capsys.readouterr().err

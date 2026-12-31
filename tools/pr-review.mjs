@@ -98,6 +98,21 @@ export function unopenedSave({body, diff, upstream}) {
     ? [`저장 코드(${[...changed].join(', ')})를 고쳤는데 한/글로 연 기록이 없음. 고친 엔진이 쓴 파일을 한/글 2022에서 열고 Verification에 '저장본 확인(요청 <ID>): 결과'로 적는다. 열어 볼 수 없으면 사용자에게 병합할지 묻는다`] : [];
 }
 
+/** 패치의 제품 코드를 고쳤는데 수정 전 코드에서 시험·동작이 실패하는지 확인한 기록이 없는 것. 통째로 뺀 패치는 보지 않는다. */
+export function untestedPatch({body, commits = '', diff}) {
+  const changed = new Set();
+  let path = '', deleted = false;
+  for (const line of diff.split('\n')) {
+    if (line.startsWith('diff --git a/editor/patches/')) { path = ''; deleted = false; }
+    else if (line === '+++ /dev/null') deleted = true;
+    if (deleted) continue;
+    path = line.match(/^[ +-]diff --git a\/(\S+) /)?.[1] ?? path;
+    if (/\.(?:rs|ts|js|mjs|cjs)$/.test(path) && !/(?:^|\/|[_.-])tests?(?:$|\/|[_.-])/.test(path) && /^[+-][+-](?!\+\+ |-- |\s*(?:\/\/|$))/.test(line)) changed.add(path);
+  }
+  return changed.size && !/(?:수정|고치기|바꾸기) 전/.test(`${body}\n${commits}`)
+    ? [`패치(${[...changed].join(', ')})를 고쳤는데 수정 전 확인 기록이 없음. 수정 전 코드에서 시험이 실패하는 것을 확인하고 PR 본문이나 커밋 메시지에 '수정 전 실패: …'(해당 없으면 '수정 전 실패 없음: <까닭>')를 적는다`] : [];
+}
+
 // shortcut: 대화마다 뒤 댓글 20개만 본다(지금까지 최대 5개), 남의 댓글이 그만큼 이어지면 닫은 뒤에 온 답을 놓치므로 그때 늘린다.
 const FIELDS = `number body isCrossRepository
   commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{... on CheckRun{name conclusion detailsUrl} ... on StatusContext{name:context conclusion:state detailsUrl:targetUrl}}}}}}}
@@ -143,12 +158,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const {pullRequest, pullRequests} = JSON.parse(gh('api', 'graphql', '-f', 'query=' + QUERY, '-F', 'owner={owner}', '-F', 'name={repo}', '-F', 'number=' + arg)).data.repository;
   const pr = read(pullRequest), leaks = privateLeaks([pr.body, ...pr.comments.filter(byOwner).map(c => c.body)].join('\n'), privateNames);
   const diff = gh('pr', 'diff', arg);
-  let patches = '';
-  if (diff.includes('diff --git a/editor/patches/wasm/')) {
+  let patches = '', commits = '';
+  if (diff.includes('diff --git a/editor/patches/')) {
     output('git', 'fetch', '-q', 'origin', 'main', `refs/pull/${arg}/head`);
-    patches = output('git', 'diff', '--no-color', '--no-ext-diff', '-U99999', `origin/main...${pr.head}`, '--', 'editor/patches/wasm');
+    patches = output('git', 'diff', '--no-color', '--no-ext-diff', '-U99999', `origin/main...${pr.head}`, '--', 'editor/patches');
+    commits = output('git', 'log', '--format=%B', `origin/main..${pr.head}`);
   }
-  const items = [...openItems(pr), ...missingReviews(pr), ...askUser({...pr, diff}), ...unopenedSave({...pr, diff: patches, upstream: /^\+\s*"rhwpCommit"/m.test(diff)}), ...(leaks.length ? [`PR 글·댓글에 비공개 경로나 이름이 있음: ${leaks.join(', ')}`] : [])];
+  const items = [...openItems(pr), ...missingReviews(pr), ...askUser({...pr, diff}), ...unopenedSave({...pr, diff: patches, upstream: /^\+\s*"rhwpCommit"/m.test(diff)}), ...untestedPatch({...pr, commits, diff: patches}), ...(leaks.length ? [`PR 글·댓글에 비공개 경로나 이름이 있음: ${leaks.join(', ')}`] : [])];
   const late = lateItems(pullRequests.nodes.map(read).filter(({number}) => number !== pr.number));
   // 한도 소진은 여기서 풀 수 없어 실패로 세지 않고, 병합할 사람이 알도록 함께 적는다.
   console.log([...(items.length ? items : ['CI 통과, 남은 지적 없음']), codexNote(pr),
