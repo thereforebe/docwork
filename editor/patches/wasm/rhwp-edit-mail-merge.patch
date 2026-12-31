@@ -53,10 +53,10 @@ index ef2792e8..054884e0 100755
  }
 diff --git a/src/document_core/commands/mail_merge.rs b/src/document_core/commands/mail_merge.rs
 new file mode 100644
-index 00000000..7ca90eae
+index 00000000..d7605a1f
 --- /dev/null
 +++ b/src/document_core/commands/mail_merge.rs
-@@ -0,0 +1,481 @@
+@@ -0,0 +1,484 @@
 +//! [docwork] 한글 2022 [도구-메일 머지](도움말 `tools/mail_merge/`): 서식 문서의 `{{필드}}`(번호 또는 이름)를
 +//! 레코드마다 바꾸고 쪽을 나눠 이은 새 문서를 만든다. 서식 문서는 바꾸지 않는다.
 +//! 한/글은 메일 머지 필드(`FieldType::MailMerge`)만 바꾸지만 여기서는 필드가 아닌 `{{…}}` 글자도 바꾼다.
@@ -327,8 +327,11 @@ index 00000000..7ca90eae
 +        core.insert_mail_merge_field_native(&HyperlinkTarget::body(0, 0), 5, "1").unwrap();
 +        core.insert_text_native(0, 0, 5, " 귀하").unwrap();
 +        core.insert_text_native(0, 0, 0, "수신 ").unwrap();
-+        let out = core.mail_merge_native(r#"[{"1":"홍길동"}]"#).unwrap();
-+        assert!(walked(&out).iter().any(|t| t.contains("수신 홍길동 귀하뒤")), "{:?}", walked(&out));
++        // 한/글은 필드의 글을 통째로 바꾼다. 편집기의 합치기는 표시 글자만 찾으므로 범위를 직접 본다.
++        let para = &core.document.sections[0].paragraphs[0];
++        let range = para.field_ranges.iter().find(|range| matches!(&para.controls[range.control_idx],
++            crate::model::control::Control::Field(f) if f.field_type == crate::model::control::FieldType::MailMerge)).unwrap();
++        assert_eq!((para.text.as_str(), range.start_char_idx, range.end_char_idx), ("수신 {{1}} 귀하뒤", 3, 8));
 +    }
 +
 +    fn walked(bytes: &[u8]) -> Vec<String> {
