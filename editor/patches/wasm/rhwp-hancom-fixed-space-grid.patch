@@ -1,0 +1,43 @@
+diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
+index 12649a51..45e8c5cc 100644
+--- a/src/renderer/layout/text_measurement.rs
++++ b/src/renderer/layout/text_measurement.rs
+@@ -2485,8 +2485,13 @@ fn measure_scalar_advance<'a>(
+         };
+         let applied_letter_spacing_px =
+             glyph_letter_spacing(style.letter_spacing, base_width_px * ratio, spacing_font_size(style, font_size));
+-        let final_width_px =
+-            base_width_px * ratio + applied_letter_spacing_px + style.extra_char_spacing;
++        let natural_width_px = if style.literal_figure_space || font_size <= 0.0 {
++            base_width_px * ratio + applied_letter_spacing_px
++        } else {
++            // [docwork] 고정폭 빈칸도 공백처럼 장치 단위로 내린다(한/글 PDF: 14pt 2칸 6.84pt, 15pt 3.72pt).
++            hancom_device_advance_px(0.25, font_size, ratio, style.letter_spacing / spacing_font_size(style, font_size), true)
++        };
++        let final_width_px = natural_width_px + style.extra_char_spacing;
+         return CharWidthDecision {
+             width_source: if style.literal_figure_space {
+                 "literalFigureSpace"
+@@ -4506,6 +4511,22 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn fixed_space_uses_the_hancom_device_grid() {
++        let hu = |text: &str, pt: f64, spacing: f64| {
++            let font_size = pt * 4.0 / 3.0;
++            let style = TextStyle {
++                font_family: "돋움".to_string(),
++                font_size,
++                letter_spacing: font_size * spacing,
++                ..Default::default()
++            };
++            (line_break_text_width(text, &style) * 75.0).round() as i64
++        };
++        assert_eq!(hu("\u{2007}\u{2007}", 14.0, -0.01), 688); // 한/글 PDF 684±12
++        assert_eq!(hu("\u{2007}", 15.0, 0.0), 372); // rhwp 원본이 한/글 PDF에서 잰 3.718pt(#6597)
++    }
++
+     #[test]
+     fn yungothic_one_dot_leader_uses_the_hancom_batang_advance() {
+         let widths = ["한컴 윤고딕 230", "한컴 윤고딕 240", "한컴 윤고딕 250"].map(|family| {
