@@ -141,6 +141,19 @@ test('verify-local은 실패한 검사와 돌리지 않은 검사를 적는다',
   const logged = spawnSync(process.execPath, [join(temp, 'editor/cli.mjs'), 'verify-local', '--log', 'docs', 'python', 'node'], { cwd: temp, encoding: 'utf8', env: { ...process.env, PATH: join(temp, 'bin') + delimiter + process.env.PATH, DOCWORK_PYTHON: join(temp, 'bin/python') } });
   assert.match(logged.stderr, /까닭/);
   assert.match(logged.stdout, /▶ docs\n판정 못 함  a\.ts:3\n[^]*통과: docs\n실패: python, node/); // 통과한 검사의 안내
+  // 가벼운 검사는 함께 돈다: 서로 상대가 시작하기를 기다리므로 차례로 돌면 실패한다
+  const meet = (mine, other) => `#!/bin/sh\necho x >> "${join(temp, mine)}"\nfor i in 1 2 3 4 5 6 7 8 9 10; do [ -e "${join(temp, other)}" ] && exit 0; sleep 1; done\nexit 1\n`;
+  const meeting = mkdtempSync(join(temp, 'meet-'));
+  writeFileSync(join(meeting, 'python'), meet('docs', 'node'), { mode: 0o755 });
+  writeFileSync(join(meeting, 'npm'), meet('node', 'docs'), { mode: 0o755 });
+  const together = spawnSync(process.execPath, [join(temp, 'editor/cli.mjs'), 'verify-local', '--log', 'docs', 'node'], { cwd: temp, encoding: 'utf8', env: { ...process.env, PATH: meeting + delimiter + process.env.PATH, DOCWORK_PYTHON: join(meeting, 'python') } });
+  assert.match(together.stdout, /통과: docs/);
+  assert.equal(readFileSync(join(temp, 'docs'), 'utf8'), 'x\n', '같은 검사를 두 번 돌리지 않는다');
+  // 신호로 죽은 검사(메모리 부족 등)는 종료 코드가 없다. 통과로 적지 않는다
+  writeFileSync(join(meeting, 'python'), '#!/bin/sh\nkill -9 $PPID\n', { mode: 0o755 });
+  const killed = spawnSync(process.execPath, [join(temp, 'editor/cli.mjs'), 'verify-local', '--log', 'docs'], { cwd: temp, encoding: 'utf8', env: { ...process.env, DOCWORK_PYTHON: join(meeting, 'python') } });
+  assert.match(killed.stdout, /실패: docs/);
+  assert.equal(killed.status, 1);
   const folder = join(temp, 'output/verify-local', readdirSync(join(temp, 'output/verify-local'))[0]);
   assert.match(readFileSync(join(folder, 'python.log'), 'utf8'), /-vvv --durations=20 -m pytest -q\n까닭[^]*실행 실패 \(1\)/);
   assert.match(readFileSync(join(folder, 'node.log'), 'utf8'), /--test-reporter=spec/);

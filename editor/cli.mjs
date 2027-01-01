@@ -2,7 +2,7 @@
 import {existsSync,mkdirSync,openSync,renameSync,readFileSync,rmSync,writeSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {spawnSync} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {verifyArtifacts} from './artifacts.mjs';
 import {runAppChecks} from './app-checks.mjs';
@@ -30,7 +30,7 @@ const python=process.env.DOCWORK_PYTHON||=[root,checkout].map(dir=>join(dir,'.ve
 const dockerBuild=(target,...args)=>run('docker',['build','--target',target,...args,'.']);
 // 시험만 돌리는 단계는 이미지를 내보내지 않는다. 내보내면 돌 때마다 이름 없는 4~9GB 이미지가 남는다. 결과는 빌드 캐시에 남는다.
 const dockerCheck=target=>dockerBuild(target,'--output','type=cacheonly');
-const dot={env:{...process.env,NODE_OPTIONS:[process.env.NODE_OPTIONS,`--test-reporter=${process.argv.includes('--log')?'spec':'dot'}`].filter(Boolean).join(' ')}};
+const dot={env:{...process.env,NODE_OPTIONS:[process.env.NODE_OPTIONS,`--test-reporter=${process.env.DOCWORK_CHECK_LOG||process.argv.includes('--log')?'spec':'dot'}`].filter(Boolean).join(' ')}};
 // 되돌려도 시험이 통과하는 변경을 막을 제품 코드와 그 시험. CI와 verify-local이 함께 쓴다.
 const PYTEST=[python,'-m','pytest','-q','-x'],NODE_TEST=[process.execPath,'--test'],GUARDS=['engine_test','patch_mutants','unseen_changes'];
 const SEEN_BY=[
@@ -112,12 +112,18 @@ try{
     const failed=[],unknown=names.find(name=>!GATES[name]&&name!=='all');
     if(unknown)throw new Error(`없는 검사 ${unknown}: ${Object.keys(GATES).join(', ')} 중에서 고른다(비우면 ${LIGHT.join(', ')}, all이면 모두)`);
     const chosen=names.includes('all')?Object.keys(GATES):names.length?names:LIGHT;
+    // 가벼운 검사는 서로 기대지 않으므로 함께 돌린다(차례로 약 6분, 함께 약 3분).
+    const running=new Map(log?chosen.filter(name=>LIGHT.includes(name)).map(name=>{
+      const fd=openSync(join(process.env.DOCWORK_CHECK_LOG,name+'.log'),'a'),child=spawn(process.execPath,[fileURLToPath(import.meta.url),'verify-local',name],{cwd:root,stdio:['ignore',fd,fd]});
+      return [name,new Promise((done,fail)=>child.on('close',done).on('error',fail))];
+    }):[]);
     for(const name of chosen){
       console.log(`\n▶ ${name}`);
       const file=log&&join(process.env.DOCWORK_CHECK_LOG,name+'.log');
       if(file)sink=openSync(file,'a');
       try{
-        await GATES[name]();
+        if(!running.has(name))await GATES[name]();
+        else if(await running.get(name)!==0)throw new Error(`${name} 실패`);
         // 통과해도 사람이 볼 안내(tools/unseen_changes.py)는 화면에도 보인다.
         if(file)for(const note of readFileSync(file,'utf8').match(/^(판정 못 함|안 보는 삭제|제품 변경) .*/gm)??[])console.log(note);
       }catch(error){
