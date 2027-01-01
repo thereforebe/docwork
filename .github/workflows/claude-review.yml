@@ -42,11 +42,13 @@ jobs:
       - name: Review
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-        run: claude -p --restricted --strict-mcp-config --tools Read,Grep,Glob --model opus < .github/claude-review.md > "$RUNNER_TEMP/review.md"
-      # 사용량 한도 같은 오류 문구가 리뷰로 올라가지 않게 첫 줄을 확인한다.
+        # 토큰이 틀리면 까닭을 표준 출력으로만 알리고 1로 끝난다. 실패하면 그 내용을 로그에 보인다.
+        run: claude -p --restricted --strict-mcp-config --tools Read,Grep,Glob --model sonnet --effort xhigh < .github/claude-review.md > "$RUNNER_TEMP/review.md" || { cat "$RUNNER_TEMP/review.md"; exit 1; }
+      # 정한 첫 줄부터 게시한다(그 앞에 한 문장을 덧붙인 적이 있다). 그 줄이 없으면 오류 문구로 보고 올리지 않는다.
       - name: Post the review
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          head -1 "$RUNNER_TEMP/review.md" | grep -qF '[Claude 자동 리뷰]' || { cat "$RUNNER_TEMP/review.md"; exit 1; }
-          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" -f commit_id="$HEAD" -f event=COMMENT -F body=@"$RUNNER_TEMP/review.md" --jq .html_url
+          sed -n '/^\[Claude 자동 리뷰\]/,$p' "$RUNNER_TEMP/review.md" > "$RUNNER_TEMP/body.md"
+          [ -s "$RUNNER_TEMP/body.md" ] || { cat "$RUNNER_TEMP/review.md"; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" -f commit_id="$HEAD" -f event=COMMENT -F body=@"$RUNNER_TEMP/body.md" --jq .html_url
