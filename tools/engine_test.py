@@ -97,6 +97,12 @@ def materials(tree: Path) -> Path | None:
         for path in had.keys() - keep.keys():
             (place / os.fsdecode(path)).unlink(missing_ok=True)
         if fetch:
+            # checkout은 부분 복제본에 없는 파일을 하나씩 받는다(1,415개에 한 시간 넘게, 2026-12-26·2027-01-02). 없는 것만 모아 한 번에 받는다.
+            found = git("cat-file", "--batch-check", input=b"\n".join(wanted[path].split()[2] for path in fetch),
+                        env={**os.environ, "GIT_NO_LAZY_FETCH": "1"}, check=True)
+            if lacking := [line.split()[0] for line in found.splitlines() if line.endswith(b" missing")]:
+                git("-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "origin", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no",
+                    "--filter=blob:none", "--stdin", input=b"\n".join(lacking) + b"\n", check=True)
             index = place / "index"
             index.unlink(missing_ok=True)
             git("--literal-pathspecs", f"--work-tree={place}", "-c", "core.sparseCheckout=false", "checkout", "-q", "HEAD",

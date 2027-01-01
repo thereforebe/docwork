@@ -135,6 +135,19 @@ def test_trees_share_one_sample_folder_and_fetch_only_what_differs(tmp_path, spa
     assert materials(first) == samples and (samples / "samples/[1] a.hwp").read_text() == "hwp" and (samples / "pdf/이름 빈칸.pdf").exists()
 
 
+def test_partial_clone_fetches_missing_samples_at_once(tmp_path, sparse_tree, samples):
+    # 2026-12-26·2027-01-02: checkout이 없는 표본을 하나씩 받아 1,415개에 한 시간이 넘게 걸렸다.
+    for name in ("uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"):
+        subprocess.run(["git", "-C", str(sparse_tree), "config", name, "true"], check=True)
+    tree = tmp_path / "partial"
+    subprocess.run(["git", "clone", "-q", "--filter=blob:none", "--sparse", f"file://{sparse_tree}", str(tree)], check=True)
+    subprocess.run(["git", "-C", str(tree), "sparse-checkout", "set", "--no-cone", "/src/"], check=True)
+    packs = lambda: len(list((tree / ".git/objects/pack").glob("*.promisor")))
+    before = packs()
+    assert materials(tree) == samples and (samples / "samples/[1] a.hwp").read_text() == "hwp"
+    assert packs() - before == 1, "없는 표본 여럿을 한 번에 받는다"
+
+
 def test_interrupted_fetch_leaves_nothing_another_tree_cannot_clean(tmp_path, sparse_tree, samples, monkeypatch):
     # 받다가 멈춘 파일이 manifest에 없으면, 그 파일이 없는 트리에서도 남아 samples/를 통째로 읽는 시험이 없는 표본을 시험한다.
     first, second = tmp_path / "a/tree", tmp_path / "b/tree"
