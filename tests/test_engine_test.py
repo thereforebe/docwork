@@ -174,10 +174,11 @@ def test_interrupted_fetch_leaves_nothing_another_tree_cannot_clean(tmp_path, sp
 
 
 @pytest.mark.parametrize("cargo", [["--lib"], ["--lib", "--", "mail*"], ["--test", "one"], ["check"], ["check", "--lib"]])
-def test_single_target_builds_with_six_jobs(tmp_path, docker, cargo):
+def test_single_target_builds_with_six_jobs_and_only_changed_parts(tmp_path, docker, cargo):
     args = docker("test result: ok. 1 passed; 0 failed")
     assert main(["", str(_tree(tmp_path / "t", with_doc=True)), "--", *cargo]) == 0
-    assert "CARGO_BUILD_JOBS=6" in args.read_text().split("\n")
+    # 2027-01-01: 한 곳만 고쳐도 엔진 전체를 8분 넘게 다시 지었다
+    assert {"CARGO_BUILD_JOBS=6", "CARGO_PROFILE_RELEASE_TEST_INCREMENTAL=true", "CARGO_PROFILE_RELEASE_TEST_CODEGEN_UNITS=256"} <= set(args.read_text().split("\n"))
 
 
 @pytest.mark.parametrize("cargo", [
