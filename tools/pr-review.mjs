@@ -15,7 +15,8 @@ import {fileURLToPath} from 'node:url';
 // Duet이 등급만 적으면(**낮음:** 설명, **중간** — 설명, - 낮음, 시험: 설명) 제목이 없으므로 설명의 앞 40자를 제목으로 본다.
 const SHAPES = /\*\*(?:(?:남음 — )?(?:!\[[^\]]*Badge\]\([^)]*\)|\[(?:[A-Z][a-z]+|높음|중간|낮음)\]|인라인 밖: (?:높음|중간|낮음),)\s*(.+?)\*\*|(?:높음|중간|낮음)(?::\*\*|\*\* —)\s*(.{1,40}))|^- (?:높음|중간|낮음)(?:, [^:\n]+)?: (.{1,40})/gm;
 const titles = body => {
-  const text = body.replace(/<[^>]*>/g, ''), found = [...text.matchAll(SHAPES)].map(m => (m[1] ?? m[2] ?? m[3]).trim());
+  // 태그만 지운다. 짝 없는 `<`부터 몇 단락 뒤의 `>`까지 지우면 그 사이의 지적이 사라진다.
+  const text = body.replace(/<\/?[a-z][^<>\n]*>/gi, ''), found = [...text.matchAll(SHAPES)].map(m => (m[1] ?? m[2] ?? m[3]).trim());
   // 본문의 꼴이 바뀔 때마다 지적을 놓쳤다(#18·#79·#88·#134). 읽지 못한 꼴이면 그 줄을 지적으로 센다.
   return found.length ? found : (text.match(/인라인 밖.{0,40}/) ?? []);
 };

@@ -60,6 +60,7 @@ test('claude-review.yml이 봇 계정으로 단 리뷰도 자동 리뷰로 세�
   const first = claude('a', '**[중간] First**\n설명\n\n**[낮음] Second**\n설명');
   assert.deepEqual(openItems({...passed, reviews: [first, claude('b', '**해결 확인 — [중간] First**: 근거\n\n**남음 — [낮음] Second**: 근거')]}), ['리뷰 본문: Second']);
   assert.deepEqual(openItems({...passed, reviews: [first, duet('b', '**해결 확인 — [중간] First**: 근거\n\n**해결 확인 — [낮음] Second**: 근거')]}), ['리뷰 본문: First', '리뷰 본문: Second'], '다른 리뷰어의 확인은 세지 않는다');
+  assert.deepEqual(openItems({...passed, reviews: [claude('a', '**[낮음] First**\n`i < n`이면 틀린다.\n\n**[높음] Second**\n`a -> b`가 깨진다.')]}), ['리뷰 본문: First', '리뷰 본문: Second'], '설명의 부등호 사이에 든 지적');
 });
 
 test('claude-review.yml은 정한 첫 줄부터 게시하고, 그 줄이 없으면 올리지 않는다', {skip: process.platform === 'win32'}, () => {
