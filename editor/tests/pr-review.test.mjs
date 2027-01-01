@@ -52,6 +52,16 @@ test('Antigravity 자동 리뷰도 닫힌 대화 답글·본문 재리뷰·최�
   assert.deepEqual(missingReviews({head, body, reviews: [antigravity(head, '지적 사항 없음.')]}), []);
 });
 
+test('claude-review.yml이 봇 계정으로 단 리뷰도 자동 리뷰로 세고, 남이 흉내 낸 것은 세지 않는다', () => {
+  const claude = (oid, body, author = {__typename: 'Bot', login: 'github-actions'}) => ({author, authorAssociation: 'NONE', submittedAt: '2027-01-01T00:00:00Z', commit: {oid}, body: `[Claude 자동 리뷰]\n${body}`});
+  const [head, body] = ['9526428aaaa', `- 독립 검토(9526428): 글 ${textMark('')}. 지적 없음`];
+  assert.deepEqual(missingReviews({head, body, reviews: [claude(head, '지적 사항 없음.')]}), []);
+  for (const author of [{__typename: 'User', login: 'github-actions'}, {__typename: 'Bot', login: 'other-app'}, null]) assert.match(missingReviews({head, body, reviews: [claude(head, '지적 사항 없음.', author)]})[0], /^자동 리뷰\(Claude·.*이 PR의 리뷰 없음/);
+  const first = claude('a', '**[중간] First**\n설명\n\n**[낮음] Second**\n설명');
+  assert.deepEqual(openItems({...passed, reviews: [first, claude('b', '**해결 확인 — [중간] First**: 근거\n\n**남음 — [낮음] Second**: 근거')]}), ['리뷰 본문: Second']);
+  assert.deepEqual(openItems({...passed, reviews: [first, duet('b', '**해결 확인 — [중간] First**: 근거\n\n**해결 확인 — [낮음] Second**: 근거')]}), ['리뷰 본문: First', '리뷰 본문: Second'], '다른 리뷰어의 확인은 세지 않는다');
+});
+
 test('PR 글·댓글의 홈 경로와 비공개 이름은 privateLeaks가 잡는다', () => {
   const macHome = '/' + 'Users/alice', winHome = 'C:\\' + 'Users\\alice';
   const ciMac = '/' + 'Users/runner/work/docwork', ciWin = 'C:\\' + 'Users\\runneradmin\\work';
@@ -216,6 +226,7 @@ test('남은 것이 하나라도 있으면 1로, 모두 끝났으면 0으로 끝
     assert.equal(run(pr(), studioDiff).status, 0, '커밋 메시지에만 수정 전 실패를 적어도 통과한다');
     writeFileSync(join(dir, 'patches'), enginePatch(writer, '++    new();'));
     assert.match(readFileSync(join(dir, 'query'), 'utf8'), /last:comments[^}]*authorAssociation/); // 빠지면 닫은 뒤에 온 답을 놓치고 0으로 끝난다
+    assert.match(readFileSync(join(dir, 'query'), 'utf8'), / reviews\([^)]*\)\{pageInfo\{hasNextPage\} nodes\{author\{__typename login\}/); // 빠지면 봇이 단 자동 리뷰를 세지 못한다
     assert.match(done.stdout, /남은 지적 없음[^]*PR #2 대화 a: 늦은 지적/); // 다른 PR의 지적은 알리기만 한다
     for (const [name, change, diff] of [['CI', pr('FAILURE')], ['독립 검토', {...pr(), body: ''}], ['Claude Duet', {...pr(), reviews: list()}], ['Claude Duet', {...pr(), reviews: list({...review, authorAssociation: 'NONE'})}],
       ['닫은 뒤에 온 답', {...pr(), reviewThreads: list({isResolved: true, path: 'a', comments: {nodes: [{body: '지적'}]}, last: {nodes: [{authorAssociation: 'OWNER', body: '[Claude Duet 자동 리뷰]\n\n부분 해결'}, {authorAssociation: 'NONE', body: '남의 댓글'}]}})}], ['외부 기여자', {...pr(), isCrossRepository: true}],

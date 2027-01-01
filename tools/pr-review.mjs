@@ -20,10 +20,12 @@ const titles = body => {
   return found.length ? found : (text.match(/인라인 밖.{0,40}/) ?? []);
 };
 // 공개 저장소라 누구나 PR에 리뷰와 댓글을 단다. 병합을 풀어 주는 글(Duet 리뷰, 지적에 단 답)은 저장소 주인 계정의 것만 센다.
+// Claude 자동 리뷰는 claude-review.yml이 github-actions 봇으로 단다. 포크 PR의 실행에는 쓰기 권한이 없어 이 봇으로 달 수 없다.
 const byOwner = ({authorAssociation}) => authorAssociation === 'OWNER';
 const AUTO_PREFIXES = ['[Claude Duet 자동 리뷰]', '[Antigravity 자동 리뷰]'];
 const autoPrefix = body => AUTO_PREFIXES.find(prefix => body.startsWith(prefix));
-const isAutoReview = review => Boolean(byOwner(review) && autoPrefix(review.body));
+const byWorkflow = ({author, body}) => author?.__typename === 'Bot' && author.login === 'github-actions' && body.startsWith('[Claude 자동 리뷰]');
+const isAutoReview = review => byWorkflow(review) || Boolean(byOwner(review) && autoPrefix(review.body));
 const HOME_PATH = /(?:\/Users\/(?!runner\b)[^\s/`'"()]+|[A-Za-z]:[\\/]+Users[\\/]+(?!runneradmin\b)[^\s\\/`'"()]+)/g;
 
 /** PR 글·댓글에 로컬 홈 경로나 설정된 비공개 저장소 이름이 섞였는지 본다. */
@@ -43,7 +45,7 @@ export function openItems({checks, threads, reviews, comments, truncated}) {
     if (!isResolved) items.push(`대화 ${path}: ${titles(body)[0] ?? body.slice(0, 80)}`);
     else if (last !== body && autoPrefix(last) && !/해결 확인|^(?:#\d+의 )?[0-9a-f]{7,40}에서 해결된 것을 확인했습니다/m.test(last)) items.push(`대화 ${path}(닫은 뒤에 온 답): ${last.split('\n').filter(Boolean)[1]?.slice(0, 80)}`);
   }
-  // 자동 리뷰어(Claude Duet·Antigravity)가 뒤의 리뷰에 다시 적은 지적은 같은 리뷰어의 마지막 것으로 센다(남음은 다시 세고, 해결 확인은 세지 않는다).
+  // 자동 리뷰어(Claude·Claude Duet·Antigravity)가 뒤의 리뷰에 다시 적은 지적은 같은 리뷰어의 마지막 것으로 센다(남음은 다시 세고, 해결 확인은 세지 않는다).
   for (const [at, review] of reviews.entries()) for (const title of titles(review.body)) {
     if (isAutoReview(review) && reviews.slice(at + 1).some(later => isAutoReview(later) && autoPrefix(later.body) === autoPrefix(review.body) && later.body.includes(title))) continue;
     if (!comments.some(comment => byOwner(comment) && comment.createdAt > review.submittedAt && comment.body.includes(title))) items.push(`리뷰 본문: ${title}`);
@@ -73,7 +75,7 @@ export function missingReviews({head, reviews, body}) {
   const last = reviews.findLast(isAutoReview), oid = last?.commit?.oid;
   const review = body.split('\n').find(line => line.includes(`독립 검토(${head.slice(0, 7)})`));
   return [
-    !reviews.some(review => isAutoReview(review) && review.commit?.oid === head) && `자동 리뷰(Claude Duet·Antigravity): 최신 커밋 ${head.slice(0, 7)} 검토 전(${oid ? '마지막 리뷰: ' + oid.slice(0, 7) : '이 PR의 리뷰 없음'}). 올 때까지 기다리고, 오지 않으면 사용자에게 묻는다`,
+    !reviews.some(review => isAutoReview(review) && review.commit?.oid === head) && `자동 리뷰(Claude·Claude Duet·Antigravity): 최신 커밋 ${head.slice(0, 7)} 검토 전(${oid ? '마지막 리뷰: ' + oid.slice(0, 7) : '이 PR의 리뷰 없음'}). 올 때까지 기다리고, 오지 않으면 사용자에게 묻는다`,
     !review ? `독립 검토: 최신 커밋의 결과가 PR 본문에 없음. 읽기 전용 서브에이전트에게 커밋과 PR 글을 보이고 Verification에 '독립 검토(${head.slice(0, 7)}): 글 <표식>. 결과'로 적는다`
       : !review.includes(`글 ${textMark(body)}`) && '독립 검토: 검토를 받은 뒤 PR 글이 바뀌었거나 글 표식이 없음. 바뀐 문장의 근거를 검토받고 검토자가 `node tools/pr-review.mjs --text <글 파일>`로 읽은 표식을 적는다',
   ].filter(Boolean);
@@ -117,7 +119,7 @@ export function untestedPatch({body, commits = '', diff}) {
 const FIELDS = `number body isCrossRepository
   commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{... on CheckRun{name conclusion detailsUrl} ... on StatusContext{name:context conclusion:state detailsUrl:targetUrl}}}}}}}
   reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved path comments(first:1){nodes{body}} last:comments(last:20){nodes{authorAssociation body}}}}
-  reviews(first:100){pageInfo{hasNextPage} nodes{authorAssociation body submittedAt commit{oid}}}
+  reviews(first:100){pageInfo{hasNextPage} nodes{author{__typename login} authorAssociation body submittedAt commit{oid}}}
   comments(first:100){pageInfo{hasNextPage} nodes{author{login} authorAssociation body createdAt}}`;
 // shortcut: 마지막으로 바뀐(늦은 지적도 바꾼다) 30개만 본다, 답 없는 지적이 그보다 밀리면 쪽을 넘긴다.
 const QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){${FIELDS}}
