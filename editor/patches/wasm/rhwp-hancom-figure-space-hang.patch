@@ -1,12 +1,30 @@
 diff --git a/src/renderer/composer/line_breaking.rs b/src/renderer/composer/line_breaking.rs
-index 5000414e..5d4b110b 100644
+index 6cd367a1..231af620 100644
 --- a/src/renderer/composer/line_breaking.rs
 +++ b/src/renderer/composer/line_breaking.rs
-@@ -1022,6 +1022,36 @@ fn try_tokenize_paragraph_with_regenerated_space_metric<
+@@ -744,7 +744,7 @@ fn try_tokenize_paragraph_with_regenerated_space_metric<
+                     if soft_hyphen_control && c == '\u{00AD}' {
+                         break;
+                     }
+-                    if c == ' ' || c == '\n' || c == '\t' || c == '\u{FFFC}' {
++                    if matches!(c, ' ' | '\u{3000}' | '\n' | '\t' | '\u{FFFC}') {
+                         break;
+                     }
+                     // 한글이 아니고 라틴이면 다른 토큰으로 분리
+@@ -935,7 +935,7 @@ fn try_tokenize_paragraph_with_regenerated_space_metric<
+                     if soft_hyphen_control && c == '\u{00AD}' {
+                         break;
+                     }
+-                    if c == ' ' || c == '\n' || c == '\t' {
++                    if matches!(c, ' ' | '\u{3000}' | '\n' | '\t') {
+                         break;
+                     }
+                     if !is_latin(c) && !stays_in_latin_word(c) {
+@@ -1053,6 +1053,36 @@ fn try_tokenize_paragraph_with_regenerated_space_metric<
              }
          }
  
-+        if ch == '\u{2007}' {
++        if matches!(ch, '\u{2007}' | '\u{3000}') {
 +            let utf16_pos = if i < char_offsets.len() {
 +                char_offsets[i]
 +            } else {
@@ -39,28 +57,46 @@ index 5000414e..5d4b110b 100644
          // 기타 문자 (기호, NonBreakingSpace 등): 개별 Text 토큰
          {
              let utf16_pos = if i < char_offsets.len() {
-@@ -2962,7 +2992,7 @@ fn fill_one_interval(
+@@ -3004,7 +3034,7 @@ fn fill_one_interval(
                                  has_line_break: false,
                              };
                              let mut next_start = cursor.last_break_char_idx;
 -                            while next_start < text_chars.len() && text_chars[next_start] == ' ' {
-+                            while next_start < text_chars.len() && matches!(text_chars[next_start], ' ' | '\u{2007}') {
++                            while next_start < text_chars.len() && matches!(text_chars[next_start], ' ' | '\u{2007}' | '\u{3000}') {
                                  next_start += 1;
                              }
                              cursor.line_start_idx = next_start;
-@@ -3310,7 +3340,7 @@ fn fill_lines_before_cursor(
+@@ -3357,7 +3387,7 @@ fn fill_lines_before_cursor(
                                  has_line_break: false,
                              });
                              let mut next_start = last_break_char_idx;
 -                            while next_start < text_chars.len() && text_chars[next_start] == ' ' {
-+                            while next_start < text_chars.len() && matches!(text_chars[next_start], ' ' | '\u{2007}') {
++                            while next_start < text_chars.len() && matches!(text_chars[next_start], ' ' | '\u{2007}' | '\u{3000}') {
                                  next_start += 1;
                              }
                              line_start_idx = next_start;
-@@ -9304,6 +9334,25 @@ mod frame_reflow_tests {
+@@ -9684,6 +9714,43 @@ mod frame_reflow_tests {
              .all(|line| line.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0));
      }
  
++    #[test]
++    fn ideographic_space_at_paragraph_end_does_not_add_a_line() {
++        let mut styles = styles(&[12.0]);
++        for unit in [0, 1] {
++            styles.para_styles[0].korean_break_unit = unit;
++            for word in ["퇴직급여 등의 비용", "total cost"] {
++                for width in 60..=200 {
++                    let lines = |text: &str| {
++                        let mut para = paragraph(text, vec![CharShapeRef { start_pos: 0, char_shape_id: 0 }]);
++                        reflow_line_segs(&mut para, ParagraphBox::content_width_px(width as f64, 96.0), &styles, 96.0);
++                        para.line_segs.len()
++                    };
++                    assert_eq!(lines(&format!("{word}\u{3000}")), lines(word), "{word} 단위 {unit} 폭 {width}px");
++                }
++            }
++        }
++    }
++
 +    #[test]
 +    fn figure_space_hangs_at_line_end_instead_of_starting_a_line() {
 +        let mut styles = styles(&[12.0]);
