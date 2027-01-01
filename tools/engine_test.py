@@ -97,6 +97,12 @@ def materials(tree: Path) -> Path | None:
         for path in had.keys() - keep.keys():
             (place / os.fsdecode(path)).unlink(missing_ok=True)
         if fetch:
+            # checkout은 부분 복제본에 없는 파일을 하나씩 받는다(1,415개에 한 시간 넘게, 2026-12-26·2027-01-02). 없는 것만 모아 한 번에 받는다.
+            # 없는 객체를 이름으로 물으면 Git 2.39는 오류로 끝난다. 가진 객체를 모두 적어 빼 본다.
+            held = set(git("cat-file", "--batch-all-objects", "--unordered", "--batch-check=%(objectname)", check=True).split())
+            if lacking := {wanted[path].split()[2] for path in fetch} - held:
+                git("-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "origin", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no",
+                    "--filter=blob:none", "--stdin", input=b"\n".join(lacking) + b"\n", check=True)
             index = place / "index"
             index.unlink(missing_ok=True)
             git("--literal-pathspecs", f"--work-tree={place}", "-c", "core.sparseCheckout=false", "checkout", "-q", "HEAD",
@@ -221,6 +227,8 @@ def main(argv: list[str]) -> int:
     # shortcut: 오프라인 고정(CARGO_NET_OFFLINE), 패치가 새 크레이트를 더하면 --network none을 잠시 빼고 받은 뒤 되돌린다.
     command = ["docker", "run", "--rm", "--name", CONTAINER, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--network", "none",
                "--pids-limit", "4096", "-e", "CARGO_NET_OFFLINE=true", "-e", "CARGO_BUILD_JOBS=6",
+               # 한 곳만 고쳐도 엔진 전체를 8분 넘게 다시 지었다(2027-01-01에 약 20번). 조각을 잘게 나눠 바뀐 조각만 짓는다(2~4분).
+               "-e", "CARGO_PROFILE_RELEASE_TEST_INCREMENTAL=true", "-e", "CARGO_PROFILE_RELEASE_TEST_CODEGEN_UNITS=256",
                "-v", f"{tree}:/src:ro", *(x for name in MATERIALS if place for x in ("-v", f"{place / name}:/src/{name}:ro")),
                "-v", "dw-cargo-reg:/opt/cargo/registry", "-v", f"{volume(tree)}:/src/target", "-w", "/src",
                *(x for name in sorted(os.environ) if name.startswith("RHWP_") for x in ("-e", name)),

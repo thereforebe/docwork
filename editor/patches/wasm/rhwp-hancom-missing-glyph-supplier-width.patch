@@ -1,8 +1,19 @@
 diff --git a/src/renderer/font_metrics_data.rs b/src/renderer/font_metrics_data.rs
-index a410843c..3dca7006 100644
+index a410843c..93e52067 100644
 --- a/src/renderer/font_metrics_data.rs
 +++ b/src/renderer/font_metrics_data.rs
-@@ -386,6 +386,25 @@ pub(crate) fn verified_missing_glyph_supplier(
+@@ -356,6 +356,10 @@ pub(crate) fn verified_missing_glyph_supplier(
+         ("HYGothic-Extra", 1024, false, false, '\u{2027}') => Some("Haansoft Batang"),
+         // 법원 서식 Print의 Haansoft Dotum CID 3과 HDOTUM hmtx의 대응.
+         ("Gulim", 1024, false, false, '\u{2024}' | '\u{2027}') => Some("Haansoft Dotum"),
++        // [docwork] 한컴 윤고딕에는 U+2024가 없다. 한/글 2022 PDF는 한컴바탕으로 그리고 0.174em 전진한다.
++        ("Haan YGodic 230" | "한컴 윤고딕 240" | "Haan YGodic 240" | "Haan YGodic 250", 1000, false, false, '\u{2024}') => {
++            Some("Haansoft Batang")
++        }
+         // [#8619] gulim.ttc(SHA 05a38ff2…ee12)의 Dotum cmap에도 U+2024가 없다.
+         // 평가결과서(docs#648)의 독립 한컴2022 Print는 돋움 사이의 `․`만 Haansoft
+         // Dotum CID 글꼴의 0.173em으로 출력한다. U+2027과 다른 weight/style은 바꾸지 않는다.
+@@ -386,6 +390,25 @@ pub(crate) fn verified_missing_glyph_supplier(
      }
  }
  
@@ -28,11 +39,28 @@ index a410843c..3dca7006 100644
  /// find_metric의 반환값: 메트릭 + 폴백 정보
  pub struct MetricMatch {
      pub metric: &'static FontMetric,
+diff --git a/src/renderer/font_metrics_technical_symbols.rs b/src/renderer/font_metrics_technical_symbols.rs
+index 63701dd3..fe401a28 100644
+--- a/src/renderer/font_metrics_technical_symbols.rs
++++ b/src/renderer/font_metrics_technical_symbols.rs
+@@ -245,6 +245,12 @@ pub(crate) fn verified_program_has_glyph(metric: &FontMetric, ch: char) -> Optio
+             // Dotum regular cmap에 U+2024·U+2027이 모두 없지만 공급자는 U+2024만
+             // 독립 Print로 확인했다. U+2027의 기존 처리는 바꾸지 않는다.
+             ("Dotum", 1024, false, false) if ch == '\u{2024}' => return Some(false),
++            // [docwork] 한컴 윤고딕 세 굵기에는 U+2024가 없다. 한/글 2022 PDF는 한컴바탕으로 그린다.
++            ("Haan YGodic 230" | "한컴 윤고딕 240" | "Haan YGodic 240" | "Haan YGodic 250", 1000, false, false)
++                if ch == '\u{2024}' =>
++            {
++                return Some(false)
++            }
+             ("Haansoft Batang", 1024, false, false) => return Some(true),
+             ("Haansoft Dotum", 1024, false, false) => return Some(true),
+             _ => {}
 diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
-index 82b75311..1fc93a34 100644
+index 95e94664..12649a51 100644
 --- a/src/renderer/layout/text_measurement.rs
 +++ b/src/renderer/layout/text_measurement.rs
-@@ -2419,6 +2419,20 @@ fn measure_scalar_advance<'a>(
+@@ -2434,6 +2434,20 @@ fn measure_scalar_advance<'a>(
              negative_spacing_clamped: false,
          };
      }
@@ -53,7 +81,7 @@ index 82b75311..1fc93a34 100644
      if c == '\u{2007}' {
          // [#6597] 고정폭 빈칸(HWP5 문자 컨트롤 31 → `U+2007`)의 전진폭은 **0.25em** 이다.
          //
-@@ -2513,6 +2527,16 @@ fn measure_scalar_advance<'a>(
+@@ -2528,6 +2542,16 @@ fn measure_scalar_advance<'a>(
              None,
              "hit",
          )
@@ -70,7 +98,7 @@ index 82b75311..1fc93a34 100644
      } else if let Some(em) = style
          .native_pua_metrics
          .as_ref()
-@@ -2971,9 +2995,11 @@ fn measure_scalar_advance<'a>(
+@@ -2986,9 +3010,11 @@ fn measure_scalar_advance<'a>(
          // 해소한다. 표시 치환이 원본의 독립 Print 전진을 전각 추정으로 바꾸지 않는다.
          // HFT 원본은 대체 메트릭이 가리키는 TTF 프로그램을 쓰지 않으므로 그 cmap 결측이
          // 공급 근거가 아니다(#8619: `#세고딕` 기호 슬롯은 독립 Print 가 HFT 전각 점을 그린다).
@@ -83,7 +111,7 @@ index 82b75311..1fc93a34 100644
              && !supplied_primary_hit
              && latin.is_none()
              && !style.hft_hangul_face
-@@ -2994,12 +3020,22 @@ fn measure_scalar_advance<'a>(
+@@ -3009,12 +3035,22 @@ fn measure_scalar_advance<'a>(
                      explicit_glyph_primary,
                  )
                  .or_else(|| {
@@ -107,7 +135,7 @@ index 82b75311..1fc93a34 100644
                      })?
                  })
              })
-@@ -3019,6 +3055,26 @@ fn measure_scalar_advance<'a>(
+@@ -3034,6 +3070,26 @@ fn measure_scalar_advance<'a>(
                      metric: Some(metric),
                      character_match: "hit",
                  };
@@ -134,7 +162,7 @@ index 82b75311..1fc93a34 100644
              }
          }
          // 부분 표의 미수집은 글리프 부재가 아니다. 확인한 원본 폭이 없으면
-@@ -3389,7 +3445,7 @@ fn measure_scalar_advance<'a>(
+@@ -3404,7 +3460,7 @@ fn measure_scalar_advance<'a>(
      // 원본 HFT로 확인한 전진은 표시용 프로그램의 hmtx와 별도의 조판 계약이다.
      let verified_source_advance = matches!(
          width_source,
@@ -143,7 +171,27 @@ index 82b75311..1fc93a34 100644
      ) || (width_source == "metricGlyphFallback"
          && matches!(c, '\u{2022}' | '\u{26AA}' | '`'))
          || (style.source_font_is_hft
-@@ -5741,6 +5797,88 @@ mod tests {
+@@ -4450,6 +4506,19 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn yungothic_one_dot_leader_uses_the_hancom_batang_advance() {
++        let widths = ["한컴 윤고딕 230", "한컴 윤고딕 240", "한컴 윤고딕 250"].map(|family| {
++            let style = TextStyle {
++                font_family: family.to_string(),
++                font_size: 20.0,
++                ..Default::default()
++            };
++            (line_break_text_width("\u{2024}", &style) * 75.0).round() as i64
++        });
++        assert_eq!(widths, [260; 3]); // 178/1024em
++    }
++
+     #[test]
+     fn hancom_grid_advance_matches_model_table() {
+         let units = |pt: f64, w: f64, ratio: f64, ls_pct: f64, space: bool| {
+@@ -5830,6 +5899,88 @@ mod tests {
          }
      }
  
@@ -189,7 +237,7 @@ index 82b75311..1fc93a34 100644
 +        }
 +        let (em, _, src) = d("맑은 고딕", false, '\u{F0A7}');
 +        assert_ne!(src, "metricGlyphFallback", "U+F0A7 {em}");
-+        for (face, want) in [("휴먼고딕", 1.0), ("한컴 윤고딕 230", 1.0), ("휴먼명조", 178.0 / 1024.0)] {
++        for (face, want) in [("휴먼고딕", 1.0), ("휴먼명조", 178.0 / 1024.0)] {
 +            let (em, _, src) = d(face, false, '\u{2024}');
 +            assert!(near(em, want), "{face} U+2024 {em} ≠ {want} ({src})");
 +        }
