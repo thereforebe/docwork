@@ -569,7 +569,7 @@ index 5e9d39aa..a410843c 100644
  
  /// 기존 선형 스캔 구현 — 색인 등가성 검증 전용으로 보존 (수정 금지).
 diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
-index c0293790..e1e49aed 100644
+index c0293790..e128b13f 100644
 --- a/src/renderer/layout/text_measurement.rs
 +++ b/src/renderer/layout/text_measurement.rs
 @@ -71,6 +71,12 @@ const HANCOM_DEVICE_UNIT_HU: f64 = 4.0;
@@ -794,7 +794,7 @@ index c0293790..e1e49aed 100644
      );
      // 측정이 실제로 좁힌 프로그램만 같은 paint 보정을 소비한다.
      // 전각 기호의 metric miss나 원 프로그램 폭은 문자 범위만으로 다시 누르지 않는다.
-@@ -4142,6 +4247,71 @@ pub(crate) fn vertical_punctuation_forms(items: &[(char, usize)]) -> Vec<char> {
+@@ -4142,6 +4247,94 @@ pub(crate) fn vertical_punctuation_forms(items: &[(char, usize)]) -> Vec<char> {
  mod tests {
      use super::*;
  
@@ -839,6 +839,29 @@ index c0293790..e1e49aed 100644
 +        );
 +    }
 +
++    /// [docwork] 한/글 2022는 TTF로 적힌 휴먼명조도 적힌 대체 글꼴과 상관없이 한글은 HFT로 그려 굵게 추가 전진을
++    /// 더한다(요청 BF 대체 글꼴 다섯 가지. 공개 보도자료에서 대체 글꼴이 없는 음절 286,138자 중 286,094자가 Type3).
++    #[test]
++    fn human_myeongjo_declared_ttf_keeps_hft_bold_extra_for_hangul() {
++        use crate::model::{document::DocInfo, style::{CharShape, Font, SubstFont}};
++        use crate::renderer::style_resolver::resolve_styles;
++        let units_with = |face: &str, c: char, bold: bool, subst_font: Option<SubstFont>| {
++            let mut di = DocInfo::default();
++            di.font_faces = (0..7)
++                .map(|_| vec![Font { name: face.into(), alt_type: 1, subst_font: subst_font.clone(), ..Default::default() }])
++                .collect();
++            di.char_shapes = vec![CharShape { base_size: 1000, bold, ..Default::default() }];
++            let style = resolved_to_text_style(&resolve_styles(&di, 96.0), 0, 0);
++            (trace_char_width_decisions(&c.to_string(), &style)[0].final_width_px * 75.0 / 4.0).round() as i64
++        };
++        let units = |face: &str, c: char, bold: bool| units_with(face, c, bold, None);
++        assert_eq!(units("휴먼명조", '가', false), 250);
++        assert_eq!(units("휴먼명조", '가', true), 263);
++        let batang = SubstFont { face: "한컴바탕".into(), font_type: 1, ..Default::default() };
++        assert_eq!(units_with("휴먼명조", '가', true, Some(batang)), 263);
++        assert_eq!(units("바탕", '가', true), units("바탕", '가', false));
++    }
++
 +    #[test]
 +    fn hy_gothic_myeongjo_middle_dot_is_full_width_when_trusted() {
 +        for face in ["HY중고딕", "HY견고딕", "HY견명조"] {
@@ -866,7 +889,7 @@ index c0293790..e1e49aed 100644
      #[test]
      fn issue_4442_noto_sans_kr_regular_ascii_shared_width_uses_tracked_advances() {
          let style = TextStyle {
-@@ -4535,6 +4705,23 @@ mod tests {
+@@ -4535,6 +4728,23 @@ mod tests {
          );
      }
  
@@ -933,7 +956,7 @@ index 85a7847b..50632fbf 100644
          }
      }
 diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
-index 83f58530..81c9583c 100644
+index 86b41039..a76866fc 100644
 --- a/src/renderer/style_resolver.rs
 +++ b/src/renderer/style_resolver.rs
 @@ -725,6 +725,8 @@ pub(crate) fn resolve_styles_with_environment(
@@ -945,7 +968,7 @@ index 83f58530..81c9583c 100644
                          style.font_families_hft_hangul[lang] = false;
                          style.font_families_hft_fullwidth_dot[lang] = false;
                          style.font_families_metric_face[lang] = None;
-@@ -1113,7 +1115,8 @@ pub(crate) fn declared_space_advance_em(
+@@ -1114,7 +1116,8 @@ pub(crate) fn declared_space_advance_em(
      if let Some(em) = crate::renderer::layout::kopub_declared_space_em(primary) {
          return Some(em);
      }
@@ -955,7 +978,7 @@ index 83f58530..81c9583c 100644
      let em = decision.metric.em_size;
      if em == 0 {
          return None;
-@@ -1202,6 +1205,8 @@ pub(crate) fn try_resolve_single_char_style<A: storage::Storage>(
+@@ -1203,6 +1206,8 @@ pub(crate) fn try_resolve_single_char_style<A: storage::Storage>(
      let mut letter_spacings = storage.vec(LANG_COUNT)?;
      let mut ratios = storage.vec(LANG_COUNT)?;
      let mut font_sizes = storage.vec(LANG_COUNT)?;
@@ -964,7 +987,7 @@ index 83f58530..81c9583c 100644
      let latin_slot_legacy = false;
      let mut latin_declared_hft = false;
      let latin_slot_explicit = false;
-@@ -1276,6 +1281,17 @@ pub(crate) fn try_resolve_single_char_style<A: storage::Storage>(
+@@ -1277,6 +1282,17 @@ pub(crate) fn try_resolve_single_char_style<A: storage::Storage>(
          font_families_hft_hangul
              .push(decision.substitution_boundary == Some(FontSubstitutionBoundary::Hft));
          font_families_hft_fullwidth_dot.push(decision.alt_type == Some(2) && !substituted);
@@ -975,14 +998,43 @@ index 83f58530..81c9583c 100644
 +            .and_then(|fonts| fonts.get(font_id as usize));
 +        font_families_hft_drawn_face.push(
 +            slot_font
-+                .filter(|font| drawn_as_hft(font))
++                .filter(|font| drawn_as_hft(font) || (lang == 0 && hangul_drawn_as_hft(font)))
 +                .map(|font| storage.string(font.name.trim()))
 +                .transpose()?,
 +        );
          // 원 HFT의 그래픽 프레임과 TTF text device 프레임을 분리한다.
          // 표시 치환은 원문 유형을 바꾸지 않는다. HWP3의 유형 미상 HFT
          // 추론도 보존하며 실제 세션 TTF 선택은 환경 적용 단계에서 해소한다.
-@@ -1430,6 +1446,8 @@ pub(crate) fn try_resolve_single_char_style<A: storage::Storage>(
+@@ -1361,13 +1377,21 @@ pub(crate) fn try_resolve_single_char_style<A: storage::Storage>(
+     // 슬롯은 공백도 그 프로그램의 폭을 소비한다. 표시용 대체 글꼴의 좁은 공백을
+     // 섞으면 같은 원본 글꼴의 문자와 들여쓰기 전진폭이 달라진다.
+     // 확인하지 못한 원본 공백·명시 TrueType·내장 글꼴은 기존 표시 체인으로 조회한다.
+-    let font_space_em = resolved_space_advance_em(
+-        cs.use_font_space,
+-        &font_families,
+-        &font_families_original_glyph_metric_face,
+-        cs.bold,
+-        cs.italic,
+-    );
++    // [docwork] 휴먼명조 HFT에는 공백이 없어, TTF를 지운 한/글 2022는 휴먼명조의 공백을 한컴바탕으로 그린다(요청 BG).
++    let embedded_latin = doc_info.font_faces.get(1)
++        .and_then(|fonts| fonts.get(usize::from(cs.font_ids[1])))
++        .is_some_and(|font| font.is_embedded);
++    let font_space_em = if cs.use_font_space && !embedded_latin && primary_font_name(&font_families[1]) == "휴먼명조" {
++        declared_space_advance_em("Haansoft Batang", cs.bold, cs.italic)
++    } else {
++        resolved_space_advance_em(
++            cs.use_font_space,
++            &font_families,
++            &font_families_original_glyph_metric_face,
++            cs.bold,
++            cs.italic,
++        )
++    };
+ 
+     let ascii_punct_latin_slot = ascii_punctuation::uses_latin_slot(
+         &font_families,
+@@ -1431,6 +1455,8 @@ pub(crate) fn try_resolve_single_char_style<A: storage::Storage>(
          selected_natural_hangul_truetype: false,
          latin_decimal_halfwidth: false,
          font_families_hft_fullwidth_dot,
@@ -991,7 +1043,7 @@ index 83f58530..81c9583c 100644
          ascii_punct_latin_slot,
          explicit_latin_slot,
          font_families_metric_face,
-@@ -1772,7 +1790,7 @@ pub(crate) struct FontNameDecision {
+@@ -1773,7 +1799,7 @@ pub(crate) struct FontNameDecision {
  ///
  /// 아직 넣지 않은 것 — `휴먼고딕`(글꼴 파일은 512/512 이고 정본 2문서 n=9 가 1.0em 이지만
  /// 저장소에 TTF 로 선언한 짝 표본이 없다).
@@ -1000,7 +1052,7 @@ index 83f58530..81c9583c 100644
      matches!(
          face.trim(),
          "HY신명조"
-@@ -1791,6 +1809,8 @@ fn metric_widths_verified_face(face: &str) -> bool {
+@@ -1792,6 +1818,8 @@ fn metric_widths_verified_face(face: &str) -> bool {
              | "HumanMyeongJo"
              | "Times New Roman"
              | "휴먼고딕"
@@ -1009,7 +1061,7 @@ index 83f58530..81c9583c 100644
      )
  }
  
-@@ -2044,6 +2064,10 @@ pub(crate) fn resolve_font_substitution_decision(
+@@ -2045,6 +2073,10 @@ pub(crate) fn resolve_font_substitution_decision(
          ));
      }
  
@@ -1020,7 +1072,7 @@ index 83f58530..81c9583c 100644
      // HFT(type=2) 폰트 치환
      if alt_type == 2 {
          if let Some(rule) =
-@@ -2067,6 +2091,32 @@ pub(crate) fn resolve_font_substitution_decision(
+@@ -2068,6 +2100,40 @@ pub(crate) fn resolve_font_substitution_decision(
      })
  }
  
@@ -1032,6 +1084,14 @@ index 83f58530..81c9583c 100644
 +                && font.subst_font.as_ref().is_some_and(|substitute| {
 +                    substitute.font_type == 2 && substitute.face.trim() == font.name.trim()
 +                })))
++}
++
++/// 휴먼명조는 HFT와 TTF 두 파일이 있고 docwork는 TTF를 지우고 HFT를 쓰는 한/글 2022에 맞춘다. 그 환경에서는
++/// TTF로 적혀도, 적힌 대체 글꼴이 무엇이든 한글은 HFT로 그린다. HFT에는 한글만 있어 한글 슬롯에만 쓴다.
++fn hangul_drawn_as_hft(font: &crate::model::style::Font) -> bool {
++    !font.is_embedded
++        && font.alt_type == 1
++        && font.name.trim() == "휴먼명조"
 +}
 +
 +pub(crate) fn hancom2022_bundled_ttf_face(name: &str) -> bool {
@@ -1053,7 +1113,7 @@ index 83f58530..81c9583c 100644
  fn resolve_projected_font_rule(
      boundary: FontSubstitutionBoundary,
      name: &str,
-@@ -2469,3 +2519,14 @@ fn image_fill_effect(effect: u8) -> ImageEffect {
+@@ -2470,3 +2536,33 @@ fn image_fill_effect(effect: u8) -> ImageEffect {
  
  #[cfg(test)]
  mod tests;
@@ -1066,6 +1126,25 @@ index 83f58530..81c9583c 100644
 +        assert!(substitute.is_some_and(|em| (em - 0.333).abs() < 0.01), "{substitute:?}");
 +        assert_eq!(super::declared_space_advance_em("docwork없는글꼴,한컴바탕", false, false), substitute);
 +        assert_eq!(super::declared_space_advance_em("docwork없는글꼴", false, false), None);
++    }
++
++    /// 요청 BG(한/글 2022): 공개 표본 `1382000_domestic_violence_survey.hwp` 17쪽의 굵은 휴먼명조 11pt에서 글꼴에
++    /// 어울리는 빈칸은 0.32 안팎이다(한글 전진 1.05em, 공백이 낀 전진 1.37em).
++    #[test]
++    fn human_myeongjo_font_space_is_hancom_batang() {
++        use crate::model::style::{CharShape, Font};
++        let space_in = |alt_type, use_font_space, is_embedded| {
++            let mut di = crate::model::document::DocInfo::default();
++            di.font_faces = (0..7).map(|_| vec![Font { name: "휴먼명조".into(), alt_type, is_embedded, ..Default::default() }]).collect();
++            di.char_shapes = vec![CharShape { base_size: 1100, bold: true, use_font_space, ..Default::default() }];
++            super::resolve_styles(&di, 96.0).char_styles[0].font_space_em
++        };
++        let space = |alt_type, use_font_space| space_in(alt_type, use_font_space, false);
++        assert!(space_in(1, true, true).is_none_or(|em| (em - 0.333).abs() > 0.1), "문서에 포함된 글꼴은 제 공백을 쓴다");
++        for alt_type in [1, 2] {
++            assert!(space(alt_type, true).is_some_and(|em| (em - 0.333).abs() < 0.01), "{alt_type}: {:?}", space(alt_type, true));
++            assert_eq!(space(alt_type, false), None);
++        }
 +    }
 +}
 diff --git a/src/renderer/style_resolver/resolved.rs b/src/renderer/style_resolver/resolved.rs
