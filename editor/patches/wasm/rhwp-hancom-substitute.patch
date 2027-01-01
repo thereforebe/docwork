@@ -61,7 +61,7 @@ index e3d7be0e..5169fe61 100644
      is_hancom2024_hcr_supplied_glyph, is_ideographic_variation_pair,
      is_ideographic_variation_selector, is_orphan_ideographic_variation_selector,
 diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
-index 1f0d42cf..ae42748c 100644
+index 1f0d42cf..68e64120 100644
 --- a/src/renderer/layout/text_measurement.rs
 +++ b/src/renderer/layout/text_measurement.rs
 @@ -1168,9 +1168,8 @@ fn try_char_style_to_text_style<S: crate::renderer::style_resolver::storage::Sto
@@ -118,7 +118,7 @@ index 1f0d42cf..ae42748c 100644
 +/// [docwork] 이 글자를 한/글이 HFT로 그리면 그 글꼴 이름. 휴먼명조 HFT에는 한글만 있어, 한글 슬롯 run에 남은
 +/// 구두점·기호·한자는 한/글이 영문 슬롯의 휴먼명조를 대신하는 한컴바탕·함초롬바탕으로 그린다.
 +/// shortcut: 한/글은 ASCII 구두점을 늘 영문 슬롯으로 그리는데 엔진은 앞 글자의 run에 둔다. 영문 슬롯이 다른
-+/// 글꼴이면 종전 폭을 쓴다. 구두점을 영문 슬롯으로 나누면 이 조건을 지운다.
++/// 글꼴이면 HFT 표의 폭을 쓴다(공개 문서의 구두점은 TrueType 표보다 더 맞는다). 구두점을 영문 슬롯으로 나누면 지운다.
 +fn hft_face_for(style: &TextStyle, c: char) -> Option<&str> {
 +    let hangul = matches!(c, '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}' | '\u{AC00}'..='\u{D7A3}');
 +    style.hft_drawn_face.as_deref().filter(|face| {
@@ -390,7 +390,7 @@ index 625d6603..a870fdbe 100644
  ///
  /// [#3314] Canvas API가 요구하는 인용 형식을 유지하면서, 굵기 접미사 face
 diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
-index dbdcba2e..8b1b15b7 100644
+index a76866fc..5f2e251b 100644
 --- a/src/renderer/style_resolver.rs
 +++ b/src/renderer/style_resolver.rs
 @@ -1276,7 +1276,11 @@ pub(crate) fn try_resolve_single_char_style<A: storage::Storage>(
