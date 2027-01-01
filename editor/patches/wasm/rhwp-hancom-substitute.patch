@@ -61,10 +61,22 @@ index e3d7be0e..5169fe61 100644
      is_hancom2024_hcr_supplied_glyph, is_ideographic_variation_pair,
      is_ideographic_variation_selector, is_orphan_ideographic_variation_selector,
 diff --git a/src/renderer/layout/text_measurement.rs b/src/renderer/layout/text_measurement.rs
-index ee15c4ad..6bd1123a 100644
+index 1f0d42cf..68e64120 100644
 --- a/src/renderer/layout/text_measurement.rs
 +++ b/src/renderer/layout/text_measurement.rs
-@@ -1873,6 +1873,39 @@ impl CharWidthDecision<'_> {
+@@ -1168,9 +1168,8 @@ fn try_char_style_to_text_style<S: crate::renderer::style_resolver::storage::Sto
+             hft_fullwidth_dot: cs.hft_fullwidth_dot_for_lang(lang_index),
+             font_rule_substituted: cs.rule_substituted_for_lang(lang_index),
+             hft_drawn_face: cs.hft_drawn_face_for_lang(lang_index).map(str::to_string),
+-            latin_slot_human_myeongjo: is_human_myeongjo(
+-                cs.metric_face_for_lang(1).unwrap_or(cs.font_family_for_lang(1)),
+-            ),
++            latin_slot_human_myeongjo: cs.hft_drawn_face_for_lang(1).is_none()
++                && is_human_myeongjo(cs.metric_face_for_lang(1).unwrap_or(cs.font_family_for_lang(1))),
+             font_size: cs.font_size_for_lang(lang_index),
+             resolved_font_size: true,
+             font_position: (cs.font_position_for_lang(lang_index) != 0)
+@@ -1873,6 +1872,50 @@ impl CharWidthDecision<'_> {
          self.width_source == "docworkHancomBatangFallback"
              || self.metric.as_ref().is_some_and(|m| m.requested_name == "Haansoft Batang")
      }
@@ -77,7 +89,7 @@ index ee15c4ad..6bd1123a 100644
 +fn hancom_substitute_face<'a>(root_slot: bool, style: &TextStyle, metric_family: &'a str, c: char) -> Option<&'a str> {
 +    let cp = c as u32;
 +    if !root_slot
-+        || style.hft_drawn_face.is_some()
++        || hft_face_for(style, c).is_some()
 +        || style.font_metric_trusted
 +        || style.glyph_fallback_advance_explicit
 +        || cp < 0x250
@@ -101,10 +113,21 @@ index ee15c4ad..6bd1123a 100644
 +    }
 +    let hanja = (0x4E00..=0x9FFF).contains(&cp) || (0x3400..=0x4DBF).contains(&cp) || (0xF900..=0xFAFF).contains(&cp);
 +    Some(if hanja { "HCR Batang" } else { "Haansoft Batang" })
++}
++
++/// [docwork] 이 글자를 한/글이 HFT로 그리면 그 글꼴 이름. 휴먼명조 HFT에는 한글만 있어, 한글 슬롯 run에 남은
++/// 구두점·기호·한자는 한/글이 영문 슬롯의 휴먼명조를 대신하는 한컴바탕·함초롬바탕으로 그린다.
++/// shortcut: 한/글은 ASCII 구두점을 늘 영문 슬롯으로 그리는데 엔진은 앞 글자의 run에 둔다. 영문 슬롯이 다른
++/// 글꼴이면 HFT 표의 폭을 쓴다(공개 문서의 구두점은 TrueType 표보다 더 맞는다). 구두점을 영문 슬롯으로 나누면 지운다.
++fn hft_face_for(style: &TextStyle, c: char) -> Option<&str> {
++    let hangul = matches!(c, '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}' | '\u{AC00}'..='\u{D7A3}');
++    style.hft_drawn_face.as_deref().filter(|face| {
++        *face != "휴먼명조" || !style.latin_slot_human_myeongjo || hangul || c.is_whitespace()
++    })
  }
  
  /// [docwork] CSS 글꼴 체인의 첫 이름이 휴먼명조인가.
-@@ -1884,7 +1917,7 @@ pub(crate) fn hancom_batang_paint_chars(text: &str, style: &TextStyle) -> Vec<us
+@@ -1884,7 +1927,7 @@ pub(crate) fn hancom_batang_paint_chars(text: &str, style: &TextStyle) -> Vec<us
      let human = [&style.font_family, style.metric_font_family.as_ref().unwrap_or(&style.font_family)]
          .iter()
          .any(|f| f.contains("휴먼명조") || f.contains("HumanMyeongJo"));
@@ -113,7 +136,7 @@ index ee15c4ad..6bd1123a 100644
          return Vec::new();
      }
      trace_char_width_decisions(text, style)
-@@ -1895,6 +1928,23 @@ pub(crate) fn hancom_batang_paint_chars(text: &str, style: &TextStyle) -> Vec<us
+@@ -1895,6 +1938,23 @@ pub(crate) fn hancom_batang_paint_chars(text: &str, style: &TextStyle) -> Vec<us
          .collect()
  }
  
@@ -137,7 +160,16 @@ index ee15c4ad..6bd1123a 100644
  /// 측정이 전각 글리프를 반각 advance 로 눌렀을 때의 `width_source`.
  ///
  /// 페인트(`forces_halfwidth_cjk_quote`)가 같은 판정을 되묻는 데 쓰므로 문자열
-@@ -2508,6 +2558,7 @@ fn measure_scalar_advance<'a>(
+@@ -2497,7 +2557,7 @@ fn measure_scalar_advance<'a>(
+                 .unwrap_or(&style.font_family),
+         };
+         let metric_family = if latin.is_none()
+-            && style.hft_drawn_face.is_none()
++            && hft_face_for(style, c).is_none()
+             && !style.font_metric_trusted
+             && (c as u32) < 0x250
+             && !c.is_whitespace()
+@@ -2508,6 +2568,7 @@ fn measure_scalar_advance<'a>(
          } else {
              metric_family
          };
@@ -145,15 +177,19 @@ index ee15c4ad..6bd1123a 100644
          let display_family = latin.map_or(&style.font_family, |l| &l.font_family);
          let measured_family =
              crate::renderer::legacy_font_advances::measurement_face(metric_family);
-@@ -2825,6 +2876,7 @@ fn measure_scalar_advance<'a>(
-             .then_some(style.hft_drawn_face.as_deref())
+@@ -2822,9 +2883,10 @@ fn measure_scalar_advance<'a>(
+         // HFT 한글 전용 face ASCII 반각(#7051)과 공백 규칙은 종전대로 둔다.
+         let hft_width = latin
+             .is_none()
+-            .then_some(style.hft_drawn_face.as_deref())
++            .then(|| hft_face_for(style, c))
              .flatten()
              .filter(|_| !(style.hft_hangul_face && c.is_ascii_graphic()))
 +            .filter(|_| !('\u{0370}'..='\u{04FF}').contains(&c))
              // 원본 PUA 글자를 표시용 Unicode로 바꾼 경우 HFT 표는 표시 글자의 폭이다. 원본 프로그램 폭을
              // 확인한 글자(원본 반각 괘선 U+F080F → 표시 `─` 등, 원본 sample10 한컴 Print)는 그 폭을 쓴다.
              .filter(|_| chars[i] == c || declared_original_em.is_none())
-@@ -2882,7 +2934,7 @@ fn measure_scalar_advance<'a>(
+@@ -2882,7 +2944,7 @@ fn measure_scalar_advance<'a>(
                  latin.map_or(style.font_metric_trusted, |l| l.font_metric_trusted),
                  latin.is_none() && style.hft_hangul_face,
                  regular_bold_advance,
@@ -162,7 +198,16 @@ index ee15c4ad..6bd1123a 100644
              )
          };
          if hft_width.is_none() && original_glyph_em.is_none() && metric_character != c && embedded.width_px.is_some() {
-@@ -3495,6 +3547,7 @@ fn measure_scalar_advance<'a>(
+@@ -3471,7 +3533,7 @@ fn measure_scalar_advance<'a>(
+         });
+     let compat_jamo = ('\u{3131}'..='\u{3163}').contains(&c);
+     let docwork_hft_bold_em = (include_hft_bold_tracking && style.bold && latin.is_none())
+-        .then_some(style.hft_drawn_face.as_deref())
++        .then(|| hft_face_for(style, c))
+         .flatten()
+         .map(|face| if face == "휴먼명조" { 26.0 / 512.0 } else { 1.0 / 20.0 });
+     let font_tracking = if let Some(em) = docwork_hft_bold_em {
+@@ -3495,6 +3557,7 @@ fn measure_scalar_advance<'a>(
          // [docwork] HFT에 없는 보충 블록 글자를 한컴바탕 TrueType으로 대체해 잰 폭에도 추가분이 없다
          // (요청 N1b 가는한 굵게 U+3200 등: 한/글 2022 2500u, 추가분을 더하면 2625u).
          && width_source != "docworkHancomBatangFallback"
@@ -170,7 +215,44 @@ index ee15c4ad..6bd1123a 100644
      {
              if otf_advance.is_some() {
                  // 합성 굵기는 실제 글꼴 폭을 바꾸지 않는다. 원본에 독립적으로
-@@ -4386,6 +4439,56 @@ mod tests {
+@@ -4350,6 +4413,36 @@ mod tests {
+         assert_eq!(units(9.0, 300.0, 1.0, 0.0, true), 112); // u=225 → ⌊112.5⌋
+     }
+ 
++    /// [docwork] 영문 슬롯이 HFT로 그려지지 않는 휴먼명조이면 한/글 2022는 한글 뒤 구두점도 한컴바탕으로 그린다
++    /// (공개 보도자료 HWPX와 한/글 PDF 쌍: ASCII 구두점 10,532자 중 10,519자).
++    #[test]
++    fn human_myeongjo_punctuation_follows_the_latin_slot_program() {
++        use crate::model::{document::DocInfo, style::{CharShape, Font, SubstFont}};
++        use crate::renderer::style_resolver::resolve_styles;
++        let hft = || Some(SubstFont { face: "휴먼명조".into(), font_type: 2, ..Default::default() });
++        let units = |hangul: Option<SubstFont>, latin: &str, c: char, bold: bool| {
++            let mut di = DocInfo::default();
++            di.font_faces = (0..7).map(|lang| vec![Font {
++                name: if lang == 1 { latin.into() } else { "휴먼명조".into() },
++                alt_type: 1,
++                subst_font: if lang == 0 { hangul.clone() } else { None },
++                ..Default::default()
++            }]).collect();
++            di.char_shapes = vec![CharShape { base_size: 1000, bold, ..Default::default() }];
++            let style = resolved_to_text_style(&resolve_styles(&di, 96.0), 0, 0);
++            (trace_char_width_decisions(&format!("가{c}"), &style)[1].final_width_px * 75.0 / 4.0).round() as i64
++        };
++        let batang = |c: char| (font_metrics_data::find_metric("Haansoft Batang", false, false).unwrap().metric.get_width(c).unwrap() as f64
++            / font_metrics_data::find_metric("Haansoft Batang", false, false).unwrap().metric.em_size as f64 * 250.0).round() as i64;
++        for c in [',', '(', '-'] {
++            for bold in [false, true] {
++                assert_eq!(units(None, "휴먼명조", c, bold), batang(c), "{c} {bold}");
++                assert_eq!(units(hft(), "휴먼명조", c, bold), batang(c), "HFT 대체 {c} {bold}");
++            }
++            assert_ne!(units(None, "HCI Poppy", c, false), batang(c), "다른 영문 글꼴 {c}");
++        }
++    }
++
+     #[test]
+     fn hancom_grid_advance_survives_hwpunit_truncation() {
+         let fs = 10.0 * 4.0 / 3.0; // u=250
+@@ -4386,6 +4479,56 @@ mod tests {
          assert_eq!(compute_char_positions("\u{00A0}", &s)[1], compute_char_positions("\u{00A0}", &plain)[1]);
      }
  
@@ -227,7 +309,7 @@ index ee15c4ad..6bd1123a 100644
      /// 요청 N1b(한/글 2022 PDF): 한글 슬롯이 HFT인 가는한 굵게에서 HFT에 없는 보충 블록 글자는 한컴바탕
      /// TrueType 폭(100pt 2500u)이고 굵게 추가분이 없다. 같은 run 의 HFT 한글 `가`는 추가분이 그대로다.
      #[test]
-@@ -4408,6 +4511,33 @@ mod tests {
+@@ -4408,6 +4551,33 @@ mod tests {
          assert_eq!(hancom_batang_paint_chars("가\u{3200}가", &style), [1]);
      }
  
@@ -261,6 +343,15 @@ index ee15c4ad..6bd1123a 100644
      /// 폭을 한컴바탕으로 잰 글자만 그리기 표시를 받는다(휴먼명조 영문·HY 빈 `` ` ``·보충 블록 대체).
      #[test]
      fn hancom_batang_paint_marks_only_batang_measured_chars() {
+@@ -4921,7 +5091,7 @@ mod tests {
+             let (h, b) = (width(&human, text), width(&batang, text));
+             assert_eq!(h[..6], b[..6], "{bold} {italic} {ratio} {spacing}");
+             let true_type = TextStyle { font_metric_trusted: true, ..human.clone() };
+-            let hft = TextStyle { hft_drawn_face: Some("휴먼명조".into()), ..human.clone() };
++            let hft = TextStyle { hft_drawn_face: Some("휴먼명조".into()), latin_slot_human_myeongjo: false, ..human.clone() };
+             assert_ne!(width(&true_type, "f")[0], h[0]);
+             assert_ne!(width(&hft, "f")[0], h[0]);
+             assert!((h[6] - width(&true_type, text)[6]).abs() < 1e-9, "{} {}", h[6], width(&true_type, text)[6]);
 diff --git a/src/renderer/mod.rs b/src/renderer/mod.rs
 index 625d6603..a870fdbe 100644
 --- a/src/renderer/mod.rs
@@ -299,10 +390,10 @@ index 625d6603..a870fdbe 100644
  ///
  /// [#3314] Canvas API가 요구하는 인용 형식을 유지하면서, 굵기 접미사 face
 diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
-index 81c9583c..383c5a04 100644
+index a76866fc..5f2e251b 100644
 --- a/src/renderer/style_resolver.rs
 +++ b/src/renderer/style_resolver.rs
-@@ -1275,7 +1275,11 @@ pub(crate) fn try_resolve_single_char_style<A: storage::Storage>(
+@@ -1276,7 +1276,11 @@ pub(crate) fn try_resolve_single_char_style<A: storage::Storage>(
                      && decision
                          .requested_face
                          .as_deref()

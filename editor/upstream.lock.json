@@ -120,7 +120,8 @@
     "wasm/rhwp-edit-tac-host-reflow.patch",
     "wasm/rhwp-hwpx-reopen-omitted-lines.patch",
     "wasm/rhwp-edit-format-reflow.patch",
-    "wasm/rhwp-justify-after-last-tab.patch"
+    "wasm/rhwp-justify-after-last-tab.patch",
+    "wasm/rhwp-hancom-hidden-column.patch"
   ],
   "sdkPatches": [
     "sdk/rhwp-docwork-sdk.patch"
