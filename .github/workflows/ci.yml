@@ -1,7 +1,7 @@
 name: CI
 # 모든 작업은 GitHub 호스팅 실행기에서 돈다(공개 저장소라 표준 실행기는 무료). self-hosted 실행기는 쓰지 않는다:
 # 공개 저장소의 포크 PR이 그 기기에서 코드를 실행할 수 있기 때문이다.
-# 문서만 바뀐 PR은 `changes` 작업이 code=false를 내고, `test`는 저장소 규칙 단계만 돌며 나머지 작업은 job if로 건너뛴다.
+# 문서만 바뀐 PR은 `changes` 작업이 code=false를 내고, `test`는 문서 추적 검사와 Node 시험만 돌며 나머지 작업은 job if로 건너뛴다.
 # 앱이 읽지 않는 파일(웹·Python 시험·변환 스크립트)만 바뀐 PR은 app=false를 내고, 앱 빌드·화면 점검(native·macos)만 건너뛴다.
 # PR에 경로 필터(paths-ignore)를 쓰면 필수 검사 `test`가 보고되지 않아 병합 대기에 갇히지만, if로 건너뛴 작업은 성공으로 보고된다.
 # main push는 경로 필터로 실행 자체를 만들지 않는다: NAS 배포기는 최근 실행 20개에서 모든 작업이 성공한 실행을 찾으므로
@@ -56,7 +56,7 @@ jobs:
           echo "hwp=$hwp" | tee -a "$GITHUB_OUTPUT"
           echo "app=$app" | tee -a "$GITHUB_OUTPUT"
 
-  # 저장소 규칙(개인정보·문서 추적·CLAUDE.md)은 문서만 바뀐 PR에서도 돈다. 무거운 단계만 CODE로 건너뛴다.
+  # 문서 추적 검사와 Node 시험(개인정보·CLAUDE.md 규칙이 든다)은 문서만 바뀐 PR에서도 돈다. 무거운 단계만 CODE로 건너뛴다.
   # changes가 실패하면 출력이 비어 모두 실행한다(건너뛴 필수 검사가 통과로 보고되지 않게).
   test:
     needs: changes
@@ -95,11 +95,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '24.21.0'
-      # 공개 저장소 규칙(개인정보·비공개 경로)과 패치 문서 목록 검사는 문서만 바뀐 PR에서도 돈다.
-      - name: Repository rules
-        run: node --test editor/tests/repo-rules.test.mjs editor/tests/patch-stack.test.mjs
+      # 문서만 바뀐 PR에서도 돈다(10초). 일부만 돌렸더니 문서를 읽는 시험이 두 번 빠졌다(2026-12-08 저장소 규칙, #190 리뷰 지시문).
       - name: Editor manifest and host tests
-        if: env.CODE != 'false'
         run: node --test editor/tests/*.test.mjs web/scripts/*.test.mjs apps/ipad/Checks/scripts.test.mjs
       - name: Changes no test sees
         if: env.CODE != 'false' && github.event_name == 'pull_request'

@@ -291,6 +291,11 @@ test('GitHub 빌드 캐시는 main에서만 올린다', () => {
   assert.match(read('editor/cli.mjs'), /DOCWORK_CACHE_SAVE\?\['--cache-to',[^\]]+\]:\[\]/, message);
 });
 
+test('Node 시험은 문서만 바뀐 PR에서도 모두 돈다', () => {
+  const step = read('.github/workflows/ci.yml').split(/^ {6}- /m).find((text) => text.includes('node --test editor/tests/*.test.mjs'));
+  assert.doesNotMatch(step, /^ *if:/m, '문서를 읽는 시험이 건너뛰어진다. 단계에 if를 달지 않는다');
+});
+
 // ci.yml `changes` 작업의 셸을 임시 저장소에서 그대로 돌린다. 정규식만 보면 PR과 push를 가르는 자리가 틀려도 통과한다.
 test('앱 빌드와 화면 점검은 앱이 읽지 않는 파일만 바뀐 PR에서만 건너뛴다', () => {
   const ci = read('.github/workflows/ci.yml');
@@ -346,7 +351,7 @@ test('AGENTS.md 절을 가리키는 글은 있는 절 이름을 쓴다', () => {
   assert.deepEqual(missingAgentsSections(files, read('AGENTS.md')), [], 'AGENTS.md 절 이름을 바꾸거나 지우면 가리키는 줄도 고친다');
 });
 
-// 병합 관문(tools/pr-review.mjs)이 읽는 꼴이다. 바꾸면 관문이 지적을 놓친다. 지시문만 바꾼 PR은 문서 PR이라 pr-review.test.mjs가 돌지 않는다.
+// 병합 관문(tools/pr-review.mjs)이 읽는 꼴이다. 바꾸면 관문이 지적을 놓친다.
 test('자동 리뷰 지시문은 병합 관문이 읽는 꼴을 시킨다', () => {
   const prompt = read('.github/claude-review.md');
   for (const shape of ['`[Claude 자동 리뷰]`', '`**[높음] 제목**`', '`**해결 확인 — [높음] 제목**: 근거`', '`**남음 — [높음] 제목**: 근거`']) assert.ok(prompt.includes(shape), shape);
