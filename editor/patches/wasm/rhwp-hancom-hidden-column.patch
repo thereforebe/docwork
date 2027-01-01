@@ -1,0 +1,62 @@
+diff --git a/src/model/table/contradictory_grid.rs b/src/model/table/contradictory_grid.rs
+index dc002b90..75534638 100644
+--- a/src/model/table/contradictory_grid.rs
++++ b/src/model/table/contradictory_grid.rs
+@@ -17,9 +17,12 @@ use crate::storage::Storage;
+ /// 저장 HWPUNIT 은 정수라 행마다 누적하면 1~2HU 반올림 차가 날 수 있다.
+ const BOUNDARY_TOLERANCE_HU: i64 = 2;
+ 
+-/// 모순으로 밀린 경계와 앞 경계 사이에 남기는 최소 열 폭. 웹한글기안기 인쇄(600dpi)에서
+-/// 고정 경계 뒤로 밀린 두 경계가 모두 8px(96HU) 떨어져 있었다.
+-const CONTRADICTION_MIN_COLUMN_HU: i64 = 96;
++/// [docwork] 모순으로 밀린 경계와 앞 경계 사이에 남기는 최소 열 폭. 한/글 2022는 100HU이고, 표 속성
++/// `noAdjust`가 켜진 표는 1HU다(요청 BI: 숨은 열 1~16개, 폭 두 묶음, 행 순서 세 가지).
++/// HWP의 `table.attr`는 개체 속성이라 bit 3이 세로 기준 '쪽'이다. 표 레코드의 속성만 본다.
++fn contradiction_min_column_hu(table: &Table) -> i64 {
++    if table.raw_table_record_attr & 0x08 != 0 { 1 } else { 100 }
++}
+ 
+ impl Table {
+     /// 저장 칸 폭 등식이 서로 모순되는 표에서 하한 해로 푼 열 경계(HU, `col_count + 1` 개).
+@@ -108,7 +111,7 @@ impl Table {
+         // 최소 열 폭으로 띄운 경계가 표 폭을 넘기면 한컴은 밀린 경계를 고정 경계에
+         // 겹쳐 폭 0 열로 둔다(한컴 2024 인쇄 실측: 앞 행이 고정한 경계 뒤의 경계가
+         // 같은 x 에 그려지고 나머지 경계는 등식 그대로). 그래도 넘치면 하한 해가 없다.
+-        let lower_end = solve_lower(CONTRADICTION_MIN_COLUMN_HU);
++        let lower_end = solve_lower(contradiction_min_column_hu(self));
+         let collapsed = !rows_define_width && lower_end > target_end + BOUNDARY_TOLERANCE_HU;
+         if collapsed && solve_lower(0) > target_end + BOUNDARY_TOLERANCE_HU {
+             return Ok(None);
+@@ -250,3 +253,32 @@ fn exact_boundaries_contradict<S: Storage>(
+     }
+     Ok(false)
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::super::{Cell, Table};
++
++    /// 요청 BI(한/글 2022): 첫 열 849·마지막 칸 8,932·표 10,235HU이고 사이에 폭이 0이 되는 숨은 열이 k개인 표.
++    /// 마지막 열의 폭은 `noAdjust`가 꺼지면 숨은 열마다 100, 켜지면 1씩 준다.
++    #[test]
++    fn hidden_columns_keep_the_hancom_2022_minimum_width() {
++        let last_column = |hidden: u16, attr: u32, raw_table_record_attr: u32| {
++            let cell = |row, col, col_span, width| Cell { row, col, col_span, row_span: 1, width, ..Default::default() };
++            let columns = hidden + 2;
++            let mut cells = vec![cell(0, 0, columns, 10_235)];
++            for merged in 0..=hidden {
++                cells.push(cell(merged + 1, 0, merged + 1, 849));
++                cells.push(cell(merged + 1, merged + 1, columns - merged - 1, 8_932));
++            }
++            let mut table = Table { row_count: hidden + 2, col_count: columns, cells, attr, raw_table_record_attr, ..Default::default() };
++            table.common.width = 10_235;
++            let bounds = table.contradictory_column_boundaries_hu().expect("모순되는 표");
++            bounds[usize::from(columns)] - bounds[usize::from(columns) - 1]
++        };
++        for hidden in [1, 2, 4] {
++            assert_eq!(last_column(hidden, 0, 0), 9_386 - 100 * i64::from(hidden), "숨은 열 {hidden}");
++            assert_eq!(last_column(hidden, 0, 0x08), 9_386 - i64::from(hidden), "noAdjust, 숨은 열 {hidden}");
++            assert_eq!(last_column(hidden, 0x08, 0), 9_386 - 100 * i64::from(hidden), "세로 기준 쪽, 숨은 열 {hidden}");
++        }
++    }
++}

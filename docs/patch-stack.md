@@ -108,6 +108,7 @@
 | W104 `rhwp-edit-format-reflow.patch` | 서식을 바꾸면 줄을 바로 다시 나눈다: 굵게·위/아래 첨자(글자), 글꼴에 어울리는 줄 높이·한 줄로 입력·탭 정의(문단). 원본 판정 함수(`char_shape_mods_affect_text_flow`·`para_shape_mods_affect_text_flow`)가 이 항목을 빼 다음 편집이나 다시 열기 때까지 옛 줄이 남았다(#128) |
 | W105 `rhwp-justify-after-last-tab.patch` | 양쪽 정렬 줄에 왼쪽(기본) 탭만 있으면 마지막 탭까지는 자연 폭으로 두고 뒤 내용만 벌린다. 한/글 저장 줄의 규칙(`saved_left_tab_count`)을 저장 줄이 아닌 줄(편집한 문서, 우리가 지은 줄)에도 쓴다. 저장 조판 문서에서 이 세션에 손대지 않은 문단의 한/글 저장 줄은 그 규칙만 따르고, 규칙이 거절한 줄(채움 탭 등)은 원본 배치를 지킨다. 편집한 문단은 다시 지은 줄이 첫 저장 줄의 구현 표시를 이어받아도 문단의 편집 표시(`touched_in_session`)로 가린다. 원본은 줄 전체 공백을 벌려 탭 앞 글이 정지점을 넘으면 탭이 다음 정지점으로 건너뛰어 글이 오른쪽 여백 밖에 그려졌다(#128) |
 | W106 `rhwp-old-hangul-caret.patch` | 옛한글(한양 PUA) 글자 위의 캐럿·클릭 자리를 그린 글자에 맞춘다(#128). 조판과 그리기는 PUA 글자를 풀어 쓴 자모(`display_text`)로 재는데, 원본 `replay_positions_for(&run.text)`는 PUA 글자 자체의 폭(반 칸)을 써서 글자마다 반 칸씩 캐럿이 앞섰다. 원문을 풀어 쓴 자모가 `display_text`와 같을 때만 자모 위치에서 원래 글자 경계를 고른다(원 PUA 글리프를 공급한 실행처럼 풀어 쓰지 않은 런은 그대로). 원본 기여 후보 |
+| W107 `rhwp-hancom-hidden-column.patch` | 행마다 칸 폭 합이 달라 폭이 0이 되는 숨은 열의 최소 폭을 한/글 2022처럼 둔다: 표 속성 `noAdjust`가 꺼지면 100 HU, 켜지면 1 HU(원본은 웹한글기안기 인쇄에서 잰 96). 96이면 옆 칸이 좁아져 한 줄 글이 두 줄이 되고 쪽이 밀린다 |
 | SDK `rhwp-docwork-sdk.patch` | SDK와 embed에 `newDocument`·`exportWithReport`를 더하고 원본 시험의 기대 목록을 맞춤. 두 앱과 웹앱의 호스트가 이 계약을 씀 |
 | S1 `rhwp-hft-screen-studio.patch` | HFT 호스트 글꼴 공급·WASM 환경 |
 | S2 `rhwp-ios-input-studio.patch` | iOS 입력 묶음·Return·공백 |
