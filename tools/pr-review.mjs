@@ -115,6 +115,12 @@ export function untestedPatch({body, commits = '', diff}) {
     ? [`패치(${[...changed].join(', ')})를 고쳤는데 수정 전 확인 기록이 없음. 수정 전 코드에서 시험이 실패하는 것을 확인하고 PR 본문이나 커밋 메시지에 '수정 전 실패: …'(해당 없으면 '수정 전 실패 없음: <까닭>')를 적는다`] : [];
 }
 
+/** Scope에 고치지 않는다고만 적고 추적할 곳이 없는 결함. PR #183·#185·#188의 것은 병합 뒤 작업노트에도 이슈에도 없었다. */
+// shortcut: 정해 둔 말이 든 줄만 본다(PR 25개의 Scope에서 15줄, 헛짚은 것 0줄), 다른 말로 남긴 결함이 나오면 그 말을 더한다.
+export const untrackedDefects = body => (body.match(/^## Scope\s*\n([\s\S]*?)(?=^## |$(?![\s\S]))/m)?.[1] ?? '').split('\n')
+  .filter(line => /고치지 (?:않는다|않았다|않음|않은 (?!채))|따로 고친다|전부터 있던|마치지 않는다|main`?에서?도|앞에도 (?:같|그랬)/.test(line) && !/이슈 #\d|수정 대상에서 제외/.test(line))
+  .map(line => `Scope에 남긴 결함을 추적할 이슈가 없음: 열린 이슈에 적고 그 줄에 '이슈 #번호'를 단다(새 이슈는 사용자에게 묻고 연다). 고칠 것이 아니면 근거와 '수정 대상에서 제외'를 적는다: ${line.trim().slice(0, 80)}`);
+
 // shortcut: 대화마다 뒤 댓글 20개만 본다(지금까지 최대 5개), 남의 댓글이 그만큼 이어지면 닫은 뒤에 온 답을 놓치므로 그때 늘린다.
 const FIELDS = `number body isCrossRepository
   commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{... on CheckRun{name conclusion detailsUrl} ... on StatusContext{name:context conclusion:state detailsUrl:targetUrl}}}}}}}
@@ -143,6 +149,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (arg === '--text' && file) {
     const text = readFileSync(file, 'utf8'), leaks = privateLeaks(text, privateNames);
     if (leaks.length) { console.error(`PR 글에 비공개 경로나 이름이 있음: ${leaks.join(', ')}`); process.exit(1); }
+    const untracked = untrackedDefects(text);
+    if (untracked.length) { console.error(untracked.join('\n')); process.exit(1); }
     console.log(textMark(text)); process.exit();
   }
   if (!/^\d+$/.test(arg ?? '')) {
@@ -166,7 +174,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     patches = output('git', 'diff', '--no-color', '--no-ext-diff', '-U99999', `origin/main...${pr.head}`, '--', 'editor/patches');
     commits = output('git', 'log', '--format=%B', `origin/main..${pr.head}`);
   }
-  const items = [...openItems(pr), ...missingReviews(pr), ...askUser({...pr, diff}), ...unopenedSave({...pr, diff: patches, upstream: /^\+\s*"rhwpCommit"/m.test(diff)}), ...untestedPatch({...pr, commits, diff: patches}), ...(leaks.length ? [`PR 글·댓글에 비공개 경로나 이름이 있음: ${leaks.join(', ')}`] : [])];
+  const items = [...openItems(pr), ...missingReviews(pr), ...askUser({...pr, diff}), ...unopenedSave({...pr, diff: patches, upstream: /^\+\s*"rhwpCommit"/m.test(diff)}), ...untestedPatch({...pr, commits, diff: patches}), ...untrackedDefects(pr.body), ...(leaks.length ? [`PR 글·댓글에 비공개 경로나 이름이 있음: ${leaks.join(', ')}`] : [])];
   const late = lateItems(pullRequests.nodes.map(read).filter(({number}) => number !== pr.number));
   // 한도 소진은 여기서 풀 수 없어 실패로 세지 않고, 병합할 사람이 알도록 함께 적는다.
   console.log([...(items.length ? items : ['CI 통과, 남은 지적 없음']), codexNote(pr),

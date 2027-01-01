@@ -5,7 +5,7 @@ import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {delimiter, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {askUser, codexNote, lateItems, missingReviews, openItems, privateLeaks, textMark, unopenedSave, untestedPatch} from '../../tools/pr-review.mjs';
+import {askUser, codexNote, lateItems, missingReviews, openItems, privateLeaks, textMark, unopenedSave, untestedPatch, untrackedDefects} from '../../tools/pr-review.mjs';
 
 const finding = title => `**<sub><sub>![P2 Badge](https://img.shields.io/badge/P2-yellow?style=flat)</sub></sub>  ${title}**\n\n설명`;
 const passed = {checks: [{name: 'test', conclusion: 'SUCCESS'}], threads: [], reviews: [], comments: []};
@@ -87,6 +87,10 @@ test('알 수 없는 옵션과 비공개 경로가 든 --text는 gh를 부르기
     const bad = spawnSync(process.execPath, [script, '--text', leaky], {encoding: 'utf8'});
     assert.equal(bad.status, 1);
     assert.match(bad.stderr, /비공개/);
+    writeFileSync(leaky, '## Scope\n\n- 표 겹침은 고치지 않았다.\n');
+    const left = spawnSync(process.execPath, [script, '--text', leaky], {encoding: 'utf8'});
+    assert.equal(left.status, 1); // 표식이 나오면 이슈 없이 검토를 받고, 이슈 번호를 단 뒤 검토를 다시 받게 된다
+    assert.match(left.stderr, /이슈 #번호/); assert.equal(left.stdout, '');
   } finally { rmSync(dir, {recursive: true}); }
 });
 
@@ -124,6 +128,18 @@ test('검토를 받은 뒤 PR 글을 고치면 끝난 것이 아니다', () => {
   assert.deepEqual(left(body(text).replaceAll('\n', '\r\n')), []); // GitHub 화면에서 고친 글
   assert.match(left(body(text + '- 우리 편집기로 고쳐 저장한 HWPX에는 줄 정보가 없다\n'))[0], /PR 글이 바뀌었거나/);
   assert.match(left(`${text}\n- 독립 검토(9526428): 승인`)[0], /글 표식이 없음/);
+});
+
+test('Scope에 남긴 결함에는 추적할 이슈나 고치지 않는 근거가 있어야 한다', () => {
+  // PR #183: 이 결함은 병합 뒤 어디에도 남지 않았다. PR #186의 것은 사용자가 고치라고 해서야 고쳤다
+  const left = '- 날짜·파일 경로 코드의 글자를 지우고 되돌리면 그 글자가 코드 밖에 놓이는 결함은 `main`에도 있어 고치지 않았다.';
+  const scope = (...lines) => untrackedDefects(`## Why\n\n전부터 있던 결함\n\n## Scope\n\n${lines.join('\n')}\n\n## Verification\n\n- 따로 고친다\n`);
+  assert.match(scope(left)[0], /이슈 #번호.*날짜·파일 경로/);
+  assert.equal(scope(left, '- 한 문단에 표 둘이 걸린 저장본은 고치지 않는다(#186).', '- 고치지 않은 겹침: 표 둘', '- 겹침 허용 표는 이 PR에서 마치지 않는다.',
+    '- 표식 자리는 PUA 글자 폭으로 잰다. main에서도 같아 회귀는 아니다.', '- 이 PR 밖(`main`에도 있음): 원본 블록을 둔다.', '- 글줄 수가 다르다. 이 변경 앞에도 그랬다.').length, 7, 'PR 번호는 이슈가 아니다');
+  assert.deepEqual(scope(left + ' 이슈 #110', '- 임시 폴더는 쌓이지 않아 고치지 않았다(수정 대상에서 제외).', '- 암호를 풀고 고치지 않은 채 저장한 문서'), []);
+  assert.equal(untrackedDefects(`## Scope\n${left}`).length, 1, 'Scope가 마지막 절');
+  assert.deepEqual(untrackedDefects('글'), []);
 });
 
 test('외부 기여자의 PR과 새 시험 예외는 사용자에게 넘긴다', () => {
@@ -229,7 +245,7 @@ test('남은 것이 하나라도 있으면 1로, 모두 끝났으면 0으로 끝
     assert.match(readFileSync(join(dir, 'query'), 'utf8'), / reviews\([^)]*\)\{pageInfo\{hasNextPage\} nodes\{author\{__typename login\}/); // 빠지면 봇이 단 자동 리뷰를 세지 못한다
     assert.match(done.stdout, /남은 지적 없음[^]*PR #2 대화 a: 늦은 지적/); // 다른 PR의 지적은 알리기만 한다
     for (const [name, change, diff] of [['CI', pr('FAILURE')], ['독립 검토', {...pr(), body: ''}], ['Claude Duet', {...pr(), reviews: list()}], ['Claude Duet', {...pr(), reviews: list({...review, authorAssociation: 'NONE'})}],
-      ['닫은 뒤에 온 답', {...pr(), reviewThreads: list({isResolved: true, path: 'a', comments: {nodes: [{body: '지적'}]}, last: {nodes: [{authorAssociation: 'OWNER', body: '[Claude Duet 자동 리뷰]\n\n부분 해결'}, {authorAssociation: 'NONE', body: '남의 댓글'}]}})}], ['외부 기여자', {...pr(), isCrossRepository: true}],
+      ['닫은 뒤에 온 답', {...pr(), reviewThreads: list({isResolved: true, path: 'a', comments: {nodes: [{body: '지적'}]}, last: {nodes: [{authorAssociation: 'OWNER', body: '[Claude Duet 자동 리뷰]\n\n부분 해결'}, {authorAssociation: 'NONE', body: '남의 댓글'}]}})}], ['외부 기여자', {...pr(), isCrossRepository: true}], ['추적할 이슈가 없음', {...pr(), body: '## Scope\n\n- 표 겹침은 고치지 않았다.\n'}],
       ['비공개', {...pr(), comments: list({authorAssociation: 'OWNER', createdAt: '2026-12-22T05:00:00Z', body: `${'/' + 'Users/alice'}/docwork/x.log`})}],
       ['저장본 확인', pr(), 'diff --git a/editor/patches/wasm/x.patch b/editor/patches/wasm/x.patch\n'],
       ['저장본 확인', pr(), 'diff --git a/editor/upstream.lock.json b/editor/upstream.lock.json\n+  "rhwpCommit": "abc",\n'],
