@@ -62,6 +62,23 @@ test('claude-review.yml이 봇 계정으로 단 리뷰도 자동 리뷰로 세�
   assert.deepEqual(openItems({...passed, reviews: [first, duet('b', '**해결 확인 — [중간] First**: 근거\n\n**해결 확인 — [낮음] Second**: 근거')]}), ['리뷰 본문: First', '리뷰 본문: Second'], '다른 리뷰어의 확인은 세지 않는다');
 });
 
+test('claude-review.yml은 정한 첫 줄부터 게시하고, 그 줄이 없으면 올리지 않는다', {skip: process.platform === 'win32'}, () => {
+  const yml = readFileSync(new URL('../../.github/workflows/claude-review.yml', import.meta.url), 'utf8');
+  const script = yml.match(/- name: Post the review\n[\s\S]*?\n {8}run: \|\n((?: {10}.*\n)+)/)[1].replaceAll(/^ {10}/gm, '');
+  const dir = mkdtempSync(join(tmpdir(), 'claude-review-'));
+  try {
+    writeFileSync(join(dir, 'gh'), `#!/bin/sh\nfor a; do case "$a" in body=@*) cat "\${a#body=@}" > '${dir}/posted';; esac; done\n`, {mode: 0o755});
+    const post = text => { writeFileSync(join(dir, 'review.md'), text); return spawnSync('bash', ['-e', '-c', script], {encoding: 'utf8', env: {...process.env, PATH: dir + delimiter + process.env.PATH, RUNNER_TEMP: dir}}); };
+    const review = '[Claude 자동 리뷰]\n지적 사항 없음.\n';
+    assert.equal(post('이제 리뷰 본문을 정리합니다.\n\n' + review).status, 0);
+    assert.equal(readFileSync(join(dir, 'posted'), 'utf8'), review);
+    rmSync(join(dir, 'posted'));
+    const failed = post('Usage limit reached\n');
+    assert.equal(failed.status, 1); assert.match(failed.stdout, /Usage limit/);
+    assert.throws(() => readFileSync(join(dir, 'posted')), '오류 문구는 게시하지 않는다');
+  } finally { rmSync(dir, {recursive: true}); }
+});
+
 test('PR 글·댓글의 홈 경로와 비공개 이름은 privateLeaks가 잡는다', () => {
   const macHome = '/' + 'Users/alice', winHome = 'C:\\' + 'Users\\alice';
   const ciMac = '/' + 'Users/runner/work/docwork', ciWin = 'C:\\' + 'Users\\runneradmin\\work';
