@@ -110,6 +110,7 @@
 | W106 `rhwp-old-hangul-caret.patch` | 옛한글(한양 PUA) 글자 위의 캐럿·클릭 자리를 그린 글자에 맞춘다(#128). 조판과 그리기는 PUA 글자를 풀어 쓴 자모(`display_text`)로 재는데, 원본 `replay_positions_for(&run.text)`는 PUA 글자 자체의 폭(반 칸)을 써서 글자마다 반 칸씩 캐럿이 앞섰다. 원문을 풀어 쓴 자모가 `display_text`와 같을 때만 자모 위치에서 원래 글자 경계를 고른다(원 PUA 글리프를 공급한 실행처럼 풀어 쓰지 않은 런은 그대로). 원본 기여 후보 |
 | W107 `rhwp-hancom-hidden-column.patch` | 행마다 칸 폭 합이 달라 폭이 0이 되는 숨은 열의 최소 폭을 한/글 2022처럼 둔다: 표 속성 `noAdjust`가 꺼지면 100 HU, 켜지면 1 HU(원본은 웹한글기안기 인쇄에서 잰 96). 96이면 옆 칸이 좁아져 한 줄 글이 두 줄이 되고 쪽이 밀린다 |
 | W108 `rhwp-hancom-fixed-space-grid.patch` | 고정폭 빈칸(U+2007, HWPX `fwSpace`)의 폭 0.25em을 공백처럼 4 HU 장치 단위로 내린다(5.74) |
+| W109 `rhwp-hancom-minimum-line-width.patch` | 문단 여백을 뺀 줄 폭이 1,440 HU보다 좁으면 여백을 버리고 왼쪽 끝에서 1,440 HU로 나눈다(본문 제외). 원본은 칸 안의 HWP 저장 줄에만 이 하한을 두었다(5.74) |
 | SDK `rhwp-docwork-sdk.patch` | SDK와 embed에 `newDocument`·`exportWithReport`를 더하고 원본 시험의 기대 목록을 맞춤. 두 앱과 웹앱의 호스트가 이 계약을 씀 |
 | S1 `rhwp-hft-screen-studio.patch` | HFT 호스트 글꼴 공급·WASM 환경 |
 | S2 `rhwp-ios-input-studio.patch` | iOS 입력 묶음·Return·공백 |

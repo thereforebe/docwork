@@ -122,7 +122,8 @@
     "wasm/rhwp-edit-format-reflow.patch",
     "wasm/rhwp-justify-after-last-tab.patch",
     "wasm/rhwp-hancom-hidden-column.patch",
-    "wasm/rhwp-hancom-fixed-space-grid.patch"
+    "wasm/rhwp-hancom-fixed-space-grid.patch",
+    "wasm/rhwp-hancom-minimum-line-width.patch"
   ],
   "sdkPatches": [
     "sdk/rhwp-docwork-sdk.patch"

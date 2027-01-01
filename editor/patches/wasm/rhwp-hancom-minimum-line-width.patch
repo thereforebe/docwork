@@ -1,0 +1,120 @@
+diff --git a/src/renderer/composer/stored_cell_reflow.inc.rs b/src/renderer/composer/stored_cell_reflow.inc.rs
+index 4802d327..e3585e09 100644
+--- a/src/renderer/composer/stored_cell_reflow.inc.rs
++++ b/src/renderer/composer/stored_cell_reflow.inc.rs
+@@ -1005,7 +1005,7 @@ const HANGUL_MIN_CELL_LINE_WIDTH_HWPUNIT: i32 = 1440;
+ /// #9709 원본 31쪽의 7pt 숫자·라벨 칸은 안쪽 폭이 약 1740HU이고
+ /// 문단 왼쪽 여백은 1500HU다. 한/글은 안쪽 왼끝부터 1440HU로 줄을
+ /// 저장하고 그 상자에 가운데 정렬한다. 여백을 다시 적용하면 700도
+-/// 세 줄로 잘린다. 편집된 줄이나 실제 들여쓰기가 있는 줄은 제외한다.
++/// 세 줄로 잘린다. 실제 들여쓰기가 있는 줄은 제외한다.
+ pub(crate) fn stored_minimum_cell_row_width(
+     paragraph: &Paragraph,
+     content_width: f64,
+@@ -1018,14 +1018,12 @@ pub(crate) fn stored_minimum_cell_row_width(
+         && style.margin_left > 0.0
+         && matches!(style.head_type, crate::model::style::HeadType::None)
+         && crate::renderer::px_to_hwpunit(content_width, dpi) >= minimum
+-        && ParagraphBox::content_for_style(content_width, Some(style), dpi).width_hwp() < minimum
++        && ParagraphBox::content_for_style(content_width, Some(style), dpi).effective() == (0..minimum)
+         && paragraph.controls.is_empty()
+-        && !paragraph.stored_text_partition_is_dirty()
+-        && !paragraph.line_segs.is_empty()
+         && paragraph.line_segs.iter().all(|line| {
+             line.column_start == 0
+                 && line.segment_width == minimum
+-                && line.tag & (LineSeg::TAG_IMPLEMENTATION_PROPERTY | LineSeg::TAG_INDENTATION) == 0
++                && line.tag & LineSeg::TAG_INDENTATION == 0
+         }))
+     .then_some(minimum)
+ }
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+index 98b3d5cf..655cfd8e 100755
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -7129,8 +7129,7 @@ impl LayoutEngine {
+         let alignment = para_style
+             .map(|s| s.alignment)
+             .unwrap_or(Alignment::Justify);
+-        let stored_minimum_cell_width = self.profile.get().native_hwp5_layout()
+-            && cell_ctx.as_ref().is_some_and(|context| !context.in_textbox)
++        let stored_minimum_cell_width = cell_ctx.as_ref().is_some_and(|context| !context.in_textbox)
+             && para.is_some_and(|source| {
+                 crate::renderer::composer::stored_minimum_cell_row_width(
+                     source,
+@@ -8542,15 +8541,8 @@ impl LayoutEngine {
+                     comp_line.segment_width,
+                     col_area_w_hu,
+                 );
+-            let uses_minimum_cell_frame = stored_minimum_cell_width
+-                && stored_geometry_source
+-                && para.is_some_and(|source| {
+-                    source.line_segs.len() == composed.lines.len()
+-                        && source.line_segs.get(line_idx).is_some_and(|line| {
+-                            line.column_start == comp_line.column_start
+-                                && line.segment_width == comp_line.segment_width
+-                        })
+-                });
++            let uses_minimum_cell_frame =
++                stored_minimum_cell_width && comp_line.column_start == 0 && comp_line.segment_width > 0;
+             let uses_stored_segment_geometry = physical_frame_rows
+                 || uses_minimum_cell_frame
+                 || stored_textbox_line
+diff --git a/src/renderer/layout_frame.rs b/src/renderer/layout_frame.rs
+index 89834101..007e9c71 100644
+--- a/src/renderer/layout_frame.rs
++++ b/src/renderer/layout_frame.rs
+@@ -321,7 +321,17 @@ impl ParagraphBox {
+         );
+         let margin_left_hwp = box_px_to_hwpunit(margin_left, dpi);
+         let margin_right_hwp = box_px_to_hwpunit(margin_right, dpi);
+-        Self::content(margin_left_hwp..width_hwp.saturating_sub(margin_right_hwp))
++        let horizontal = margin_left_hwp..width_hwp.saturating_sub(margin_right_hwp);
++        // [docwork] 한/글은 문단 여백을 뺀 줄 폭이 1,440HU보다 좁으면 여백을 버리고 1,440HU를 쓴다
++        // (공개 HWPX 1,134개의 칸에서 문단 여백 때문에 걸린 저장 줄 286개 모두 시작 0·폭 1,440).
++        let horizontal = if horizontal.end.saturating_sub(horizontal.start) < MINIMUM_USABLE_INTERVAL_HWP
++            && width_hwp >= MINIMUM_USABLE_INTERVAL_HWP
++        {
++            0..MINIMUM_USABLE_INTERVAL_HWP
++        } else {
++            horizontal
++        };
++        Self::content(horizontal)
+             .with_derivable_origin(matches!(head_type, HeadType::None | HeadType::Outline))
+     }
+ 
+@@ -356,9 +366,9 @@ impl ParagraphBox {
+     /// inverted — `snap_base_left(1)..snap_base_right(3)` is `4..0`.
+     ///
+     /// **Refusal, not a floor, and the distinction is load-bearing.** The
+-    /// narrow-base fallback that would discard paragraph margins and create a
+-    /// minimum-width row is not implemented. Flooring here would invent a
+-    /// different third behavior and hide that missing owner.
++    /// narrow-base fallback that discards paragraph margins and creates a
++    /// minimum-width row belongs to [`Self::content_for_style`]; body paragraphs
++    /// have none. Flooring here would invent a different third behavior.
+     ///
+     /// A floor is also what hid this: the retired
+     /// `(col_width - margin_left - margin_right).max(1.0)` turned an impossible
+@@ -1213,6 +1223,21 @@ mod tests {
+         assert_eq!(ParagraphBox::content_for_style(width, None, 96.0).width_hwp(), 18000);
+     }
+ 
++    #[test]
++    fn paragraph_margins_never_shrink_a_line_below_the_hancom_minimum() {
++        let px = |hu: i32| crate::renderer::hwpunit_to_px(hu, 96.0);
++        let style = crate::renderer::style_resolver::ResolvedParaStyle {
++            margin_left: px(200),
++            margin_right: px(200),
++            ..Default::default()
++        };
++        let line = |width| ParagraphBox::content_for_style(px(width), Some(&style), 96.0).effective();
++        assert_eq!(line(1_440), 0..1_440);
++        assert_eq!(line(1_836), 0..1_440);
++        assert_eq!(line(1_840), 200..1_640);
++        assert_eq!(line(1_004), 200..804, "칸 안쪽이 이미 좁으면 칸 여백 쪽에서 넓힌다");
++    }
++
+     fn metrics(line_height: i32, line_spacing: i32) -> FrameRowMetrics {
+         FrameRowMetrics {
+             vertical_pos: -1,
