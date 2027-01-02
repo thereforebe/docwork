@@ -272,10 +272,10 @@ index 6f820b45..39adaab8 100644
  struct BlockTableInput<'a> {
      para_idx: usize,
 diff --git a/src/renderer/typeset/table/block/deferred_float.rs b/src/renderer/typeset/table/block/deferred_float.rs
-index 917d24ee..91ed8730 100644
+index 917d24ee..bc75731b 100644
 --- a/src/renderer/typeset/table/block/deferred_float.rs
 +++ b/src/renderer/typeset/table/block/deferred_float.rs
-@@ -2,13 +2,18 @@
+@@ -2,16 +2,21 @@
  //! 호스트 글줄을 분리한다.
  
  use super::BlockTableInput;
@@ -287,7 +287,7 @@ index 917d24ee..91ed8730 100644
 -    signed_hwpunit, ParagraphFloatFlow, ParagraphFloatPlacement,
 +    blank_host_stacked_para_topbottom_tables, computed_empty_table_host,
 +    control_leaves_table_anchor_empty, is_para_topbottom_float, signed_hwpunit, ParagraphFloatFlow,
-+    ParagraphFloatPlacement,
++    ParagraphFloatPlacement, ParagraphHostLine,
  };
 +use crate::renderer::height_measurer::MeasuredTable;
  use crate::renderer::hwpunit_to_px;
@@ -295,24 +295,50 @@ index 917d24ee..91ed8730 100644
 +use crate::renderer::typeset::paragraph::metrics::FormattedParagraph;
  use crate::renderer::typeset::{DeferredStoredFrameControl, DeferredStoredFrameKind, TypesetState};
  
- pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi: f64) -> bool {
-@@ -23,10 +28,12 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+-pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi: f64) -> bool {
++pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, edited: bool, dpi: f64) -> bool {
+     let BlockTableInput {
+         para,
+         table,
+@@ -23,10 +28,34 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
      } = input;
      // 나누지 않는 개체가 현재 글줄 사이에 들어가지 않으면 글줄은 현재 쪽에서
      // 계속 흐르고 개체만 다음 쪽 상단을 소유한다. 저장 좌표 대신 현재 구성을 쓴다.
 -    let computed_visible_host = fmt.host_composition.is_some()
-+    let computed_host = (fmt.host_composition.is_some()
++    // 표를 고치면 저장된 이월 자리를 쓸 수 없다. 고치지 않은 호스트의 줄은 저장된 그대로 같은 판정에 쓴다.
++    let stored_lines = (edited && fmt.computed_host_lines.is_none())
++        .then(|| input.composed_all.get(para_idx))
++        .flatten()
++        .filter(|host| {
++            // 줄 사이에 표 자리가 낀 저장 줄은 표를 옮긴 뒤의 줄 자리가 아니다.
++            host.lines.len() == fmt.line_count()
++                && para.line_segs.windows(2).all(|pair| {
++                    pair[1].vertical_pos
++                        == pair[0].vertical_pos + pair[0].line_height + pair[0].line_spacing
++                })
++        })
++        .map(|host| {
++            let lines = host.lines.iter().enumerate();
++            lines
++                .map(|(index, line)| ParagraphHostLine {
++                    char_start: line.char_start,
++                    top: fmt.line_advances_sum(0..index),
++                    height: fmt.line_heights[index],
++                })
++                .collect::<Vec<_>>()
++        });
++    let computed_host = ((fmt.host_composition.is_some() || stored_lines.is_some())
          && input.is_first_placed
 -        && input.is_last_placed
 -        && fmt.computed_host_lines.as_deref().is_some_and(|lines| {
 +        && input.is_last_placed)
-+        .then_some(fmt.computed_host_lines.as_deref())
++        .then_some(stored_lines.as_deref().or(fmt.computed_host_lines.as_deref()))
 +        .flatten()
 +        .and_then(|lines| {
              ParagraphFloatPlacement::from_split_computed_host(
                  para,
                  table,
-@@ -36,34 +43,48 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+@@ -36,34 +65,48 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
                  ft.effective_height,
                  dpi,
              )
@@ -367,7 +393,7 @@ index 917d24ee..91ed8730 100644
          hwpunit_to_px(vertical_offset, dpi)
      } else if vertical_offset == 0 {
          0.0
-@@ -75,7 +96,10 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+@@ -75,7 +118,10 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
              || rowbreak_without_first_unit)
          || !is_para_topbottom_float(&table.common)
          || table.common.vert_align != crate::model::shape::VertAlign::Top
@@ -379,7 +405,7 @@ index 917d24ee..91ed8730 100644
          || table.caption.is_some()
          || !ft.table_footnotes.is_empty()
          || fmt.line_count() == 0
-@@ -87,10 +111,19 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+@@ -87,10 +133,19 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
      let table_top = hwpunit_to_px(i32::from(table.outer_margin_top), dpi);
      let bottom =
          table_top + ft.effective_height + hwpunit_to_px(i32::from(table.outer_margin_bottom), dpi);
@@ -400,7 +426,7 @@ index 917d24ee..91ed8730 100644
          || st.current_height + fmt.height_for_fit > available
      {
          return false;
-@@ -99,11 +132,13 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+@@ -99,11 +154,13 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
      // 시작하면, 그 문단이 이월 상자의 재시작 줄을 소유한다(`stored_table_next_page_placement`
      // 와 같은 계약). 그 문단의 앞 간격은 상자 아래끝에 다시 붙지 않는다(#8997 식량안보
      // 보고서 s2 문단 893 → 896: 빈 문단 894·895 는 89쪽, 896 의 저장 줄 22586HU = 상자 높이).
@@ -416,7 +442,7 @@ index 917d24ee..91ed8730 100644
          input
              .paragraphs_all
              .iter()
-@@ -121,7 +156,7 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+@@ -121,7 +178,7 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
                          para_idx,
                          *index,
                          input.paragraphs_all,
@@ -425,7 +451,7 @@ index 917d24ee..91ed8730 100644
                          dpi,
                      )
              })
-@@ -131,16 +166,13 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+@@ -131,16 +188,13 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
      if computed_visible_host {
          st.record_host_text_fragment(para_idx, 0..fmt.line_count(), para, fmt, dpi);
      }
@@ -448,7 +474,7 @@ index 917d24ee..91ed8730 100644
          kind: DeferredStoredFrameKind::Table,
          para_index: para_idx,
          control_index: ctrl_idx,
-@@ -153,16 +185,117 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+@@ -153,16 +207,117 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
              },
              anchor_y: 0.0,
              stored_host_origin: None,
@@ -569,7 +595,7 @@ index 917d24ee..91ed8730 100644
  /// 저장 호스트와 뒤 본문이 같은 쪽의 연속 글줄임을 실제 저장 사다리로 확인한다.
  /// 개체만 이월될 때에도 이 줄들은 현재 쪽에 남는다. 계산 줄을 저장 줄로 간주하지 않는다.
  /// 호스트 줄의 보이는 글자 여부는 이 연속성 증명과 무관하다(#8651: 「<서식1>」 호스트).
-@@ -194,11 +327,6 @@ fn saved_host_matches_current_frame(
+@@ -194,11 +349,6 @@ fn saved_host_matches_current_frame(
      let Some(line) = next.line_segs.first() else {
          return false;
      };
@@ -581,7 +607,7 @@ index 917d24ee..91ed8730 100644
      let Some(style) = input.styles.para_styles.get(next.para_shape_id as usize) else {
          return false;
      };
-@@ -216,9 +344,13 @@ fn saved_host_matches_current_frame(
+@@ -216,9 +366,13 @@ fn saved_host_matches_current_frame(
      let host_origin = st.vpos_col_anchor + hwpunit_to_px(host_vpos, dpi);
      let next_end = st.vpos_col_anchor + hwpunit_to_px(next_bottom, dpi);
      let gap = crate::renderer::px_to_hwpunit(input.fmt.spacing_after + style.spacing_before, dpi);
@@ -598,7 +624,7 @@ index 917d24ee..91ed8730 100644
          && !next.stored_text_partition_is_dirty()
          && !next.cell_format_vpos_dirty
          && next.column_type == crate::model::paragraph::ColumnBreakType::None
-@@ -229,9 +361,26 @@ fn saved_host_matches_current_frame(
+@@ -229,9 +383,26 @@ fn saved_host_matches_current_frame(
          .abs()
              <= dpi / 7200.0
          && next_end <= st.base_available_height()
@@ -627,7 +653,7 @@ index 917d24ee..91ed8730 100644
 +                }))
  }
 diff --git a/src/renderer/typeset/table/block/entry.rs b/src/renderer/typeset/table/block/entry.rs
-index e984ea56..d877083a 100644
+index e984ea56..d56e80d9 100644
 --- a/src/renderer/typeset/table/block/entry.rs
 +++ b/src/renderer/typeset/table/block/entry.rs
 @@ -258,6 +258,24 @@ impl TypesetEngine {
@@ -655,13 +681,14 @@ index e984ea56..d877083a 100644
          let BlockTableInput {
              para_idx,
              ctrl_idx,
-@@ -275,7 +293,34 @@ impl TypesetEngine {
+@@ -275,7 +293,35 @@ impl TypesetEngine {
              composed_all,
              ..
          } = input;
 -        if super::deferred_float::try_defer(st, input, self.dpi) {
 +        let hancom_lone_fit = self.hancom_page_end_lone_table_fits(st, para, table, ft);
-+        if hancom_lone_fit != Some(true) && super::deferred_float::try_defer(st, input, self.dpi) {
++        let edited = st.profile.session_edited() || table.has_edited_cell_lines();
++        if hancom_lone_fit != Some(true) && super::deferred_float::try_defer(st, input, edited, self.dpi) {
 +            return None;
 +        }
 +        if st.page_tail_spilled_floats.contains(&(para_idx, ctrl_idx)) {
@@ -691,7 +718,7 @@ index e984ea56..d877083a 100644
              return None;
          }
          // 원본 개체의 다음 쪽 상자와 본문 재시작은 같은 계획을 소비한다.
-@@ -3712,6 +3757,26 @@ impl TypesetEngine {
+@@ -3712,6 +3758,26 @@ impl TypesetEngine {
              stored_completed_row_frames,
          })
      }
@@ -720,10 +747,10 @@ index e984ea56..d877083a 100644
  /// 앞 글자처럼 취급 표의 host 글줄은 저장 사다리에서 표 높이만큼 흐름을 차지한다.
 diff --git a/tests/cases/lone_table_deferred_stack.rs b/tests/cases/lone_table_deferred_stack.rs
 new file mode 100644
-index 00000000..e6304e8b
+index 00000000..6b1820e4
 --- /dev/null
 +++ b/tests/cases/lone_table_deferred_stack.rs
-@@ -0,0 +1,428 @@
+@@ -0,0 +1,456 @@
 +//! #128: 쪽 영역 안으로 제한한 나누지 않는 자리차지 표가 이어진 빈 문단 둘에 걸려 둘 다 다음 쪽으로
 +//! 넘어가면, 둘째 표는 첫 표 바깥 상자 아래에 놓인다(겹침 허용 꺼짐). 수정 전에는 미룬 표를 모두
 +//! 쪽 맨 위에 두어 두 표가 같은 자리에 겹쳐 그려졌다.
@@ -1151,4 +1178,32 @@ index 00000000..e6304e8b
 +    let props = r#""pageBreak":2,"outerTop":1022,"outerBottom":283"#;
 +    let core = text_host_document(39, "host", 0, &[1282, 12525], props);
 +    assert_eq!(page_boxes(&core, 0).2.len(), 39, "첫 조각이 들면 글줄이 1쪽에 남지 않는다");
++}
++
++/// 한/글이 저장한 줄이 있는 문서에서 다음 쪽으로 넘어간 표의 칸을 고쳐도 표는 그 쪽에, 글줄은 앞쪽에 남는다.
++/// 수정 전에는 칸의 줄이 늘면 표가 앞쪽에서 나뉘어 시작하고 글줄이 표 아래로 밀렸다.
++#[test]
++fn editing_a_cell_keeps_the_deferred_table_and_its_text_line() {
++    let props = r#""pageBreak":2,"outerTop":1273,"outerBottom":283"#;
++    let made = text_host_document(39, "host", 1, &[1282, 12525], props);
++    let mut vpos: Vec<u32> = (0..41).map(|line| line * 1600).collect();
++    vpos.push(1273 + 13807 + 283);
++    let core = opened(&made, &vpos, false);
++    let hwp = DocumentCore::from_bytes(&core.export_hwp_native().expect("HWP")).expect("다시 열기");
++    let placed = |core: &DocumentCore| {
++        let pages: Vec<u32> = page_tables(core).iter().map(|(page, _)| *page).collect();
++        (pages, page_boxes(core, 0).2.len())
++    };
++    for (name, mut core) in [("HWP", hwp), ("HWPX", core)] {
++        assert_eq!(placed(&core), (vec![1], 41), "{name}: 연 그대로");
++        let host = &core.document().sections[0].paragraphs[39];
++        let table = host.controls.iter().position(|c| matches!(c, rhwp::model::control::Control::Table(_))).expect("표");
++        if name == "HWP" {
++            // HWP 5.0은 다른 문단을 고쳐도 저장된 이월 자리를 쓰지 않는다.
++            core.insert_text_native(0, 0, 0, "가").expect("본문 글");
++            assert_eq!(placed(&core), (vec![1], 41), "{name}: 본문을 고친 뒤");
++        }
++        core.insert_text_in_cell_native(0, 39, table, 1, 0, 0, &"가나다라마바사 ".repeat(20)).expect("칸 글");
++        assert_eq!(placed(&core), (vec![1], 41), "{name}: 칸을 고친 뒤");
++    }
 +}
