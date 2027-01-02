@@ -111,7 +111,7 @@
 | W107 `rhwp-hancom-hidden-column.patch` | 행마다 칸 폭 합이 달라 폭이 0이 되는 숨은 열의 최소 폭을 한/글 2022처럼 둔다: 표 속성 `noAdjust`가 꺼지면 100 HU, 켜지면 1 HU(원본은 웹한글기안기 인쇄에서 잰 96). 96이면 옆 칸이 좁아져 한 줄 글이 두 줄이 되고 쪽이 밀린다 |
 | W108 `rhwp-hancom-fixed-space-grid.patch` | 고정폭 빈칸(U+2007, HWPX `fwSpace`)의 폭 0.25em을 공백처럼 4 HU 장치 단위로 내린다(5.74) |
 | W109 `rhwp-hancom-minimum-line-width.patch` | 문단 여백을 뺀 줄 폭이 1,440 HU보다 좁으면 여백을 버리고 왼쪽 끝에서 1,440 HU로 나눈다(본문·각주·미주 제외). 원본은 칸 안의 HWP 저장 줄에만 이 하한을 두었다(5.74) |
-| W110 `rhwp-hancom-test-expectations.patch` | 시험만 고침. 원본 통합 시험의 기대값 가운데 한/글 2022(12.0.0.4605, TTF 휴먼명조 없음)의 PDF·저장본과 다른 것을 그 값으로 바꿈: 첨자 크기·기준선, 휴먼명조의 영문·기호와 굵은 한글, HY헤드라인M, 고정폭 빈칸, 한 법령 문서의 75쪽과 쪽 번호, 조판 부호 이름표, 암호를 푼 저장본의 문서 정보. 우리 엔진에서 실패하던 시험 가운데 한/글 2024의 답만 묻는 3개와 다른 두 시험의 2024 단언은 뺌(기준은 2022). 2022에서 재지 않은 값은 원본 그대로 둠. CI는 원본 시험을 돌리지 않으므로 `tools/engine_test.py`로 돌림 |
+| W110 `rhwp-hancom-test-expectations.patch` | 시험만 고침. 원본 통합 시험의 기대값 가운데 한/글 2022(12.0.0.4605, TTF 휴먼명조 없음)의 PDF·저장본과 다른 것을 그 값으로 바꿈: 첨자 크기·기준선, 휴먼명조의 영문·기호와 굵은 한글, HY헤드라인M, 고정폭 빈칸, 한 법령 문서의 75쪽과 쪽 번호, 조판 부호 이름표, 암호를 푼 저장본의 문서 정보. 우리 엔진에서 실패하던 시험 가운데 한/글 2024의 답만 묻는 2개와 다른 세 시험의 2024 단언은 뺌(기준은 2022). 2022에서 재지 않은 값은 원본 그대로 둠. CI는 원본 시험을 돌리지 않으므로 `tools/engine_test.py`로 돌림 |
 | SDK `rhwp-docwork-sdk.patch` | SDK와 embed에 `newDocument`·`exportWithReport`를 더하고 원본 시험의 기대 목록을 맞춤. 두 앱과 웹앱의 호스트가 이 계약을 씀 |
 | S1 `rhwp-hft-screen-studio.patch` | HFT 호스트 글꼴 공급·WASM 환경 |
 | S2 `rhwp-ios-input-studio.patch` | iOS 입력 묶음·Return·공백 |

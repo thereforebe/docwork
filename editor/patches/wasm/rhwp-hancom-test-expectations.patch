@@ -55,16 +55,17 @@ index 741dacab..dec38da9 100644
          assert_eq!(reopened.sections.len(), 1);
      }
 diff --git a/tests/cases/issue_10189_hancom2024_resupplied_glyph_rewrap.rs b/tests/cases/issue_10189_hancom2024_resupplied_glyph_rewrap.rs
-index dbede764..beddea3c 100644
+index dbede764..baea978e 100644
 --- a/tests/cases/issue_10189_hancom2024_resupplied_glyph_rewrap.rs
 +++ b/tests/cases/issue_10189_hancom2024_resupplied_glyph_rewrap.rs
-@@ -167,27 +167,6 @@ fn hancom2024_advances_one_dot_leader_with_the_resupplied_program() {
+@@ -167,19 +167,10 @@ fn hancom2024_advances_one_dot_leader_with_the_resupplied_program() {
      );
  }
  
 -/// 14쪽: 굵은 휴먼명조(HFT 선언) 제목이 든 문단은 저장 줄 대신 다시 나뉘어 `본` 이 첫 줄에
 -/// 든다. 한/글 2020 계열 조판은 저장 줄(`…장은 / 본 지침의…`)을 그대로 쓴다.
--#[test]
++/// 14쪽: 2022 호환 조판은 굵은 휴먼명조 제목이 든 문단의 저장 줄(`…장은 / 본 지침의…`)을 쓴다.
+ #[test]
 -fn hancom2024_rewraps_the_bold_heading_paragraph_stored_with_wider_advances() {
 -    let needle = "제17조(사전고지의";
 -    let (line, next) = line_and_next(&core(true), 13, needle);
@@ -75,17 +76,11 @@ index dbede764..beddea3c 100644
 -        next.text()
 -    );
 -    let (line, next) = line_and_next(&core(false), 13, needle);
--    assert!(
--        line.text().ends_with("주관부서의장은") && next.text().starts_with("본지침의"),
--        "저장 줄은 `…장은 / 본 지침의…` 이다: {:?} / {:?}",
--        line.text(),
--        next.text()
--    );
--}
--
- /// 글꼴 프로그램을 설치하지 않아도 TrueType을 명시하는 공급 경로를 재현한다.
- /// 독립 Print에서 제7조는 ‘다음 각 / 호의’, 제17조는 ‘장은 본 / 지침의’로 나뉜다.
- #[test]
++fn bold_heading_paragraph_keeps_its_stored_lines_in_2022_mode() {
++    let (line, next) = line_and_next(&core(false), 13, "제17조(사전고지의");
+     assert!(
+         line.text().ends_with("주관부서의장은") && next.text().starts_with("본지침의"),
+         "저장 줄은 `…장은 / 본 지침의…` 이다: {:?} / {:?}",
 diff --git a/tests/cases/issue_5846_mixed_nested_partial_row_duplicate.rs b/tests/cases/issue_5846_mixed_nested_partial_row_duplicate.rs
 index cef7395c..3c0f0239 100644
 --- a/tests/cases/issue_5846_mixed_nested_partial_row_duplicate.rs
@@ -571,10 +566,10 @@ index 4260a589..d1e624a6 100644
      );
  }
 diff --git a/tests/cases/issue_7737_ascii_quote_line_owner.rs b/tests/cases/issue_7737_ascii_quote_line_owner.rs
-index 97fce0ed..3724ba59 100644
+index 97fce0ed..dd8c80b4 100644
 --- a/tests/cases/issue_7737_ascii_quote_line_owner.rs
 +++ b/tests/cases/issue_7737_ascii_quote_line_owner.rs
-@@ -35,28 +35,12 @@ fn compressed_terminal_syllable_owns_an_automatic_continuation_line() {
+@@ -35,48 +35,39 @@ fn compressed_terminal_syllable_owns_an_automatic_continuation_line() {
              collect_lines(child, lines);
          }
      }
@@ -601,11 +596,58 @@ index 97fce0ed..3724ba59 100644
 -        (7, "'정보제공형 신고'", "'에 해", "당"),
 -        (16, "내용 등과 관련한 산업계", "모니터", "링"),
 -    ] {
+-        let tree = core.build_page_render_tree(page - 1).unwrap();
+-        let mut lines = Vec::new();
+-        collect_lines(&tree.root, &mut lines);
+-        let mut source = lines.iter().skip_while(|line| !line.starts_with(prefix));
+-        assert!(
+-            source
+-                .next()
+-                .is_some_and(|line| line.trim_end().ends_with(ending)),
+-            "{page}쪽 문단 마지막 음절 앞의 줄"
+-        );
+-        assert_eq!(
+-            source.next().map(|line| line.trim()),
+-            Some(continuation),
+-            "{page}쪽 마지막 음절의 줄 소속"
+-        );
+-        assert!(
+-            !source.any(|line| line.trim() == continuation),
+-            "{page}쪽 마지막 음절 중복"
+-        );
+-    }
 +    assert_eq!(core.page_count(), 75, "한/글 2022(TTF 휴먼명조 없음)는 75쪽이다");
-+    for (page, prefix, ending, continuation) in [(7, "'정보제공형 신고'", "'에 해", "당")] {
-         let tree = core.build_page_render_tree(page - 1).unwrap();
-         let mut lines = Vec::new();
-         collect_lines(&tree.root, &mut lines);
++    let tree = core.build_page_render_tree(6).unwrap();
++    let mut lines = Vec::new();
++    collect_lines(&tree.root, &mut lines);
++    let mut source = lines.iter().skip_while(|line| !line.starts_with("'정보제공형 신고'"));
++    assert!(
++        source
++            .next()
++            .is_some_and(|line| line.trim_end().ends_with("'에 해")),
++        "7쪽 문단 마지막 음절 앞의 줄"
++    );
++    assert_eq!(
++        source.next().map(|line| line.trim()),
++        Some("당"),
++        "7쪽 마지막 음절의 줄 소속"
++    );
++    assert!(
++        !source.any(|line| line.trim() == "당"),
++        "7쪽 마지막 음절 중복"
++    );
++    // 원본 기대값은 2024 글꼴 환경의 `모니터` / `링` 이다. 한/글 2022 PDF 17쪽은 한 줄이다.
++    let mut lines = Vec::new();
++    collect_lines(&core.build_page_render_tree(16).unwrap().root, &mut lines);
++    let monitoring: Vec<_> = lines
++        .iter()
++        .filter(|line| line.starts_with("내용 등과 관련한 산업계"))
++        .collect();
++    assert_eq!(monitoring.len(), 1, "17쪽 문단 마지막 줄");
++    assert!(monitoring[0].trim_end().ends_with("모니터링"), "{monitoring:?}");
+ }
+ 
+ /// 검사 유형: 관계형. 문자·문단·줄의 소속과 수량을 보존한다.
 diff --git a/tests/cases/issue_7737_decree_superscript_flow.rs b/tests/cases/issue_7737_decree_superscript_flow.rs
 index b4abf7da..63f1760e 100644
 --- a/tests/cases/issue_7737_decree_superscript_flow.rs
@@ -734,10 +776,15 @@ index 4bec6f53..bb29a7ef 100644
      let vision = runs
          .iter()
 diff --git a/tests/cases/issue_8160_font_program_ownership.rs b/tests/cases/issue_8160_font_program_ownership.rs
-index 50993de5..e692bb38 100644
+index 50993de5..52025409 100644
 --- a/tests/cases/issue_8160_font_program_ownership.rs
 +++ b/tests/cases/issue_8160_font_program_ownership.rs
-@@ -141,7 +141,6 @@ fn issue_8160_sample16_legacy_bold_heading_preserves_content_and_independent_com
+@@ -137,11 +137,10 @@ fn issue_8160_sample16_legacy_bold_heading_preserves_content_and_independent_com
+ {
+     // 독립 Print p19 /T4의 기준선과 뒤 글자. 최종 양쪽 raw98% 자격은 stage5에 기록한다.
+     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+-    let mut core = DocumentCore::from_bytes(
++    let core = DocumentCore::from_bytes(
          &std::fs::read(root.join("samples/hwp3-sample16-hwp5.hwp")).unwrap(),
      )
      .unwrap();
