@@ -225,7 +225,7 @@ def main(argv: list[str]) -> int:
     touch_changed(tree)
     # 컨테이너 제한(2026-11-24): 권한 제거·권한 상승 금지·네트워크 차단·소스 읽기 전용. 결과는 제한 없는 실행과 바이트 동일(QS 457/457 확인).
     # shortcut: 오프라인 고정(CARGO_NET_OFFLINE), 패치가 새 크레이트를 더하면 --network none을 잠시 빼고 받은 뒤 되돌린다.
-    command = ["docker", "run", "--rm", "--name", CONTAINER, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--network", "none",
+    command = ["docker", "run", "--rm", "--init", "--name", CONTAINER, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--network", "none",
                "--pids-limit", "4096", "-e", "CARGO_NET_OFFLINE=true", "-e", "CARGO_BUILD_JOBS=6",
                # 한 곳만 고쳐도 엔진 전체를 8분 넘게 다시 지었다(2027-01-01에 약 20번). 조각을 잘게 나눠 바뀐 조각만 짓는다(2~4분).
                "-e", "CARGO_PROFILE_RELEASE_TEST_INCREMENTAL=true", "-e", "CARGO_PROFILE_RELEASE_TEST_CODEGEN_UNITS=256",
@@ -246,6 +246,8 @@ def main(argv: list[str]) -> int:
                         ran += int(m[1]) + int(m[2])
             except BaseException:  # 멈춰도 컨테이너의 cargo는 신호를 받지 않아 계속 돌고, 다음 실행을 막는다
                 if not lost:
+                    for sig in (signal.SIGTERM, signal.SIGINT):
+                        signal.signal(sig, signal.SIG_IGN)
                     subprocess.run(["docker", "stop", "-t", "5", CONTAINER], capture_output=True)
                 raise
         if not (lost and process.returncode == 125):

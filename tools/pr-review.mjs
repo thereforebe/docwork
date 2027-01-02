@@ -69,7 +69,7 @@ export function codexNote({head, comments}) {
 }
 
 /** 검토자가 읽은 PR 글의 표식. 결과를 적는 '독립 검토(' 줄, 빈 줄, 표준 생성 표식 줄은 뺀다. */
-const GENERATED_LINE = /^🤖 Generated with \[Claude Code\]\([^)\n]+\)$/;
+const GENERATED_LINE = /^🤖 Generated with \[Claude Code\]\(https:\/\/[^\s)]+\)$/;
 export const textMark = body => createHash('sha256').update(body.split(/\r?\n/).filter(line => line.trim() && !line.includes('독립 검토(') && !GENERATED_LINE.test(line.trim())).join('\n')).digest('hex').slice(0, 6);
 
 /** 받아야 하는 검토 가운데 아직 없는 것. Duet은 PR 33개 중 32개를 몇 분에서 몇 시간 안에 검토했고, 넷은 그 전에 병합해 지적이 뒤늦게 왔다(#100·#101·#132·#135). */

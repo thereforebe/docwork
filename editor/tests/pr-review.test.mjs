@@ -147,6 +147,7 @@ test('검토를 받은 뒤 PR 글을 고치면 끝난 것이 아니다', () => {
   assert.equal(textMark('## A\n\n본문\n'), textMark('## A\n본문\n'));
   assert.deepEqual(left(`${text}\n\n- 독립 검토(9526428): 글 ${textMark(text)}. 승인\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n`), []);
   assert.match(left(`${text}\n- 독립 검토(9526428): 글 ${textMark(text)}. 승인\n🤖 Generated with [Claude Code](https://claude.com/claude-code) 추가\n`)[0], /PR 글이 바뀌었거나/);
+  assert.match(left(`${text}\n- 독립 검토(9526428): 글 ${textMark(text)}. 승인\n🤖 Generated with [Claude Code](https://claude.com/claude-code — 추가)\n`)[0], /PR 글이 바뀌었거나/);
   assert.match(left(body(text + '- 우리 편집기로 고쳐 저장한 HWPX에는 줄 정보가 없다\n'))[0], /PR 글이 바뀌었거나/);
   assert.match(left(`${text}\n- 독립 검토(9526428): 승인`)[0], /글 표식이 없음/);
 });

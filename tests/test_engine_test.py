@@ -178,7 +178,7 @@ def test_single_target_builds_with_six_jobs_and_only_changed_parts(tmp_path, doc
     args = docker("test result: ok. 1 passed; 0 failed")
     assert main(["", str(_tree(tmp_path / "t", with_doc=True)), "--", *cargo]) == 0
     # 2027-01-01: 한 곳만 고쳐도 엔진 전체를 8분 넘게 다시 지었다
-    assert {"CARGO_BUILD_JOBS=6", "CARGO_PROFILE_RELEASE_TEST_INCREMENTAL=true", "CARGO_PROFILE_RELEASE_TEST_CODEGEN_UNITS=256"} <= set(args.read_text().split("\n"))
+    assert {"--init", "CARGO_BUILD_JOBS=6", "CARGO_PROFILE_RELEASE_TEST_INCREMENTAL=true", "CARGO_PROFILE_RELEASE_TEST_CODEGEN_UNITS=256"} <= set(args.read_text().split("\n"))
 
 
 @pytest.mark.parametrize("cargo", [
@@ -203,19 +203,26 @@ def test_multiple_or_unbounded_targets_are_refused_before_docker_runs(tmp_path, 
 
 
 def test_stopping_the_tool_stops_the_container(tmp_path, docker):
-    # 멈춘 뒤에도 컨테이너가 남아 다음 실행이 거절됐다.
-    started = tmp_path / "started"
-    args = docker("", edits=f"import time; pathlib.Path({str(started)!r}).touch(); time.sleep(2)")
+    # 멈춘 뒤에도 컨테이너가 남아 다음 실행이 거절됐다. stop 대기 중 재신호가 와도 정리를 끝낸다.
+    started, stopping, stopped = tmp_path / "started", tmp_path / "stopping", tmp_path / "stopped"
+    docker("", edits=f"import time; pathlib.Path({str(started)!r}).touch(); time.sleep(2)")
+    stub = tmp_path / "bin/docker"
+    stub.write_text(stub.read_text().replace(
+        'if sys.argv[1] == "run":',
+        f'if sys.argv[1] == "stop":\n    import time; pathlib.Path({str(stopping)!r}).touch(); time.sleep(0.3); pathlib.Path({str(stopped)!r}).write_text("\\n".join(sys.argv[1:])); sys.exit(0)\nif sys.argv[1] == "run":',
+    ))
     tool = Path(__file__).parents[1] / "tools/engine_test.py"
     running = subprocess.Popen([sys.executable, str(tool), str(_tree(tmp_path / "t", with_doc=True)), "--", "--lib"])
     while not started.exists():
         assert running.poll() is None
         time.sleep(0.05)
     running.send_signal(signal.SIGTERM)
-    while running.poll() is None and not (args.exists() and args.read_text().startswith("stop")):
+    while not stopping.exists():
+        assert running.poll() is None
         time.sleep(0.05)
-    assert args.read_text().split("\n") == ["stop", "-t", "5", "dw-engine-test"]
+    running.send_signal(signal.SIGTERM)
     assert running.wait() == 1
+    assert stopped.read_text().split("\n") == ["stop", "-t", "5", "dw-engine-test"]
 
 
 @pytest.mark.skipif(engine_test.fcntl is None, reason="Windows는 엔진 시험을 돌리지 않는다")
