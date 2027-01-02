@@ -255,6 +255,18 @@ def test_killed_or_failed_start_keeps_incremental_cleanup_marker(tmp_path, docke
     assert 'rm -rf /src/target/*/incremental && exec "$@"' not in args.read_text().split("\n")
 
 
+def test_rustc_oom_kill_keeps_incremental_cleanup_marker(tmp_path, docker):
+    # Docker cgroups v2에서 rustc만 OOM(SIGKILL)으로 죽으면 cargo는 101로 끝난다. 이때도 다음 실행에서 incremental을 비운다.
+    tree = _tree(tmp_path / "t", with_doc=True)
+    args = docker("error: process didn't exit successfully: `rustc ...` (signal: 9, SIGKILL: kill)", edits="print(\"error: process didn't exit successfully: `rustc ...` (signal: 9, SIGKILL: kill)\"); sys.exit(101)")
+    assert main(["", str(tree), "--", "--lib"]) == 101
+    docker("test result: ok. 1 passed; 0 failed")
+    assert main(["", str(tree), "--", "--lib"]) == 0
+    assert 'rm -rf /src/target/*/incremental && exec "$@"' in args.read_text().split("\n")
+    assert main(["", str(tree), "--", "--lib"]) == 0
+    assert 'rm -rf /src/target/*/incremental && exec "$@"' not in args.read_text().split("\n")
+
+
 @pytest.mark.skipif(engine_test.fcntl is None, reason="Windows는 엔진 시험을 돌리지 않는다")
 def test_run_waits_while_another_holds_the_sample_folder(tmp_path, docker, samples):
     # 표본 폴더가 하나라, 한 실행이 표본을 바꾸는 동안 다른 실행이 그 폴더를 얹고 돌면 안 된다.

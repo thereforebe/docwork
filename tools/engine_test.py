@@ -237,7 +237,7 @@ def main(argv: list[str]) -> int:
     cargo_cmd = ["cargo", *(["check"] if check else ["test", "--profile", "release-test"]), "-p", "rhwp", *cargo[check:]]
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     while True:  # 비었다고 본 뒤 docker run 사이에 다른 실행이 이름을 먼저 잡으면 다시 기다린다
-        ran, started, lost, dirty = 0, time.time(), False, marker.exists()
+        ran, started, lost, killed, dirty = 0, time.time(), False, False, marker.exists()
         # 앞 실행이 중단·강제종료됐으면 깨진 incremental 캐시를 먼저 비운다(#198).
         clean = ["sh", "-c", 'rm -rf /src/target/*/incremental && exec "$@"', "_"] if dirty else []
         if not dirty:
@@ -248,6 +248,7 @@ def main(argv: list[str]) -> int:
                     sys.stdout.buffer.write(line)
                     sys.stdout.buffer.flush()
                     lost = lost or CONFLICT in line
+                    killed = killed or b"(signal: 9, SIGKILL" in line
                     if m := RESULT.match(line):
                         ran += int(m[1]) + int(m[2])
             except BaseException:  # 멈춰도 컨테이너의 cargo는 신호를 받지 않아 계속 돌고, 다음 실행을 막는다
@@ -263,7 +264,7 @@ def main(argv: list[str]) -> int:
         if not wait_for_container():
             return 1
         touch_changed(tree)
-    if process.returncode not in (137, 143) and (process.returncode != 125 or not dirty):
+    if not killed and process.returncode not in (137, 143) and (process.returncode != 125 or not dirty):
         marker.unlink(missing_ok=True)
     if changed := changed_since(tree, started):
         for path in changed:
