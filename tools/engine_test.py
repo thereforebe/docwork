@@ -223,20 +223,26 @@ def main(argv: list[str]) -> int:
     if not wait_for_container():
         return 1
     touch_changed(tree)
+    marker = tree / "target" / f".docwork-running-{volume(tree)}"
     # 컨테이너 제한(2026-11-24): 권한 제거·권한 상승 금지·네트워크 차단·소스 읽기 전용. 결과는 제한 없는 실행과 바이트 동일(QS 457/457 확인).
     # shortcut: 오프라인 고정(CARGO_NET_OFFLINE), 패치가 새 크레이트를 더하면 --network none을 잠시 빼고 받은 뒤 되돌린다.
-    command = ["docker", "run", "--rm", "--init", "--name", CONTAINER, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--network", "none",
-               "--pids-limit", "4096", "-e", "CARGO_NET_OFFLINE=true", "-e", "CARGO_BUILD_JOBS=6",
-               # 한 곳만 고쳐도 엔진 전체를 8분 넘게 다시 지었다(2027-01-01에 약 20번). 조각을 잘게 나눠 바뀐 조각만 짓는다(2~4분).
-               "-e", "CARGO_PROFILE_RELEASE_TEST_INCREMENTAL=true", "-e", "CARGO_PROFILE_RELEASE_TEST_CODEGEN_UNITS=256",
-               "-v", f"{tree}:/src:ro", *(x for name in MATERIALS if place for x in ("-v", f"{place / name}:/src/{name}:ro")),
-               "-v", "dw-cargo-reg:/opt/cargo/registry", "-v", f"{volume(tree)}:/src/target", "-w", "/src",
-               *(x for name in sorted(os.environ) if name.startswith("RHWP_") for x in ("-e", name)),
-               *registered_manifest(tree, cargo), *options, IMAGE, "cargo", *(["check"] if check else ["test", "--profile", "release-test"]), "-p", "rhwp", *cargo[check:]]
+    base = ["docker", "run", "--rm", "--name", CONTAINER, "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--network", "none",
+            "--pids-limit", "4096", "-e", "CARGO_NET_OFFLINE=true", "-e", "CARGO_BUILD_JOBS=6",
+            # 한 곳만 고쳐도 엔진 전체를 8분 넘게 다시 지었다(2027-01-01에 약 20번). 조각을 잘게 나눠 바뀐 조각만 짓는다(2~4분).
+            "-e", "CARGO_PROFILE_RELEASE_TEST_INCREMENTAL=true", "-e", "CARGO_PROFILE_RELEASE_TEST_CODEGEN_UNITS=256",
+            "-v", f"{tree}:/src:ro", *(x for name in MATERIALS if place for x in ("-v", f"{place / name}:/src/{name}:ro")),
+            "-v", "dw-cargo-reg:/opt/cargo/registry", "-v", f"{volume(tree)}:/src/target", "-w", "/src",
+            *(x for name in sorted(os.environ) if name.startswith("RHWP_") for x in ("-e", name)),
+            *registered_manifest(tree, cargo), *options, IMAGE]
+    cargo_cmd = ["cargo", *(["check"] if check else ["test", "--profile", "release-test"]), "-p", "rhwp", *cargo[check:]]
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     while True:  # 비었다고 본 뒤 docker run 사이에 다른 실행이 이름을 먼저 잡으면 다시 기다린다
-        ran, started, lost = 0, time.time(), False
-        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
+        ran, started, lost, dirty = 0, time.time(), False, marker.exists()
+        # 앞 실행이 중단·강제종료됐으면 깨진 incremental 캐시를 먼저 비운다(#198).
+        clean = ["sh", "-c", 'rm -rf /src/target/*/incremental && exec "$@"', "_"] if dirty else []
+        if not dirty:
+            marker.touch()
+        with subprocess.Popen([*base, *clean, *cargo_cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
             try:
                 for line in process.stdout:
                     sys.stdout.buffer.write(line)
@@ -248,13 +254,17 @@ def main(argv: list[str]) -> int:
                 if not lost:
                     for sig in (signal.SIGTERM, signal.SIGINT):
                         signal.signal(sig, signal.SIG_IGN)
-                    subprocess.run(["docker", "stop", "-t", "5", CONTAINER], capture_output=True)
+                    subprocess.run(["docker", "kill", CONTAINER], capture_output=True)
                 raise
         if not (lost and process.returncode == 125):
             break
+        if not dirty:
+            marker.unlink(missing_ok=True)
         if not wait_for_container():
             return 1
         touch_changed(tree)
+    if process.returncode not in (137, 143) and (process.returncode != 125 or not dirty):
+        marker.unlink(missing_ok=True)
     if changed := changed_since(tree, started):
         for path in changed:
             os.utime(path)  # 다음 실행이 다시 짓게 한다
