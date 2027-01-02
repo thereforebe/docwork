@@ -212,9 +212,9 @@ def test_stopping_the_tool_stops_the_container(tmp_path, docker):
         assert running.poll() is None
         time.sleep(0.05)
     running.send_signal(signal.SIGTERM)
-    while running.poll() is None and not (args.exists() and args.read_text().startswith("kill")):
+    while running.poll() is None and not (args.exists() and args.read_text().startswith("stop")):
         time.sleep(0.05)
-    assert args.read_text().split("\n") == ["kill", "dw-engine-test"]
+    assert args.read_text().split("\n") == ["stop", "-t", "5", "dw-engine-test"]
     assert running.wait() == 1
 
 

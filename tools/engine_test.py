@@ -246,7 +246,7 @@ def main(argv: list[str]) -> int:
                         ran += int(m[1]) + int(m[2])
             except BaseException:  # 멈춰도 컨테이너의 cargo는 신호를 받지 않아 계속 돌고, 다음 실행을 막는다
                 if not lost:
-                    subprocess.run(["docker", "kill", CONTAINER], capture_output=True)
+                    subprocess.run(["docker", "stop", "-t", "5", CONTAINER], capture_output=True)
                 raise
         if not (lost and process.returncode == 125):
             break
