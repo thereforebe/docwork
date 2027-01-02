@@ -272,7 +272,7 @@ index 6f820b45..39adaab8 100644
  struct BlockTableInput<'a> {
      para_idx: usize,
 diff --git a/src/renderer/typeset/table/block/deferred_float.rs b/src/renderer/typeset/table/block/deferred_float.rs
-index 917d24ee..a276a259 100644
+index 917d24ee..91ed8730 100644
 --- a/src/renderer/typeset/table/block/deferred_float.rs
 +++ b/src/renderer/typeset/table/block/deferred_float.rs
 @@ -2,13 +2,18 @@
@@ -296,7 +296,58 @@ index 917d24ee..a276a259 100644
  use crate::renderer::typeset::{DeferredStoredFrameControl, DeferredStoredFrameKind, TypesetState};
  
  pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi: f64) -> bool {
-@@ -56,6 +61,8 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+@@ -23,10 +28,12 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+     } = input;
+     // 나누지 않는 개체가 현재 글줄 사이에 들어가지 않으면 글줄은 현재 쪽에서
+     // 계속 흐르고 개체만 다음 쪽 상단을 소유한다. 저장 좌표 대신 현재 구성을 쓴다.
+-    let computed_visible_host = fmt.host_composition.is_some()
++    let computed_host = (fmt.host_composition.is_some()
+         && input.is_first_placed
+-        && input.is_last_placed
+-        && fmt.computed_host_lines.as_deref().is_some_and(|lines| {
++        && input.is_last_placed)
++        .then_some(fmt.computed_host_lines.as_deref())
++        .flatten()
++        .and_then(|lines| {
+             ParagraphFloatPlacement::from_split_computed_host(
+                 para,
+                 table,
+@@ -36,34 +43,48 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+                 ft.effective_height,
+                 dpi,
+             )
+-            .is_some()
+         });
++    let computed_visible_host = computed_host.is_some();
+     // [#7620] 쪽 경계 나눔(RowBreak) 표도 첫 조각에 실을 내용이 하나도 없으면 나누지 않는다.
+     // 바깥 위 여백 + 첫 행의 첫 줄과 안 여백 + 바깥 아래 여백이 현재 쪽에 들어가지 않고 표 상자
+     // 전체는 새 쪽에 들어가면, 한/글은 표만 다음 쪽 위로 옮기고 표 문단과 뒤 글줄은 현재 쪽에
+     // 계속 흘린다. 이때는 쪽 영역 제한 여부와 무관하다(한컴독스 Print, 생성 대조군
+     // `samples/issue7620/b-rowbreak-bottom-margin-overflow.hwp` 1쪽 뒤 문단 · 2쪽 표).
+     // 한 행이라도 들어가면 기존 분할 경로가 행 경계에서 나눈다(같은 대조 40행 표).
+-    let rowbreak_without_first_unit = table.layout_page_break() == TablePageBreak::RowBreak
++    // 줄을 새로 나눈 글 문단이면 「셀 단위로 나눔」(CellBreak) 표도 첫 행이 통째로 들지 않을 때 같다.
++    // 표의 자리는 표가 달린 줄에서 오프셋만큼 아래다. 한/글 2022는 첫 조각에 101 HU가 더 남아야 나눈다.
++    let (frame_origin, spare) = computed_host
++        .map_or((st.current_height + fmt.spacing_before, 0), |host| {
++            (host.table_top - hwpunit_to_px(i32::from(table.outer_margin_top), dpi), 101)
++        });
++    let rowbreak_without_first_unit = (table.layout_page_break() == TablePageBreak::RowBreak
++        || computed_visible_host && table.layout_page_break() == TablePageBreak::CellBreak)
+         && input.mt.is_some_and(|mt| {
+             let outer_top = hwpunit_to_px(i32::from(table.outer_margin_top), dpi);
+             let outer_bottom = hwpunit_to_px(i32::from(table.outer_margin_bottom), dpi);
+-            let first_unit = mt.min_first_line_height_for_row(0, 0.0) + mt.max_padding_for_row(0);
++            let first_unit = if table.layout_page_break() == TablePageBreak::RowBreak {
++                mt.min_first_line_height_for_row(0, 0.0) + mt.max_padding_for_row(0)
++            } else {
++                mt.row_heights.first().copied().unwrap_or(0.0)
++            };
+             let whole = outer_top + ft.effective_height + outer_bottom;
+             first_unit > 0.0
+-                && st.current_height + fmt.spacing_before + outer_top + first_unit + outer_bottom
++                && frame_origin + outer_top + first_unit + outer_bottom + hwpunit_to_px(spare, dpi)
+                     > st.available_height()
                  && whole <= st.base_available_height()
          });
      let saved_host = saved_host_matches_current_frame(st, input, dpi);
@@ -305,7 +356,18 @@ index 917d24ee..a276a259 100644
      // [#8651] 문단 기준 세로 offset 은 개체가 호스트와 같은 쪽에 있을 때의 원점이다.
      // 저장 사다리가 뒤 본문을 호스트 줄 바로 다음에 둔 경우(= 개체가 이 쪽 흐름을 밀지
      // 않고 다음 쪽으로 이월됨)에만 양수 offset 을 허용한다. 이월된 표는 offset 을 버리고
-@@ -75,7 +82,10 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+     // 다음 쪽 본문 위 + 바깥 위 여백에 놓인다(docs#817, 한/글 2024 13.0.0.4225 Print:
+     // offset 1450HU=19.3px 표의 괘선이 rhwp 의 offset 적용 위치보다 20px 위, 괘선 간격 동일).
+-    // 음수 offset 과 계산 호스트 경로의 offset 은 독립 근거가 없어 기존처럼 제외한다.
++    // 줄을 새로 나눈 글 문단의 양수 offset 도 같다(한/글 2022 실측, offset 476HU). 음수 offset 은
++    // 독립 근거가 없어 기존처럼 제외한다.
+     let vertical_offset = signed_hwpunit(table.common.vertical_offset);
+-    let current_page_offset = if vertical_offset > 0 && saved_host {
++    let current_page_offset = if vertical_offset > 0 && (saved_host || computed_visible_host) {
+         hwpunit_to_px(vertical_offset, dpi)
+     } else if vertical_offset == 0 {
+         0.0
+@@ -75,7 +96,10 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
              || rowbreak_without_first_unit)
          || !is_para_topbottom_float(&table.common)
          || table.common.vert_align != crate::model::shape::VertAlign::Top
@@ -317,7 +379,7 @@ index 917d24ee..a276a259 100644
          || table.caption.is_some()
          || !ft.table_footnotes.is_empty()
          || fmt.line_count() == 0
-@@ -87,6 +97,13 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+@@ -87,10 +111,19 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
      let table_top = hwpunit_to_px(i32::from(table.outer_margin_top), dpi);
      let bottom =
          table_top + ft.effective_height + hwpunit_to_px(i32::from(table.outer_margin_bottom), dpi);
@@ -331,7 +393,14 @@ index 917d24ee..a276a259 100644
      let available = st.available_height();
      // 현재 쪽에 들어가는지는 offset 을 적용한 실제 현재 쪽 위치로 판정한다.
      if !bottom.is_finite()
-@@ -99,11 +116,13 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+-        || st.current_height + current_page_offset + bottom <= available
++        || computed_host.map_or(st.current_height + current_page_offset + bottom, |host| {
++            host.occupied_bottom
++        }) <= available
+         || st.current_height + fmt.height_for_fit > available
+     {
+         return false;
+@@ -99,11 +132,13 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
      // 시작하면, 그 문단이 이월 상자의 재시작 줄을 소유한다(`stored_table_next_page_placement`
      // 와 같은 계약). 그 문단의 앞 간격은 상자 아래끝에 다시 붙지 않는다(#8997 식량안보
      // 보고서 s2 문단 893 → 896: 빈 문단 894·895 는 89쪽, 896 의 저장 줄 22586HU = 상자 높이).
@@ -347,7 +416,7 @@ index 917d24ee..a276a259 100644
          input
              .paragraphs_all
              .iter()
-@@ -121,7 +140,7 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+@@ -121,7 +156,7 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
                          para_idx,
                          *index,
                          input.paragraphs_all,
@@ -356,7 +425,7 @@ index 917d24ee..a276a259 100644
                          dpi,
                      )
              })
-@@ -131,16 +150,13 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+@@ -131,16 +166,13 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
      if computed_visible_host {
          st.record_host_text_fragment(para_idx, 0..fmt.line_count(), para, fmt, dpi);
      }
@@ -379,7 +448,7 @@ index 917d24ee..a276a259 100644
          kind: DeferredStoredFrameKind::Table,
          para_index: para_idx,
          control_index: ctrl_idx,
-@@ -153,16 +169,117 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+@@ -153,16 +185,117 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
              },
              anchor_y: 0.0,
              stored_host_origin: None,
@@ -500,7 +569,7 @@ index 917d24ee..a276a259 100644
  /// 저장 호스트와 뒤 본문이 같은 쪽의 연속 글줄임을 실제 저장 사다리로 확인한다.
  /// 개체만 이월될 때에도 이 줄들은 현재 쪽에 남는다. 계산 줄을 저장 줄로 간주하지 않는다.
  /// 호스트 줄의 보이는 글자 여부는 이 연속성 증명과 무관하다(#8651: 「<서식1>」 호스트).
-@@ -194,11 +311,6 @@ fn saved_host_matches_current_frame(
+@@ -194,11 +327,6 @@ fn saved_host_matches_current_frame(
      let Some(line) = next.line_segs.first() else {
          return false;
      };
@@ -512,7 +581,7 @@ index 917d24ee..a276a259 100644
      let Some(style) = input.styles.para_styles.get(next.para_shape_id as usize) else {
          return false;
      };
-@@ -216,9 +328,13 @@ fn saved_host_matches_current_frame(
+@@ -216,9 +344,13 @@ fn saved_host_matches_current_frame(
      let host_origin = st.vpos_col_anchor + hwpunit_to_px(host_vpos, dpi);
      let next_end = st.vpos_col_anchor + hwpunit_to_px(next_bottom, dpi);
      let gap = crate::renderer::px_to_hwpunit(input.fmt.spacing_after + style.spacing_before, dpi);
@@ -529,7 +598,7 @@ index 917d24ee..a276a259 100644
          && !next.stored_text_partition_is_dirty()
          && !next.cell_format_vpos_dirty
          && next.column_type == crate::model::paragraph::ColumnBreakType::None
-@@ -229,9 +345,26 @@ fn saved_host_matches_current_frame(
+@@ -229,9 +361,26 @@ fn saved_host_matches_current_frame(
          .abs()
              <= dpi / 7200.0
          && next_end <= st.base_available_height()
@@ -651,10 +720,10 @@ index e984ea56..d877083a 100644
  /// 앞 글자처럼 취급 표의 host 글줄은 저장 사다리에서 표 높이만큼 흐름을 차지한다.
 diff --git a/tests/cases/lone_table_deferred_stack.rs b/tests/cases/lone_table_deferred_stack.rs
 new file mode 100644
-index 00000000..233ed1a0
+index 00000000..e6304e8b
 --- /dev/null
 +++ b/tests/cases/lone_table_deferred_stack.rs
-@@ -0,0 +1,378 @@
+@@ -0,0 +1,428 @@
 +//! #128: 쪽 영역 안으로 제한한 나누지 않는 자리차지 표가 이어진 빈 문단 둘에 걸려 둘 다 다음 쪽으로
 +//! 넘어가면, 둘째 표는 첫 표 바깥 상자 아래에 놓인다(겹침 허용 꺼짐). 수정 전에는 미룬 표를 모두
 +//! 쪽 맨 위에 두어 두 표가 같은 자리에 겹쳐 그려졌다.
@@ -1032,4 +1101,54 @@ index 00000000..233ed1a0
 +    let whole = drawn[0].1;
 +    let total: f64 = drawn.iter().map(|(_, h)| h).sum();
 +    assert!(drawn.len() >= 2 && (total - 2.0 * whole).abs() <= 1.0, "표 조각(쪽, 높이): {drawn:?}");
++}
++
++/// 글 문단 끝에 자리차지 표(세로 오프셋 476 HU)를 단 문서. 앞에 `lines_before`줄, 뒤에 `after`줄과 빈 줄이 있다.
++fn text_host_document(lines_before: usize, host: &str, after: usize, rows: &[u32], props: &str) -> DocumentCore {
++    let mut core = DocumentCore::new_empty();
++    core.create_blank_document_native().expect("빈 문서");
++    for i in 0..lines_before {
++        add_line(&mut core, &format!("line{i}"));
++    }
++    let made = core
++        .create_table_ex_native(0, lines_before, 0, rows.len() as u16, 1, false, None, Some(rows))
++        .expect("표");
++    let json: serde_json::Value = serde_json::from_str(&made).expect("JSON");
++    assert_eq!(json["paraIdx"].as_u64(), Some(lines_before as u64), "빈 문단에 표가 달린다: {made}");
++    let control = json["controlIdx"].as_u64().expect("controlIdx") as usize;
++    core.insert_text_native(0, lines_before, 0, host).expect("글");
++    for i in 0..after {
++        add_line(&mut core, &format!("after{i}"));
++    }
++    let props = format!(r#"{{"restrictInPage":true,"vertOffset":476,{props}}}"#);
++    core.set_table_properties_native(0, lines_before, control, &props).expect("표 속성");
++    core
++}
++
++/// 한/글 2022(요청 BM): 표의 첫 조각이 쪽에 들지 않으면 표만 다음 쪽 맨 위로 가고(오프셋은 버림),
++/// 표가 달린 글줄과 뒤 글은 그 쪽을 계속 채운다. 수정 전에는 마지막 글줄이 표와 함께 넘어갔다.
++#[test]
++fn table_without_room_leaves_its_text_line_on_the_page() {
++    let three_lines = "가나다라마바사 ".repeat(16);
++    // 1쪽에는 41줄이 들고, 모든 경우에 글이 그 41줄을 채운다.
++    for (name, lines, host, after, rows, margin_top, page_break) in [
++        ("나눔, 첫 조각이 들지 않음", 40, "host", 0, &[1782u32, 12025][..], 283, 2),
++        ("나눔, 첫 조각이 들고 50 HU만 남음", 39, "host", 0, &[1282, 12525][..], 1273, 2),
++        ("나누지 않음", 34, "host", 5, &[1782, 12025][..], 283, 0),
++        ("셀 단위로 나눔, 첫 행이 들지 않음", 34, "host", 5, &[12025, 1782][..], 283, 1),
++        ("문단 첫 줄에서 재면 드는 표", 32, three_lines.as_str(), 5, &[1782, 10218][..], 283, 0),
++    ] {
++        let props = format!(r#""pageBreak":{page_break},"outerTop":{margin_top},"outerBottom":283"#);
++        let core = text_host_document(lines, host, after, rows, &props);
++        let found = page_tables(&core);
++        assert_eq!(found.iter().map(|(page, _)| *page).collect::<Vec<_>>(), [1], "{name}: {found:?}");
++        let (_, _, first) = page_boxes(&core, 0);
++        assert_eq!(first.len(), 41, "{name}: 1쪽의 글줄 수");
++        let top = found[0].1.y - first[0].y;
++        assert!((top - f64::from(margin_top) / 75.0).abs() < 0.5, "{name}: 본문 위에서 표까지 {top}");
++    }
++    // 첫 조각이 들고 301 HU가 남으면 표만 넘기지 않는다. 표가 달린 글줄은 표 뒤, 다음 쪽에 놓인다.
++    let props = r#""pageBreak":2,"outerTop":1022,"outerBottom":283"#;
++    let core = text_host_document(39, "host", 0, &[1282, 12525], props);
++    assert_eq!(page_boxes(&core, 0).2.len(), 39, "첫 조각이 들면 글줄이 1쪽에 남지 않는다");
 +}
