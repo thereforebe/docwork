@@ -203,19 +203,68 @@ def test_multiple_or_unbounded_targets_are_refused_before_docker_runs(tmp_path, 
 
 
 def test_stopping_the_tool_stops_the_container(tmp_path, docker):
-    # 멈춘 뒤에도 컨테이너가 남아 다음 실행이 거절됐다.
-    started = tmp_path / "started"
+    # 멈춘 뒤에도 컨테이너가 남아 다음 실행이 거절됐고, 중단된 증분 빌드가 캐시를 깨뜨렸다(#198).
+    # 정리 중 재신호가 와도 컨테이너를 끝내고, 다음 실행 전에 incremental 캐시를 비운다.
+    started, stopping, stopped = tmp_path / "started", tmp_path / "stopping", tmp_path / "stopped"
+    tree = _tree(tmp_path / "t", with_doc=True)
     args = docker("", edits=f"import time; pathlib.Path({str(started)!r}).touch(); time.sleep(2)")
+    stub = tmp_path / "bin/docker"
+    stub.write_text(stub.read_text().replace(
+        'if sys.argv[1] == "run":',
+        f'if sys.argv[1] == "kill":\n    import time; pathlib.Path({str(stopping)!r}).touch(); time.sleep(0.3); pathlib.Path({str(stopped)!r}).write_text("\\n".join(sys.argv[1:])); sys.exit(0)\nif sys.argv[1] == "run":',
+    ))
     tool = Path(__file__).parents[1] / "tools/engine_test.py"
-    running = subprocess.Popen([sys.executable, str(tool), str(_tree(tmp_path / "t", with_doc=True)), "--", "--lib"])
+    running = subprocess.Popen([sys.executable, str(tool), str(tree), "--", "--lib"])
     while not started.exists():
         assert running.poll() is None
         time.sleep(0.05)
     running.send_signal(signal.SIGTERM)
-    while running.poll() is None and not (args.exists() and args.read_text().startswith("kill")):
+    while not stopping.exists():
+        assert running.poll() is None
         time.sleep(0.05)
-    assert args.read_text().split("\n") == ["kill", "dw-engine-test"]
+    running.send_signal(signal.SIGTERM)
     assert running.wait() == 1
+    assert stopped.read_text().split("\n") == ["kill", "dw-engine-test"]
+    # 중단된 실행 직후의 다음 실행은 incremental 캐시를 비우고 cargo를 실행한다.
+    docker("test result: ok. 1 passed; 0 failed")
+    assert main(["", str(tree), "--", "--lib"]) == 0
+    got = args.read_text().split("\n")
+    assert got[-11:] == ["sh", "-c", 'rm -rf /src/target/*/incremental && exec "$@"', "_", "cargo", "test", "--profile", "release-test", "-p", "rhwp", "--lib"]
+    # 정상 종료 뒤에는 표식이 사라져 다음 실행은 incremental 캐시를 유지한다.
+    assert main(["", str(tree), "--", "--lib"]) == 0
+    assert "sh" not in args.read_text().split("\n")
+
+
+@pytest.mark.parametrize("code", [137, 143])
+def test_killed_or_failed_start_keeps_incremental_cleanup_marker(tmp_path, docker, code):
+    # OOM·강제종료(137·143)로 죽은 실행과, 정리 전에 docker 실행 자체가 실패(125)한 경우 모두 다음 실행에서 incremental을 비운다.
+    tree = _tree(tmp_path / "t", with_doc=True)
+    args = docker("", edits="sys.exit(125)")
+    assert main(["", str(tree), "--", "--lib"]) == 125
+    docker("test result: ok. 1 passed; 0 failed")
+    assert main(["", str(tree), "--", "--lib"]) == 0
+    assert 'rm -rf /src/target/*/incremental && exec "$@"' not in args.read_text().split("\n")
+    docker("", edits=f"sys.exit({code})")
+    assert main(["", str(tree), "--", "--lib"]) == code
+    docker("", edits="sys.exit(125)")
+    assert main(["", str(tree), "--", "--lib"]) == 125
+    docker("test result: ok. 1 passed; 0 failed")
+    assert main(["", str(tree), "--", "--lib"]) == 0
+    assert 'rm -rf /src/target/*/incremental && exec "$@"' in args.read_text().split("\n")
+    assert main(["", str(tree), "--", "--lib"]) == 0
+    assert 'rm -rf /src/target/*/incremental && exec "$@"' not in args.read_text().split("\n")
+
+
+def test_rustc_oom_kill_keeps_incremental_cleanup_marker(tmp_path, docker):
+    # Docker cgroups v2에서 rustc만 OOM(SIGKILL)으로 죽으면 cargo는 101로 끝난다. 이때도 다음 실행에서 incremental을 비운다.
+    tree = _tree(tmp_path / "t", with_doc=True)
+    args = docker("error: process didn't exit successfully: `rustc ...` (signal: 9, SIGKILL: kill)", edits="print(\"error: process didn't exit successfully: `rustc ...` (signal: 9, SIGKILL: kill)\"); sys.exit(101)")
+    assert main(["", str(tree), "--", "--lib"]) == 101
+    docker("test result: ok. 1 passed; 0 failed")
+    assert main(["", str(tree), "--", "--lib"]) == 0
+    assert 'rm -rf /src/target/*/incremental && exec "$@"' in args.read_text().split("\n")
+    assert main(["", str(tree), "--", "--lib"]) == 0
+    assert 'rm -rf /src/target/*/incremental && exec "$@"' not in args.read_text().split("\n")
 
 
 @pytest.mark.skipif(engine_test.fcntl is None, reason="Windows는 엔진 시험을 돌리지 않는다")
@@ -335,9 +384,9 @@ def test_run_that_loses_the_name_race_waits_and_runs_again(tmp_path, docker, mon
     # 2026-12-29: 비었다고 본 뒤 docker run 사이에 다른 실행이 이름을 먼저 잡아 "Conflict"로 죽었다.
     monkeypatch.setattr(engine_test, "WAIT_SECONDS", 0)
     tree = _tree(tmp_path / "t", with_doc=True)
-    docker("test result: ok. 1 passed; 0 failed", conflicts=1)
+    args = docker("test result: ok. 1 passed; 0 failed", conflicts=1)
     assert main(["", str(tree), "--", "--lib"]) == 0
-    assert (tmp_path / "runs").read_text() == "2"
+    assert (tmp_path / "runs").read_text() == "2" and "sh" not in args.read_text().split("\n")
 
 
 def test_limit_counts_from_each_new_run(tmp_path, docker, monkeypatch):
