@@ -46,7 +46,7 @@ ls apps/macos/node_modules/.bin/electron
 
 - 입력은 키·조합으로, 기능은 메뉴 명령 id로 한다. 내부 API로 문서를 직접 바꾸지 않는다.
 - 조작 전후 화면을 모두 남긴다. 화면과 함께 `result.txt`와 쪽 수도 확인한다.
-- 저장 왕복은 `result.hwpx`를 다시 열어 두 `result.txt`를 `diff`한다.
+- 저장 왕복은 `result.hwpx`를 다시 열어 두 `result.txt`를 `diff`하고, 재개방 쪽 수와 배치 화면도 편집 직후와 견준다. 입력 자리는 화면을 확대해 그림·표에 가리지 않는지 본다.
 - 타자 결함은 글을 넣은 상태와 지운 상태를 모두 본다. 칸은 지우면 엔진이 연 상태를 되살려 결함이 가려진다. 이 편집기로 저장해 다시 연 파일도 하나 본다(원본과 다른 처리를 탄다).
 - 엔진 탐침으로 타자나 저장을 재면 Studio가 부르는 함수를 쓴다(엔진 트리의 `rhwp-studio/src/engine/command.ts`, 저장은 `rhwp-studio/src/main.ts`).
 - 고치기 전과 견주려면 기준 커밋의 worktree에서 같은 단계를 한 번 더 돌린다. 새 worktree에는 `apps/macos/node_modules`가 없으니 복사하고, 자원은 빠른 빌드로 만든다.
