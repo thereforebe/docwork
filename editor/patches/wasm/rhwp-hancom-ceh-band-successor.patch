@@ -80,7 +80,7 @@ index d49dbaff..48452b31 100644
      pub(crate) fn table_text_reflowed(&self, table: &Table) -> bool {
          self.text_reflowed_tables_by_pointer
 diff --git a/src/renderer/typeset.rs b/src/renderer/typeset.rs
-index ce9b2d02..6f86b6cf 100755
+index 27827580..63e2c931 100755
 --- a/src/renderer/typeset.rs
 +++ b/src/renderer/typeset.rs
 @@ -413,6 +413,8 @@ pub struct TypesetEngine {
@@ -118,7 +118,7 @@ index ce9b2d02..6f86b6cf 100755
              } else {
                  st.advance_flow_by(pre_height + table_total_height);
              }
-@@ -10952,10 +10958,22 @@ fn stored_marker_prefix_advance(
+@@ -10964,10 +10970,22 @@ fn stored_marker_prefix_advance(
      })
  }
  
@@ -258,18 +258,18 @@ index 56721de7..ca0a2a35 100644
      /// 그런 영역이 하나라도 있었는지를 돌려준다.
      /// 앞 간격은 글줄의 잉크 상자가 아니다. 자연 줄 원점을 먼저 정하고,
 diff --git a/src/renderer/typeset/table/block/entry.rs b/src/renderer/typeset/table/block/entry.rs
-index e0c3d869..25b32de6 100644
+index d48817cf..6d79cd5f 100644
 --- a/src/renderer/typeset/table/block/entry.rs
 +++ b/src/renderer/typeset/table/block/entry.rs
-@@ -275,6 +275,7 @@ impl TypesetEngine {
+@@ -293,6 +293,7 @@ impl TypesetEngine {
              composed_all,
              ..
          } = input;
 +        self.block_table_height.set(ft.effective_height);
          let hancom_lone_fit = self.hancom_page_end_lone_table_fits(st, para, table, ft);
-         if hancom_lone_fit != Some(true) && super::deferred_float::try_defer(st, input, self.dpi) {
+         if hancom_lone_fit != Some(true) && super::deferred_float::try_defer(st, input, false, self.dpi) {
              return None;
-@@ -3772,7 +3773,7 @@ impl TypesetEngine {
+@@ -3794,7 +3795,7 @@ impl TypesetEngine {
      ) -> Option<bool> {
          let hu = |px: f64| crate::renderer::px_to_hwpunit(px, self.dpi) as i64;
          let need = i64::from(table.outer_margin_top)
