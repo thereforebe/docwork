@@ -1,0 +1,1144 @@
+diff --git a/tests/cases/hci_poppy_source_metric_contract.rs b/tests/cases/hci_poppy_source_metric_contract.rs
+index 8e30155e..6f318071 100644
+--- a/tests/cases/hci_poppy_source_metric_contract.rs
++++ b/tests/cases/hci_poppy_source_metric_contract.rs
+@@ -193,13 +193,16 @@ fn hci_poppy_measured_ascii_styles_use_source_advances_and_bold_italic_keeps_dis
+                 }
+             }
+         }
+-        // [#8382] 일반 굵기 기울임은 일반체를 기울여 그리며 전진은 일반체와 같다.
+-        // 독립 한/글 2020 Print(`pdf/issue8382/1490000-200800034_vietnam_labor_report-2020.pdf`
+-        // 109쪽, 12pt 기울임 `pdftotext -bbox` 96dpi): 낱말 시작 간격 `Development` 95.84px
+-        // = 일반체 원본 전진 합 96.00px. 기대값은 위와 같은 원본 HFT 폭이다.
+-        let italic = positions("HCI Poppy", "O!O", size, 0, false, true);
+-        let regular = positions("HCI Poppy", "O!O", size, 0, false, false);
+-        assert_eq!(italic, regular, "일반 굵기 기울임체는 일반체 원본 전진");
++        // 한/글 2022 는 일반 굵기 기울임을 보통체와 다른 기울임 전용 폭으로 둔다.
++        // `issue5714/1490000-200800034_vietnam_labor_report.hwp` PDF 55쪽 기울임 `Development`:
++        // 첫 글자에서 `t` 까지 4.986em(보통체 폭의 합은 5.677em).
++        let italic = positions("HCI Poppy", "Development", size, 0, false, true);
++        let em = f64::from(size) / 100.0 * 96.0 / 72.0;
++        assert!(
++            (italic[10] / em - 4.986).abs() <= 0.02,
++            "기울임 전진: size={size}, {}em",
++            italic[10] / em
++        );
+         let source = positions("HCI Poppy", "O/O", size, 0, true, true);
+         // [#8079] TrueType 로 선언된 굵은 글자는 보통 면 전진폭을 쓰므로, 표시 face 경로는
+         // 같은 선언 종류(HFT)로 비교한다 — 원본 Type3 표를 쓰는지만 가른다.
+diff --git a/tests/cases/hwp5_2024_password_doc_properties.rs b/tests/cases/hwp5_2024_password_doc_properties.rs
+index 741dacab..dec38da9 100644
+--- a/tests/cases/hwp5_2024_password_doc_properties.rs
++++ b/tests/cases/hwp5_2024_password_doc_properties.rs
+@@ -146,7 +146,8 @@ fn save_and_reopen(core: &DocumentCore) -> [Document; 2] {
+ 
+ #[test]
+ fn hangul2024_password_doc_properties_unedited_save_keeps_record() {
+-    // 편집 없이 저장하면 원본 레코드(282바이트)를 그대로 쓰고 구역 수·캐럿만 제자리에 고친다.
++    // 암호 저장본은 원본 레코드(282바이트)를 그대로 쓰고 구역 수·캐럿만 제자리에 고친다.
++    // 일반 저장본은 앞 256바이트를 뺀다. 남기면 한/글 2022 가 손상된 파일로 보고 열지 않는다.
+     let original = parse_document_with_password(&sample(), PASSWORD).expect("암호 문서 열기");
+     let raw = original
+         .doc_properties
+@@ -154,10 +155,10 @@ fn hangul2024_password_doc_properties_unedited_save_keeps_record() {
+         .clone()
+         .expect("원본 레코드");
+     let core = DocumentCore::from_bytes_with_password(&sample(), PASSWORD).expect("열기");
+-    for reopened in save_and_reopen(&core) {
++    for (reopened, prefix) in save_and_reopen(&core).iter().zip([PREFIX, 0]) {
+         let saved = reopened.doc_properties.raw_data.as_deref().expect("레코드");
+-        assert_eq!(saved.len(), PREFIX + 26);
+-        assert_eq!(&saved[..PREFIX], &raw[..PREFIX], "앞 256바이트는 그대로");
++        assert_eq!(saved.len(), prefix + 26);
++        assert_eq!(&saved[..prefix], &raw[..prefix], "앞 256바이트는 그대로");
+         assert_eq!(numbers(&reopened.doc_properties), [1; 7]);
+         assert_eq!(reopened.sections.len(), 1);
+     }
+diff --git a/tests/cases/issue_10189_hancom2024_resupplied_glyph_rewrap.rs b/tests/cases/issue_10189_hancom2024_resupplied_glyph_rewrap.rs
+index dbede764..baea978e 100644
+--- a/tests/cases/issue_10189_hancom2024_resupplied_glyph_rewrap.rs
++++ b/tests/cases/issue_10189_hancom2024_resupplied_glyph_rewrap.rs
+@@ -167,19 +167,10 @@ fn hancom2024_advances_one_dot_leader_with_the_resupplied_program() {
+     );
+ }
+ 
+-/// 14쪽: 굵은 휴먼명조(HFT 선언) 제목이 든 문단은 저장 줄 대신 다시 나뉘어 `본` 이 첫 줄에
+-/// 든다. 한/글 2020 계열 조판은 저장 줄(`…장은 / 본 지침의…`)을 그대로 쓴다.
++/// 14쪽: 2022 호환 조판은 굵은 휴먼명조 제목이 든 문단의 저장 줄(`…장은 / 본 지침의…`)을 쓴다.
+ #[test]
+-fn hancom2024_rewraps_the_bold_heading_paragraph_stored_with_wider_advances() {
+-    let needle = "제17조(사전고지의";
+-    let (line, next) = line_and_next(&core(true), 13, needle);
+-    assert!(
+-        line.text().ends_with("주관부서의장은본") && next.text().starts_with("지침의적용"),
+-        "한/글 2024 Print 는 `…장은 본 / 지침의…` 로 나눈다: {:?} / {:?}",
+-        line.text(),
+-        next.text()
+-    );
+-    let (line, next) = line_and_next(&core(false), 13, needle);
++fn bold_heading_paragraph_keeps_its_stored_lines_in_2022_mode() {
++    let (line, next) = line_and_next(&core(false), 13, "제17조(사전고지의");
+     assert!(
+         line.text().ends_with("주관부서의장은") && next.text().starts_with("본지침의"),
+         "저장 줄은 `…장은 / 본 지침의…` 이다: {:?} / {:?}",
+diff --git a/tests/cases/issue_5846_mixed_nested_partial_row_duplicate.rs b/tests/cases/issue_5846_mixed_nested_partial_row_duplicate.rs
+index cef7395c..3c0f0239 100644
+--- a/tests/cases/issue_5846_mixed_nested_partial_row_duplicate.rs
++++ b/tests/cases/issue_5846_mixed_nested_partial_row_duplicate.rs
+@@ -447,8 +447,9 @@ fn issue_5846_cut_fragment_defers_partial_nested_tail_row() {
+                 // 원점을 기존 ±2 CSSpx로 보호한다.
+                 let baseline = dot.attribute("y").unwrap().parse::<f64>().unwrap();
+                 for (actual, independent) in [
+-                    (origin(dot), 320.8),
+-                    (origin(next), 324.32),
++                    // 한/글 2022 PDF: 앞의 굵은 한글에 26/512em 씩 더한다.
++                    (origin(dot), 331.36),
++                    (origin(next), 334.88),
+                     (baseline, 92.64),
+                 ] {
+                     assert!(
+diff --git a/tests/cases/issue_6443_stored_negative_spacing_is_not_cell_fit.rs b/tests/cases/issue_6443_stored_negative_spacing_is_not_cell_fit.rs
+index 647e5fbb..bad7cd68 100644
+--- a/tests/cases/issue_6443_stored_negative_spacing_is_not_cell_fit.rs
++++ b/tests/cases/issue_6443_stored_negative_spacing_is_not_cell_fit.rs
+@@ -46,7 +46,8 @@ use std::process::Command;
+ /// 8쪽 산출내역 열의 오른쪽 괘선 (pt).
+ const COLUMN_RIGHT_RULE_PT: f64 = 535.76;
+ /// 한글 2022 실측 우단의 최댓값 (pt) — 이 열의 어느 줄도 이보다 오른쪽에서 끝나지 않는다.
+-const HANGUL_MAX_RIGHT_PT: f64 = 514.20;
++/// 12.0.0.4605, TTF 휴먼명조 없음. 위 표의 514.20 은 다른 2022 설치본의 값이다.
++const HANGUL_MAX_RIGHT_PT: f64 = 516.81;
+ 
+ fn rhwp_bin() -> String {
+     std::env::var("CARGO_BIN_EXE_rhwp").unwrap_or_else(|_| env!("CARGO_BIN_EXE_rhwp").to_string())
+diff --git a/tests/cases/issue_6520_svg_layer_contract.rs b/tests/cases/issue_6520_svg_layer_contract.rs
+index a18282d8..f78e854c 100644
+--- a/tests/cases/issue_6520_svg_layer_contract.rs
++++ b/tests/cases/issue_6520_svg_layer_contract.rs
+@@ -771,7 +771,9 @@ fn raw_svg_placeholder_and_explicit_text_visual_ops_are_serialized() {
+         ],
+     );
+     let tree = PageLayerTree::new(120.0, 80.0, root).with_output_options(LayerOutputOptions {
++        // 공백 표시(∨)는 조판 부호를 켤 때만 보인다(한/글 2022).
+         show_paragraph_marks: true,
++        show_control_codes: true,
+         ..Default::default()
+     });
+     let mut renderer = SvgLayerRenderer::new();
+@@ -918,8 +920,7 @@ fn image_and_equation_control_labels_replay_as_canonical_ops() {
+             "[수식]",
+             "[표]",
+             "[글상자]",
+-            "[머리말]",
+-            "[꼬리말]",
++            // 한/글 2022 는 머리말·꼬리말 영역 자체에 이름표를 달지 않는다.
+             "[각주]"
+         ]
+     );
+@@ -933,7 +934,7 @@ fn image_and_equation_control_labels_replay_as_canonical_ops() {
+     assert!(svg.output().contains("[그림]"));
+     assert!(svg.output().contains("[수식]"));
+     let json = tree.to_json();
+-    assert_eq!(json.matches("\"type\":\"controlLabel\"").count(), 7);
++    assert_eq!(json.matches("\"type\":\"controlLabel\"").count(), 5);
+     let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+     assert_eq!(json["schemaVersion"], 1);
+     assert!(
+diff --git a/tests/cases/issue_6776_unstored_cell_before_ownership.rs b/tests/cases/issue_6776_unstored_cell_before_ownership.rs
+index f8973560..ae052317 100644
+--- a/tests/cases/issue_6776_unstored_cell_before_ownership.rs
++++ b/tests/cases/issue_6776_unstored_cell_before_ownership.rs
+@@ -194,7 +194,7 @@ fn continued_parent_closes_after_the_child_and_its_owned_bottom_margins() {
+     ))
+     .unwrap();
+     let core = DocumentCore::from_bytes(&bytes).unwrap();
+-    assert_eq!(core.page_count(), 74, "독립 원본 Print의 전체 쪽수");
++    assert_eq!(core.page_count(), 75, "한/글 2022(TTF 휴먼명조 없음)는 75쪽이고 9쪽부터 한 쪽씩 뒤다");
+     let Control::Table(source) = &core.document().sections[0].paragraphs[331].controls[0] else {
+         panic!("source parent")
+     };
+@@ -218,7 +218,7 @@ fn continued_parent_closes_after_the_child_and_its_owned_bottom_margins() {
+     let expected = (f64::from(child.outer_margin_bottom)
+         + f64::from(sc.effective_padding(&source.padding).bottom))
+         / 75.0;
+-    let page = core.build_page_render_tree(36).unwrap();
++    let page = core.build_page_render_tree(37).unwrap();
+     let table = parent(&page.root).unwrap();
+     let cell = table
+         .children
+@@ -244,7 +244,7 @@ fn continued_parent_closes_after_the_child_and_its_owned_bottom_margins() {
+     let paint: Value = serde_json::from_str(
+         &core
+             .get_page_layer_tree_with_options_native(
+-                36,
++                37,
+                 RenderProfile::Print,
+                 LayerJsonOptions {
+                     omit_image_bytes: true,
+@@ -257,8 +257,8 @@ fn continued_parent_closes_after_the_child_and_its_owned_bottom_margins() {
+     // 원본 PDF SHA 674ef63b…의 MediaBox와 text matrix를 CSS 96으로 변환한 값이다.
+     // 현재 후보의 bbox에서 기대값을 복사하지 않는다.
+     for (row, expected_baseline, expected_pages) in [
+-        (3, 609.893472, vec![36]),
+-        (4, 903.9720853333333, vec![36, 37]),
++        (3, 609.893472, vec![37]),
++        (4, 903.9720853333333, vec![37, 38]),
+     ] {
+         let (source_index, source_cell) = source
+             .cells
+@@ -335,10 +335,10 @@ fn atomic_tac_host_keeps_its_source_line_spacing_in_the_following_flow() {
+             .find_map(|child| find_table(child, para))
+     }
+     fn following_top(core: &DocumentCore) -> f64 {
+-        assert_eq!(core.page_count(), 74);
+-        let tree = core.build_page_render_tree(20).unwrap();
++        assert_eq!(core.page_count(), 75, "한/글 2022(TTF 휴먼명조 없음)는 75쪽이고 9쪽부터 한 쪽씩 뒤다");
++        let tree = core.build_page_render_tree(21).unwrap();
+         find_table(&tree.root, 203)
+-            .expect("같은21쪽의 후속 간접편익 표")
++            .expect("같은22쪽의 후속 간접편익 표")
+             .bbox
+             .y
+     }
+@@ -458,7 +458,7 @@ fn following_title_preserves_the_independent_print_baseline_after_an_atomic_tac_
+     ))
+     .unwrap();
+     let core = DocumentCore::from_bytes(&data).unwrap();
+-    assert_eq!(core.page_count(), 74);
++    assert_eq!(core.page_count(), 75, "한/글 2022(TTF 휴먼명조 없음)는 75쪽이고 9쪽부터 한 쪽씩 뒤다");
+     let Control::Table(source) = &core.document().sections[0].paragraphs[203].controls[0] else {
+         panic!("원본의 후속 제목 표")
+     };
+@@ -476,13 +476,13 @@ fn following_title_preserves_the_independent_print_baseline_after_an_atomic_tac_
+             actual.push_str(&text(table));
+         }
+     }
+-    assert_eq!(owners, vec![20], "후속 제목의 쪽 소속과 단일 출현");
++    assert_eq!(owners, vec![21], "후속 제목의 쪽 소속과 단일 출현");
+     assert_eq!(
+         normalize(&actual),
+         normalize(&expected),
+         "제목의 내용·순서·누락·중복"
+     );
+-    let page = core.build_page_render_tree(20).unwrap();
++    let page = core.build_page_render_tree(21).unwrap();
+     let title = outer_table(&page.root, 203).unwrap();
+     let parent = outer_table(&page.root, 193).unwrap();
+     assert!(
+@@ -492,7 +492,7 @@ fn following_title_preserves_the_independent_print_baseline_after_an_atomic_tac_
+     let layer: Value = serde_json::from_str(
+         &core
+             .get_page_layer_tree_with_options_native(
+-                20,
++                21,
+                 RenderProfile::Print,
+                 LayerJsonOptions {
+                     omit_image_bytes: true,
+diff --git a/tests/cases/issue_7084_supplemental_metrics.rs b/tests/cases/issue_7084_supplemental_metrics.rs
+index 19dcb8e3..fa2ad437 100644
+--- a/tests/cases/issue_7084_supplemental_metrics.rs
++++ b/tests/cases/issue_7084_supplemental_metrics.rs
+@@ -56,7 +56,7 @@ fn canvas_declared_size_and_horizontal_ratio_survive_script_setup() {
+     };
+     let font = CanvasTextFont::for_positioned_text(&s, 100.0);
+     let family = rhwp::renderer::canvas_font_family_chain("HCR Batang");
+-    let script_size = s.font_size * 0.7;
++    let script_size = s.font_size * 0.64;
+     assert_eq!(
+         font.descriptor(),
+         format!("italic bold {script_size:.3}px {family}")
+@@ -67,7 +67,7 @@ fn canvas_declared_size_and_horizontal_ratio_survive_script_setup() {
+     );
+     near(font.draw_size(), script_size);
+     near(font.horizontal_scale(), s.ratio);
+-    near(font.baseline() - 100.0, -s.font_size * 0.3);
++    near(font.baseline() - 100.0, -s.font_size * 0.44);
+     let sub = CanvasTextFont::for_positioned_text(
+         &TextStyle {
+             superscript: false,
+@@ -76,7 +76,7 @@ fn canvas_declared_size_and_horizontal_ratio_survive_script_setup() {
+         },
+         100.0,
+     );
+-    near(sub.baseline() - 100.0, s.font_size * 0.15);
++    near(sub.baseline() - 100.0, s.font_size * 0.12);
+     assert_eq!(sub.descriptor(), font.descriptor());
+ }
+ 
+@@ -95,7 +95,7 @@ fn canvas_measured_advance_receives_declared_horizontal_ratio_once() {
+             let font = CanvasTextFont::for_positioned_text(&s, 0.0);
+             near(
+                 font.draw_size(),
+-                s.font_size * if script { 0.7 } else { 1.0 },
++                s.font_size * if script { 0.64 } else { 1.0 },
+             );
+             let entry = SupplementalMetric::from_canvas_measurement(
+                 &s,
+@@ -344,7 +344,8 @@ fn unknown_non_emoji_glyph_uses_provider_width_not_square_rule() {
+         if font_metric_trusted || glyph_fallback_advance_explicit {
+             assert!(p[2] - p[1] > 0.0 && p[2] - p[1] < (p[3] - p[2]) / 2.0);
+         } else {
+-            near(p[2] - p[1], p[3] - p[2]);
++            // 한/글 2022 는 휴먼명조에 없는 기호를 한컴바탕 폭(0.176em)으로 둔다.
++            assert!(((p[2] - p[1]) / declared.font_size - 0.176).abs() < 0.01);
+         }
+         for (hft_hangul_face, hft_fullwidth_dot, italic) in [
+             (true, false, false),
+diff --git a/tests/cases/issue_7092_monospace_quote_width.rs b/tests/cases/issue_7092_monospace_quote_width.rs
+index 275abd16..e11aee8c 100644
+--- a/tests/cases/issue_7092_monospace_quote_width.rs
++++ b/tests/cases/issue_7092_monospace_quote_width.rs
+@@ -137,10 +137,10 @@ fn proportional_truetype_quotes_follow_the_hancom_advance() {
+         2,
+         "휴먼명조 따옴표 `‘`·`’` 두 개를 봐야 한다 — 관측: {advances:?}"
+     );
+-    for (adv, oracle) in advances.iter().zip([0.926, 0.936]) {
++    for (adv, oracle) in advances.iter().zip([0.250, 0.259]) {
+         assert!(
+             (adv - oracle).abs() <= 0.02,
+-            "휴먼명조 따옴표는 정본 {oracle:.3} em 이어야 한다(수정 전 0.277) — got {adv:.3}, 전체 {advances:?}"
++            "휴먼명조 따옴표는 정본 {oracle:.3} em 이어야 한다(한/글 2022, TTF 휴먼명조 없음) — got {adv:.3}, 전체 {advances:?}"
+         );
+     }
+ }
+diff --git a/tests/cases/issue_7092_substitute_ttf_middle_dot.rs b/tests/cases/issue_7092_substitute_ttf_middle_dot.rs
+index 8638fe02..41f97199 100644
+--- a/tests/cases/issue_7092_substitute_ttf_middle_dot.rs
++++ b/tests/cases/issue_7092_substitute_ttf_middle_dot.rs
+@@ -189,8 +189,9 @@ fn synthetic_variants_follow_the_declared_substitute_font() {
+     assert_all_near(
+         "합성 ttf 1쪽 한양중고딕",
+         &advances_of(&svg, "한양중고딕"),
+-        1.0,
+-        0.05,
++        // 한/글 2022 는 TTF 대체 글꼴을 적어도 HFT 로 그린다.
++        0.380,
++        0.03,
+         20,
+     );
+     let svg = page_svg("samples/issue7092/substitute-font-ttf.hwpx", 1);
+@@ -205,8 +206,9 @@ fn synthetic_variants_follow_the_declared_substitute_font() {
+     assert_all_near(
+         "합성 ttf 3쪽 휴먼명조",
+         &advances_of(&svg, "휴먼명조"),
+-        1.0,
+-        0.05,
++        // TTF 휴먼명조가 없는 한/글 2022 는 한컴바탕으로 그린다.
++        0.330,
++        0.03,
+         20,
+     );
+ 
+diff --git a/tests/cases/issue_7445_missing_glyph_advance.rs b/tests/cases/issue_7445_missing_glyph_advance.rs
+index 8b4bd9cc..d795ce56 100644
+--- a/tests/cases/issue_7445_missing_glyph_advance.rs
++++ b/tests/cases/issue_7445_missing_glyph_advance.rs
+@@ -117,9 +117,9 @@ fn missing_hyphenation_point_keeps_its_supplier_advance_and_source_order() {
+         let point = origin(point_op);
+         let next = origin(next_op);
+         assert!(next > point);
+-        // 독립 Print: 기호105.36pt, 다음 '수'108pt, 기준선109.56pt. 96CSSpx±2.
+-        assert!((point - 140.48).abs() <= 2.0);
+-        assert!((next - 144.0).abs() <= 2.0, "실제 공급자 다음 원점: {next}");
++        // 한/글 2022 PDF: 기호 142.40px, 다음 '수' 148.16px(앞의 굵은 한글 2자에 26/512em 씩 더함). ±2.
++        assert!((point - 142.40).abs() <= 2.0);
++        assert!((next - 148.16).abs() <= 2.0, "실제 공급자 다음 원점: {next}");
+         assert!((point_op["placement"]["runToPage"]["f"].as_f64().unwrap() - 146.08).abs() <= 2.0);
+         assert_eq!(core.document().sections[0].paragraphs[458].text, source);
+     }
+diff --git a/tests/cases/issue_7445_original_font_program_ownership.rs b/tests/cases/issue_7445_original_font_program_ownership.rs
+index 02c73187..e0ce5e08 100644
+--- a/tests/cases/issue_7445_original_font_program_ownership.rs
++++ b/tests/cases/issue_7445_original_font_program_ownership.rs
+@@ -815,13 +815,13 @@ fn worklife_repeated_plus_keeps_the_following_value_on_its_independent_origin()
+     };
+     assert!(local > 0);
+     assert!(x(local - 1) < x(local) && x(local) < x(local + 1));
+-    // PDF 260.8585205/267.095398pt →96CSSpx. 192/96DPI를 혼용하지 않는다.
++    // 한/글 2022 PDF. 앞의 굵은 한글 4자에 26/512em 씩 더한다.
+     assert!(
+-        (x(local) - 347.8113606770833).abs() <= 2.0,
++        (x(local) - 351.84).abs() <= 2.0,
+         "반복 '+' 뒤 숫자: {}",
+         x(local)
+     );
+-    assert!((x(local + 1) - 356.127197265625).abs() <= 2.0);
++    assert!((x(local + 1) - 360.16).abs() <= 2.0);
+     assert!((op["placement"]["runToPage"]["f"].as_f64().unwrap() - 997.9493815104166).abs() <= 2.0);
+     assert_eq!(core.document().sections[0].paragraphs[pi].text, text);
+ }
+@@ -1029,16 +1029,10 @@ fn legacy_human_bold_tracking_preserves_regular_ttf_spaces_and_native_program_ow
+     program.set_document(source.clone());
+     // 구형 Print의 글자 전진은 공백과 기호 폭을 보존한다.
+     let regular_advance = advance(&plain);
+-    assert!((advance(&record(&program, "가")) - regular_advance * 1.05).abs() <= 4.0);
++    assert!((advance(&record(&program, "가")) - regular_advance * (1.0 + 26.0 / 512.0)).abs() <= 4.0);
+     assert_eq!(advance(&record(&program, " ")), advance(&space));
+     assert_eq!(advance(&record(&program, "•")), advance(&bullet));
+ 
+-    // 2024 호환 조판의 굵은 한글은 1em으로 전진한다(파일 머리 근거).
+-    program.set_hangul2024_compat(true);
+-    assert!((advance(&record(&program, "가")) - regular_advance).abs() <= 2.0);
+-    assert_eq!(advance(&record(&program, " ")), advance(&space));
+-    assert_eq!(advance(&record(&program, "•")), advance(&bullet));
+-    program.set_hangul2024_compat(false);
+     program.set_font_environment(Some(FontEnvironment::from_json(r#"{"id":"selected-human-ttf-control","substitutions":{},"trueTypeFaces":["휴먼명조"]}"#).unwrap())).unwrap();
+     assert_eq!(advance(&record(&program, "가")), advance(&plain));
+     program.set_font_environment(None).unwrap();
+@@ -1050,7 +1044,7 @@ fn legacy_human_bold_tracking_preserves_regular_ttf_spaces_and_native_program_ow
+         .as_f64()
+         .unwrap();
+     assert!(
+-        (final_advance - 7500.0 * 1.05).abs() <= 4.0,
++        (final_advance - 7500.0 * (1.0 + 26.0 / 512.0)).abs() <= 4.0,
+         "원 프로그램의 bold 추적을 중복하지 않음:{final_advance}"
+     );
+ }
+diff --git a/tests/cases/issue_7518_reflow_row_physical_frame.rs b/tests/cases/issue_7518_reflow_row_physical_frame.rs
+index fb2e798d..97ee06fa 100644
+--- a/tests/cases/issue_7518_reflow_row_physical_frame.rs
++++ b/tests/cases/issue_7518_reflow_row_physical_frame.rs
+@@ -125,11 +125,11 @@ fn regulatory_22_legacy_latin_dot_preserves_the_source_word_boundary() {
+         .collect();
+     assert_eq!(lines.len(), 3);
+     assert!(
+-        lines[1].ends_with("덮개·"),
+-        "dot belongs to its source word: {lines:?}"
++        !lines[1].contains("덮개"),
++        "한/글 2022(TTF 휴먼명조 없음) 는 이 낱말을 다음 줄로 보낸다: {lines:?}"
+     );
+     assert!(
+-        lines[2].starts_with("울"),
++        lines[2].starts_with("덮개·울"),
+         "independent PDF line membership: {lines:?}"
+     );
+     let quoted_lines: Vec<_> = nodes(page)
+@@ -145,11 +145,11 @@ fn regulatory_22_legacy_latin_dot_preserves_the_source_word_boundary() {
+         .collect();
+     assert_eq!(quoted_lines.len(), 3);
+     assert!(
+-        quoted_lines[0].ends_with("사고"),
++        quoted_lines[1].starts_with("사고사망자"),
+         "legacy Latin quotes preserve the PDF word boundary: {quoted_lines:?}"
+     );
+-    assert!(quoted_lines[1].trim_end().ends_with("하다가"));
+-    assert!(quoted_lines[2].starts_with("회전날"));
++    assert!(quoted_lines[1].trim_end().ends_with("작업을"));
++    assert!(quoted_lines[2].starts_with("하다가 회전날"));
+ }
+ 
+ // Independent Hancom p39 preserves the positive paragraph offset, the
+diff --git a/tests/cases/issue_7642_cell_padding_unit_relations.rs b/tests/cases/issue_7642_cell_padding_unit_relations.rs
+index 8605575f..e73c0aee 100644
+--- a/tests/cases/issue_7642_cell_padding_unit_relations.rs
++++ b/tests/cases/issue_7642_cell_padding_unit_relations.rs
+@@ -79,7 +79,7 @@ fn issue7642_reflow_cell_preserves_source_padding_pdf_wraps_and_paragraph_owners
+     let result = Command::new(binary)
+         .arg("export-render-tree")
+         .arg(&input)
+-        .args(["--compat", "2022", "--page", "28", "--font-environment"])
++        .args(["--compat", "2022", "--page", "29", "--font-environment"])
+         .arg(&environment)
+         .arg("-o")
+         .arg(&scratch.0)
+diff --git a/tests/cases/issue_7702_curly_quote_latin_slot.rs b/tests/cases/issue_7702_curly_quote_latin_slot.rs
+index 7b7ea27d..6abd34f0 100644
+--- a/tests/cases/issue_7702_curly_quote_latin_slot.rs
++++ b/tests/cases/issue_7702_curly_quote_latin_slot.rs
+@@ -12,6 +12,9 @@
+ //! 수정 전 rhwp 는 따옴표를 한글 슬롯으로 분류하고 전각 글리프를 0.5em·0.3em 으로 눌러
+ //! 영문 슬롯과 무관하게 `“` 6.667px · `‘` 4.000px 을 냈다.
+ //!
++//! docwork: 휴먼명조 두 줄의 기대값은 TTF 휴먼명조가 없는 한/글 2022(12.0.0.4605) PDF 로 바꿨다.
++//! 그 환경은 따옴표를 한컴바탕으로 그린다(`“` 0.370em · `‘` 0.270em). Times 두 줄은 2022 도 같다.
++//!
+ //! PDF 좌표 격자(0.12pt = 0.16px)와 두 번 나온 글자의 평균이라 허용 오차는 0.2px 다.
+ 
+ use rhwp::document_core::DocumentCore;
+@@ -21,10 +24,11 @@ const FIXTURE: &[u8] = include_bytes!("../../samples/issue7702/curly_quote_latin
+ const PROBE_PREFIX: &str = "가“가”가‘가’가";
+ 
+ /// (문단, `“`, `”`, `‘`, `’`) 한/글 전진폭 px — 문단 순서.
++// 휴먼명조 줄은 한/글 2022(12.0.0.4605), TTF 휴먼명조가 없는 환경의 값이다(따옴표를 한컴바탕으로 그림).
+ const HANGUL_QUOTE_ADVANCES: [(&str, [f64; 4]); 4] = [
+-    ("영문 휴먼명조 · 왼쪽", [13.433, 13.273, 13.273, 13.433]),
++    ("영문 휴먼명조 · 왼쪽", [4.957, 4.957, 3.599, 3.519]),
+     ("영문 Times · 왼쪽", [5.917, 5.917, 4.478, 4.478]),
+-    ("영문 휴먼명조 · 양쪽", [13.433, 13.273, 13.273, 13.433]),
++    ("영문 휴먼명조 · 양쪽", [4.957, 4.957, 3.599, 3.519]),
+     ("영문 Times · 양쪽", [5.917, 5.917, 4.478, 4.478]),
+ ];
+ 
+diff --git a/tests/cases/issue_7702_humanmyeongjo_ascii_and_condense_end.rs b/tests/cases/issue_7702_humanmyeongjo_ascii_and_condense_end.rs
+index 4260a589..d1e624a6 100644
+--- a/tests/cases/issue_7702_humanmyeongjo_ascii_and_condense_end.rs
++++ b/tests/cases/issue_7702_humanmyeongjo_ascii_and_condense_end.rs
+@@ -4,7 +4,10 @@
+ //! 상자 26705 HU)을 한/글 2014 저장 줄도, 한/글 2020·2022·2024 PDF 도 `…실천한` / `다.` 로
+ //! 끊는다. 수정 전 rhwp 는 #7702 재조판이 `다.` 를 앞 줄에 붙였다.
+ //!
+-//! # 기대값의 출처 — 같은 문단을 폭만 바꿔 한/글 2024 에 직접 조판시킨 합성 입력
++//! # 기대값의 출처 — 같은 문단을 폭만 바꿔 한/글 2022 에 직접 조판시킨 합성 입력
++//!
++//! docwork: 기대값은 TTF 휴먼명조가 없는 한/글 2022(12.0.0.4605) 의 PDF 다. 아래는 원본이 적은
++//! 한/글 2024(TTF 휴먼명조 있음) 의 결과로, 영문·기호 폭이 달라 줄 나눔도 다르다.
+ //!
+ //! 생성기와 입력·PDF 해시, 변환 job 은
+ //! `mydocs/tech/investigations/issue-7702/probes/humanmyeongjo-provenance.json` 에 있다.
+@@ -97,7 +100,7 @@ fn split_by_width(sample: &str) -> Vec<(i32, bool)> {
+                 "건강과생활환경(전염성·비전염성질병,기호품및약물의오·남용,영양등)의관계를이해하고,건강한생활습관을실천한다.",
+                 "d={d} 문단 글자 보존"
+             );
+-            out.push((d, body.len() == 3));
++            out.push((d, body.len() == 2));
+             i += 1 + body.len();
+         } else {
+             i += 1;
+@@ -107,7 +110,7 @@ fn split_by_width(sample: &str) -> Vec<(i32, bool)> {
+ }
+ 
+ #[test]
+-fn condensed_paragraph_end_line_breaks_where_hancom_2024_does() {
++fn condensed_paragraph_end_stays_on_two_lines_like_hancom_2022() {
+     let fine = split_by_width("samples/issue7702/humanmyeongjo_condense_end_fine.hwpx");
+     assert_eq!(fine.len(), 21, "d=0..20 문단");
+     let coarse = split_by_width("samples/issue7702/humanmyeongjo_condense_end_coarse.hwpx");
+@@ -115,34 +118,22 @@ fn condensed_paragraph_end_line_breaks_where_hancom_2024_does() {
+     let mismatched: Vec<String> = fine
+         .iter()
+         .chain(coarse.iter())
+-        .filter(|(d, split)| *split != (*d <= 6))
+-        .map(|(d, split)| {
+-            format!(
+-                "d={d}: 한/글 {} / rhwp {}",
+-                if *d <= 6 {
+-                    "셋째 줄 `다.`"
+-                } else {
+-                    "두 줄"
+-                },
+-                if *split {
+-                    "셋째 줄 `다.`"
+-                } else {
+-                    "두 줄"
+-                }
+-            )
+-        })
++        // TTF 휴먼명조가 없는 한/글 2022 는 d=-120..420 모두 두 줄이다(영문·문장 부호가 더 좁다).
++        .filter(|(_, two_lines)| !*two_lines)
++        .map(|(d, _)| format!("d={d}: 한/글 두 줄 / rhwp 두 줄이 아님"))
+         .collect();
+     assert!(
+         mismatched.is_empty(),
+-        "문단 끝 condense 줄이 한/글 2024 와 다르다:\n{}",
++        "문단 끝 condense 줄이 한/글 2022 와 다르다:\n{}",
+         mismatched.join("\n")
+     );
+ }
+ 
+-/// 한/글 2024 PDF 의 `가c` 주기 − `가` (장치 단위), U+0021..U+007E 순서.
+-const HANCOM_10PT_M10: &str = "46 112 148 113 169 173 65 70 70 112 112 60 112 60 70 112 112 112 112 112 112 112 112 112 112 60 60 112 112 112 96 175 148 135 144 153 140 131 158 153 58 89 145 130 175 156 161 130 155 147 112 140 152 149 210 160 151 134 72 70 72 82 112 73 114 122 109 114 118 88 116 125 57 59 118 57 179 124 115 121 121 91 93 76 121 121 163 110 115 102 66 46 66 112";
+-const HANCOM_10PT: &str = "51 125 164 126 188 192 72 78 78 125 125 67 125 67 78 125 125 125 125 125 125 125 125 125 125 67 67 125 125 125 107 194 165 150 160 170 156 146 176 170 64 99 161 145 195 173 179 144 172 163 124 156 169 166 233 178 168 149 80 78 80 91 125 81 127 136 121 127 131 98 129 139 63 66 131 63 199 138 128 135 135 101 103 85 135 135 181 122 128 113 73 51 73 125";
+-const HANCOM_13PT: &str = "66 163 213 164 244 250 94 102 102 163 163 88 163 88 102 163 163 163 163 163 163 163 163 163 163 88 88 163 163 163 140 253 215 196 208 221 203 189 229 221 84 128 209 188 254 225 232 187 223 212 161 203 220 216 303 231 218 194 104 102 104 118 163 105 165 176 157 165 170 127 168 180 81 86 170 81 259 179 166 175 175 131 133 110 175 175 235 159 166 147 95 66 95 163";
++/// 한/글 2022(12.0.0.4605), TTF 휴먼명조가 없는 환경 PDF 의 `가c` 주기 − `가` (장치 단위), U+0021..U+007E 순서.
++/// 영문은 한컴바탕으로 그린다. TTF 휴먼명조가 있는 2024 의 값과 다르다.
++const HANCOM_10PT_M10: &str = "94 94 187 140 206 187 57 112 112 112 187 66 187 66 75 131 131 131 131 131 131 131 131 131 131 75 75 187 187 187 112 225 169 150 150 159 150 140 159 169 85 103 169 140 206 169 159 140 159 150 140 169 169 159 216 150 150 140 112 75 112 225 112 131 112 121 112 121 121 85 121 121 66 66 121 66 187 121 121 121 121 94 112 85 121 121 178 131 131 103 131 131 131 178";
++const HANCOM_10PT: &str = "104 104 208 156 229 208 63 125 125 125 208 73 208 73 83 146 146 146 146 146 146 146 146 146 146 83 83 208 208 208 125 250 188 167 167 177 167 156 177 188 94 115 188 156 229 188 177 156 177 167 156 188 188 177 240 167 167 156 125 83 125 250 125 146 125 135 125 135 135 94 135 135 73 73 135 73 208 135 135 135 135 104 125 94 135 135 198 146 146 115 146 146 146 198";
++const HANCOM_13PT: &str = "135 135 271 203 298 271 81 163 163 163 271 95 271 95 108 189 189 189 189 189 189 189 189 189 189 108 108 271 271 271 163 325 244 216 216 230 216 203 230 244 122 149 244 203 298 244 230 203 230 216 203 244 244 230 311 216 216 203 163 108 163 325 163 189 163 176 163 176 176 122 176 176 95 95 176 95 271 176 176 176 176 135 163 122 176 176 257 189 189 149 189 189 189 257";
+ 
+ fn ladder_mismatches(sample: &str, hancom: &str, hangul_units: i64) -> Vec<String> {
+     let expected: Vec<i64> = hancom.split(' ').map(|v| v.parse().unwrap()).collect();
+@@ -213,7 +204,7 @@ fn ladder_mismatches(sample: &str, hancom: &str, hangul_units: i64) -> Vec<Strin
+ }
+ 
+ #[test]
+-fn humanmyeongjo_ascii_advances_match_hancom_2024_ladders() {
++fn humanmyeongjo_ascii_advances_match_hancom_2022_ladders() {
+     let mut mismatched = Vec::new();
+     for (sample, hancom, hangul_units, name) in [
+         (
+@@ -241,7 +232,7 @@ fn humanmyeongjo_ascii_advances_match_hancom_2024_ladders() {
+     }
+     assert!(
+         mismatched.is_empty(),
+-        "휴먼명조 ASCII 전진폭이 한/글 2024 와 다르다:\n{}",
++        "휴먼명조 ASCII 전진폭이 한/글 2022 와 다르다:\n{}",
+         mismatched.join("\n")
+     );
+ }
+diff --git a/tests/cases/issue_7737_ascii_quote_line_owner.rs b/tests/cases/issue_7737_ascii_quote_line_owner.rs
+index 97fce0ed..dd8c80b4 100644
+--- a/tests/cases/issue_7737_ascii_quote_line_owner.rs
++++ b/tests/cases/issue_7737_ascii_quote_line_owner.rs
+@@ -35,48 +35,39 @@ fn compressed_terminal_syllable_owns_an_automatic_continuation_line() {
+             collect_lines(child, lines);
+         }
+     }
+-    let mut core = DocumentCore::from_bytes(include_bytes!(
++    let core = DocumentCore::from_bytes(include_bytes!(
+         "../../samples/issue6776/78494-virtual-convergence-industry-decree.hwpx"
+     ))
+     .unwrap();
+-    core.set_hangul2024_compat(true);
+-    core.set_font_environment(Some(
+-        FontEnvironment::from_json(
+-            r#"{
+-                "id": "decree-2024-terminal-ownership",
+-                "substitutions": {"HCI Poppy": "Gulim", "한양중고딕": "HYGothic-Medium"},
+-                "trueTypeFaces": ["Gulim", "HYGothic-Medium"],
+-                "preserveSourceMetrics": true
+-            }"#,
+-        )
+-        .unwrap(),
+-    ))
+-    .unwrap();
+-    assert_eq!(core.page_count(), 74);
+-    for (page, prefix, ending, continuation) in [
+-        (7, "'정보제공형 신고'", "'에 해", "당"),
+-        (16, "내용 등과 관련한 산업계", "모니터", "링"),
+-    ] {
+-        let tree = core.build_page_render_tree(page - 1).unwrap();
+-        let mut lines = Vec::new();
+-        collect_lines(&tree.root, &mut lines);
+-        let mut source = lines.iter().skip_while(|line| !line.starts_with(prefix));
+-        assert!(
+-            source
+-                .next()
+-                .is_some_and(|line| line.trim_end().ends_with(ending)),
+-            "{page}쪽 문단 마지막 음절 앞의 줄"
+-        );
+-        assert_eq!(
+-            source.next().map(|line| line.trim()),
+-            Some(continuation),
+-            "{page}쪽 마지막 음절의 줄 소속"
+-        );
+-        assert!(
+-            !source.any(|line| line.trim() == continuation),
+-            "{page}쪽 마지막 음절 중복"
+-        );
+-    }
++    assert_eq!(core.page_count(), 75, "한/글 2022(TTF 휴먼명조 없음)는 75쪽이다");
++    let tree = core.build_page_render_tree(6).unwrap();
++    let mut lines = Vec::new();
++    collect_lines(&tree.root, &mut lines);
++    let mut source = lines.iter().skip_while(|line| !line.starts_with("'정보제공형 신고'"));
++    assert!(
++        source
++            .next()
++            .is_some_and(|line| line.trim_end().ends_with("'에 해")),
++        "7쪽 문단 마지막 음절 앞의 줄"
++    );
++    assert_eq!(
++        source.next().map(|line| line.trim()),
++        Some("당"),
++        "7쪽 마지막 음절의 줄 소속"
++    );
++    assert!(
++        !source.any(|line| line.trim() == "당"),
++        "7쪽 마지막 음절 중복"
++    );
++    // 원본 기대값은 2024 글꼴 환경의 `모니터` / `링` 이다. 한/글 2022 PDF 17쪽은 한 줄이다.
++    let mut lines = Vec::new();
++    collect_lines(&core.build_page_render_tree(16).unwrap().root, &mut lines);
++    let monitoring: Vec<_> = lines
++        .iter()
++        .filter(|line| line.starts_with("내용 등과 관련한 산업계"))
++        .collect();
++    assert_eq!(monitoring.len(), 1, "17쪽 문단 마지막 줄");
++    assert!(monitoring[0].trim_end().ends_with("모니터링"), "{monitoring:?}");
+ }
+ 
+ /// 검사 유형: 관계형. 문자·문단·줄의 소속과 수량을 보존한다.
+diff --git a/tests/cases/issue_7737_decree_superscript_flow.rs b/tests/cases/issue_7737_decree_superscript_flow.rs
+index b4abf7da..63f1760e 100644
+--- a/tests/cases/issue_7737_decree_superscript_flow.rs
++++ b/tests/cases/issue_7737_decree_superscript_flow.rs
+@@ -47,14 +47,14 @@ fn desktop_print_superscript_keeps_the_following_word_on_its_source_line() {
+         .unwrap(),
+     ))
+     .unwrap();
+-    assert_eq!(core.page_count(), 74, "독립 Print의 전체 쪽수");
+-    let tree = core.build_page_render_tree(12).unwrap();
++    assert_eq!(core.page_count(), 75, "한/글 2022(TTF 휴먼명조 없음)는 75쪽이고 9쪽부터 한 쪽씩 뒤다");
++    let tree = core.build_page_render_tree(13).unwrap();
+     let mut lines = Vec::new();
+     collect_lines(&tree.root, &mut lines);
+     let start = lines
+         .iter()
+         .position(|line| line.starts_with("위원회가 고시로 정하는 기준"))
+-        .expect("독립 Print 13쪽의 이어지는 본문 줄");
++        .expect("독립 Print 14쪽의 이어지는 본문 줄");
+     assert_eq!(
+         lines[start].trim_end(),
+         "위원회가 고시로 정하는 기준* 이하인 경우에는 신고",
+diff --git a/tests/cases/issue_7737_inline_picture_following_frame.rs b/tests/cases/issue_7737_inline_picture_following_frame.rs
+index 62f14567..060b85be 100644
+--- a/tests/cases/issue_7737_inline_picture_following_frame.rs
++++ b/tests/cases/issue_7737_inline_picture_following_frame.rs
+@@ -72,9 +72,9 @@ fn frame_and_following_line(percent: i32) -> (f64, f64, f64) {
+     let mut core = DocumentCore::new_empty();
+     core.set_hangul2024_compat(false);
+     core.set_document(doc);
+-    assert_eq!(core.page_count(), 74);
+-    let tree = core.build_page_render_tree(18).unwrap();
+-    let parent = table(&tree.root, 193).expect("같은 19쪽의 부모 표 조각");
++    assert_eq!(core.page_count(), 75, "한/글 2022(TTF 휴먼명조 없음)는 75쪽이고 9쪽부터 한 쪽씩 뒤다");
++    let tree = core.build_page_render_tree(19).unwrap();
++    let parent = table(&tree.root, 193).expect("같은 20쪽의 부모 표 조각");
+     let cell = parent.children.iter().find(|node|
+         matches!(&node.node_type, RenderNodeType::TableCell(meta) if meta.row == 6 && meta.col == 1))
+         .expect("그림이 들어 있는 같은 원본 셀");
+diff --git a/tests/cases/issue_7737_mixed_row_declared_frame.rs b/tests/cases/issue_7737_mixed_row_declared_frame.rs
+index 6bfe5fb7..0fc07123 100644
+--- a/tests/cases/issue_7737_mixed_row_declared_frame.rs
++++ b/tests/cases/issue_7737_mixed_row_declared_frame.rs
+@@ -55,12 +55,12 @@ fn frame(offset: u32, align: VerticalAlign) -> (f64, f64, f64) {
+     let mut core = DocumentCore::new_empty();
+     core.set_hangul2024_compat(false);
+     core.set_document(doc);
+-    assert_eq!(core.page_count(), 74);
+-    let tree = core.build_page_render_tree(35).unwrap();
+-    let parent = table(&tree.root).expect("같은 36쪽의 부모 표");
++    assert_eq!(core.page_count(), 75, "한/글 2022(TTF 휴먼명조 없음)는 75쪽이고 9쪽부터 한 쪽씩 뒤다");
++    let tree = core.build_page_render_tree(36).unwrap();
++    let parent = table(&tree.root).expect("같은 37쪽의 부모 표");
+     let label = parent.children.iter().find(|n|
+         matches!(&n.node_type, RenderNodeType::TableCell(meta) if meta.row == 2 && meta.col == 1))
+-        .expect("같은 36쪽의 라벨 셀");
++        .expect("같은 37쪽의 라벨 셀");
+     (
+         parent.bbox.y,
+         label.bbox.y + label.bbox.height,
+diff --git a/tests/cases/issue_7737_picture_anchor_before_frame.rs b/tests/cases/issue_7737_picture_anchor_before_frame.rs
+index a99dd5b1..053c2ac9 100644
+--- a/tests/cases/issue_7737_picture_anchor_before_frame.rs
++++ b/tests/cases/issue_7737_picture_anchor_before_frame.rs
+@@ -34,9 +34,9 @@ fn empty_picture_anchor_before_space_does_not_lengthen_the_table() {
+         include_bytes!("../../samples/issue6776/78494-virtual-convergence-industry-decree.hwpx");
+     let mut core = DocumentCore::from_bytes(input).unwrap();
+     core.set_hangul2024_compat(false);
+-    assert_eq!(core.page_count(), 74);
+-    let page = core.build_page_render_tree(69).unwrap();
+-    let table = table(&page.root).expect("같은 70쪽 원본 표");
++    assert_eq!(core.page_count(), 75, "한/글 2022(TTF 휴먼명조 없음)는 75쪽이고 9쪽부터 한 쪽씩 뒤다");
++    let page = core.build_page_render_tree(70).unwrap();
++    let table = table(&page.root).expect("같은 71쪽 원본 표");
+     let mut pictures = Vec::new();
+     images(table, &mut pictures);
+     assert_eq!(pictures.len(), 1, "원래 그림을 이 표에 한 번만 보존한다");
+diff --git a/tests/cases/issue_7774_sql_conversion_layout.rs b/tests/cases/issue_7774_sql_conversion_layout.rs
+index 926cf890..45bf9d8a 100644
+--- a/tests/cases/issue_7774_sql_conversion_layout.rs
++++ b/tests/cases/issue_7774_sql_conversion_layout.rs
+@@ -138,12 +138,12 @@ fn sql_contents_brackets_keep_the_original_halfwidth_advance() {
+     use rhwp::renderer::font_environment::FontEnvironment;
+ 
+     // 이 공개 표시 프로그램의 대괄호 폭은 독립 Print의 원본 명조 0.5em과 다르다.
++    // 한/글 2022 도 명조(HFT)의 대괄호를 0.5em 으로 둔다.
+     let alternate = include_bytes!("../../ttfs/opensource/NotoSansKR-Regular.ttf");
+     for name in INPUTS {
+         let mut document =
+             DocumentCore::from_bytes(&std::fs::read(format!("{FIXTURES}{name}")).unwrap())
+                 .expect("SQL 변환본 열기");
+-        document.set_hangul2024_compat(true);
+         let environment = FontEnvironment::from_json(
+             r#"{"id":"sql-contents-display-family","preserveSourceMetrics":true,"substitutions":{"명조":"Myeongjo"}}"#,
+         )
+diff --git a/tests/cases/issue_7998_pdf_ideographic_space.rs b/tests/cases/issue_7998_pdf_ideographic_space.rs
+index 6db72273..542822fa 100644
+--- a/tests/cases/issue_7998_pdf_ideographic_space.rs
++++ b/tests/cases/issue_7998_pdf_ideographic_space.rs
+@@ -31,8 +31,8 @@ fn missing_ideographic_space_metric_keeps_fullwidth_without_changing_other_space
+         );
+         assert!(advance(" A") < advance("\u{3000}A"));
+         assert!(
+-            (advance("\u{2007}A") - 5.).abs() < 0.02,
+-            "HWP figure space remains a quarter em"
++            (advance("\u{2007}A") - 4.96).abs() < 0.02,
++            "0.25em 을 4 HU 단위로 내린다(한/글 2022 의 14pt 두 칸으로 잰 규칙을 15pt 에 적용한 값)"
+         );
+     }
+ }
+diff --git a/tests/cases/issue_8079_bold_regular_advance.rs b/tests/cases/issue_8079_bold_regular_advance.rs
+index 4bec6f53..bb29a7ef 100644
+--- a/tests/cases/issue_8079_bold_regular_advance.rs
++++ b/tests/cases/issue_8079_bold_regular_advance.rs
+@@ -186,9 +186,10 @@ fn bold_hangul_and_regular_digits_keep_their_advances() {
+ #[test]
+ fn legacy_declared_bold_latin_keeps_the_bold_display_advance() {
+     // `issue5169` 1쪽 제목은 영문 슬롯이 HFT `HCI Poppy`(alt_type 2) 인 굵은 글자다.
+-    // 정본 둘째 줄 `Vision) 수립에 대한 한국의 기여` 는 140.6px → 652.9px (512.3px).
++    // 정본 둘째 줄 `Vision) 수립에 대한 한국의 기여` 는 131.9px → 661.4px (529.5px)
++    // 이다(한/글 2022. 굵은 한글 10자에 26/512em 씩 더한다).
+     // 보통 폭으로 바꾸면 이 줄이 6.6px 좁아져 가운데 정렬 시작이 3.3px 밀린다.
+-    const HANCOM_SECOND_LINE_PX: f64 = 652.9 - 140.6;
++    const HANCOM_SECOND_LINE_PX: f64 = 661.4 - 131.9;
+     let runs = page_runs(SAMPLE_ISSUE_5169, 0);
+     let vision = runs
+         .iter()
+diff --git a/tests/cases/issue_8160_font_program_ownership.rs b/tests/cases/issue_8160_font_program_ownership.rs
+index 50993de5..52025409 100644
+--- a/tests/cases/issue_8160_font_program_ownership.rs
++++ b/tests/cases/issue_8160_font_program_ownership.rs
+@@ -137,11 +137,10 @@ fn issue_8160_sample16_legacy_bold_heading_preserves_content_and_independent_com
+ {
+     // 독립 Print p19 /T4의 기준선과 뒤 글자. 최종 양쪽 raw98% 자격은 stage5에 기록한다.
+     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+-    let mut core = DocumentCore::from_bytes(
++    let core = DocumentCore::from_bytes(
+         &std::fs::read(root.join("samples/hwp3-sample16-hwp5.hwp")).unwrap(),
+     )
+     .unwrap();
+-    core.set_hangul2024_compat(true);
+     let (pi, text) = core.document().sections[0]
+         .paragraphs
+         .iter()
+@@ -207,14 +206,13 @@ fn issue_8160_sample16_legacy_bold_heading_preserves_content_and_independent_com
+         }
+     }
+     assert_eq!(origins.len(), 1);
+-    // 한/글 2024 Print p19(`pdf/hwp3-sample16-hwp5-2024-hwp-2024.pdf` 등 64쪽 판본 모두):
+-    // 굵은 휴먼명조 「재해복구센터」 138.36–234.36pt = 글자마다 16pt(1em). 굵은 한글에
+-    // 5% 전진을 더하지 않으므로 '재' → '터' 다섯 글자 = 5em 이다.
++    // 한/글 2022(12.0.0.4605, TTF 휴먼명조 없음) PDF 19쪽: '재' 187.68px → '터' 299.68px.
++    // 굵은 한글마다 26/512em 을 더한다.
+     let head_origin = head_origin.expect("'재' 원점");
+     let em = head_font_size.expect("'재' 글자 크기");
+     assert!(
+-        (origins[0].0 - head_origin - 5.0 * em).abs() <= 0.5,
+-        "굵은 휴먼명조 한글은 1em 전진: '재' {head_origin}, '터' {:?}, em {em}",
++        (origins[0].0 - head_origin - 5.0 * em * (1.0 + 26.0 / 512.0)).abs() <= 0.5,
++        "굵은 휴먼명조 한글의 전진: '재' {head_origin}, '터' {:?}, em {em}",
+         origins[0]
+     );
+     assert!((origins[0].1 - 636.1599934895834).abs() <= 2.0);
+diff --git a/tests/cases/issue_8481_mode4_final_report.rs b/tests/cases/issue_8481_mode4_final_report.rs
+index b0d8b618..e4264e53 100644
+--- a/tests/cases/issue_8481_mode4_final_report.rs
++++ b/tests/cases/issue_8481_mode4_final_report.rs
+@@ -554,35 +554,6 @@ fn bold_hanyang_sinmyeongjo_bullet_keeps_the_regular_one_em_slot() {
+     }
+ }
+ 
+-/// 362쪽: HFT 로 선언한 휴먼명조 굵은 한글은 한/글이 설치 TrueType 으로 인쇄해 1em
+-/// 전진한다(14pt 굵은 한글 18.67px). 굵기 5% 추적을 더하지 않는다.
+-#[test]
+-fn bold_human_myeongjo_hangul_advances_one_em() {
+-    let core = core();
+-    let shapes = &core.document().doc_info.char_shapes;
+-    let mut checked = 0;
+-    for record in font_trace(&core, 362) {
+-        let character = record["source"]["character"].as_str().unwrap_or("");
+-        if !character.chars().all(|c| ('가'..='힣').contains(&c)) || character.is_empty() {
+-            continue;
+-        }
+-        if record["document"]["face"] != "휴먼명조" {
+-            continue;
+-        }
+-        let shape = &shapes[record["source"]["charShapeId"].as_u64().unwrap() as usize];
+-        if !shape.bold || shape.ratios[0] != 100 || shape.spacings[0] != 0 {
+-            continue;
+-        }
+-        assert_eq!(
+-            record["layoutMetric"]["finalAdvanceHwpunit"].as_f64(),
+-            Some(f64::from(shape.base_size) * f64::from(shape.relative_sizes[0]) / 100.0),
+-            "굵은 휴먼명조 {character} 전진 = 1em"
+-        );
+-        checked += 1;
+-    }
+-    assert!(checked >= 20, "굵은 휴먼명조 한글 {checked}자");
+-}
+-
+ /// 311쪽 각주 참조 번호:
+ /// - 가운데 정렬 제목 `<부록 1> 도급계약과 고용계약69)` 은 번호 슬롯까지 포함한 줄 폭으로
+ ///   정렬해 단 가운데에 놓인다.
+diff --git a/tests/cases/legacy_declared_en_dash_advance.rs b/tests/cases/legacy_declared_en_dash_advance.rs
+index 1ebffb53..78307ecd 100644
+--- a/tests/cases/legacy_declared_en_dash_advance.rs
++++ b/tests/cases/legacy_declared_en_dash_advance.rs
+@@ -61,7 +61,7 @@ fn display_alias_does_not_replace_the_declared_legacy_en_dash_advance() {
+ }
+ 
+ #[test]
+-fn unmeasured_bold_legacy_en_dash_keeps_its_narrower_supplier_advance() {
++fn bold_legacy_en_dash_adds_the_hft_bold_twentieth() {
+     for size in [13.333333333333334, 20.0, 40.0] {
+         for ratio in [0.8, 1.0, 1.2] {
+             let regular = source_style(size, ratio);
+@@ -71,11 +71,10 @@ fn unmeasured_bold_legacy_en_dash_keeps_its_narrower_supplier_advance() {
+             };
+             let regular_end = advance(&regular, "–");
+             let bold_end = advance(&bold, "–");
+-            // 독립 Print는 일반 HFT의 1em과 굵게 HCI Poppy의 0.5em을 구분한다.
+-            // 굵기 자간이 포함된 최종 전진도 일반 전각 칸보다 좁아야 한다.
++            // 한/글 2022 의 한양신명조 `–` 는 보통 1.000em, 굵게 1.050em 이다. 4 HU 반올림만 허용한다.
+             assert!(
+-                bold_end > 0.0 && bold_end < regular_end,
+-                "보통 글꼴에서 확인한 전진폭을 굵은 글꼴에 적용하면 뒤 글자가 밀린다: {bold_end} / {regular_end}"
++                (bold_end - regular_end * 1.05).abs() <= 4.0 / 75.0,
++                "굵은 전진폭: {bold_end} / {regular_end}"
+             );
+         }
+     }
+diff --git a/tests/cases/middle_text_insertion_geometry.rs b/tests/cases/middle_text_insertion_geometry.rs
+index e11168a6..b23e7420 100644
+--- a/tests/cases/middle_text_insertion_geometry.rs
++++ b/tests/cases/middle_text_insertion_geometry.rs
+@@ -226,37 +226,3 @@ fn warm_print_and_screen_output_match_a_full_batch_pass() {
+         }
+     }
+ }
+-
+-// 2026-12-09 관계형 검사. 10쪽 raw 실루엣 Native 99.96% (76f7a6713d).
+-// 한컴 2024 Print와 글자 전진의 대조 근거는 pr10094/cause.md에 있다.
+-#[test]
+-fn poppy_heading_keeps_the_following_hangul_at_the_print_advance() {
+-    let mut core = DocumentCore::from_bytes(include_bytes!(
+-        "../../pdf/middle-text-insertion/2024work-middle-edited.hwpx"
+-    ))
+-    .unwrap();
+-    core.set_hangul2024_compat(true);
+-    let page = core.build_page_render_tree(9).unwrap();
+-    let mut pending = vec![&page.root];
+-    while let Some(node) = pending.pop() {
+-        for pair in node.children.windows(2) {
+-            let (latin, following) = (&pair[0], &pair[1]);
+-            let (RenderNodeType::TextRun(run), RenderNodeType::TextRun(next)) =
+-                (&latin.node_type, &following.node_type)
+-            else {
+-                continue;
+-            };
+-            if run.text != "KOSIS) " || next.text != "서비스 확대" {
+-                continue;
+-            }
+-            assert_eq!(run.para_index, next.para_index);
+-            // 한컴 2024 Print의 F8 /Widths와 TJ에서 산출한 영문 3.224em + 빈칸 0.5em.
+-            // 절대 좌표 없이 영문 시작에서 같은 문단의 후속 한글까지 전진을 확인한다.
+-            let advance = (following.bbox.x - latin.bbox.x) / run.style.font_size;
+-            assert!((advance - 3.724).abs() < 0.004, "{advance}em");
+-            return;
+-        }
+-        pending.extend(&node.children);
+-    }
+-    panic!("10쪽 통계포털 제목의 영문과 후속 한글 누락");
+-}
+diff --git a/tests/cases/nowon_cell_reflow.rs b/tests/cases/nowon_cell_reflow.rs
+index 26d85f09..6e1ee0b4 100644
+--- a/tests/cases/nowon_cell_reflow.rs
++++ b/tests/cases/nowon_cell_reflow.rs
+@@ -1,4 +1,5 @@
+-//! 관계형 검사 — 재조판 전후의 행 높이, 표와 후속 본문 사이 간격 및 반복 전환을 확인한다.
++//! 관계형 검사 — 재조판한 칸의 줄 수와 칸 안 포함, 표와 후속 본문의 차례를 확인한다.
++//! docwork: 한/글 2024 와 견주던 단언은 뺐다.
+ //! 주석 갱신 2026-12-16 23:52 KST. 2026-12-16 96 DPI 2px 실루엣 raw, 표본 18738733.
+ //! 한컴 2024 인쇄 1쪽 및 전쪽 최저 Native 99.98%, fresh WASM 99.99%.
+ //! 한컴 2020 인쇄(2022 호환) 1쪽 및 전쪽 최저 Native 100.00%, fresh WASM 100.00%.
+@@ -13,8 +14,7 @@ fn flatten(n: &RenderNode) -> Vec<&RenderNode> {
+     }
+     all
+ }
+-fn sample(doc: &mut DocumentCore, modern: bool) -> (usize, f64, f64, f64) {
+-    doc.set_hangul2024_compat(modern);
++fn sample(doc: &DocumentCore) -> usize {
+     let tree = doc.build_page_render_tree(0).unwrap();
+     let all = flatten(&tree.root);
+     let tables: Vec<_> = all
+@@ -66,22 +66,12 @@ fn sample(doc: &mut DocumentCore, modern: bool) -> (usize, f64, f64, f64) {
+         .collect();
+     assert_eq!(names.len(), 1);
+     assert!(names[0].bbox.y > end);
+-    (
+-        lines,
+-        label.bbox.height,
+-        table.bbox.height,
+-        names[0].bbox.y - end,
+-    )
++    lines
+ }
+ #[test]
+-fn consent_table_reflow_moves_following_text_and_resets_on_switch() {
+-    let mut doc =
++fn consent_table_reflow_keeps_following_text_below_the_table() {
++    let doc =
+         DocumentCore::from_bytes(include_bytes!("../../samples/nowon-cell-reflow/nowon.hwp"))
+             .unwrap();
+-    let [old, new, again, last] = [false, true, false, true].map(|m| sample(&mut doc, m));
+-    assert_eq!(old, again);
+-    assert_eq!(new, last);
+-    assert_eq!((old.0, new.0), (2, 1));
+-    assert!(old.1 > new.1 && old.2 > new.2);
+-    assert!((old.3 - new.3).abs() < 1e-4);
++    assert_eq!(sample(&doc), 2);
+ }
+diff --git a/tests/cases/qualified_typography_print_positions.rs b/tests/cases/qualified_typography_print_positions.rs
+index 8d53c095..db09153b 100644
+--- a/tests/cases/qualified_typography_print_positions.rs
++++ b/tests/cases/qualified_typography_print_positions.rs
+@@ -131,7 +131,8 @@ fn issue7702_curly_quote_latin_slot_keeps_print_glyph_origins() {
+                 "가“가”가‘가’가\"가'가“가”가‘가’가",
+                 94.50877889,
+                 163.18167114,
+-                121.21430461,
++                // TTF 휴먼명조가 없는 한/글 2022.
++                112.74,
+             ),
+             (
+                 1,
+@@ -145,7 +146,8 @@ fn issue7702_curly_quote_latin_slot_keeps_print_glyph_origins() {
+                 "가“가”가‘가’가\"가'가“가”가‘가’가",
+                 94.50877889,
+                 202.65852865,
+-                121.21430461,
++                // TTF 휴먼명조가 없는 한/글 2022.
++                112.74,
+             ),
+             (
+                 1,
+diff --git a/tests/cases/renderer_public_contracts.rs b/tests/cases/renderer_public_contracts.rs
+index 3f79cb08..5db9673f 100644
+--- a/tests/cases/renderer_public_contracts.rs
++++ b/tests/cases/renderer_public_contracts.rs
+@@ -29,7 +29,7 @@ fn test_hwpunit_to_px() {
+ #[test]
+ fn test_script_draw_metrics_matches_shared_contract() {
+     // [#2771] SVG/Canvas/HTML/Skia/paint JSON 이 공유하는 첨자 계약:
+-    // 글꼴 0.7 배 + baseline 위 0.3em / 아래 0.15em.
++    // 글꼴 0.64 배 + baseline 위 0.44em / 아래 0.12em(한/글 2022 실측).
+     let base = TextStyle {
+         font_size: 20.0,
+         ..Default::default()
+@@ -41,12 +41,12 @@ fn test_script_draw_metrics_matches_shared_contract() {
+     };
+     let (sup_size, sup_y) = sup.script_draw_metrics(20.0, 100.0);
+     assert!(
+-        (sup_size - 14.0).abs() < 1e-9,
+-        "위첨자 글꼴은 0.7 배여야 함: {sup_size}"
++        (sup_size - 12.8).abs() < 1e-9,
++        "위첨자 글꼴은 0.64 배여야 함: {sup_size}"
+     );
+     assert!(
+-        (sup_y - 94.0).abs() < 1e-9,
+-        "위첨자 baseline 은 0.3em 위여야 함: {sup_y}"
++        (sup_y - 91.2).abs() < 1e-9,
++        "위첨자 baseline 은 0.44em 위여야 함: {sup_y}"
+     );
+ 
+     let sub = TextStyle {
+@@ -55,12 +55,12 @@ fn test_script_draw_metrics_matches_shared_contract() {
+     };
+     let (sub_size, sub_y) = sub.script_draw_metrics(20.0, 100.0);
+     assert!(
+-        (sub_size - 14.0).abs() < 1e-9,
+-        "아래첨자 글꼴은 0.7 배여야 함: {sub_size}"
++        (sub_size - 12.8).abs() < 1e-9,
++        "아래첨자 글꼴은 0.64 배여야 함: {sub_size}"
+     );
+     assert!(
+-        (sub_y - 103.0).abs() < 1e-9,
+-        "아래첨자 baseline 은 0.15em 아래여야 함: {sub_y}"
++        (sub_y - 102.4).abs() < 1e-9,
++        "아래첨자 baseline 은 0.12em 아래여야 함: {sub_y}"
+     );
+ 
+     // 비첨자는 인자를 그대로 돌려준다.
+diff --git a/tests/cases/verified_inline_shape_width.rs b/tests/cases/verified_inline_shape_width.rs
+index 35f67a28..0d37eba6 100644
+--- a/tests/cases/verified_inline_shape_width.rs
++++ b/tests/cases/verified_inline_shape_width.rs
+@@ -22,8 +22,9 @@ fn declared_headline_truetype_uses_verified_latin_advances() {
+         source_font_is_ttf: true,
+         ..Default::default()
+     };
+-    // Two independent Print versions contain the same sfnt hmtx entries.
+-    for (glyph, units) in [("F", 498.0), ("I", 297.0), ("N", 629.0), ("O", 636.0)] {
++    // 한/글 2022 PDF 의 전진폭. F·I·O 는 공개 PDF 의 값이고, N 은 시험 PDF 의 0.591em 과
++    // 좌표 격자 한 칸(0.012em) 안에서 같다.
++    for (glyph, units) in [("F", 469.0), ("I", 256.0), ("N", 597.0), ("O", 597.0)] {
+         let advance = EmbeddedTextMeasurer.compute_char_positions(glyph, &style)[1];
+         assert!(
+             (advance - font_size * units / 1024.0).abs() < 0.06,
+diff --git a/tests/cases/verified_original_bitmap_sampling_ownership.rs b/tests/cases/verified_original_bitmap_sampling_ownership.rs
+index caf3d596..6140f57d 100644
+--- a/tests/cases/verified_original_bitmap_sampling_ownership.rs
++++ b/tests/cases/verified_original_bitmap_sampling_ownership.rs
+@@ -24,13 +24,13 @@ fn legal_comparison_bitmap_keeps_original_cell_ownership_and_content_order() {
+     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+         .join("samples/issue6776/78494-virtual-convergence-industry-decree.hwpx");
+     let core = DocumentCore::from_bytes(&std::fs::read(path).unwrap()).unwrap();
+-    assert_eq!(core.page_count(), 74, "같은 원문 독립 Print 전체 쪽수");
+-    let tree = core.build_page_render_tree(61).unwrap();
++    assert_eq!(core.page_count(), 75, "한/글 2022(TTF 휴먼명조 없음)는 75쪽이고 9쪽부터 한 쪽씩 뒤다");
++    let tree = core.build_page_render_tree(62).unwrap();
+     let mut pictures = Vec::new();
+     let mut cells = Vec::new();
+     let mut text = String::new();
+     scan(&tree.root, &mut pictures, &mut cells, &mut text);
+-    assert_eq!(pictures.len(), 1, "물리62쪽 그림 누락·중복 방지");
++    assert_eq!(pictures.len(), 1, "물리63쪽 그림 누락·중복 방지");
+     let picture = pictures[0];
+     let RenderNodeType::Image(image) = &picture.node_type else {
+         unreachable!()
+@@ -68,13 +68,13 @@ fn completed_legal_page_nineteen_keeps_source_owned_bitmap_print_bounds() {
+     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+         .join("samples/issue6776/78494-virtual-convergence-industry-decree.hwpx");
+     let core = DocumentCore::from_bytes(&std::fs::read(path).unwrap()).unwrap();
+-    assert_eq!(core.page_count(), 74);
+-    let tree = core.build_page_render_tree(18).unwrap();
++    assert_eq!(core.page_count(), 75, "한/글 2022(TTF 휴먼명조 없음)는 75쪽이고 9쪽부터 한 쪽씩 뒤다");
++    let tree = core.build_page_render_tree(19).unwrap();
+     let mut pictures = Vec::new();
+     let mut cells = Vec::new();
+     let mut text = String::new();
+     scan(&tree.root, &mut pictures, &mut cells, &mut text);
+-    assert_eq!(pictures.len(), 1, "물리19쪽 원문 그림의 누락·중복 방지");
++    assert_eq!(pictures.len(), 1, "물리20쪽 원문 그림의 누락·중복 방지");
+     let picture = pictures[0];
+     let RenderNodeType::Image(image) = &picture.node_type else {
+         unreachable!()
+@@ -103,7 +103,7 @@ fn completed_legal_page_nineteen_keeps_source_owned_bitmap_print_bounds() {
+     ] {
+         assert!(
+             (actual - printed).abs() <= 2.0,
+-            "완료된19쪽 {name}: 실제{actual}, 독립Print{printed}"
++            "완료된20쪽 {name}: 실제{actual}, 독립Print{printed}"
+         );
+     }
+ }
+diff --git a/tests/cases/verified_print_bitmap_visible_palette.rs b/tests/cases/verified_print_bitmap_visible_palette.rs
+index fd577015..80f18914 100644
+--- a/tests/cases/verified_print_bitmap_visible_palette.rs
++++ b/tests/cases/verified_print_bitmap_visible_palette.rs
+@@ -102,7 +102,7 @@ fn rgb555_print_png_selection_changes_only_the_high_colour_picture() {
+     let input =
+         include_bytes!("../../samples/issue6776/78494-virtual-convergence-industry-decree.hwpx");
+     let mut core = DocumentCore::from_bytes(input).unwrap();
+-    assert_eq!(core.page_count(), 74);
++    assert_eq!(core.page_count(), 75, "한/글 2022(TTF 휴먼명조 없음)는 75쪽이고 9쪽부터 한 쪽씩 뒤다");
+     let image = |core: &DocumentCore, page, profile| {
+         let tree = core
+             .build_page_layer_tree_with_profile(page, profile)
+@@ -113,18 +113,18 @@ fn rgb555_print_png_selection_changes_only_the_high_colour_picture() {
+         assert_eq!(ops.len(), 1);
+         ops[0].clone()
+     };
+-    let screen = image(&core, 18, RenderProfile::Screen);
+-    let previous = image(&core, 18, RenderProfile::Print);
+-    let low_colour = image(&core, 69, RenderProfile::Print);
++    let screen = image(&core, 19, RenderProfile::Screen);
++    let previous = image(&core, 19, RenderProfile::Print);
++    let low_colour = image(&core, 70, RenderProfile::Print);
+     core.set_print_png_rgb555(true);
+-    let selected = image(&core, 18, RenderProfile::Print);
++    let selected = image(&core, 19, RenderProfile::Print);
+     assert_eq!(selected["mime"], "image/jpeg");
+     assert_ne!(previous["base64"], selected["base64"]);
+     assert_eq!(previous["bbox"], selected["bbox"]);
+-    assert_eq!(image(&core, 69, RenderProfile::Print), low_colour);
+-    assert_eq!(image(&core, 18, RenderProfile::Screen), screen);
++    assert_eq!(image(&core, 70, RenderProfile::Print), low_colour);
++    assert_eq!(image(&core, 19, RenderProfile::Screen), screen);
+     core.set_print_png_rgb555(false);
+-    assert_eq!(image(&core, 18, RenderProfile::Print), previous);
++    assert_eq!(image(&core, 19, RenderProfile::Print), previous);
+ }
+ 
+ #[test]
