@@ -10,7 +10,7 @@
 
 ## How to get to it (user POV)
 
-- 메뉴 쪽 > 쪽 나누기(⌘J). 본문에서는 ⌘Enter도 같다.
+- 메뉴 쪽 > 쪽 나누기(⌘J). 본문에서는 ⌘Enter도 같다(메뉴 표시와 ⌘Enter는 소스로 본 것).
 
 ## Driving it with drive.cjs
 

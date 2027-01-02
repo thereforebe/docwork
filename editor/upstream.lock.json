@@ -123,7 +123,8 @@
     "wasm/rhwp-justify-after-last-tab.patch",
     "wasm/rhwp-hancom-hidden-column.patch",
     "wasm/rhwp-hancom-fixed-space-grid.patch",
-    "wasm/rhwp-hancom-minimum-line-width.patch"
+    "wasm/rhwp-hancom-minimum-line-width.patch",
+    "wasm/rhwp-hancom-test-expectations.patch"
   ],
   "sdkPatches": [
     "sdk/rhwp-docwork-sdk.patch"

@@ -10,7 +10,7 @@
 
 ## How to get to it (user POV)
 
-- 메뉴 파일 > HWPX로 저장…. 저장(⌘S)은 연 파일의 형식을 지켜, 새 문서와 HWPX는 HWPX로, HWP는 HWP로 쓴다.
+- 메뉴 파일 > HWPX로 저장…. 저장(⌘S)은 연 파일의 형식을 지켜, 새 문서와 HWPX는 HWPX로, HWP는 HWP로 쓴다(소스로 본 것).
 - Finder나 메뉴 파일 > 열기로 그 파일을 다시 연다.
 
 ## Driving it with drive.cjs
