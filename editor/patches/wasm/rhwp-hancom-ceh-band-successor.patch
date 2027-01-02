@@ -258,7 +258,7 @@ index 56721de7..ca0a2a35 100644
      /// 그런 영역이 하나라도 있었는지를 돌려준다.
      /// 앞 간격은 글줄의 잉크 상자가 아니다. 자연 줄 원점을 먼저 정하고,
 diff --git a/src/renderer/typeset/table/block/entry.rs b/src/renderer/typeset/table/block/entry.rs
-index 744c87dd..64ef7228 100644
+index d48817cf..6d79cd5f 100644
 --- a/src/renderer/typeset/table/block/entry.rs
 +++ b/src/renderer/typeset/table/block/entry.rs
 @@ -293,6 +293,7 @@ impl TypesetEngine {
@@ -267,9 +267,9 @@ index 744c87dd..64ef7228 100644
          } = input;
 +        self.block_table_height.set(ft.effective_height);
          let hancom_lone_fit = self.hancom_page_end_lone_table_fits(st, para, table, ft);
-         let edited = st.profile.session_edited() || table.has_edited_cell_lines();
-         if hancom_lone_fit != Some(true) && super::deferred_float::try_defer(st, input, edited, self.dpi) {
-@@ -3791,7 +3792,7 @@ impl TypesetEngine {
+         if hancom_lone_fit != Some(true) && super::deferred_float::try_defer(st, input, false, self.dpi) {
+             return None;
+@@ -3794,7 +3795,7 @@ impl TypesetEngine {
      ) -> Option<bool> {
          let hu = |px: f64| crate::renderer::px_to_hwpunit(px, self.dpi) as i64;
          let need = i64::from(table.outer_margin_top)

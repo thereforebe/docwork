@@ -272,10 +272,10 @@ index 6f820b45..39adaab8 100644
  struct BlockTableInput<'a> {
      para_idx: usize,
 diff --git a/src/renderer/typeset/table/block/deferred_float.rs b/src/renderer/typeset/table/block/deferred_float.rs
-index 917d24ee..bc75731b 100644
+index 917d24ee..b45ffa2d 100644
 --- a/src/renderer/typeset/table/block/deferred_float.rs
 +++ b/src/renderer/typeset/table/block/deferred_float.rs
-@@ -2,16 +2,21 @@
+@@ -2,16 +2,22 @@
  //! 호스트 글줄을 분리한다.
  
  use super::BlockTableInput;
@@ -296,17 +296,17 @@ index 917d24ee..bc75731b 100644
  use crate::renderer::typeset::{DeferredStoredFrameControl, DeferredStoredFrameKind, TypesetState};
  
 -pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi: f64) -> bool {
-+pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, edited: bool, dpi: f64) -> bool {
++/// `stored_host`이면 저장된 줄로도 판정한다. 저장된 이월 자리를 쓸 수 있는지 본 뒤에만 켠다.
++pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, stored_host: bool, dpi: f64) -> bool {
      let BlockTableInput {
          para,
          table,
-@@ -23,10 +28,34 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
+@@ -23,10 +29,33 @@ pub(super) fn try_defer(st: &mut TypesetState, input: BlockTableInput<'_>, dpi:
      } = input;
      // 나누지 않는 개체가 현재 글줄 사이에 들어가지 않으면 글줄은 현재 쪽에서
      // 계속 흐르고 개체만 다음 쪽 상단을 소유한다. 저장 좌표 대신 현재 구성을 쓴다.
 -    let computed_visible_host = fmt.host_composition.is_some()
-+    // 표를 고치면 저장된 이월 자리를 쓸 수 없다. 고치지 않은 호스트의 줄은 저장된 그대로 같은 판정에 쓴다.
-+    let stored_lines = (edited && fmt.computed_host_lines.is_none())
++    let stored_lines = (stored_host && fmt.computed_host_lines.is_none())
 +        .then(|| input.composed_all.get(para_idx))
 +        .flatten()
 +        .filter(|host| {
@@ -653,7 +653,7 @@ index 917d24ee..bc75731b 100644
 +                }))
  }
 diff --git a/src/renderer/typeset/table/block/entry.rs b/src/renderer/typeset/table/block/entry.rs
-index e984ea56..d56e80d9 100644
+index e984ea56..76a4d8d1 100644
 --- a/src/renderer/typeset/table/block/entry.rs
 +++ b/src/renderer/typeset/table/block/entry.rs
 @@ -258,6 +258,24 @@ impl TypesetEngine {
@@ -681,14 +681,13 @@ index e984ea56..d56e80d9 100644
          let BlockTableInput {
              para_idx,
              ctrl_idx,
-@@ -275,7 +293,35 @@ impl TypesetEngine {
+@@ -275,7 +293,34 @@ impl TypesetEngine {
              composed_all,
              ..
          } = input;
 -        if super::deferred_float::try_defer(st, input, self.dpi) {
 +        let hancom_lone_fit = self.hancom_page_end_lone_table_fits(st, para, table, ft);
-+        let edited = st.profile.session_edited() || table.has_edited_cell_lines();
-+        if hancom_lone_fit != Some(true) && super::deferred_float::try_defer(st, input, edited, self.dpi) {
++        if hancom_lone_fit != Some(true) && super::deferred_float::try_defer(st, input, false, self.dpi) {
 +            return None;
 +        }
 +        if st.page_tail_spilled_floats.contains(&(para_idx, ctrl_idx)) {
@@ -718,7 +717,18 @@ index e984ea56..d56e80d9 100644
              return None;
          }
          // 원본 개체의 다음 쪽 상자와 본문 재시작은 같은 계획을 소비한다.
-@@ -3712,6 +3758,26 @@ impl TypesetEngine {
+@@ -350,6 +395,10 @@ impl TypesetEngine {
+                 }
+             }
+         }
++        // 표를 고치면(고쳐 저장한 문서도) 저장된 이월 자리가 맞지 않는다. 그때는 저장된 줄로 다시 판정한다.
++        if super::deferred_float::try_defer(st, input, true, self.dpi) {
++            return None;
++        }
+         // 떠 있는 표의 호스트가 검증된 이월 상자 뒤에서 재개하면, 표의
+         // 통째 fit으로 앞쪽 글줄까지 이월하지 않는다. 일반 글줄 분할과
+         // 실제 표 출력이 같은 저장 원점을 소비하고 어울림 띠만 예약한다.
+@@ -3712,6 +3761,26 @@ impl TypesetEngine {
              stored_completed_row_frames,
          })
      }
@@ -747,10 +757,10 @@ index e984ea56..d56e80d9 100644
  /// 앞 글자처럼 취급 표의 host 글줄은 저장 사다리에서 표 높이만큼 흐름을 차지한다.
 diff --git a/tests/cases/lone_table_deferred_stack.rs b/tests/cases/lone_table_deferred_stack.rs
 new file mode 100644
-index 00000000..6b1820e4
+index 00000000..60e7563e
 --- /dev/null
 +++ b/tests/cases/lone_table_deferred_stack.rs
-@@ -0,0 +1,456 @@
+@@ -0,0 +1,487 @@
 +//! #128: 쪽 영역 안으로 제한한 나누지 않는 자리차지 표가 이어진 빈 문단 둘에 걸려 둘 다 다음 쪽으로
 +//! 넘어가면, 둘째 표는 첫 표 바깥 상자 아래에 놓인다(겹침 허용 꺼짐). 수정 전에는 미룬 표를 모두
 +//! 쪽 맨 위에 두어 두 표가 같은 자리에 겹쳐 그려졌다.
@@ -1180,30 +1190,61 @@ index 00000000..6b1820e4
 +    assert_eq!(page_boxes(&core, 0).2.len(), 39, "첫 조각이 들면 글줄이 1쪽에 남지 않는다");
 +}
 +
-+/// 한/글이 저장한 줄이 있는 문서에서 다음 쪽으로 넘어간 표의 칸을 고쳐도 표는 그 쪽에, 글줄은 앞쪽에 남는다.
-+/// 수정 전에는 칸의 줄이 늘면 표가 앞쪽에서 나뉘어 시작하고 글줄이 표 아래로 밀렸다.
++/// 저장된 줄이 있는 문서에서 다음 쪽으로 넘어간 표는 문서를 고쳐도, 고쳐 저장한 뒤 다시 열어도 그 쪽에 있고
++/// 글줄은 앞쪽에 남는다. 수정 전에는 표가 앞쪽에서 나뉘어 시작하고 글줄이 표 아래로 밀렸다.
 +#[test]
-+fn editing_a_cell_keeps_the_deferred_table_and_its_text_line() {
++fn editing_keeps_the_deferred_table_and_its_text_line() {
++    type Edit = fn(&mut DocumentCore, usize);
++    let edits: [(&str, Edit); 5] = [
++        ("고치지 않음", |_, _| ()),
++        ("첫 문단의 글", |core, _| drop(core.insert_text_native(0, 0, 0, "가").expect("글"))),
++        ("칸의 글", |core, table| {
++            // 표가 한 쪽 안에서 자라는 길이
++            let text = "가나다라마바사 ".repeat(150);
++            core.insert_text_in_cell_native(0, 39, table, 1, 0, 0, &text).expect("칸 글");
++        }),
++        ("행 추가", |core, table| drop(core.insert_table_row_native(0, 39, table, 1, true).expect("행"))),
++        ("칸 높이", |core, table| {
++            core.set_cell_properties_native(0, 39, table, 1, r#"{"height":14000}"#).expect("칸 높이");
++        }),
++    ];
 +    let props = r#""pageBreak":2,"outerTop":1273,"outerBottom":283"#;
 +    let made = text_host_document(39, "host", 1, &[1282, 12525], props);
 +    let mut vpos: Vec<u32> = (0..41).map(|line| line * 1600).collect();
 +    vpos.push(1273 + 13807 + 283);
-+    let core = opened(&made, &vpos, false);
-+    let hwp = DocumentCore::from_bytes(&core.export_hwp_native().expect("HWP")).expect("다시 열기");
-+    let placed = |core: &DocumentCore| {
-+        let pages: Vec<u32> = page_tables(core).iter().map(|(page, _)| *page).collect();
-+        (pages, page_boxes(core, 0).2.len())
++    let saved = opened(&made, &vpos, false);
++    let files = |core: &DocumentCore| {
++        [("HWPX", core.export_hwpx_native().expect("HWPX")), ("HWP", core.export_hwp_native().expect("HWP"))]
 +    };
-+    for (name, mut core) in [("HWP", hwp), ("HWPX", core)] {
-+        assert_eq!(placed(&core), (vec![1], 41), "{name}: 연 그대로");
-+        let host = &core.document().sections[0].paragraphs[39];
-+        let table = host.controls.iter().position(|c| matches!(c, rhwp::model::control::Control::Table(_))).expect("표");
-+        if name == "HWP" {
-+            // HWP 5.0은 다른 문단을 고쳐도 저장된 이월 자리를 쓰지 않는다.
-+            core.insert_text_native(0, 0, 0, "가").expect("본문 글");
-+            assert_eq!(placed(&core), (vec![1], 41), "{name}: 본문을 고친 뒤");
++    let assert_kept = |core: &DocumentCore, name: &str| {
++        let pages: Vec<u32> = page_tables(core).iter().map(|(page, _)| *page).collect();
++        assert_eq!((pages, page_boxes(core, 0).2.len()), (vec![1], 41), "{name}");
++    };
++    for (format, bytes) in files(&saved) {
++        for (name, edit) in edits {
++            let mut core = DocumentCore::from_bytes(&bytes).expect("열기");
++            let controls = &core.document().sections[0].paragraphs[39].controls;
++            let table = controls.iter().position(|c| matches!(c, rhwp::model::control::Control::Table(_))).expect("표");
++            edit(&mut core, table);
++            assert_kept(&core, &format!("{format}, {name}"));
++            for (again, bytes) in files(&core) {
++                let core = DocumentCore::from_bytes(&bytes).expect("다시 열기");
++                assert_kept(&core, &format!("{format}, {name}, {again}로 저장해 다시 열기"));
++            }
 +        }
-+        core.insert_text_in_cell_native(0, 39, table, 1, 0, 0, &"가나다라마바사 ".repeat(20)).expect("칸 글");
-+        assert_eq!(placed(&core), (vec![1], 41), "{name}: 칸을 고친 뒤");
 +    }
++}
++
++/// 고치지 않은 문서에서는 저장된 이월 자리를 먼저 쓴다. 표 아래에서 새 쪽을 시작한다고 저장된 문단은
++/// 앞쪽에 자리가 남아도 그 쪽에서 시작한다.
++#[test]
++fn saved_page_start_below_the_deferred_table_is_kept() {
++    let props = r#""pageBreak":2,"outerTop":2873,"outerBottom":283"#;
++    let made = text_host_document(38, "host", 2, &[1282, 12525], props);
++    let below_table = 2873 + 13807 + 283;
++    let mut vpos: Vec<u32> = (0..39).map(|line| line * 1600).collect();
++    vpos.extend([below_table, below_table + 1600, below_table + 3200]);
++    let core = opened(&made, &vpos, false);
++    let pages: Vec<u32> = page_tables(&core).iter().map(|(page, _)| *page).collect();
++    assert_eq!((pages, page_boxes(&core, 0).2.len()), (vec![1], 39));
 +}
